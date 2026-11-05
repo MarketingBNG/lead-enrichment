@@ -111,11 +111,14 @@ Environment variables are documented in [.env.example](.env.example).
 
 ## Deployment
 
-- **Docker:**
-  - `docker compose up --build` starts Postgres 16, runs the migration, then starts the service on port 8080 and the console on port 3000.
-  - The Dockerfile has two targets, both on `node:22-alpine` as a non-root user: `service` (tsc build, `node dist/main.js`) and `console` (Next.js `output: "standalone"`, `node server.js`). Build one with `docker build --target service .` or `--target console`.
-- **Coolify (D11):**
-  1. Deploy two apps from the Dockerfile: target `service` and target `console` (set `SERVICE_URL` to the service's internal URL).
+- **Running without Docker:**
+  1. Install Node 22+ and Postgres 16.
+  2. `npm install`, then `npm run build -w service` and `npm run build -w console`.
+  3. Run the migration: `cd service && DATABASE_URL=... node dist/store/postgres/migrate.js`.
+  4. Start the service: `cd service && node dist/main.js` (port 8080 by default).
+  5. Start the console: `npm run start -w console` (port 3000), with `SERVICE_URL` pointing at the service.
+- **Hosting (D11):**
+  1. Deploy two Node apps from this repo: the service (`service/`) and the console (`console/`, with `SERVICE_URL` set to the service URL).
   2. Add a Postgres 16 resource.
   3. Set the env secrets.
   4. Set the pre-deploy command to `node dist/store/postgres/migrate.js`.

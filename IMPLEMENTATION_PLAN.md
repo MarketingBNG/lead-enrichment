@@ -79,7 +79,7 @@ Fireflies ─────┘   (TypeScript)        └─> Claude API (drafts, b
   - `console/`
   - `config/`
   - `docs/`
-- **Deployment.** A Docker image. The target is Coolify, which is configured for this user but did not connect in this session, so this needs confirming. There will be a staging environment pointed at a Zoho **sandbox** and a production environment.
+- **Deployment.** Plain Node.js processes (no Docker). The hosting target is Coolify, which is configured for this user but did not connect in this session, so this needs confirming. There will be a staging environment pointed at a Zoho **sandbox** and a production environment.
 
 ## B2. Canonical objects mapped to Zoho
 
@@ -222,7 +222,7 @@ Internal events: `review.approved`, `review.rejected` and `crm.updated`, emitted
 
 | Phase | Scope | Exit criteria | Blocked by |
 |---|---|---|---|
-| 0 Foundations | Repo, CI (lint, typecheck, Vitest), Docker, Postgres migrations, Zoho OAuth client and **sandbox**, config skeleton, audit of existing Zoho workflows, assignment rules, blueprints and functions, §19 decisions workshop | Staging deploy is live; sandbox is connected; existing automations are inventoried | D11, D12 |
+| 0 Foundations | Repo, CI (lint, typecheck, Vitest), Postgres migrations, Zoho OAuth client and **sandbox**, config skeleton, audit of existing Zoho workflows, assignment rules, blueprints and functions, §19 decisions workshop | Staging deploy is live; sandbox is connected; existing automations are inventoried | D11, D12 |
 | 1 Zoho data model and lifecycle | Picklist values and fields from B2, the `Conversations` module, **lead-conversion field mapping** (carrying `Sales_OS_Managed`, the source fields and the next-action fields), the human-confirmed convert action, Deals Blueprint (evidence fields, mandatory loss reason), validation rules, `zoho-mapping.yaml`, canonical schemas, audit log, console skeleton with Zoho sign-in | CRM pipeline is consistent and auditable; a test Lead converts into a Blueprint-governed Deal at Discovery | D5, D7, D9, D14 |
 | 2 Ingestion | Apollo adapter (pull), Clay adapter (push), normalize, dedupe and quarantine, legacy-collision policy, ICP scoring, routing, `lead.enriched` and `lead.assigned`, Lead-quality queue | Qualified leads arrive with an owner and a source, with no duplicates and no reassignment of owned legacy records (AC1, AC2) | D1, D10, D13 |
 | 3 Outreach and follow-up | Brief generator, drafts, `outreach.ready`, `outreach.response` and `followup.due`, cadence config, approved email send, manual-channel logging, My Queue | Reps receive briefs and tasks, and all outreach is draft until approved (AC3, AC4) | D2, D3, D4 |
@@ -277,7 +277,7 @@ Each decision has a placeholder default, which is used until it is confirmed.
 | D8 | Escalation rules | Overdue 24 h → owner; 72 h → manager; high-value deals escalate sooner | P6 |
 | D9 | Final Deal stage names | Reuse Qualified Deal, Commercials Accepted and Deal Lost; add four new stages | P1 |
 | D10 | Existing `Rotation_Index` round-robin | Audit it in P0, then reuse it or retire it | P2 |
-| D11 | Hosting | Docker on Coolify, with staging and production | P0 |
+| D11 | Hosting | Node.js on Coolify (no Docker), with staging and production | P0 |
 | D12 | Zoho data center and API domain | Confirm in P0 | P0 |
 | D13 | Policy when enriched data matches an existing legacy Lead, Contact or Account | The B2 collision policy: no re-route, no status change, fill blanks only, owner opts in | P2 |
 | D14 | Trigger for Lead to Deal conversion | Human-confirmed at `meeting.scheduled`, or when a Lead is marked Engaged; the Deal is created at Discovery | P1, P4 |

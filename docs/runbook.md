@@ -96,5 +96,4 @@ All secrets live in Coolify secrets or `.env`, never in git. To rotate one:
 - `GET /healthz` returns `{ok:true}`. `GET /metrics` gives event latency, error rate, duplicate rate, stale count and backlog.
 - `GET /api/ops/summary` returns `{eventsByStatus, deadLetterCount, backlog, duplicateRate, errorRate}`.
 - **Migrations:**
-  - Docker: `docker compose run --rm migrate`.
-  - Coolify: a pre-deploy command, `node dist/store/postgres/migrate.js`.
+  - Run `node dist/store/postgres/migrate.js`.
