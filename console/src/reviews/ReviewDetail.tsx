@@ -1,9 +1,16 @@
 import { useState, type ReactNode } from "react";
+import { AlertCircle, Check, Loader2, X } from "lucide-react";
 import { api, ApiError } from "../api";
 import { href } from "../router";
 import type { ReviewItem } from "../types";
-import { Badge, ErrorBox, fmtDate, Loading, useAsync } from "../ui";
+import { Badge, ErrorBox, fmtDate, Loading, toastError, toastOk, useAsync } from "../ui";
 import { PANES } from "./panes";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
 
 /** What a kind-specific pane hands to the shared decision bar. */
 export interface DecisionConfig {
@@ -28,62 +35,76 @@ export interface PaneProps {
 
 export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDecided: () => void; onClose: () => void }) {
   const d = useAsync(() => api.getReview(id), [id]);
-  if (d.loading && !d.data) return <Loading />;
+  if (d.loading && !d.data) return <Card className="p-4"><Loading rows={6} /></Card>;
   if (d.error) return <ErrorBox error={d.error} title="Could not load this item." />;
   if (!d.data) return null;
   const { item, record, audit } = d.data;
   const Pane = PANES[item.kind];
 
   return (
-    <article className="card detail" aria-labelledby="detail-h">
-      <header className="detail-head">
-        <div>
-          <h2 id="detail-h">{item.title}</h2>
-          <p className="muted small">
+    <Card aria-labelledby="detail-h" role="article" className="min-w-0">
+      <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 border-b pb-3">
+        <div className="min-w-0">
+          <h2 id="detail-h" className="text-lg font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
+          <p className="text-xs text-muted-foreground">
             {item.record.type} {item.record.id} · created {fmtDate(item.createdAt)}
             {(item.record.type === "lead" || item.record.type === "opportunity") && (
-              <> · <a href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
+              <> · <a className="text-primary hover:underline" href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
             )}
           </p>
         </div>
-        <div className="row">
+        <div className="flex items-center gap-2">
           <StatusBadge status={item.status} />
-          <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close detail">Close</button>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close detail"><X /> Close</Button>
         </div>
-      </header>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-4 text-sm">
+        {item.status !== "pending" && (
+          <Alert variant="info" role="status">
+            <AlertDescription>
+              Decided {fmtDate(item.decidedAt)}{item.decidedBy ? ` by ${item.decidedBy}` : ""}.
+              {item.decisionNote && <> Note: “{item.decisionNote}”</>}
+            </AlertDescription>
+          </Alert>
+        )}
 
-      {item.status !== "pending" && (
-        <div className="alert alert-info" role="status">
-          Decided {fmtDate(item.decidedAt)}{item.decidedBy ? ` by ${item.decidedBy}` : ""}.
-          {item.decisionNote && <> Note: “{item.decisionNote}”</>}
-        </div>
-      )}
+        <Pane item={item} record={record}>
+          {(cfg) => <DecisionBar item={item} cfg={cfg} onDecided={() => { d.reload(); onDecided(); }} />}
+        </Pane>
 
-      <Pane item={item} record={record}>
-        {(cfg) => <DecisionBar item={item} cfg={cfg} onDecided={() => { d.reload(); onDecided(); }} />}
-      </Pane>
-
-      {audit.length > 0 && (
-        <details className="audit">
-          <summary>Audit trail ({audit.length})</summary>
-          <ul className="small">
-            {audit.map((a) => (
-              <li key={a.id}>
-                <time dateTime={a.at}>{fmtDate(a.at)}</time> — {a.action} by {a.actorType} {a.actorId}
-                {Object.keys(a.fields).length > 0 && <> ({Object.keys(a.fields).join(", ")})</>}
-                {a.reason && <> · {a.reason}</>}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </article>
+        {audit.length > 0 && (
+          <details className="text-xs">
+            <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Audit trail ({audit.length})</summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {audit.map((a) => (
+                <li key={a.id}>
+                  <time dateTime={a.at}>{fmtDate(a.at)}</time> — {a.action} by {a.actorType} {a.actorId}
+                  {Object.keys(a.fields).length > 0 && <> ({Object.keys(a.fields).join(", ")})</>}
+                  {a.reason && <> · {a.reason}</>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
 function StatusBadge({ status }: { status: ReviewItem["status"] }) {
   const tone = status === "approved" ? "ok" : status === "rejected" ? "danger" : status === "pending" ? "warn" : "neutral";
   return <Badge tone={tone}>{status}</Badge>;
+}
+
+/** Fields a 422 response names as missing (body.missing / body.missingFields / body.fields), if any. */
+function missingFields(e: ApiError): string[] {
+  const b = e.body as Record<string, unknown> | undefined;
+  if (!b || typeof b !== "object") return [];
+  for (const k of ["missing", "missingFields", "fields"]) {
+    const v = b[k];
+    if (Array.isArray(v)) return v.map(String);
+  }
+  return [];
 }
 
 function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: DecisionConfig; onDecided: () => void }) {
@@ -95,8 +116,9 @@ function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: Decision
 
   if (approved) {
     return (
-      <div className="decision">
-        <div className="alert alert-ok" role="status">Approved.</div>
+      <div className="space-y-3">
+        <Separator />
+        <Alert variant="success" role="status"><Check className="h-4 w-4" /><AlertDescription>Approved.</AlertDescription></Alert>
         {cfg.afterApprove?.(approved)}
       </div>
     );
@@ -108,7 +130,7 @@ function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: Decision
     let edits: Record<string, unknown> | undefined;
     if (kind === "approve" && cfg.buildEdits) {
       const r = cfg.buildEdits();
-      if (typeof r === "string") { setError(new Error(r)); return; }
+      if (typeof r === "string") { setError(new Error(r)); toastError(new Error(r), "Cannot approve yet"); return; }
       edits = r;
     }
     const rejectNote = note.trim() || cfg.defaultRejectNote || "";
@@ -122,40 +144,57 @@ function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: Decision
       if (kind === "approve") {
         const res = await api.approve(item.id, { edits, note: note.trim() || undefined });
         setApproved(res.item);
+        toastOk("Approved", item.title);
         if (!cfg.afterApprove) onDecided();
       } else {
         await api.reject(item.id, rejectNote);
+        toastOk("Rejected", item.title);
         onDecided();
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true);
       setError(e);
+      toastError(e, kind === "approve" ? "Approval failed" : "Rejection failed");
     } finally {
       setBusy(null);
     }
   };
 
+  const is422 = error instanceof ApiError && error.status === 422;
+  const missing = is422 ? missingFields(error) : [];
+
   return (
-    <div className="decision">
-      <label htmlFor={`note-${item.id}`}>Note <span className="muted small">(required to reject, optional to approve)</span></label>
-      <textarea id={`note-${item.id}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+    <div className="space-y-3">
+      <Separator />
+      <div className="space-y-1.5">
+        <Label htmlFor={`note-${item.id}`}>Note <span className="font-normal text-muted-foreground">(required to reject, optional to approve)</span></Label>
+        <Textarea id={`note-${item.id}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+      </div>
       {error !== undefined && (
-        <div className="alert alert-danger" role="alert">
-          {error instanceof ApiError && error.status === 422 ? <strong>Missing evidence: </strong> : null}
-          {error instanceof ApiError && error.status === 409
-            ? "This item was already decided (409). Someone else may have handled it."
-            : error instanceof Error ? error.message : String(error)}
-          {conflict && <> <button className="btn btn-sm" onClick={onDecided}>Reload</button></>}
-        </div>
+        <Alert variant={is422 ? "warning" : "destructive"}>
+          <AlertCircle className="h-4 w-4" />
+          {is422 && <AlertTitle>Missing evidence</AlertTitle>}
+          <AlertDescription>
+            {error instanceof ApiError && error.status === 409
+              ? "This item was already decided (409). Someone else may have handled it."
+              : error instanceof Error ? error.message : String(error)}
+            {missing.length > 0 && (
+              <ul className="mt-1 list-disc pl-5">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
+            )}
+            {conflict && <> <Button size="sm" variant="outline" className="ml-2" onClick={onDecided}>Reload</Button></>}
+          </AlertDescription>
+        </Alert>
       )}
-      <div className="row">
-        <button className="btn btn-primary" disabled={busy !== null} onClick={() => handle("approve")}>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy !== null} onClick={() => handle("approve")}>
+          {busy === "approve" ? <Loader2 className="animate-spin" /> : <Check />}
           {busy === "approve" ? "Working…" : cfg.approveLabel}
-        </button>
+        </Button>
         {cfg.canReject !== false && (
-          <button className="btn btn-danger-outline" disabled={busy !== null} onClick={() => handle("reject")}>
+          <Button variant="destructive-outline" disabled={busy !== null} onClick={() => handle("reject")}>
+            {busy === "reject" ? <Loader2 className="animate-spin" /> : <X />}
             {busy === "reject" ? "Working…" : cfg.rejectLabel ?? "Reject"}
-          </button>
+          </Button>
         )}
       </div>
     </div>

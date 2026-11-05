@@ -1,7 +1,15 @@
 import { useState } from "react";
+import { Loader2, Lock, RefreshCw, UserPlus } from "lucide-react";
 import { api } from "../api";
 import type { Role } from "../types";
-import { Empty, ErrorBox, fmtDate, Loading, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 const ROLE_LABELS: Record<Role, string> = { salesperson: "Salesperson", manager: "Manager", ops_admin: "Admin" };
 const ROLES = Object.keys(ROLE_LABELS) as Role[];
@@ -17,8 +25,12 @@ export function UsersPage() {
 
   const save = async (email: string, role: Role) => {
     setBusy(email); setErr(undefined); setMsg(undefined);
-    try { await api.setUserRole(email, role); setMsg(`${email} is now ${ROLE_LABELS[role]}.`); users.reload(); return true; }
-    catch (e) { setErr(e); return false; }
+    try {
+      await api.setUserRole(email, role);
+      const m = `${email} is now ${ROLE_LABELS[role]}.`;
+      setMsg(m); toastOk("Role saved", m); users.reload(); return true;
+    }
+    catch (e) { setErr(e); toastError(e, "Could not save the role"); return false; }
     finally { setBusy(null); }
   };
 
@@ -27,48 +39,74 @@ export function UsersPage() {
     const email = newEmail.trim().toLowerCase();
     if (email && (await save(email, newRole))) setNewEmail("");
   };
+  const adding = busy !== null && busy === newEmail.trim().toLowerCase();
 
   return (
     <section aria-labelledby="users-h">
-      <div className="page-head">
-        <h1 id="users-h">Users</h1>
-        <button className="btn btn-sm" onClick={() => users.reload()}>Refresh</button>
-      </div>
-      <p className="muted small">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked.</p>
+      <PageHeader id="users-h" title="Users">
+        <Button size="sm" variant="outline" onClick={() => users.reload()} disabled={users.loading}>
+          <RefreshCw className={users.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
+      <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked.</p>
       <ErrorBox error={users.error ?? err} />
-      {msg && <p role="status">{msg}</p>}
-      <form className="row" onSubmit={add} aria-label="Add user">
-        <label className="sr-only" htmlFor="u-email">Email</label>
-        <input id="u-email" type="email" required placeholder="name@company.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
-        <label className="sr-only" htmlFor="u-role">Role</label>
-        <select id="u-role" value={newRole} onChange={(e) => setNewRole(e.target.value as Role)}>
-          {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-        </select>
-        <button className="btn btn-sm" type="submit" disabled={busy !== null}>Add user</button>
-      </form>
+      {msg && <p role="status" className="sr-only">{msg}</p>}
+      <Card className="mb-4">
+        <CardHeader className="pb-3"><CardTitle>Add user</CardTitle></CardHeader>
+        <CardContent>
+          <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem_auto]" onSubmit={add} aria-label="Add user">
+            <div>
+              <Label className="sr-only" htmlFor="u-email">Email</Label>
+              <Input id="u-email" type="email" required placeholder="name@company.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+            </div>
+            <div>
+              <Label className="sr-only" htmlFor="u-role">Role</Label>
+              <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
+                <SelectTrigger id="u-role" aria-label="Role"><SelectValue /></SelectTrigger>
+                <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <Button type="submit" disabled={busy !== null}>
+              {adding ? <Loader2 className="animate-spin" /> : <UserPlus />} Add user
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
       {users.loading && !users.data ? <Loading label="Loading users" /> : !users.data?.length ? <Empty>No users yet.</Empty> : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead><tr><th scope="col">Email</th><th scope="col">Name</th><th scope="col">Last seen</th><th scope="col">Role</th></tr></thead>
-            <tbody>
+        <Card className="overflow-hidden">
+          <Table>
+            <TableHeader><TableRow><TableHead scope="col">Email</TableHead><TableHead scope="col">Name</TableHead><TableHead scope="col" className="hidden sm:table-cell">Last seen</TableHead><TableHead scope="col">Role</TableHead></TableRow></TableHeader>
+            <TableBody>
               {users.data.map((u) => (
-                <tr key={u.email}>
-                  <td>{u.email}</td>
-                  <td>{u.name ?? <span className="muted">Not signed in yet</span>}</td>
-                  <td>{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</td>
-                  <td>
-                    {u.locked ? <span title="Set by OPS_ADMIN_EMAILS">Admin (locked)</span> : (
-                      <select aria-label={`Role for ${u.email}`} value={u.role} disabled={busy === u.email}
-                        onChange={(e) => void save(u.email, e.target.value as Role)}>
-                        {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
-                      </select>
+                <TableRow key={u.email}>
+                  <TableCell className="[overflow-wrap:anywhere]">{u.email}</TableCell>
+                  <TableCell>{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
+                  <TableCell className="hidden whitespace-nowrap sm:table-cell">{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</TableCell>
+                  <TableCell className="min-w-[10rem]">
+                    {u.locked ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                            <Badge tone="neutral"><Lock className="mr-1 h-3 w-3" aria-hidden="true" />Admin (locked)</Badge>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent>Set by OPS_ADMIN_EMAILS</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <Select value={u.role} disabled={busy === u.email} onValueChange={(v) => void save(u.email, v as Role)}>
+                          <SelectTrigger className="h-8 w-40" aria-label={`Role for ${u.email}`}><SelectValue /></SelectTrigger>
+                          <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
+                        </Select>
+                        {busy === u.email && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
+                      </div>
                     )}
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </Card>
       )}
     </section>
   );

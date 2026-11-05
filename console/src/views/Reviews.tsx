@@ -1,9 +1,14 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, type Route } from "../router";
 import { KIND_LABELS, REVIEW_KINDS, type Me, type ReviewKind } from "../types";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, useAsync } from "../ui";
 import { ReviewDetailView } from "../reviews/ReviewDetail";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const list = useAsync(() => api.listReviews({ status: "pending", mine: me.role === "salesperson", limit: 500 }), [me.role]);
@@ -17,78 +22,77 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const selectedId = route.query.get("id") ?? undefined;
   const filtered = items.filter((i) => i.kind === kind);
 
-  const tabRefs = useRef<Array<HTMLAnchorElement | null>>([]);
-  const onTabKey = (e: React.KeyboardEvent, idx: number) => {
-    let next = -1;
-    if (e.key === "ArrowRight") next = (idx + 1) % REVIEW_KINDS.length;
-    else if (e.key === "ArrowLeft") next = (idx - 1 + REVIEW_KINDS.length) % REVIEW_KINDS.length;
-    else if (e.key === "Home") next = 0;
-    else if (e.key === "End") next = REVIEW_KINDS.length - 1;
-    if (next >= 0) {
-      e.preventDefault();
-      navigate("/reviews", { kind: REVIEW_KINDS[next] });
-      tabRefs.current[next]?.focus();
-    }
-  };
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>(`[data-kind="${kind}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [kind]);
 
   return (
     <section aria-labelledby="reviews-h">
-      <div className="page-head">
-        <h1 id="reviews-h">Reviews</h1>
-        <button className="btn btn-sm" onClick={list.reload}>Refresh</button>
-      </div>
-      <div className="tabs" role="tablist" aria-label="Review kinds">
-        {REVIEW_KINDS.map((k, idx) => (
-          <a
-            key={k}
-            ref={(el) => { tabRefs.current[idx] = el; }}
-            role="tab"
-            id={`tab-${k}`}
-            aria-selected={k === kind}
-            aria-controls="review-panel"
-            tabIndex={k === kind ? 0 : -1}
-            href={href("/reviews", { kind: k })}
-            className="tab"
-            onKeyDown={(e) => onTabKey(e, idx)}
-          >
-            {KIND_LABELS[k]} <span className="count" aria-label={`${counts[k]} pending`}>{counts[k]}</span>
-          </a>
-        ))}
-      </div>
-      <ErrorBox error={list.error} />
-      <div id="review-panel" role="tabpanel" aria-labelledby={`tab-${kind}`} className="split">
-        <div className="split-list">
-          {list.loading && !list.data ? <Loading /> : filtered.length === 0 ? (
-            <Empty>Nothing pending in {KIND_LABELS[kind].toLowerCase()}.</Empty>
-          ) : (
-            <ul className="list">
-              {filtered.map((i) => (
-                <li key={i.id} className={`list-item${i.id === selectedId ? " is-selected" : ""}`}>
-                  <div className="list-main">
-                    <a className="list-title" href={href("/reviews", { kind, id: i.id })} aria-current={i.id === selectedId ? "true" : undefined}>
-                      {i.title}
-                    </a>
-                    <div className="muted small">{i.record.type} {i.record.id} · {fmtDate(i.createdAt)}</div>
-                  </div>
-                  {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && <Badge tone="danger">Risk</Badge>}
-                </li>
-              ))}
-            </ul>
-          )}
+      <PageHeader id="reviews-h" title="Reviews">
+        <Button size="sm" variant="outline" onClick={list.reload} disabled={list.loading}>
+          <RefreshCw className={list.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
+      <Tabs value={kind} onValueChange={(v) => navigate("/reviews", { kind: v })}>
+        <div ref={listRef} className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
+          <TabsList aria-label="Review kinds" className="h-auto w-max justify-start">
+            {REVIEW_KINDS.map((k) => (
+              <TabsTrigger key={k} value={k} data-kind={k}>
+                {KIND_LABELS[k]}
+                <span
+                  className={cn("min-w-[1.25rem] rounded-full px-1.5 text-center text-xs", counts[k] > 0 ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}
+                  aria-label={`${counts[k]} pending`}
+                >{counts[k]}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
-        <div className="split-detail">
-          {selectedId ? (
-            <ReviewDetailView
-              key={selectedId}
-              id={selectedId}
-              onDecided={list.reload}
-              onClose={() => navigate("/reviews", { kind })}
-            />
-          ) : (
-            <Empty>Select an item to review it.</Empty>
-          )}
-        </div>
-      </div>
+        <ErrorBox error={list.error} />
+        <TabsContent value={kind} forceMount>
+          <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)]">
+            <div className={cn("min-w-0", selectedId && "hidden md:block")}>
+              {list.loading && !list.data ? <Loading rows={4} /> : filtered.length === 0 ? (
+                <Empty>No {KIND_LABELS[kind].toLowerCase()} waiting for review. New items appear here from enrichment, calls and CRM updates.</Empty>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {filtered.map((i) => {
+                    const sel = i.id === selectedId;
+                    return (
+                      <li key={i.id}>
+                        <Card className={cn("flex items-start justify-between gap-2 border-l-4 p-3 transition-colors", sel ? "border-l-primary bg-accent" : "border-l-border")}>
+                          <div className="min-w-0">
+                            <a className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]"
+                              href={href("/reviews", { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
+                              {i.title}
+                            </a>
+                            <div className="text-xs text-muted-foreground">{i.record.type} {i.record.id} · {fmtDate(i.createdAt)}</div>
+                          </div>
+                          {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
+                            <Badge tone="danger"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
+                          )}
+                        </Card>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+            <div className={cn("min-w-0", !selectedId && "hidden md:block")}>
+              {selectedId ? (
+                <ReviewDetailView
+                  key={selectedId}
+                  id={selectedId}
+                  onDecided={list.reload}
+                  onClose={() => navigate("/reviews", { kind })}
+                />
+              ) : (
+                <Empty>Select an item to review it.</Empty>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

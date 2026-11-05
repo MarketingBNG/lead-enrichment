@@ -1,7 +1,11 @@
+import { RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href } from "../router";
 import type { QueueItem } from "../types";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, useAsync } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 function targetHref(i: QueueItem): string {
   if (i.linked.type === "lead" || i.linked.type === "opportunity") return href(`/brief/${i.linked.type}/${i.linked.id}`);
@@ -15,32 +19,33 @@ export function QueuePage() {
 
   return (
     <section aria-labelledby="queue-h">
-      <div className="page-head">
-        <h1 id="queue-h">My Queue</h1>
-        <div className="row">
-          {overdue > 0 && <Badge tone="danger">{overdue} overdue</Badge>}
-          <button className="btn btn-sm" onClick={q.reload}>Refresh</button>
-        </div>
-      </div>
+      <PageHeader id="queue-h" title="My Queue">
+        {overdue > 0 && <Badge tone="danger">{overdue} overdue</Badge>}
+        <Button size="sm" variant="outline" onClick={q.reload} disabled={q.loading}>
+          <RefreshCw className={q.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
       <ErrorBox error={q.error} />
-      {q.loading && !q.data ? <Loading /> : items.length === 0 ? (
+      {q.loading && !q.data ? <Loading rows={5} /> : items.length === 0 ? (
         <Empty>No open next actions. Nice work.</Empty>
       ) : (
-        <ul className="list">
+        <ul className="flex flex-col gap-2">
           {items.map((i) => (
-            <li key={i.id} className={`list-item${i.overdue ? " is-overdue" : ""}`}>
-              <div className="list-main">
-                <a href={targetHref(i)} className="list-title">{i.subject}</a>
-                <div className="muted small">
-                  {i.recordTitle} · {i.linked.type} · {i.type}
-                  {i.rationale && <> · {i.rationale}</>}
+            <li key={i.id}>
+              <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", i.overdue ? "border-l-destructive" : "border-l-border")}>
+                <div className="min-w-0">
+                  <a href={targetHref(i)} className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{i.subject}</a>
+                  <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {i.recordTitle} · {i.linked.type} · {i.type}
+                    {i.rationale && <> · {i.rationale}</>}
+                  </div>
                 </div>
-              </div>
-              <div className="list-side">
-                {i.overdue && <Badge tone="danger">Overdue</Badge>}
-                {i.source === "system" && <Badge tone="info">System</Badge>}
-                <time dateTime={i.dueAt} className="small">Due {fmtDate(i.dueAt)}</time>
-              </div>
+                <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                  {i.overdue && <Badge tone="danger">Overdue</Badge>}
+                  {i.source === "system" && <Badge tone="info">System</Badge>}
+                  <time dateTime={i.dueAt} className="text-xs">Due {fmtDate(i.dueAt)}</time>
+                </div>
+              </Card>
             </li>
           ))}
         </ul>

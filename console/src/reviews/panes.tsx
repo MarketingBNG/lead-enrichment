@@ -1,12 +1,22 @@
-import { useState, type ComponentType } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
+import { AlertTriangle, ArrowRight, Check, Copy, Info, Loader2, Send } from "lucide-react";
 import { api } from "../api";
 import {
   STAGE_LABELS, type ConversionPayload, type DiscoveryFactsPayload, type ExtractedField, type HandoverPayload,
   type LeadQualityPayload, type OutreachDraftPayload, type ReviewItem, type ReviewKind, type RiskFlag,
   type SendUnknownPayload, type StageSuggestionPayload, type StalePayload,
 } from "../types";
-import { Badge, ConfidenceBadge, ErrorBox, fmtSeconds } from "../ui";
+import { Badge, ConfidenceBadge, ErrorBox, fmtSeconds, toastError, toastOk } from "../ui";
 import type { PaneProps } from "./ReviewDetail";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
 
 const RISK_LABELS: Record<RiskFlag, string> = {
   unverified_claim: "Unverified claim",
@@ -36,6 +46,20 @@ function p<T>(item: ReviewItem): T {
   return item.payload as unknown as T;
 }
 
+function Field({ id, label, hint, children }: { id?: string; label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+    </div>
+  );
+}
+
+function H3({ children }: { children: ReactNode }) {
+  return <h3 className="text-sm font-semibold">{children}</h3>;
+}
+
 /* ---------------- outreach_draft ---------------- */
 function OutreachPane({ item, children }: PaneProps) {
   const pl = p<OutreachDraftPayload>(item);
@@ -48,37 +72,37 @@ function OutreachPane({ item, children }: PaneProps) {
   const locked = item.status !== "pending";
 
   return (
-    <>
+    <div className="space-y-4">
       {risks.length > 0 && (
-        <div className="alert alert-danger" role="alert">
-          <strong>Review carefully — risk flags raised:</strong>
-          <ul className="inline-list">{risks.map((r) => <li key={r}><Badge tone="danger">{RISK_LABELS[r] ?? r}</Badge></li>)}</ul>
-        </div>
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Review carefully — risk flags raised</AlertTitle>
+          <AlertDescription>
+            <ul className="mt-1 flex flex-wrap gap-1.5">{risks.map((r) => <li key={r}><Badge tone="danger">{RISK_LABELS[r] ?? r}</Badge></li>)}</ul>
+          </AlertDescription>
+        </Alert>
       )}
-      <p className="small">
-        <Badge tone="info">{pl.channel}</Badge> Step {pl.sequenceStep + 1} · <span className="muted">AI-generated draft. Sales OS never sends it: approve, copy it into your own mailbox or app, then mark it sent.</span>
+      <p className="flex flex-wrap items-center gap-2 text-sm">
+        <Badge tone="info">{pl.channel}</Badge> Step {pl.sequenceStep + 1} ·
+        <span className="text-muted-foreground">AI-generated draft. Sales OS never sends it: approve, copy it into your own mailbox or app, then mark it sent.</span>
       </p>
       {isEmail && (
-        <div className="field">
-          <label htmlFor="o-to">To</label>
-          <input id="o-to" type="email" value={toEmail} onChange={(e) => setToEmail(e.target.value)} disabled={locked} />
-        </div>
+        <Field id="o-to" label="To">
+          <Input id="o-to" type="email" value={toEmail} onChange={(e) => setToEmail(e.target.value)} disabled={locked} />
+        </Field>
       )}
       {(isEmail || pl.subject !== undefined) && (
-        <div className="field">
-          <label htmlFor="o-subject">Subject</label>
-          <input id="o-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={120} disabled={locked} />
-        </div>
+        <Field id="o-subject" label="Subject">
+          <Input id="o-subject" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={120} disabled={locked} />
+        </Field>
       )}
-      <div className="field">
-        <label htmlFor="o-body">Message</label>
-        <textarea id="o-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} maxLength={1500} disabled={locked} />
-        <div className="muted small" aria-live="polite">{body.length}/1500</div>
-      </div>
+      <Field id="o-body" label="Message" hint={<span aria-live="polite">{body.length}/1500</span>}>
+        <Textarea id="o-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} maxLength={1500} disabled={locked} />
+      </Field>
       {pl.talkingPoints?.length > 0 && (
-        <div className="field">
-          <h3 className="h-sm">Talking points</h3>
-          <ul>{pl.talkingPoints.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        <div className="space-y-1">
+          <H3>Talking points</H3>
+          <ul className="list-disc space-y-1 pl-5">{pl.talkingPoints.map((t, i) => <li key={i}>{t}</li>)}</ul>
         </div>
       )}
       {children({
@@ -97,7 +121,7 @@ function OutreachPane({ item, children }: PaneProps) {
             text={[isEmail && toEmail ? `To: ${toEmail}` : "", subject ? `Subject: ${subject}` : "", body].filter(Boolean).join("\n\n")} />
         ),
       })}
-    </>
+    </div>
   );
 }
 
@@ -105,29 +129,32 @@ function MarkSent({ item, channel, text }: { item: ReviewItem; channel: Outreach
   const [copied, setCopied] = useState(false);
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [err, setErr] = useState<unknown>();
-  if (state === "done") return <div className="alert alert-ok" role="status">Marked as sent on {channel}. An activity was logged.</div>;
+  if (state === "done") {
+    return <Alert variant="success" role="status"><Check className="h-4 w-4" /><AlertDescription>Marked as sent on {channel}. An activity was logged.</AlertDescription></Alert>;
+  }
   return (
-    <div className="field">
-      <p className="small">Send this yourself on <strong>{channel}</strong>, then record it here.</p>
+    <div className="space-y-2">
+      <p className="text-sm">Send this yourself on <strong>{channel}</strong>, then record it here.</p>
       <ErrorBox error={err} />
-      <div className="row">
-      <button
-        className="btn"
-        onClick={async () => {
-          try { await navigator.clipboard.writeText(text); setCopied(true); } catch { setCopied(false); }
-        }}
-      >{copied ? "Copied" : "Copy"}</button>
-      <button
-        className="btn btn-primary"
-        disabled={state === "busy"}
-        onClick={async () => {
-          setState("busy"); setErr(undefined);
-          try { await api.markSent(item.id, channel); setState("done"); }
-          catch (e) { setErr(e); setState("idle"); }
-        }}
-      >
-        {state === "busy" ? "Saving…" : "Mark sent"}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          onClick={async () => {
+            try { await navigator.clipboard.writeText(text); setCopied(true); toastOk("Copied to clipboard"); }
+            catch (e) { setCopied(false); toastError(e, "Could not copy"); }
+          }}
+        >{copied ? <Check /> : <Copy />}{copied ? "Copied" : "Copy"}</Button>
+        <Button
+          disabled={state === "busy"}
+          onClick={async () => {
+            setState("busy"); setErr(undefined);
+            try { await api.markSent(item.id, channel); setState("done"); toastOk("Marked as sent", `Logged on ${channel}.`); }
+            catch (e) { setErr(e); setState("idle"); toastError(e, "Could not mark as sent"); }
+          }}
+        >
+          {state === "busy" ? <Loader2 className="animate-spin" /> : <Send />}
+          {state === "busy" ? "Saving…" : "Mark sent"}
+        </Button>
       </div>
     </div>
   );
@@ -156,49 +183,54 @@ function DiscoveryPane({ item, children }: PaneProps) {
   const locked = item.status !== "pending";
 
   return (
-    <>
+    <div className="space-y-4">
       {pl.proposedConversion && (
-        <div className="alert alert-info" role="note">
-          <strong>Convert lead:</strong> this discovery call qualifies the lead. A conversion review (Account, Contact and Deal) will follow.
+        <Alert variant="info" role="note">
+          <Info className="h-4 w-4" />
+          <AlertDescription><strong>Convert lead:</strong> this discovery call qualifies the lead. A conversion review (Account, Contact and Deal) will follow.</AlertDescription>
+        </Alert>
+      )}
+      <div className="space-y-1">
+        <H3>Summary</H3>
+        <p className="whitespace-pre-wrap">{pl.summary}</p>
+      </div>
+      {pl.actionItems?.length > 0 && (
+        <div className="space-y-1">
+          <H3>Action items</H3>
+          <ul className="list-disc space-y-1 pl-5">{pl.actionItems.map((a, i) => <li key={i}>{a}</li>)}</ul>
         </div>
       )}
-      <h3 className="h-sm">Summary</h3>
-      <p className="prose">{pl.summary}</p>
-      {pl.actionItems?.length > 0 && (
-        <>
-          <h3 className="h-sm">Action items</h3>
-          <ul>{pl.actionItems.map((a, i) => <li key={i}>{a}</li>)}</ul>
-        </>
-      )}
-      <h3 className="h-sm">Extracted facts</h3>
-      <p className="muted small">Highlighted rows need a human check before they are written to the CRM.</p>
-      <div className="table-wrap">
-        <table className="table">
-          <caption className="sr-only">Extracted discovery facts</caption>
-          <thead>
-            <tr><th scope="col">Include</th><th scope="col">Field</th><th scope="col">Value</th><th scope="col">Confidence</th><th scope="col">Evidence</th></tr>
-          </thead>
-          <tbody>
+      <div className="space-y-1">
+        <H3>Extracted facts</H3>
+        <p className="text-xs text-muted-foreground">Highlighted rows need a human check before they are written to the CRM.</p>
+      </div>
+      <div className="rounded-md border">
+        <Table>
+          <TableCaption className="sr-only">Extracted discovery facts</TableCaption>
+          <TableHeader>
+            <TableRow><TableHead scope="col">Include</TableHead><TableHead scope="col">Field</TableHead><TableHead scope="col">Value</TableHead><TableHead scope="col">Confidence</TableHead><TableHead scope="col">Evidence</TableHead></TableRow>
+          </TableHeader>
+          <TableBody>
             {fields.map((f) => {
               const id = `f-${f.field}`;
+              const label = FIELD_LABELS[f.field] ?? f.field;
               return (
-                <tr key={f.field} className={f.requiresValidation ? "row-validate" : undefined}>
-                  <td>
-                    <input
-                      type="checkbox"
+                <TableRow key={f.field} className={cn(f.requiresValidation && "bg-warning/10 hover:bg-warning/15")}>
+                  <TableCell className={cn(f.requiresValidation && "shadow-[inset_4px_0_0_hsl(var(--warning))]")}>
+                    <Checkbox
                       id={`${id}-inc`}
                       checked={include[f.field] ?? false}
                       disabled={locked}
-                      onChange={(e) => setInclude((s) => ({ ...s, [f.field]: e.target.checked }))}
-                      aria-label={`Include ${FIELD_LABELS[f.field] ?? f.field}`}
+                      onCheckedChange={(c) => setInclude((s) => ({ ...s, [f.field]: c === true }))}
+                      aria-label={`Include ${label}`}
                     />
-                  </td>
-                  <th scope="row">
-                    <label htmlFor={id}>{FIELD_LABELS[f.field] ?? f.field}</label>
-                    {f.requiresValidation && <div><Badge tone="warn">Validate</Badge></div>}
-                  </th>
-                  <td>
-                    <textarea
+                  </TableCell>
+                  <TableHead scope="row" className="min-w-[8rem] text-sm font-medium normal-case tracking-normal text-foreground">
+                    <Label htmlFor={id}>{label}</Label>
+                    {f.requiresValidation && <div className="mt-1"><Badge tone="warn">Validate</Badge></div>}
+                  </TableHead>
+                  <TableCell className="min-w-[10rem]">
+                    <Textarea
                       id={id}
                       rows={ARRAY_FIELDS.has(f.field) ? 3 : 2}
                       value={values[f.field] ?? ""}
@@ -206,28 +238,28 @@ function DiscoveryPane({ item, children }: PaneProps) {
                       onChange={(e) => setValues((s) => ({ ...s, [f.field]: e.target.value }))}
                       aria-describedby={ARRAY_FIELDS.has(f.field) ? `${id}-hint` : undefined}
                     />
-                    {ARRAY_FIELDS.has(f.field) && <div id={`${id}-hint`} className="muted small">One per line</div>}
-                  </td>
-                  <td><ConfidenceBadge value={f.confidence} /></td>
-                  <td>
+                    {ARRAY_FIELDS.has(f.field) && <div id={`${id}-hint`} className="text-xs text-muted-foreground">One per line</div>}
+                  </TableCell>
+                  <TableCell><ConfidenceBadge value={f.confidence} /></TableCell>
+                  <TableCell className="min-w-[14rem] max-w-[22rem] whitespace-normal [overflow-wrap:anywhere]">
                     {f.evidence?.length ? (
-                      <ul className="evidence">
+                      <ul className="flex min-w-[14rem] flex-col gap-2">
                         {f.evidence.map((ev, i) => (
                           <li key={i}>
-                            <blockquote>“{ev.quote}”</blockquote>
-                            <span className="muted small">
+                            <blockquote className="border-l-2 pl-2 italic">“{ev.quote}”</blockquote>
+                            <span className="text-xs text-muted-foreground">
                               {ev.speaker ?? "Unknown speaker"}{ev.startSeconds !== undefined && <> · {fmtSeconds(ev.startSeconds)}</>}
                             </span>
                           </li>
                         ))}
                       </ul>
-                    ) : <span className="muted small">No evidence quoted</span>}
-                  </td>
-                </tr>
+                    ) : <span className="text-xs text-muted-foreground">No evidence quoted</span>}
+                  </TableCell>
+                </TableRow>
               );
             })}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
       {children({
         approveLabel: "Approve selected facts",
@@ -238,7 +270,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
           return { fields: out, include: inc };
         },
       })}
-    </>
+    </div>
   );
 }
 
@@ -249,24 +281,25 @@ function StagePane({ item, record, children }: PaneProps) {
   const [evidence, setEvidence] = useState<string>((item.edits?.stageEvidence as string | undefined) ?? (existing || pl.evidence));
   const locked = item.status !== "pending";
   return (
-    <>
-      <p className="stage-move">
-        <span className="stage-chip">{pl.from ? STAGE_LABELS[pl.from] ?? pl.from : "No stage"}</span>
-        <span aria-hidden="true"> → </span><span className="sr-only"> to </span>
-        <span className="stage-chip stage-chip-to">{STAGE_LABELS[pl.to] ?? pl.to}</span>
+    <div className="space-y-4">
+      <p className="flex flex-wrap items-center gap-2 font-semibold">
+        <span className="rounded-md border bg-muted px-3 py-1">{pl.from ? STAGE_LABELS[pl.from] ?? pl.from : "No stage"}</span>
+        <ArrowRight className="h-4 w-4" aria-hidden="true" /><span className="sr-only"> to </span>
+        <span className="rounded-md border border-info bg-info/10 px-3 py-1 text-info">{STAGE_LABELS[pl.to] ?? pl.to}</span>
       </p>
-      <p className="muted small">The stage is never changed without your confirmation. Confirming records the stage in Sales OS only. Zoho is read-only, so change the deal there yourself if needed.</p>
-      <h3 className="h-sm">Why this was suggested</h3>
-      <blockquote className="prose">{pl.evidence}</blockquote>
-      <div className="field">
-        <label htmlFor="s-ev">Stage evidence (kept in Sales OS)</label>
-        <textarea id="s-ev" rows={4} value={evidence} onChange={(e) => setEvidence(e.target.value)} disabled={locked} />
+      <p className="text-xs text-muted-foreground">The stage is never changed without your confirmation. Confirming records the stage in Sales OS only. Zoho is read-only, so change the deal there yourself if needed.</p>
+      <div className="space-y-1">
+        <H3>Why this was suggested</H3>
+        <blockquote className="whitespace-pre-wrap border-l-2 pl-3">{pl.evidence}</blockquote>
       </div>
+      <Field id="s-ev" label="Stage evidence (kept in Sales OS)">
+        <Textarea id="s-ev" rows={4} value={evidence} onChange={(e) => setEvidence(e.target.value)} disabled={locked} />
+      </Field>
       {children({
         approveLabel: "Confirm stage change",
         buildEdits: () => (evidence.trim() ? { stageEvidence: evidence.trim() } : "Stage evidence is required to move the stage."),
       })}
-    </>
+    </div>
   );
 }
 
@@ -293,32 +326,41 @@ function LeadQualityPane({ item, children }: PaneProps) {
     { v: "discard", label: "Discard" },
   ];
   return (
-    <>
+    <div className="space-y-4">
       <p><Badge tone="warn">{REASON_LABELS[pl.reason] ?? pl.reason}</Badge></p>
-      {pl.detail && <p className="prose">{pl.detail}</p>}
+      {pl.detail && <p className="whitespace-pre-wrap">{pl.detail}</p>}
       <details>
-        <summary>Incoming data</summary>
-        <pre className="code">{JSON.stringify(pl.input, null, 2)}</pre>
+        <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Incoming data</summary>
+        <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{JSON.stringify(pl.input, null, 2)}</pre>
       </details>
-      <fieldset className="field" disabled={locked}>
-        <legend>Action</legend>
-        {actions.map((a) => (
-          <label key={a.v} className="radio">
-            <input type="radio" name={`qa-${item.id}`} value={a.v} checked={action === a.v} onChange={() => setAction(a.v)} /> {a.label}
-          </label>
-        ))}
+      <fieldset className="space-y-2 rounded-md border p-3" disabled={locked}>
+        <legend className="px-1 text-sm font-semibold">Action</legend>
+        <RadioGroup value={action} onValueChange={(v) => setAction(v as QualityAction)} disabled={locked} aria-label="Action">
+          {actions.map((a) => (
+            <div key={a.v} className="flex items-center gap-2">
+              <RadioGroupItem value={a.v} id={`qa-${item.id}-${a.v}`} />
+              <Label htmlFor={`qa-${item.id}-${a.v}`} className="font-normal">{a.label}</Label>
+            </div>
+          ))}
+        </RadioGroup>
       </fieldset>
       {needsTarget && (
-        <fieldset className="field" disabled={locked}>
-          <legend>Target record</legend>
-          {candidates.length === 0 && <p className="muted small">No candidates were found.</p>}
-          {candidates.map((c) => (
-            <label key={`${c.type}:${c.id}`} className="radio">
-              <input type="radio" name={`qt-${item.id}`} checked={targetId === c.id} onChange={() => setTargetId(c.id)} /> {c.type} {c.id}
-            </label>
-          ))}
-          <label htmlFor="qt-other" className="small">Or enter a record ID</label>
-          <input id="qt-other" value={targetId} onChange={(e) => setTargetId(e.target.value)} />
+        <fieldset className="space-y-2 rounded-md border p-3" disabled={locked}>
+          <legend className="px-1 text-sm font-semibold">Target record</legend>
+          {candidates.length === 0 && <p className="text-xs text-muted-foreground">No candidates were found.</p>}
+          {candidates.length > 0 && (
+            <RadioGroup value={candidates.some((c) => c.id === targetId) ? targetId : ""} onValueChange={setTargetId} disabled={locked} aria-label="Candidate records">
+              {candidates.map((c) => (
+                <div key={`${c.type}:${c.id}`} className="flex items-center gap-2">
+                  <RadioGroupItem value={c.id} id={`qt-${item.id}-${c.id}`} />
+                  <Label htmlFor={`qt-${item.id}-${c.id}`} className="font-normal">{c.type} {c.id}</Label>
+                </div>
+              ))}
+            </RadioGroup>
+          )}
+          <Field id="qt-other" label={<span className="text-xs">Or enter a record ID</span>}>
+            <Input id="qt-other" value={targetId} onChange={(e) => setTargetId(e.target.value)} />
+          </Field>
         </fieldset>
       )}
       {children({
@@ -328,7 +370,7 @@ function LeadQualityPane({ item, children }: PaneProps) {
           return needsTarget ? { action, targetId: targetId.trim() } : { action };
         },
       })}
-    </>
+    </div>
   );
 }
 
@@ -336,11 +378,11 @@ function LeadQualityPane({ item, children }: PaneProps) {
 function ConversionPane({ item, children }: PaneProps) {
   const pl = p<ConversionPayload>(item);
   return (
-    <>
+    <div className="space-y-4">
       <p>Convert lead <strong>{pl.leadId}</strong> into an Account, Contact and Deal named <strong>{pl.dealName}</strong> at the Discovery stage.</p>
-      {pl.meetingId && <p className="muted small">Triggered by meeting {pl.meetingId}.</p>}
+      {pl.meetingId && <p className="text-xs text-muted-foreground">Triggered by meeting {pl.meetingId}.</p>}
       {children({ approveLabel: "Confirm conversion" })}
-    </>
+    </div>
   );
 }
 
@@ -352,24 +394,25 @@ function HandoverPane({ item, children }: PaneProps) {
   const locked = item.status !== "pending";
   const done = list.filter((c) => c.done).length;
   return (
-    <>
-      <p className="muted small">Deal {pl.opportunityId}. Confirming moves the Deal to Project In Progress.</p>
-      <fieldset className="field" disabled={locked}>
-        <legend>Checklist ({done}/{list.length})</legend>
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">Deal {pl.opportunityId}. Confirming moves the Deal to Project In Progress.</p>
+      <fieldset className="space-y-2 rounded-md border p-3" disabled={locked}>
+        <legend className="px-1 text-sm font-semibold">Checklist ({done}/{list.length})</legend>
         {list.map((c, i) => (
-          <label key={i} className="check">
-            <input
-              type="checkbox"
+          <div key={i} className="flex items-center gap-2">
+            <Checkbox
+              id={`ho-${item.id}-${i}`}
               checked={c.done}
-              onChange={(e) => setList((l) => l.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)))}
-            /> {c.item}
-          </label>
+              disabled={locked}
+              onCheckedChange={(v) => setList((l) => l.map((x, j) => (j === i ? { ...x, done: v === true } : x)))}
+            />
+            <Label htmlFor={`ho-${item.id}-${i}`} className="font-normal">{c.item}</Label>
+          </div>
         ))}
       </fieldset>
-      <div className="field">
-        <label htmlFor="h-owner">Receiving owner (CRM user ID)</label>
-        <input id="h-owner" value={owner} onChange={(e) => setOwner(e.target.value)} disabled={locked} />
-      </div>
+      <Field id="h-owner" label="Receiving owner (CRM user ID)">
+        <Input id="h-owner" value={owner} onChange={(e) => setOwner(e.target.value)} disabled={locked} />
+      </Field>
       {children({
         approveLabel: "Confirm handover complete",
         buildEdits: () => {
@@ -378,7 +421,7 @@ function HandoverPane({ item, children }: PaneProps) {
           return { checklist: list, receivingOwnerId: owner.trim() };
         },
       })}
-    </>
+    </div>
   );
 }
 
@@ -386,14 +429,15 @@ function HandoverPane({ item, children }: PaneProps) {
 function SendUnknownPane({ item, children }: PaneProps) {
   const pl = p<SendUnknownPayload>(item);
   return (
-    <>
-      <div className="alert alert-warn" role="note">
-        We could not confirm whether this message was sent. Check the mailbox before deciding, so the customer does not get it twice.
-      </div>
-      <dl className="dl">
-        <dt>Draft review</dt><dd>{pl.draftReviewId}</dd>
-        <dt>Attempt</dt><dd>{pl.attemptId}</dd>
-        <dt>Error</dt><dd><code>{pl.error}</code></dd>
+    <div className="space-y-4">
+      <Alert variant="warning" role="note">
+        <AlertTriangle className="h-4 w-4" />
+        <AlertDescription>We could not confirm whether this message was sent. Check the mailbox before deciding, so the customer does not get it twice.</AlertDescription>
+      </Alert>
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
+        <dt className="text-muted-foreground">Draft review</dt><dd className="[overflow-wrap:anywhere]">{pl.draftReviewId}</dd>
+        <dt className="text-muted-foreground">Attempt</dt><dd className="[overflow-wrap:anywhere]">{pl.attemptId}</dd>
+        <dt className="text-muted-foreground">Error</dt><dd className="[overflow-wrap:anywhere]"><code className="font-mono text-xs">{pl.error}</code></dd>
       </dl>
       {children({
         approveLabel: "It was sent",
@@ -401,7 +445,7 @@ function SendUnknownPane({ item, children }: PaneProps) {
         rejectLabel: "It was not sent, allow resend",
         defaultRejectNote: "Not sent; allow resend",
       })}
-    </>
+    </div>
   );
 }
 
@@ -409,10 +453,10 @@ function SendUnknownPane({ item, children }: PaneProps) {
 function StalePane({ item, children }: PaneProps) {
   const pl = p<StalePayload>(item);
   return (
-    <>
+    <div className="space-y-4">
       <p>No activity for <strong>{pl.daysSinceActivity} days</strong>. Escalated to the {pl.level}.</p>
       {children({ approveLabel: "Acknowledge", canReject: false })}
-    </>
+    </div>
   );
 }
 

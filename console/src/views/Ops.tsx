@@ -1,6 +1,11 @@
 import { useState } from "react";
+import { Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import { api } from "../api";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, pct, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, pct, toastError, toastOk, useAsync } from "../ui";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export function OpsPage() {
   const s = useAsync(() => api.opsSummary(), []);
@@ -11,72 +16,90 @@ export function OpsPage() {
 
   const replay = async (id: string) => {
     setBusy(id); setErr(undefined); setMsg(undefined);
-    try { await api.replay(id); setMsg(`Dead letter ${id} was replayed.`); dl.reload(); s.reload(); }
-    catch (e) { setErr(e); }
+    try { await api.replay(id); const m = `Dead letter ${id} was replayed.`; setMsg(m); toastOk("Replayed", m); dl.reload(); s.reload(); }
+    catch (e) { setErr(e); toastError(e, "Replay failed"); }
     finally { setBusy(null); }
   };
 
+  const stats = s.data && [
+    { l: "Backlog", v: s.data.backlog },
+    { l: "Dead letters", v: s.data.deadLetterCount },
+    { l: "Error rate", v: pct(s.data.errorRate) },
+    { l: "Duplicate rate", v: pct(s.data.duplicateRate) },
+  ];
+
   return (
     <section aria-labelledby="ops-h">
-      <div className="page-head">
-        <h1 id="ops-h">Ops</h1>
-        <button className="btn btn-sm" onClick={() => { s.reload(); dl.reload(); }}>Refresh</button>
-      </div>
+      <PageHeader id="ops-h" title="Ops">
+        <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { s.reload(); dl.reload(); }}>
+          <RefreshCw className={s.loading || dl.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
       <ErrorBox error={s.error} />
-      {s.data && (
-        <div className="stats">
-          <div className="stat"><span className="stat-v">{s.data.backlog}</span><span className="stat-l">Backlog</span></div>
-          <div className="stat"><span className="stat-v">{s.data.deadLetterCount}</span><span className="stat-l">Dead letters</span></div>
-          <div className="stat"><span className="stat-v">{pct(s.data.errorRate)}</span><span className="stat-l">Error rate</span></div>
-          <div className="stat"><span className="stat-v">{pct(s.data.duplicateRate)}</span><span className="stat-l">Duplicate rate</span></div>
+      {s.loading && !s.data ? <Loading rows={2} /> : stats && (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {stats.map((x) => (
+            <Card key={x.l} className="p-4">
+              <div className="text-2xl font-bold tabular-nums">{x.v}</div>
+              <div className="text-xs text-muted-foreground">{x.l}</div>
+            </Card>
+          ))}
         </div>
       )}
       {s.data && (
-        <section className="card" aria-labelledby="ebs-h">
-          <h2 id="ebs-h" className="h-sm">Events by status</h2>
-          <table className="table">
-            <caption className="sr-only">Events by status</caption>
-            <tbody>
-              {Object.entries(s.data.eventsByStatus).map(([k, v]) => (
-                <tr key={k}><th scope="row">{k.replace(/_/g, " ")}</th><td className="num">{v}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+        <Card className="mb-4" aria-labelledby="ebs-h" role="region">
+          <CardHeader><CardTitle id="ebs-h">Events by status</CardTitle></CardHeader>
+          <CardContent>
+            {Object.keys(s.data.eventsByStatus).length === 0 ? <Empty>No events yet.</Empty> : (
+              <Table>
+                <TableCaption className="sr-only">Events by status</TableCaption>
+                <TableBody>
+                  {Object.entries(s.data.eventsByStatus).map(([k, v]) => (
+                    <TableRow key={k}>
+                      <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{k.replace(/_/g, " ")}</TableHead>
+                      <TableCell className="text-right tabular-nums">{v}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
       )}
 
-      <section className="card" aria-labelledby="dl-h">
-        <h2 id="dl-h" className="h-sm">Dead letters</h2>
-        {msg && <div className="alert alert-ok" role="status">{msg}</div>}
-        <ErrorBox error={err ?? dl.error} />
-        {dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? <Empty>No dead letters.</Empty> : (
-          <div className="table-wrap">
-            <table className="table">
-              <caption className="sr-only">Dead-lettered events</caption>
-              <thead>
-                <tr><th scope="col">Event</th><th scope="col">Object</th><th scope="col">Reason</th><th scope="col">Created</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
-              </thead>
-              <tbody>
+      <Card aria-labelledby="dl-h" role="region">
+        <CardHeader><CardTitle id="dl-h">Dead letters</CardTitle></CardHeader>
+        <CardContent>
+          {msg && <Alert variant="success" role="status" className="mb-3"><AlertDescription>{msg}</AlertDescription></Alert>}
+          <ErrorBox error={err ?? dl.error} />
+          {dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? <Empty>No dead letters.</Empty> : (
+            <Table>
+              <TableCaption className="sr-only">Dead-lettered events</TableCaption>
+              <TableHeader>
+                <TableRow><TableHead scope="col">Event</TableHead><TableHead scope="col">Object</TableHead><TableHead scope="col">Reason</TableHead><TableHead scope="col">Created</TableHead><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
+              </TableHeader>
+              <TableBody>
                 {dl.data!.map((d) => (
-                  <tr key={d.id}>
-                    <td><code>{d.event.event_type}</code><div className="muted small">{d.event.idempotency_key}</div></td>
-                    <td>{d.event.object_type} {d.event.object_id}</td>
-                    <td className="wrap">{d.reason}</td>
-                    <td><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></td>
-                    <td>
+                  <TableRow key={d.id}>
+                    <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{d.event.idempotency_key}</div></TableCell>
+                    <TableCell>{d.event.object_type} {d.event.object_id}</TableCell>
+                    <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{d.reason}</TableCell>
+                    <TableCell className="whitespace-nowrap"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></TableCell>
+                    <TableCell>
                       {d.replayedAt ? <Badge tone="ok">Replayed {fmtDate(d.replayedAt)}</Badge> : (
-                        <button className="btn btn-sm" disabled={busy !== null} onClick={() => replay(d.id)} aria-label={`Replay ${d.event.event_type} ${d.event.object_id}`}>
+                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => replay(d.id)} aria-label={`Replay ${d.event.event_type} ${d.event.object_id}`}>
+                          {busy === d.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
                           {busy === d.id ? "Replaying…" : "Replay"}
-                        </button>
+                        </Button>
                       )}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }

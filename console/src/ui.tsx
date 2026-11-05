@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { AlertCircle, Inbox } from "lucide-react";
 import { ApiError } from "./api";
 import type { Confidence } from "./types";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge as UiBadge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/use-toast";
+import { cn } from "@/lib/utils";
 
 export interface Async<T> { data?: T; error?: unknown; loading: boolean; reload: () => void }
 
@@ -30,30 +36,70 @@ export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Toast helpers: every async action reports success or failure. */
+export function toastOk(title: string, description?: string) {
+  toast({ variant: "success", title, description });
+}
+export function toastError(e: unknown, title = "Something went wrong") {
+  toast({ variant: "destructive", title, description: errorText(e) });
+}
+
 export function ErrorBox({ error, title }: { error: unknown; title?: string }) {
   if (!error) return null;
   return (
-    <div className="alert alert-danger" role="alert">
-      {title && <strong>{title} </strong>}
-      {errorText(error)}
+    <Alert variant="destructive" className="my-3">
+      <AlertCircle className="h-4 w-4" />
+      <AlertDescription>
+        {title && <strong>{title} </strong>}
+        {errorText(error)}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/** Skeleton loading block; the label is announced to screen readers. */
+export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
+  return (
+    <div role="status" aria-live="polite" className="space-y-2 py-2">
+      <span className="sr-only">{label}…</span>
+      {Array.from({ length: rows }, (_, i) => <Skeleton key={i} className={cn("h-9", i % 2 ? "w-11/12" : "w-full")} />)}
     </div>
   );
 }
 
-export function Loading({ label = "Loading" }: { label?: string }) {
-  return <p className="muted" role="status" aria-live="polite">{label}…</p>;
+export function Empty({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground", className)}>
+      <Inbox className="h-5 w-5" aria-hidden="true" />
+      <div>{children}</div>
+    </div>
+  );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="empty">{children}</div>;
+export type Tone = "neutral" | "danger" | "warn" | "ok" | "info";
+const TONE: Record<Tone, "secondary" | "destructive" | "warning" | "success" | "info"> = {
+  neutral: "secondary", danger: "destructive", warn: "warning", ok: "success", info: "info",
+};
+
+export function Badge({ tone = "neutral", children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+  return <UiBadge variant={TONE[tone]} className={className}>{children}</UiBadge>;
 }
 
 export function ConfidenceBadge({ value }: { value: Confidence }) {
-  return <span className={`badge badge-conf-${value}`}>{value} confidence</span>;
+  const tone: Tone = value === "high" ? "ok" : value === "medium" ? "warn" : "danger";
+  return <Badge tone={tone}>{value} confidence</Badge>;
 }
 
-export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "danger" | "warn" | "ok" | "info"; children: ReactNode }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
+export function PageHeader({ id, title, children, before }: { id: string; title: ReactNode; children?: ReactNode; before?: ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        {before}
+        <h1 id={id} className="text-2xl font-semibold tracking-tight">{title}</h1>
+      </div>
+      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+    </div>
+  );
 }
 
 export function fmtDate(iso?: string): string {
@@ -76,8 +122,8 @@ export function pct(n: number): string {
 export function Bar({ value, max, label }: { value: number; max: number; label: string }) {
   const w = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   return (
-    <div className="bar" role="img" aria-label={label}>
-      <div className="bar-fill" style={{ width: `${w}%` }} />
+    <div className="h-2.5 min-w-[60px] overflow-hidden rounded-full bg-muted" role="img" aria-label={label}>
+      <div className="h-full rounded-full bg-primary" style={{ width: `${w}%` }} />
     </div>
   );
 }

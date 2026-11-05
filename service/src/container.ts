@@ -16,7 +16,7 @@ import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
 import { createAnthropicLlm } from "./adapters/llm/index.js";
 import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
-import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo } from "./adapters/fakes/index.js";
+import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
 import { createDispatcher, type Dispatcher, type DispatcherOptions, type HandlerRegistry } from "./bus/dispatcher.js";
 import { MemoryBus } from "./bus/memory-bus.js";
@@ -55,12 +55,13 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (missing.length) throw new MissingCredentialsError(missing);
 
   let crm: CrmPort;
+  let demoSeeded = false;
   if (overrides.crm) crm = overrides.crm;
   else if (zohoOk) crm = createZohoCrm({ env, mapping: config.zoho, policy: config.policy, sla: config.sla, clock, log, fetch: f });
   else {
     log.warn("[sales-os] Zoho credentials missing: using FakeCrm with demo data. Nothing is written to Zoho.");
     const fake = new FakeCrm({ policy: config.policy, clock, ids });
-    if (env.NODE_ENV === "development") seedDemo(fake, clock);
+    if (env.NODE_ENV === "development") { seedDemo(fake, clock); seedDemoTasks(fake, clock); demoSeeded = true; }
     crm = fake;
   }
 
@@ -87,7 +88,11 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   else if (env.STORE === "postgres") {
     if (!has(env.DATABASE_URL)) throw new Error("STORE=postgres requires DATABASE_URL");
     stores = createPgStores(createPool(env.DATABASE_URL!), clock, ids);
-  } else stores = createMemoryStores(clock, ids);
+  } else {
+    stores = createMemoryStores(clock, ids);
+    // Dev only (never production): pending review items of every kind so each console pane has data.
+    if (demoSeeded && !prod && env.NODE_ENV === "development") await seedDemoReviews(stores.reviews);
+  }
 
   // ZOHO_READ_ONLY (default): Zoho is never written. Wrap the CRM (Zoho, or FakeCrm in dev) in the local
   // overlay, and treat every outreach channel as manual (email is copied and sent from the rep's mailbox).

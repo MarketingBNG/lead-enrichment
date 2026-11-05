@@ -1,8 +1,16 @@
 import { useState, type FormEvent } from "react";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
 import type { EnqueueResult, EnrichmentUsage, LeadRow, Me } from "../types";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export const PROVIDER_LABEL: Record<string, string> = { apollo: "Apollo", clay: "Clay" };
 
@@ -28,22 +36,38 @@ export function usageTooltip(u?: EnrichmentUsage): string {
     .join("\n") + `\nCaps reset at 00:00 UTC (today is ${u.day}).`;
 }
 
+/** Wraps a (possibly disabled) control in a tooltip; the span keeps hover working on disabled buttons. */
+export function WithTip({ tip, children }: { tip?: string; children: React.ReactNode }) {
+  if (!tip) return <>{children}</>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild><span className="inline-flex" tabIndex={-1}>{children}</span></TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
   if (!usage) return null;
   if (usage.providers.length === 0) return <Badge tone="warn">Enrichment off: no provider configured</Badge>;
   const total = usage.caps.new + usage.caps.backfill + usage.caps.on_demand;
   return (
-    <div className="row" title={usageTooltip(usage)}>
-      <span className="muted small">Credits used today</span>
-      {usage.providers.map((p) => {
-        const used = usedFor(usage, p);
-        return (
-          <Badge key={p} tone={used >= total ? "danger" : used >= total * 0.8 ? "warn" : "neutral"}>
-            {PROVIDER_LABEL[p] ?? p} {used}/{total}
-          </Badge>
-        );
-      })}
-    </div>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div className="flex flex-wrap items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} aria-label={usageTooltip(usage)}>
+          <span className="text-xs text-muted-foreground">Credits used today</span>
+          {usage.providers.map((p) => {
+            const used = usedFor(usage, p);
+            return (
+              <Badge key={p} tone={used >= total ? "danger" : used >= total * 0.8 ? "warn" : "neutral"}>
+                {PROVIDER_LABEL[p] ?? p} {used}/{total}
+              </Badge>
+            );
+          })}
+        </div>
+      </TooltipTrigger>
+      <TooltipContent>{usageTooltip(usage)}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -71,26 +95,37 @@ export function enqueueMessage(r: EnqueueResult): string {
   }
 }
 
+/** Toast for an enqueue result: queued is a success, everything else is informational. */
+export function toastEnqueue(r: EnqueueResult) {
+  const m = enqueueMessage(r);
+  if (r.status === "queued") toastOk("Enrichment queued", m);
+  else toastOk("Enrichment not queued", m);
+}
+
 function EnrichButton({ lead, usage, onDone }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string>();
   const capped = onDemandCapped(usage);
   const off = usage !== undefined && usage.providers.length === 0;
+  const tip = capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : usageTooltip(usage);
   return (
-    <span className="row">
-      <button
-        className="btn btn-sm"
-        disabled={busy || capped || off || lead.enrichment?.status === "requested"}
-        title={capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : usageTooltip(usage)}
-        onClick={async () => {
-          setBusy(true); setMsg(undefined);
-          try { setMsg(enqueueMessage(await api.enrichLead(lead.id))); onDone(); }
-          catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
-          finally { setBusy(false); }
-        }}
-      >{busy ? "Queuing…" : "Enrich"}</button>
-      {msg && <span className="muted small" role="status">{msg}</span>}
-    </span>
+    <div className="flex flex-wrap items-center gap-2">
+      <WithTip tip={tip}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={`Enrich ${leadName(lead)}`}
+          disabled={busy || capped || off || lead.enrichment?.status === "requested"}
+          onClick={async () => {
+            setBusy(true); setMsg(undefined);
+            try { const r = await api.enrichLead(lead.id); setMsg(enqueueMessage(r)); toastEnqueue(r); onDone(); }
+            catch (e) { setMsg(e instanceof Error ? e.message : String(e)); toastError(e, "Enrichment failed"); }
+            finally { setBusy(false); }
+          }}
+        >{busy ? <Loader2 className="animate-spin" /> : <Sparkles />}{busy ? "Queuing…" : "Enrich"}</Button>
+      </WithTip>
+      {msg && <span className="text-xs text-muted-foreground" role="status">{msg}</span>}
+    </div>
   );
 }
 
@@ -121,61 +156,75 @@ export function LeadsPage(_props: { me: Me }) {
   const next = leads.data?.nextCursor ?? null;
   return (
     <section aria-labelledby="leads-h">
-      <div className="page-head">
-        <h1 id="leads-h">Leads</h1>
-        <div className="row">
-          <UsageWidget usage={usage.data} />
-          <button className="btn btn-sm" onClick={reloadAll}>Refresh</button>
-        </div>
-      </div>
-      <p className="muted small">
+      <PageHeader id="leads-h" title="Leads">
+        <UsageWidget usage={usage.data} />
+        <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
+          <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
+      <p className="mb-4 text-sm text-muted-foreground">
         Leads are read from Zoho CRM, which Sales OS never changes. Apollo and Clay enrichment is stored in Sales OS only.
       </p>
-      <form className="row" onSubmit={apply} role="search" style={{ marginBottom: "1rem" }}>
-        <label className="sr-only" htmlFor="l-search">Search</label>
-        <input id="l-search" type="search" placeholder="Name, company or email" value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
-        <label className="sr-only" htmlFor="l-status">Zoho Lead Status</label>
-        <input id="l-status" placeholder="Zoho Lead Status" value={status} onChange={(e) => setStatus(e.target.value)} />
-        <label className="sr-only" htmlFor="l-enriched">Enrichment</label>
-        <select id="l-enriched" value={enriched} onChange={(e) => setEnriched(e.target.value as "" | "yes" | "no")}>
-          <option value="">Any enrichment</option>
-          <option value="yes">Enriched</option>
-          <option value="no">Not enriched</option>
-        </select>
-        <button className="btn btn-primary btn-sm" type="submit">Apply</button>
+      <form className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={apply} role="search">
+        <div className="relative">
+          <Label className="sr-only" htmlFor="l-search">Search</Label>
+          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Input id="l-search" type="search" className="pl-8" placeholder="Name, company or email" value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
+        </div>
+        <div>
+          <Label className="sr-only" htmlFor="l-status">Zoho Lead Status</Label>
+          <Input id="l-status" placeholder="Zoho Lead Status" value={status} onChange={(e) => setStatus(e.target.value)} />
+        </div>
+        <div>
+          <Label className="sr-only" htmlFor="l-enriched">Enrichment</Label>
+          <Select value={enriched || "any"} onValueChange={(v) => setEnriched(v === "any" ? "" : (v as "yes" | "no"))}>
+            <SelectTrigger id="l-enriched" aria-label="Enrichment"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">Any enrichment</SelectItem>
+              <SelectItem value="yes">Enriched</SelectItem>
+              <SelectItem value="no">Not enriched</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <Button type="submit">Apply</Button>
       </form>
-      {applied.enriched && <p className="muted small">The enrichment filter applies to each page of 50, so a page may show fewer rows.</p>}
+      {applied.enriched && <p className="mb-2 text-xs text-muted-foreground">The enrichment filter applies to each page of 50, so a page may show fewer rows.</p>}
       <ErrorBox error={leads.error ?? usage.error} />
-      {leads.loading && !leads.data ? <Loading /> : items.length === 0 ? (
+      {leads.loading && !leads.data ? <Loading rows={6} /> : items.length === 0 ? (
         <Empty>No leads match.</Empty>
       ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr><th>Name</th><th>Company</th><th>Status</th><th>Owner</th><th>Enrichment</th><th><span className="sr-only">Actions</span></th></tr>
-            </thead>
-            <tbody>
+        <Card className="overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead>Status</TableHead>
+                <TableHead className="hidden md:table-cell">Owner</TableHead><TableHead>Enrichment</TableHead>
+                <TableHead><span className="sr-only">Actions</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {items.map((l) => (
-                <tr key={l.id}>
-                  <td>
-                    <a href={href(`/leads/${l.id}`)} onClick={(e) => { e.preventDefault(); navigate(`/leads/${l.id}`); }}>{leadName(l)}</a>
-                    {l.title && <div className="muted small">{l.title}</div>}
-                  </td>
-                  <td className="wrap">{l.company}</td>
-                  <td>{l.rawStatus ?? l.legacyStatus ?? l.status ?? "—"}</td>
-                  <td className="small">{l.ownerId ?? "—"}</td>
-                  <td><EnrichmentBadge status={l.enrichment?.status} lastEnrichedAt={l.enrichment?.lastEnrichedAt} /></td>
-                  <td><EnrichButton lead={l} usage={usage.data} onDone={reloadAll} /></td>
-                </tr>
+                <TableRow key={l.id}>
+                  <TableCell>
+                    <a className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                      href={href(`/leads/${l.id}`)} onClick={(e) => { e.preventDefault(); navigate(`/leads/${l.id}`); }}>{leadName(l)}</a>
+                    {l.title && <div className="text-xs text-muted-foreground">{l.title}</div>}
+                  </TableCell>
+                  <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{l.company}</TableCell>
+                  <TableCell>{l.rawStatus ?? l.legacyStatus ?? l.status ?? "—"}</TableCell>
+                  <TableCell className="hidden text-xs md:table-cell">{l.ownerId ?? "—"}</TableCell>
+                  <TableCell><EnrichmentBadge status={l.enrichment?.status} lastEnrichedAt={l.enrichment?.lastEnrichedAt} /></TableCell>
+                  <TableCell><EnrichButton lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </Card>
       )}
-      <div className="row" style={{ marginTop: "1rem" }}>
-        <button className="btn btn-sm" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}>Previous</button>
-        <button className="btn btn-sm" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next</button>
-      </div>
+      <nav className="mt-4 flex items-center gap-2" aria-label="Pagination">
+        <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
+        <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
+      </nav>
     </section>
   );
 }
