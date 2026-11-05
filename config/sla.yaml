@@ -1,0 +1,11 @@
+# D2 and D8 placeholders.
+timezone: Asia/Kolkata
+businessDays: [1, 2, 3, 4, 5]
+firstTouchBusinessDays: 1
+followUp: { intervalBusinessDays: 3, steps: 4, channels: [email, linkedin, call, email] }
+discoveryFollowUpHours: 24
+proposalFollowUpBusinessDays: 3
+staleDays: { lead: 7, opportunity: 14, highValueOpportunity: 5 }
+highValueAmountUsd: 10000
+escalation: { ownerAfterHours: 24, managerAfterHours: 72 }
+nextActionMissingGraceHours: 4

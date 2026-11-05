@@ -1,0 +1,23 @@
+/** Dependency container passed to every handler, job and route. */
+import type { AppConfig, EnvConfig } from "./config/schema.js";
+import type { ApolloPort, Clock, CrmPort, EventBus, IdGen, LlmPort, Logger, MeetingIntelPort, Notifier, Stores } from "./ports/index.js";
+
+export interface Deps {
+  env: EnvConfig;
+  config: AppConfig;
+  clock: Clock;
+  ids: IdGen;
+  log: Logger;
+  crm: CrmPort;
+  apollo: ApolloPort;
+  fireflies: MeetingIntelPort;
+  llm: LlmPort;
+  notifier: Notifier;
+  stores: Stores;
+  bus: EventBus;
+  /** Enrichment providers (Apollo People Match, Clay table). Optional: absent => none enabled. */
+  enrichers?: import("./ports/index.js").Enrichers;
+}
+
+/** Handler signature: one per §7 event (see handlers/). Must be idempotent. */
+export type Handler = (deps: Deps, event: import("./schemas/events.js").EventEnvelope) => Promise<void>;

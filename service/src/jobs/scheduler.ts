@@ -1,0 +1,83 @@
+/**
+ * In-process scheduler: setInterval per job, never overlapping a job with itself, every run
+ * wrapped in try/catch and logged. An interval of 0 (or omitted with no default) disables a job.
+ */
+import type { Deps } from "../deps.js";
+import type { EventBus } from "../ports/index.js";
+import { apolloPoll, firefliesPoll, followupScan, reconciliation, staleScan } from "./index.js";
+import { sweepSends } from "../services/send.js";
+import { enrichmentBackfill, newLeadsSync } from "./enrichment.js";
+import { activeEnrichers } from "../enrichment/orchestrator.js";
+
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill";
+export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
+  apolloPoll: (d) => apolloPoll(d),
+  firefliesPoll: (d) => firefliesPoll(d),
+  followupScan,
+  staleScan,
+  reconciliation,
+  sendSweep: (d) => sweepSends(d),
+  newLeadsSync,
+  enrichmentBackfill,
+};
+export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
+  apolloPoll: 15 * 60_000,
+  firefliesPoll: 10 * 60_000,
+  followupScan: 15 * 60_000,
+  staleScan: 6 * 60 * 60_000,
+  reconciliation: 24 * 60 * 60_000,
+  sendSweep: 5 * 60_000,
+  newLeadsSync: 15 * 60_000,
+  // Hourly, spending only what is left of the daily backfill cap.
+  enrichmentBackfill: 60 * 60_000,
+};
+
+/** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
+export function defaultInterval(deps: Deps, name: JobName): number {
+  if (name === "apolloPoll" && !deps.config.enrichment.apollo.searchPullEnabled) return 0;
+  if ((name === "newLeadsSync" || name === "enrichmentBackfill") && activeEnrichers(deps).length === 0) return 0;
+  return DEFAULT_INTERVALS_MS[name];
+}
+
+export interface SchedulerOptions {
+  intervals?: Partial<Record<JobName, number>>;
+  /** Run every enabled job once immediately (default false). */
+  runOnStart?: boolean;
+  setInterval?: (fn: () => void, ms: number) => unknown;
+  clearInterval?: (h: unknown) => void;
+}
+
+export interface Scheduler { stop(): void; runNow(name: JobName): Promise<void> }
+
+export function startScheduler(deps: Deps, bus: EventBus, opts: SchedulerOptions = {}): Scheduler {
+  const d: Deps = { ...deps, bus };
+  const set = opts.setInterval ?? ((fn, ms) => setInterval(fn, ms));
+  const clear = opts.clearInterval ?? ((h) => clearInterval(h as ReturnType<typeof setInterval>));
+  const running = new Set<JobName>();
+  const handles: unknown[] = [];
+
+  const run = async (name: JobName): Promise<void> => {
+    if (running.has(name)) { d.log.warn({ job: name }, "scheduler: previous run still in progress; skipping"); return; }
+    running.add(name);
+    const started = d.clock.now().getTime();
+    try {
+      const result = await JOBS[name](d);
+      d.log.info({ job: name, result, ms: d.clock.now().getTime() - started }, "scheduler: job done");
+    } catch (err) {
+      d.log.error({ job: name, err: String(err) }, "scheduler: job failed");
+    } finally {
+      running.delete(name);
+    }
+  };
+
+  for (const name of Object.keys(JOBS) as JobName[]) {
+    const ms = opts.intervals?.[name] ?? defaultInterval(d, name);
+    if (!ms || ms <= 0) continue;
+    handles.push(set(() => { void run(name); }, ms));
+    if (opts.runOnStart) void run(name);
+  }
+  return {
+    stop: () => { for (const h of handles) clear(h); handles.length = 0; },
+    runNow: run,
+  };
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.next/
+.env
+*.log
+coverage/
+.env.local
+*.tsbuildinfo
+config/local/

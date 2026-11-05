@@ -1,0 +1,97 @@
+/** Fastify 5 server for the Sales OS API (docs/api-contract.md). */
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import cookie from "@fastify/cookie";
+import type { Deps } from "../deps.js";
+import type { Dispatcher } from "../bus/dispatcher.js";
+import { registerAuth, registerMe, requireAuth } from "./auth.js";
+import { registerHealthAndMetrics } from "./metrics.js";
+import { registerAdmin } from "./routes/admin.js";
+import { registerBriefs } from "./routes/briefs.js";
+import { registerLeads } from "./routes/leads.js";
+import { registerManager } from "./routes/manager.js";
+import { registerOps } from "./routes/ops.js";
+import { registerOutreach } from "./routes/outreach.js";
+import { registerQueue } from "./routes/queue.js";
+import { registerRecords } from "./routes/records.js";
+import { registerReviews } from "./routes/reviews.js";
+import type { HttpServices, RouteCtx } from "./types.js";
+import { registerWebhooks } from "./webhooks.js";
+
+export const BODY_LIMIT_BYTES = 1_048_576;
+
+export interface BuildServerOptions {
+  dispatcher: Dispatcher;
+  /** Review/brief services; defaults to review/actions.ts + services/brief.ts (loaded lazily). */
+  services?: HttpServices;
+}
+
+/** Maps domain errors (matched by name, so copies of a class in other modules work too) to HTTP. */
+function errorStatus(err: Error & Record<string, unknown>): { status: number; body: Record<string, unknown> } | null {
+  switch (err.name) {
+    case "HttpError": return { status: Number(err.statusCode) || 400, body: { error: err.message, ...((err.body as object) ?? {}) } };
+    case "ConflictError": return { status: 409, body: { error: "conflict", message: err.message } };
+    case "ForbiddenError": return { status: 403, body: { error: "forbidden", message: err.message } };
+    case "NotFoundError": return { status: 404, body: { error: "not_found", message: err.message } };
+    case "EvidenceMissingError":
+    case "ZohoValidationError": {
+      const missing = (err.missing ?? err.missingFields ?? []) as unknown;
+      if (err.name === "ZohoValidationError" && (!Array.isArray(missing) || missing.length === 0)) return null;
+      return { status: 422, body: { error: "evidence_missing", message: err.message, missing, ...(err.reopenedReviewId ? { reopenedReviewId: err.reopenedReviewId } : {}) } };
+    }
+    case "ReviewValidationError": return { status: 422, body: { error: "invalid_decision", message: err.message, ...(err.details !== undefined ? { details: err.details } : {}) } };
+    default: return null;
+  }
+}
+
+export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstance {
+  const app = Fastify({ logger: false, bodyLimit: BODY_LIMIT_BYTES, trustProxy: true });
+  const startedAt = deps.clock.now();
+
+  let svc: Promise<HttpServices> | undefined;
+  const ctx: RouteCtx = {
+    deps,
+    dispatcher: opts.dispatcher,
+    services: () => (svc ??= opts.services ? Promise.resolve(opts.services) : import("./services.js").then((m) => m.defaultServices)),
+  };
+
+  app.decorateRequest("user", null);
+  app.register(cookie);
+
+  app.setErrorHandler((err: FastifyError, req, reply) => {
+    const mapped = errorStatus(err as unknown as Error & Record<string, unknown>);
+    if (mapped) return reply.code(mapped.status).send(mapped.body);
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status >= 500) {
+      deps.log.error({ method: req.method, route: req.routeOptions.url, err: `${err.name}: ${err.message}` }, "request failed");
+      return reply.code(500).send({ error: "internal_error" });
+    }
+    return reply.code(status).send({ error: err.code ?? "bad_request", message: err.message });
+  });
+
+  // Request log without query strings (the Zoho webhook token travels in ?token=) and without bodies.
+  app.addHook("onResponse", async (req, reply) => {
+    deps.log.info({ method: req.method, path: req.url.split("?")[0], status: reply.statusCode, ms: Math.round(reply.elapsedTime) }, "http");
+  });
+
+  registerHealthAndMetrics(app, deps, startedAt);
+  registerAuth(app, deps);
+  app.register(async (hooks) => registerWebhooks(hooks, deps), { prefix: "/webhooks" });
+  app.register(async (api) => {
+    api.addHook("preHandler", requireAuth(deps));
+    registerMe(api, deps);
+    registerReviews(api, ctx);
+    registerOutreach(api, ctx);
+    registerBriefs(api, ctx);
+    registerLeads(api, ctx);
+    registerQueue(api, ctx);
+    registerRecords(api, ctx);
+    registerManager(api, ctx);
+    registerOps(api, ctx);
+    registerAdmin(api, ctx);
+  }, { prefix: "/api" });
+
+  // The console UI is served by Next.js (console/); the service only answers API, auth, webhooks and probes.
+  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: "not_found" }));
+
+  return app;
+}

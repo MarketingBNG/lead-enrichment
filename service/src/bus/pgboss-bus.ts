@@ -1,0 +1,48 @@
+/** Durable bus on pg-boss 10. The dispatcher owns retries and dedupe; singletonKey avoids duplicate queued jobs. */
+import PgBoss from "pg-boss";
+import type { EventEnvelope } from "../schemas/events.js";
+import type { EventBus, Logger } from "../ports/index.js";
+import type { Dispatcher } from "./dispatcher.js";
+
+export const EVENTS_QUEUE = "sales-os-events";
+
+export interface PgBossBusOptions {
+  connectionString: string;
+  dispatcher: Dispatcher;
+  log: Logger;
+  batchSize?: number;
+  /** Inject a pre-built instance (tests). */
+  boss?: PgBoss;
+}
+
+export class PgBossBus implements EventBus {
+  private boss: PgBoss;
+  private started = false;
+
+  constructor(private opts: PgBossBusOptions) {
+    this.boss = opts.boss ?? new PgBoss(opts.connectionString);
+    this.boss.on("error", (err) => opts.log.error({ err: String(err) }, "pg-boss error"));
+  }
+
+  async start(): Promise<void> {
+    if (this.started) return;
+    await this.boss.start();
+    await this.boss.createQueue(EVENTS_QUEUE);
+    await this.boss.work<EventEnvelope>(EVENTS_QUEUE, { batchSize: this.opts.batchSize ?? 1 }, async (jobs) => {
+      for (const job of jobs) await this.opts.dispatcher.process(job.data);
+    });
+    this.started = true;
+  }
+
+  async stop(): Promise<void> {
+    if (!this.started) return;
+    await this.boss.stop({ graceful: true });
+    this.started = false;
+  }
+
+  async publish(e: EventEnvelope): Promise<void> {
+    if (!this.started) throw new Error("PgBossBus.publish before start()");
+    // retryLimit 0: the dispatcher does bounded retries and dead-lettering itself.
+    await this.boss.send(EVENTS_QUEUE, e as unknown as object, { singletonKey: e.idempotency_key, retryLimit: 0 });
+  }
+}

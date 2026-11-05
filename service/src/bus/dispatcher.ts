@@ -1,0 +1,185 @@
+/**
+ * Event dispatcher (spec §12, §14): validate -> dedupe on idempotency key -> run handler with
+ * bounded exponential backoff -> dead-letter on exhaustion. OutcomeUnknownError is never retried.
+ */
+import type { Deps, Handler } from "../deps.js";
+import { EventEnvelope, type EventType } from "../schemas/events.js";
+import type { DeadLetter, EventBus } from "../ports/index.js";
+
+export type DispatcherDeps = Omit<Deps, "bus"> & { bus?: EventBus };
+export type HandlerRegistry = Partial<Record<EventType, Handler>>;
+
+export interface DispatcherOptions {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export type ProcessOutcome =
+  | { status: "done"; eventId: string; attempts: number }
+  | { status: "skipped_duplicate"; eventId: string }
+  | { status: "dead_lettered"; eventId: string; reason: string; deadLetterId: string };
+
+export interface Dispatcher {
+  process(envelope: unknown): Promise<ProcessOutcome>;
+  replay(deadLetterId: string): Promise<ProcessOutcome>;
+  /**
+   * Dead-letters events left in received/processing/failed for longer than `olderThanMs`
+   * (process interrupted by a crash, deploy or store outage), so they surface in /ops/dead-letters
+   * and can be replayed. The threshold must exceed the longest legitimate backoff.
+   */
+  sweepStuck(olderThanMs?: number): Promise<{ deadLettered: string[] }>;
+  /** Late-binds the bus (the bus needs the dispatcher, and handlers need the bus). */
+  setBus(bus: EventBus): void;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+function errMsg(e: unknown): string {
+  return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+}
+function isOutcomeUnknown(e: unknown): boolean {
+  return e instanceof Error && e.name === "OutcomeUnknownError";
+}
+function retryAfter(e: unknown): number | undefined {
+  if (e instanceof Error && e.name === "TransientError") {
+    const v = (e as { retryAfterMs?: unknown }).retryAfterMs;
+    return typeof v === "number" ? v : undefined;
+  }
+  return undefined;
+}
+
+export function backoffDelay(attempt: number, baseDelayMs: number, maxDelayMs: number): number {
+  return Math.min(maxDelayMs, baseDelayMs * 2 ** Math.max(0, attempt - 1));
+}
+
+export function createDispatcher(deps: DispatcherDeps, registry: HandlerRegistry, opts: DispatcherOptions = {}): Dispatcher {
+  const maxAttempts = opts.maxAttempts ?? 5;
+  const baseDelayMs = opts.baseDelayMs ?? 30_000;
+  const maxDelayMs = opts.maxDelayMs ?? 3_600_000;
+  const sleep = opts.sleep ?? defaultSleep;
+  let bus: EventBus | undefined = deps.bus;
+
+  const handlerDeps = (): Deps => {
+    if (!bus) throw new Error("dispatcher: no bus bound (call setBus)");
+    return { ...deps, bus } as Deps;
+  };
+
+  async function notifyOps(dl: DeadLetter): Promise<void> {
+    try {
+      const users = await deps.crm.listUsers();
+      const ops = users.filter((u) => u.role === "ops_admin" && u.active !== false);
+      const link = `${deps.env.PUBLIC_BASE_URL}/#/ops`;
+      for (const u of ops) {
+        try {
+          await deps.notifier.notify(u.id, `Event ${dl.event.event_type ?? "?"} (${dl.eventId}) dead-lettered: ${dl.reason}`, link);
+        } catch (e) {
+          deps.log.warn({ err: errMsg(e), userId: u.id }, "ops notification failed");
+        }
+      }
+    } catch (e) {
+      deps.log.warn({ err: errMsg(e) }, "could not list users for ops notification");
+    }
+  }
+
+  async function deadLetter(env: EventEnvelope, reason: string, known: boolean): Promise<ProcessOutcome> {
+    const dl = await deps.stores.deadLetters.add(env, reason);
+    if (known) await deps.stores.events.setStatus(env.event_id, "dead_lettered", reason);
+    deps.log.error({ eventId: env.event_id, type: env.event_type, reason }, "event dead-lettered");
+    await notifyOps(dl);
+    return { status: "dead_lettered", eventId: env.event_id, reason, deadLetterId: dl.id };
+  }
+
+  /** Any exception outside the handler (store outage etc.) still ends in a dead letter, never a silent stuck claim. */
+  async function guarded(env: EventEnvelope, fn: () => Promise<ProcessOutcome>): Promise<ProcessOutcome> {
+    try {
+      return await fn();
+    } catch (e) {
+      deps.log.error({ eventId: env.event_id, err: errMsg(e) }, "dispatcher: processing interrupted");
+      return deadLetter(env, `processing_error: ${errMsg(e)}`, true);
+    }
+  }
+
+  async function run(env: EventEnvelope): Promise<ProcessOutcome> {
+    const handler = registry[env.event_type];
+    if (!handler) return deadLetter(env, `no_handler: ${env.event_type}`, true);
+    // Cutoff uses a per-run counter: the stored counter is cumulative across replays.
+    let attempts = 0;
+    for (;;) {
+      attempts++;
+      await deps.stores.events.incrementAttempts(env.event_id);
+      try {
+        await handler(handlerDeps(), env);
+        await deps.stores.events.setStatus(env.event_id, "done");
+        return { status: "done", eventId: env.event_id, attempts };
+      } catch (e) {
+        if (isOutcomeUnknown(e)) return deadLetter(env, `outcome_unknown: ${errMsg(e)}`, true);
+        await deps.stores.events.setStatus(env.event_id, "failed", errMsg(e));
+        if (attempts >= maxAttempts) return deadLetter(env, `max_attempts_exceeded (${attempts}): ${errMsg(e)}`, true);
+        const delay = Math.min(maxDelayMs, Math.max(backoffDelay(attempts, baseDelayMs, maxDelayMs), retryAfter(e) ?? 0));
+        deps.log.warn({ eventId: env.event_id, attempts, delay, err: errMsg(e) }, "handler failed; retrying");
+        await sleep(delay);
+        await deps.stores.events.setStatus(env.event_id, "processing");
+      }
+    }
+  }
+
+  async function process(raw: unknown): Promise<ProcessOutcome> {
+    const parsed = EventEnvelope.safeParse(raw);
+    if (!parsed.success) {
+      const r = (raw ?? {}) as Partial<EventEnvelope>;
+      const env = {
+        ...r,
+        event_id: typeof r.event_id === "string" && r.event_id ? r.event_id : deps.ids.next("evt_invalid"),
+        data: r.data ?? {},
+      } as EventEnvelope;
+      const reason = `invalid_envelope: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`;
+      return deadLetter(env, reason, false);
+    }
+    const env = parsed.data;
+    const claimed = await deps.stores.events.claim(env.idempotency_key, env.event_id);
+    if (!claimed) {
+      const existing = await deps.stores.events.get(env.event_id);
+      if (!existing) await deps.stores.events.record(env, "skipped_duplicate");
+      deps.log.info({ eventId: env.event_id, key: env.idempotency_key }, "duplicate event skipped");
+      return { status: "skipped_duplicate", eventId: env.event_id };
+    }
+    return guarded(env, async () => {
+      await deps.stores.events.record(env, "received");
+      await deps.stores.events.record(env, "processing");
+      return run(env);
+    });
+  }
+
+  async function replay(deadLetterId: string): Promise<ProcessOutcome> {
+    const dl = await deps.stores.deadLetters.get(deadLetterId);
+    if (!dl) throw new Error(`dead letter not found: ${deadLetterId}`);
+    // CAS: only one concurrent replay wins.
+    if (!(await deps.stores.deadLetters.markReplayed(deadLetterId))) throw new Error(`dead letter already replayed: ${deadLetterId}`);
+    try {
+      if (dl.event.idempotency_key) await deps.stores.events.release(dl.event.idempotency_key);
+      return await process(dl.event);
+    } catch (e) {
+      // Nothing was re-processed: keep the dead letter replayable.
+      await deps.stores.deadLetters.clearReplayed(deadLetterId);
+      throw e;
+    }
+  }
+
+  async function sweepStuck(olderThanMs = 2 * maxDelayMs): Promise<{ deadLettered: string[] }> {
+    const cutoff = deps.clock.now().getTime() - olderThanMs;
+    const out: string[] = [];
+    for (const status of ["received", "processing", "failed"] as const) {
+      for (const ev of await deps.stores.events.list({ status, limit: 500 })) {
+        if (Date.parse(ev.updatedAt) >= cutoff) continue;
+        const { status: _s, attempts: _a, lastError, updatedAt: _u, ...env } = ev;
+        await deadLetter(env as EventEnvelope, `stuck_${status}: ${lastError ?? "processing interrupted"}`, true);
+        out.push(ev.event_id);
+      }
+    }
+    return { deadLettered: out };
+  }
+
+  return { process, replay, sweepStuck, setBus: (b) => { bus = b; } };
+}

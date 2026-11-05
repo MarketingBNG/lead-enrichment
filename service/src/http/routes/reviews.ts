@@ -1,0 +1,93 @@
+/** /api/reviews (spec §11). Salespeople see only their own items. */
+import type { FastifyInstance } from "fastify";
+import { ReviewKind, ReviewStatus, type ReviewItem } from "../../schemas/review.js";
+import type { Deps } from "../../deps.js";
+import { HttpError, type RouteCtx } from "../types.js";
+import { assertReviewAccess, isSalesperson, loadRecord, ownerKey, user } from "./access.js";
+
+/**
+ * policy.transcripts.viewerRoles (§13): transcript-derived content (call summary, action items,
+ * verbatim evidence quotes) is removed from discovery_facts items for any other role.
+ */
+export function redactTranscript(deps: Pick<Deps, "config">, role: string, item: ReviewItem): ReviewItem {
+  if (item.kind !== "discovery_facts") return item;
+  if ((deps.config.policy.transcripts.viewerRoles as string[]).includes(role)) return item;
+  const p = { ...item.payload } as Record<string, unknown>;
+  delete p.summary;
+  delete p.actionItems;
+  if (Array.isArray(p.fields)) {
+    p.fields = p.fields.map((f) => {
+      if (!f || typeof f !== "object") return f;
+      const ff = { ...(f as Record<string, unknown>) };
+      if (Array.isArray(ff.evidence)) ff.evidence = ff.evidence.map((ev) => {
+        if (!ev || typeof ev !== "object") return ev;
+        const { quote: _q, ...rest } = ev as Record<string, unknown>;
+        return { ...rest, quote: "[restricted]" };
+      });
+      return ff;
+    });
+  }
+  return { ...item, payload: { ...p, transcriptRedacted: true } };
+}
+
+interface ListQuery { kind?: string; status?: string; mine?: string; limit?: string }
+
+export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
+  const { deps } = ctx;
+
+  api.get<{ Querystring: ListQuery }>("/reviews", async (req) => {
+    const q = req.query;
+    const kind = q.kind ? ReviewKind.safeParse(q.kind) : undefined;
+    if (kind && !kind.success) throw new HttpError(400, "invalid kind");
+    const status = ReviewStatus.safeParse(q.status ?? "pending");
+    if (!status.success) throw new HttpError(400, "invalid status");
+    const limit = Math.min(Math.max(Number(q.limit) || 100, 1), 500);
+    const mine = q.mine === "1" || q.mine === "true";
+    const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
+    const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, limit });
+    return items.map((i) => redactTranscript(deps, user(req).role, i));
+  });
+
+  api.get<{ Params: { id: string } }>("/reviews/:id", async (req) => {
+    const item = await deps.stores.reviews.get(req.params.id);
+    if (!item) throw new HttpError(404, "not_found");
+    assertReviewAccess(req, item);
+    const [record, audit] = await Promise.all([
+      loadRecord(deps, item.record).catch((e: unknown) => {
+        deps.log.warn({ reviewId: item.id, err: e instanceof Error ? e.message : String(e) }, "review record load failed");
+        return null;
+      }),
+      deps.stores.audit.forRecord(item.record, 50),
+    ]);
+    return { item: redactTranscript(deps, user(req).role, item), record: record ?? { ...item.record }, audit };
+  });
+
+  api.post<{ Params: { id: string }; Body: { edits?: unknown; note?: unknown } | undefined }>("/reviews/:id/approve", async (req) => {
+    const item = await deps.stores.reviews.get(req.params.id);
+    if (!item) throw new HttpError(404, "not_found");
+    assertReviewAccess(req, item);
+    const b = req.body ?? {};
+    if (b.edits !== undefined && (typeof b.edits !== "object" || b.edits === null || Array.isArray(b.edits))) throw new HttpError(400, "edits must be an object");
+    if (b.note !== undefined && typeof b.note !== "string") throw new HttpError(400, "note must be a string");
+    const svc = await ctx.services();
+    const u = user(req);
+    const out = await svc.applyReviewDecision(deps, item.id, {
+      status: "approved", by: ownerKey(u), role: u.role,
+      ...(typeof b.note === "string" ? { note: b.note } : {}),
+      ...(b.edits ? { edits: b.edits as Record<string, unknown> } : {}),
+    });
+    return { item: redactTranscript(deps, u.role, out.item), result: out.result ?? null };
+  });
+
+  api.post<{ Params: { id: string }; Body: { note?: unknown } | undefined }>("/reviews/:id/reject", async (req) => {
+    const item = await deps.stores.reviews.get(req.params.id);
+    if (!item) throw new HttpError(404, "not_found");
+    assertReviewAccess(req, item);
+    const note = req.body?.note;
+    if (note !== undefined && typeof note !== "string") throw new HttpError(400, "note must be a string");
+    const svc = await ctx.services();
+    const u = user(req);
+    const out = await svc.applyReviewDecision(deps, item.id, { status: "rejected", by: ownerKey(u), role: u.role, ...(note ? { note } : {}) });
+    return { item: redactTranscript(deps, u.role, out.item) };
+  });
+}

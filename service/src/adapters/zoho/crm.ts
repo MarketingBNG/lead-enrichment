@@ -1,0 +1,605 @@
+/**
+ * CrmPort implemented against the Zoho CRM REST API v8.
+ * Field API names come from ZohoMapping (config) — see mapper.ts — except the Tasks/Calls/Events/Notes
+ * standard fields in standard-fields.ts (pending a mapping extension).
+ *
+ * NOTE: this adapter performs the CRM write; audit logging (§13) is done by the calling core service,
+ * which has the actor/reason context. Every write here is a single call whose outcome is surfaced
+ * (ZohoValidationError / TransientError / OutcomeUnknownError) so the caller can audit it.
+ */
+import type { EnvConfig, PolicyConfig, SlaConfig, ZohoMapping } from "../../config/schema.js";
+import { endOfLocalDay, localDateIn } from "../../core/businessTime.js";
+import type {
+  Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
+  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead,
+} from "../../ports/index.js";
+import { OutcomeUnknownError, ReadOnlyError } from "../../ports/index.js";
+import {
+  ACTIVE_LEAD_STATUSES, ACTIVE_STAGES,
+  type Activity, type Contact, type CrmUser, type Lead, type NextAction, type Opportunity,
+  type OpportunityStage, type RecordRef, type RecordType,
+} from "../../schemas/canonical.js";
+import { createTokenProvider, type TokenProvider } from "./auth.js";
+import { createZohoHttp, ZohoValidationError, type ZohoHttp, type ZohoRequest } from "./http.js";
+import {
+  fromZohoAccount, fromZohoContact, fromZohoLead, fromZohoOpportunity, toZoho, toZohoLead,
+  toZohoOpportunity, toZohoDateTime, zohoFieldList, type ZohoRecord,
+} from "./mapper.js";
+import { ZOHO_STANDARD_FIELDS as F } from "./standard-fields.js";
+
+export interface ZohoCrmOptions {
+  env: EnvConfig;
+  mapping: ZohoMapping;
+  policy: PolicyConfig;
+  /** Business timezone for date-only fields (task Due_Date, Closing_Date). Default UTC. */
+  sla?: Pick<SlaConfig, "timezone">;
+  clock: Clock;
+  log: Logger;
+  fetch?: typeof fetch;
+  /** test seams */
+  http?: ZohoHttp;
+  tokens?: TokenProvider;
+  ratePerSecond?: number;
+  coqlPageSize?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Overrides env.ZOHO_READ_ONLY. true: every mutating method throws ReadOnlyError and only GET + POST /coql reach Zoho. */
+  readOnly?: boolean;
+}
+
+/** CrmPort methods that write to Zoho. In read-only mode each throws ReadOnlyError before any HTTP request. */
+export const ZOHO_MUTATING_METHODS = [
+  "createLead", "updateLead", "updateOpportunity", "transitionStage", "convertLead", "createTask",
+  "completeTask", "addNote", "logActivity", "sendEmail", "upsertConversation",
+] as const satisfies readonly (keyof CrmPort)[];
+
+/** The only requests allowed in read-only mode: GET, and POST to exactly /coql (COQL is a read). */
+export function isReadOnlyAllowed(req: { method: string; path: string }): boolean {
+  if (req.method === "GET") return true;
+  const path = req.path.split("?")[0]!.replace(/\/+$/, "");
+  return req.method === "POST" && path === "/coql";
+}
+
+interface DataResponse { data?: ZohoRecord[]; info?: { more_records?: boolean; count?: number } }
+interface WriteResponse { data?: { code?: string; status?: string; message?: string; action?: string; details?: Record<string, unknown> }[] }
+
+/** COQL string literal escaping. */
+export function coqlStr(v: string): string {
+  return `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/** Normalises "https://www.Acme.com/path" -> "acme.com". */
+export function normalizeDomain(d: string): string {
+  return d.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0] ?? "";
+}
+
+function isEmpty(v: unknown): boolean {
+  return v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+}
+
+function getPath(obj: Record<string, unknown>, path: string): unknown {
+  return path.split(".").reduce<unknown>((o, k) => (o == null ? undefined : (o as Record<string, unknown>)[k]), obj);
+}
+
+/** Returns canonical evidence fields required for `to` that are empty on current+patch. */
+export function missingStageEvidence(policy: PolicyConfig, to: OpportunityStage, current: Opportunity, patch: OpportunityPatch): string[] {
+  const required = policy.stageEvidence[to] ?? [];
+  const merged: Record<string, unknown> = { ...current, ...patch, discovery: { ...current.discovery, ...(patch.discovery ?? {}) } };
+  return required.filter((f) => isEmpty(getPath(merged, f)));
+}
+
+/** Zoho profile/role -> console role. */
+export function mapUserRole(u: { profile?: { name?: string }; role?: { name?: string } }): CrmUser["role"] {
+  if (u.profile?.name === "Administrator") return "ops_admin";
+  if ((u.role?.name ?? "").includes("Manager")) return "manager";
+  return "salesperson";
+}
+
+export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
+  const { mapping: m, policy, clock, log, env } = opts;
+  const tz = opts.sla?.timezone ?? "UTC";
+  const tokens = opts.tokens ?? createTokenProvider({
+    accountsUrl: env.ZOHO_ACCOUNTS_URL,
+    clientId: env.ZOHO_CLIENT_ID ?? "",
+    clientSecret: env.ZOHO_CLIENT_SECRET ?? "",
+    refreshToken: env.ZOHO_REFRESH_TOKEN ?? "",
+    fetch: opts.fetch ?? fetch,
+    clock,
+  });
+  const readOnly = opts.readOnly ?? env.ZOHO_READ_ONLY ?? true;
+  const rawHttp = opts.http ?? createZohoHttp({
+    apiDomain: env.ZOHO_API_DOMAIN, tokens, clock,
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    ...(opts.ratePerSecond ? { ratePerSecond: opts.ratePerSecond } : {}),
+    ...(opts.sleep ? { sleep: opts.sleep } : {}),
+  });
+  // Defence in depth: even if a write path slipped past the method guard, no mutating request leaves.
+  const http: ZohoHttp = readOnly
+    ? {
+      ...rawHttp,
+      request<T>(r: ZohoRequest): Promise<T | null> {
+        if (!isReadOnlyAllowed(r)) return Promise.reject(new ReadOnlyError(`Zoho is read-only: ${r.method} ${r.path} blocked`));
+        return rawHttp.request<T>(r);
+      },
+    }
+    : rawHttp;
+  const pageSize = opts.coqlPageSize ?? 2000;
+  const M = m.modules;
+  const moduleFor = (t: RecordType): string => {
+    const mod = ({ lead: M.lead, contact: M.contact, account: M.account, opportunity: M.opportunity, task: M.task, event: M.event, conversation: M.conversation } as const)[t];
+    return mod;
+  };
+  const leadFields = zohoFieldList(m, "lead");
+  const contactFields = zohoFieldList(m, "contact");
+  const accountFields = zohoFieldList(m, "account");
+  const oppFields = zohoFieldList(m, "opportunity");
+
+  // Read-only mode: the org may never have had zoho-setup applied, so planned custom fields ("# NEW" in the
+  // mapping) may not exist and selecting them makes Zoho reject the read. Once, before the first read, fetch
+  // each module's field metadata (a GET) and drop absent fields from the select lists.
+  const absentFields = new Set<string>(); // `${module}.${apiName}`
+  const present = (module: string, field: string | undefined): boolean => !!field && !absentFields.has(`${module}.${field}`);
+  let fieldsChecked: Promise<void> | null = null;
+  function ensureFields(): Promise<void> {
+    fieldsChecked ??= (async () => {
+      const lists: [string, string[]][] = [[M.lead, leadFields], [M.contact, contactFields], [M.account, accountFields], [M.opportunity, oppFields]];
+      for (const [module, list] of lists) {
+        try {
+          // https://www.zoho.com/crm/developer/docs/api/v8/field-meta.html  GET /settings/fields?module=  VERIFY: response shape
+          const res = await http.request<{ fields?: { api_name?: string }[] }>({ method: "GET", path: "/settings/fields", query: { module } });
+          const names = new Set((res?.fields ?? []).map((f) => f.api_name).filter((n): n is string => !!n));
+          if (!names.size) continue;
+          for (let i = list.length - 1; i >= 0; i--) {
+            const f = list[i]!;
+            if (f !== "id" && !names.has(f)) { absentFields.add(`${module}.${f}`); list.splice(i, 1); }
+          }
+        } catch (err) {
+          log.warn({ module, err: err instanceof Error ? err.message : String(err) }, "zoho field metadata unavailable; reading the mapped fields unfiltered");
+        }
+      }
+      if (absentFields.size) log.warn({ absent: [...absentFields] }, "zoho: mapped fields missing in this org are not read (read-only mode)");
+    })();
+    return fieldsChecked;
+  }
+  let usersCache: CrmUser[] | null = null;
+
+  /** Throws ZohoValidationError when the per-record status is "error"; returns details. */
+  function firstResult(res: WriteResponse | null, what: string): { details: Record<string, unknown>; action?: string } {
+    const r = res?.data?.[0];
+    if (!r) throw new OutcomeUnknownError(`Zoho ${what}: empty response`);
+    if (r.status === "error") throw new ZohoValidationError(`Zoho ${what}: ${r.message ?? r.code}`, 400, r.code, r.details);
+    return { details: r.details ?? {}, ...(r.action ? { action: r.action } : {}) };
+  }
+
+  async function getRecord(module: string, id: string, fields: string[]): Promise<ZohoRecord | null> {
+    // https://www.zoho.com/crm/developer/docs/api/v8/get-records.html  GET /{module}/{id}
+    try {
+      const res = await http.request<DataResponse>({ method: "GET", path: `/${module}/${encodeURIComponent(id)}`, query: { fields: fields.join(",") } });
+      return res?.data?.[0] ?? null;
+    } catch (e) {
+      if (e instanceof ZohoValidationError && (e.status === 404 || e.code === "INVALID_DATA" || e.code === "INVALID_URL_PATTERN")) return null;
+      throw e;
+    }
+  }
+
+  async function updateRecord(module: string, id: string, rec: ZohoRecord): Promise<void> {
+    // https://www.zoho.com/crm/developer/docs/api/v8/update-specific-record.html  PUT /{module}/{id}
+    const res = await http.request<WriteResponse>({ method: "PUT", path: `/${module}/${encodeURIComponent(id)}`, body: { data: [rec] } });
+    firstResult(res, `update ${module}/${id}`);
+  }
+
+  async function search(module: string, query: Record<string, string>, fields: string[]): Promise<ZohoRecord[]> {
+    // https://www.zoho.com/crm/developer/docs/api/v8/search-records.html  GET /{module}/search?email=|criteria=
+    // 204 No Content when nothing matches.
+    const res = await http.request<DataResponse>({ method: "GET", path: `/${module}/search`, query: { ...query, fields: fields.join(","), per_page: 200 } });
+    return res?.data ?? [];
+  }
+
+  /** COQL with offset pagination. https://www.zoho.com/crm/developer/docs/api/v8/COQL-Overview.html  POST /coql */
+  async function coqlAll(baseQuery: string, max = 100_000): Promise<ZohoRecord[]> {
+    const out: ZohoRecord[] = [];
+    for (let offset = 0; offset < max; offset += pageSize) {
+      const res = await http.request<DataResponse>({
+        method: "POST", path: "/coql", idempotent: true,
+        body: { select_query: `${baseQuery} limit ${offset}, ${pageSize}` },
+      });
+      const rows = res?.data ?? [];
+      out.push(...rows);
+      if (!res?.info?.more_records || rows.length === 0) break;
+    }
+    // VERIFY: beyond 100k rows COQL needs `id > last_id` keyset pagination; active sets are far smaller.
+    return out;
+  }
+
+  const lf = m.leadFields;
+  const of = m.opportunityFields;
+  const cf = m.contactFields;
+  const af = m.accountFields;
+  const req = (map: Record<string, string>, key: string): string => {
+    const v = map[key];
+    if (!v) throw new Error(`zoho-mapping: missing field mapping for "${key}"`);
+    return v;
+  };
+
+  async function getOpportunity(id: string): Promise<Opportunity | null> {
+    const rec = await getRecord(M.opportunity, id, oppFields);
+    return rec ? fromZohoOpportunity(m, rec) : null;
+  }
+  async function getLead(id: string): Promise<Lead | null> {
+    const rec = await getRecord(M.lead, id, leadFields);
+    return rec ? fromZohoLead(m, rec) : null;
+  }
+
+  async function listUsers(): Promise<CrmUser[]> {
+    // https://www.zoho.com/crm/developer/docs/api/v8/get-users.html  GET /users?type=ActiveUsers
+    const out: CrmUser[] = [];
+    for (let page = 1; page < 100; page++) {
+      const res = await http.request<{ users?: { id: string; full_name?: string; email?: string; status?: string; role?: { name?: string }; profile?: { name?: string } }[]; info?: { more_records?: boolean } }>(
+        { method: "GET", path: "/users", query: { type: "ActiveUsers", page, per_page: 200 } },
+      );
+      for (const u of res?.users ?? []) {
+        out.push({ id: String(u.id), name: u.full_name ?? "", email: u.email ?? "", role: mapUserRole(u), active: (u.status ?? "active") === "active", segments: [], capacity: 50 });
+      }
+      if (!res?.info?.more_records) break;
+    }
+    usersCache = out;
+    return out;
+  }
+
+  function seModule(linked: RecordRef): Record<string, unknown> {
+    // Contacts link via Who_Id; Leads/Deals/Accounts via What_Id + $se_module.
+    if (linked.type === "contact") return { [F.task.whoId]: { id: linked.id } };
+    return { [F.task.whatId]: { id: linked.id }, [F.task.seModule]: moduleFor(linked.type) };
+  }
+
+  function parentModule(linked: RecordRef): string { return moduleFor(linked.type); }
+
+  const crm: CrmPort & { listManagedRecords(): Promise<{ leads: Lead[]; opportunities: Opportunity[] }> } = {
+    async findMatches(q: LeadMatchQuery): Promise<CrmMatches> {
+      const leads = new Map<string, Lead>();
+      const contacts = new Map<string, Contact>();
+      const accounts = new Map<string, ReturnType<typeof fromZohoAccount>>();
+      if (q.email) {
+        for (const r of await search(M.lead, { email: q.email }, leadFields)) leads.set(String(r.id), fromZohoLead(m, r));
+        for (const r of await search(M.contact, { email: q.email }, contactFields)) contacts.set(String(r.id), fromZohoContact(m, r));
+      }
+      if (q.linkedinUrl) {
+        const crit = (f: string) => `(${f}:equals:${q.linkedinUrl!.replace(/[(),]/g, (c) => `\\${c}`)})`;
+        if (present(M.lead, lf.linkedinUrl)) for (const r of await search(M.lead, { criteria: crit(lf.linkedinUrl!) }, leadFields)) leads.set(String(r.id), fromZohoLead(m, r));
+        if (present(M.contact, cf.linkedinUrl)) for (const r of await search(M.contact, { criteria: crit(cf.linkedinUrl!) }, contactFields)) contacts.set(String(r.id), fromZohoContact(m, r));
+      }
+      if (q.domain && af.domain) {
+        const d = normalizeDomain(q.domain);
+        // Website is stored inconsistently (with/without scheme/www): "contains" catches variants. VERIFY operator support on URL fields.
+        for (const r of await search(M.account, { criteria: `(${af.domain}:contains:${d})` }, accountFields)) {
+          const a = fromZohoAccount(m, r);
+          if (!a.domain || normalizeDomain(a.domain) === d) accounts.set(a.id, a);
+        }
+      }
+      if (q.lastName && q.domain && lf.domain) {
+        // weak match: same last name at the same company domain
+        const d = normalizeDomain(q.domain);
+        const rows = await coqlAll(
+          `select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "lastName")} = ${coqlStr(q.lastName)} and ${lf.domain} like ${coqlStr(`%${d}%`)}`,
+          2000,
+        );
+        for (const r of rows) leads.set(String(r.id), fromZohoLead(m, r));
+      }
+      return { leads: [...leads.values()], contacts: [...contacts.values()], accounts: [...accounts.values()] };
+    },
+
+    getLead,
+
+    async createLead(lead: LeadCreate): Promise<Lead> {
+      const rec = toZohoLead(m, { ...lead, salesOsManaged: true });
+      rec[req(lf, "salesOsManaged")] = true;
+      let id: string;
+      if (lead.sourceRecordId && lf.sourceRecordId) {
+        // Idempotent (§14): upsert keyed ONLY on Source_Record_Id so a legacy Lead with the same e-mail
+        // is never overwritten (collision policy: overwriteHumanValues=false). Email dedupe is done by findMatches.
+        // https://www.zoho.com/crm/developer/docs/api/v8/upsert-records.html  POST /{module}/upsert
+        const res = await http.request<WriteResponse>({
+          method: "POST", path: `/${M.lead}/upsert`, idempotent: true,
+          body: { data: [rec], duplicate_check_fields: [lf.sourceRecordId], trigger: ["workflow"] },
+        });
+        id = String(firstResult(res, "upsert Leads").details.id);
+      } else {
+        // https://www.zoho.com/crm/developer/docs/api/v8/insert-records.html  POST /{module}
+        const res = await http.request<WriteResponse>({ method: "POST", path: `/${M.lead}`, body: { data: [rec], trigger: ["workflow"] } });
+        id = String(firstResult(res, "create Leads").details.id);
+      }
+      const created = await getLead(id);
+      if (!created) throw new OutcomeUnknownError(`Lead ${id} created but could not be read back`);
+      return created;
+    },
+
+    async updateLead(id: string, patch: LeadPatch): Promise<Lead> {
+      await updateRecord(M.lead, id, toZohoLead(m, patch));
+      const l = await getLead(id);
+      if (!l) throw new ZohoValidationError(`Lead ${id} not found after update`, 404);
+      return l;
+    },
+
+    getOpportunity,
+
+    async updateOpportunity(id: string, patch: OpportunityPatch): Promise<Opportunity> {
+      // Stage changes must go through transitionStage (never silently force a stage).
+      const { stage, ...rest } = patch;
+      if (stage !== undefined) throw new ZohoValidationError("updateOpportunity cannot change stage; use transitionStage", 400, "STAGE_VIA_TRANSITION");
+      await updateRecord(M.opportunity, id, toZohoOpportunity(m, rest));
+      const o = await getOpportunity(id);
+      if (!o) throw new ZohoValidationError(`Deal ${id} not found after update`, 404);
+      return o;
+    },
+
+    async transitionStage(id: string, to: OpportunityStage, fields: OpportunityPatch): Promise<Opportunity> {
+      const current = await getOpportunity(id);
+      if (!current) throw new ZohoValidationError(`Deal ${id} not found`, 404, "NOT_FOUND");
+      const missing = missingStageEvidence(policy, to, current, fields);
+      if (missing.length) {
+        throw new ZohoValidationError(`Missing required evidence for stage "${to}": ${missing.join(", ")}`, 422, "MISSING_STAGE_EVIDENCE", { missing }, missing);
+      }
+      const { stage: _ignored, ...rest } = fields;
+      const data = toZohoOpportunity(m, rest);
+      const transitionId = m.blueprint.enabled ? m.blueprint.transitionIds[to] : undefined;
+      if (transitionId) {
+        // https://www.zoho.com/crm/developer/docs/api/v8/update-blueprint.html
+        // PUT /{module}/{id}/actions/blueprint  {blueprint:[{transition_id, data}]}  VERIFY: data shape for mandatory transition fields
+        const res = await http.request<{ code?: string; status?: string; message?: string; details?: unknown }>({
+          method: "PUT", path: `/${M.opportunity}/${encodeURIComponent(id)}/actions/blueprint`,
+          body: { blueprint: [{ transition_id: transitionId, data }] },
+        });
+        if (res?.status === "error") throw new ZohoValidationError(`Blueprint transition to ${to} rejected: ${res.message}`, 400, res.code, res.details);
+      } else {
+        // Field update path. If a Blueprint governs the Deal, Zoho rejects this with a 4xx -> ZohoValidationError.
+        data[req(of, "stage")] = m.stageValues[to];
+        await updateRecord(M.opportunity, id, data);
+      }
+      log.info({ dealId: id, to, via: transitionId ? "blueprint" : "field" }, "zoho stage transition");
+      const o = await getOpportunity(id);
+      if (!o) throw new ZohoValidationError(`Deal ${id} not found after transition`, 404);
+      return o;
+    },
+
+    async openOpportunitiesForAccount(accountId: string): Promise<Opportunity[]> {
+      const stages = ACTIVE_STAGES.map((s) => m.stageValues[s]).filter((v): v is string => !!v).map(coqlStr).join(", ");
+      const rows = await coqlAll(`select ${oppFields.join(", ")} from ${M.opportunity} where ${req(of, "accountId")} = ${coqlStr(accountId)} and ${req(of, "stage")} in (${stages})`);
+      return rows.map((r) => fromZohoOpportunity(m, r));
+    },
+
+    async convertLead(leadId: string, dealName: string): Promise<ConvertLeadResult> {
+      // https://www.zoho.com/crm/developer/docs/api/v8/convert-lead.html  POST /Leads/{id}/actions/convert
+      // Non-idempotent: timeout/5xx -> OutcomeUnknownError (caller reconciles by reading the Lead's Converted flag).
+      const closeDate = localDateIn(new Date(clock.now().getTime() + policy.conversion.defaultCloseDays * 86_400_000), tz);
+      const deal: ZohoRecord = {
+        [req(of, "name")]: dealName, [req(of, "stage")]: m.stageValues[policy.conversion.initialStage], [req(of, "salesOsManaged")]: true,
+        [req(of, "closeTarget")]: closeDate, // mandatory on Deals (Closing_Date)
+      };
+      const res = await http.request<WriteResponse>({
+        method: "POST", path: `/${M.lead}/${encodeURIComponent(leadId)}/actions/convert`,
+        body: { data: [{ overwrite: false, notify_lead_owner: false, notify_new_entity_owner: false, [M.opportunity]: deal }] },
+      });
+      const d = firstResult(res, `convert Lead ${leadId}`).details;
+      const idOf = (v: unknown): string => (v && typeof v === "object" ? String((v as { id?: string }).id) : String(v));
+      return { accountId: idOf(d[M.account]), contactId: idOf(d[M.contact]), opportunityId: idOf(d[M.opportunity]) };
+    },
+
+    async findByEmails(emails: string[]): Promise<{ leads: Lead[]; contacts: Contact[] }> {
+      const list = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+      if (!list.length) return { leads: [], contacts: [] };
+      const inList = list.map(coqlStr).join(", ");
+      const leads = await coqlAll(`select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "email")} in (${inList})`);
+      const contacts = await coqlAll(`select ${contactFields.join(", ")} from ${M.contact} where ${req(cf, "email")} in (${inList})`);
+      return { leads: leads.map((r) => fromZohoLead(m, r)), contacts: contacts.map((r) => fromZohoContact(m, r)) };
+    },
+
+    async createTask(t: TaskCreate): Promise<NextAction> {
+      // POST /Tasks  https://www.zoho.com/crm/developer/docs/api/v8/insert-records.html
+      const rec: ZohoRecord = {
+        [F.task.subject]: t.subject,
+        // Zoho Due_Date is date-only: store the business-timezone calendar date of the due instant.
+        [F.task.dueDate]: localDateIn(new Date(t.dueAt), tz),
+        [F.task.owner]: { id: t.ownerId },
+        [F.task.status]: F.task.openStatus,
+        [F.task.description]: [`[${t.type}] (${t.source})`, t.rationale].filter(Boolean).join("\n"),
+        ...seModule(t.linked),
+      };
+      const res = await http.request<WriteResponse>({ method: "POST", path: `/${M.task}`, body: { data: [rec], trigger: ["workflow"] } });
+      const id = String(firstResult(res, "create Task").details.id);
+      // Return the due time exactly as openTasks will read it back (end of the business day).
+      const dueAt = endOfLocalDay(localDateIn(new Date(t.dueAt), tz), tz).toISOString();
+      return { id, type: t.type, subject: t.subject, dueAt, ownerId: t.ownerId, status: "open", source: t.source, ...(t.rationale ? { rationale: t.rationale } : {}), linked: t.linked };
+    },
+
+    async openTasks(linked: RecordRef): Promise<NextAction[]> {
+      // Related list: GET /{module}/{id}/Tasks?fields=...  https://www.zoho.com/crm/developer/docs/api/v8/get-related-records.html
+      const fields = [F.task.subject, F.task.dueDate, F.task.owner, F.task.status, F.task.description].join(",");
+      const res = await http.request<DataResponse>({ method: "GET", path: `/${parentModule(linked)}/${encodeURIComponent(linked.id)}/${M.task}`, query: { fields, per_page: 200 } });
+      return (res?.data ?? [])
+        .filter((r) => r[F.task.status] !== F.task.doneStatus)
+        .map((r) => {
+          const desc = String(r[F.task.description] ?? "");
+          const m1 = /^\[([^\]]+)\] \((system|human)\)/.exec(desc);
+          const due = String(r[F.task.dueDate] ?? "");
+          return {
+            id: String(r.id),
+            type: m1?.[1] ?? "task",
+            subject: String(r[F.task.subject] ?? ""),
+            // Date-only: due by the END of that business day, not UTC midnight.
+            dueAt: due.length === 10 ? endOfLocalDay(due, tz).toISOString() : due,
+            ownerId: String((r[F.task.owner] as { id?: string } | undefined)?.id ?? ""),
+            status: "open" as const,
+            source: (m1?.[2] as "system" | "human" | undefined) ?? "human",
+            linked,
+          };
+        });
+    },
+
+    async completeTask(id: string): Promise<void> {
+      await updateRecord(M.task, id, { [F.task.status]: F.task.doneStatus });
+    },
+
+    async addNote(linked: RecordRef, title: string, body: string): Promise<void> {
+      // POST /Notes  https://www.zoho.com/crm/developer/docs/api/v8/create-notes.html
+      // VERIFY: v8 Parent_Id shape {module:{api_name}, id}
+      const res = await http.request<WriteResponse>({
+        method: "POST", path: `/${M.note}`,
+        body: { data: [{ [F.note.title]: title, [F.note.content]: body, [F.note.parent]: { module: { api_name: parentModule(linked) }, id: linked.id } }] },
+      });
+      firstResult(res, "create Note");
+    },
+
+    async logActivity(a: Omit<Activity, "id">): Promise<Activity> {
+      const ts = toZohoDateTime(a.timestamp);
+      const owner = a.ownerId ? { [F.call.owner]: { id: a.ownerId } } : {};
+      let module: string;
+      let rec: ZohoRecord;
+      if (a.type === "call") {
+        module = M.call;
+        rec = { [F.call.subject]: a.subject ?? "Call", [F.call.callType]: "Outbound", [F.call.startTime]: ts, [F.call.duration]: "00:00", [F.call.description]: a.outcome ?? "", ...owner, ...seModule(a.linked) };
+      } else if (a.type === "meeting") {
+        module = M.event;
+        rec = { [F.event.title]: a.subject ?? "Meeting", [F.event.start]: ts, [F.event.end]: ts, [F.event.description]: a.outcome ?? "", ...owner, ...seModule(a.linked) };
+      } else {
+        // email / message / task / note logged as a completed Task (manual channels: "mark sent").
+        module = M.task;
+        rec = {
+          [F.task.subject]: a.subject ?? `${a.channel ?? a.type} logged`, [F.task.dueDate]: a.timestamp.slice(0, 10),
+          [F.task.status]: F.task.doneStatus, [F.task.description]: [`[${a.type}${a.channel ? `:${a.channel}` : ""}]`, a.outcome].filter(Boolean).join("\n"),
+          ...owner, ...seModule(a.linked),
+        };
+      }
+      const res = await http.request<WriteResponse>({ method: "POST", path: `/${module}`, body: { data: [rec] } });
+      return { ...a, id: String(firstResult(res, `log ${module}`).details.id) };
+    },
+
+    async recentActivities(linked: RecordRef, limit: number): Promise<Activity[]> {
+      // Related lists Calls + Tasks. VERIFY: v8 also offers an Activities related list per module.
+      const parent = `/${parentModule(linked)}/${encodeURIComponent(linked.id)}`;
+      const calls = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.call}`, query: { fields: [F.call.subject, F.call.startTime, F.call.owner, F.call.description].join(","), per_page: 50 } });
+      const tasks = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.task}`, query: { fields: [F.task.subject, F.task.dueDate, F.task.owner, F.task.status, F.task.closedTime, F.task.description].join(","), per_page: 50 } });
+      const ownerOf = (r: ZohoRecord) => (r[F.call.owner] as { id?: string } | undefined)?.id;
+      const acts: Activity[] = [];
+      for (const r of calls?.data ?? []) {
+        const o = ownerOf(r);
+        acts.push({ id: String(r.id), type: "call", channel: "call", timestamp: String(r[F.call.startTime]), linked, ...(r[F.call.subject] ? { subject: String(r[F.call.subject]) } : {}), ...(o ? { ownerId: o } : {}) });
+      }
+      for (const r of tasks?.data ?? []) {
+        if (r[F.task.status] !== F.task.doneStatus) continue;
+        const o = ownerOf(r);
+        const closed = r[F.task.closedTime] ? String(r[F.task.closedTime]) : `${String(r[F.task.dueDate])}T00:00:00+00:00`;
+        acts.push({ id: String(r.id), type: "task", timestamp: closed, linked, ...(r[F.task.subject] ? { subject: String(r[F.task.subject]) } : {}), ...(o ? { ownerId: o } : {}) });
+      }
+      return acts.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
+    },
+
+    async sendEmail(r: SendEmailRequest): Promise<SendEmailResult> {
+      // https://www.zoho.com/crm/developer/docs/api/v8/send-mail.html  POST /{module}/{id}/actions/send_mail
+      // Never retried here: a timeout / 5xx after sending -> OutcomeUnknownError (SendLedger marks "unknown").
+      const users = usersCache ?? (await listUsers());
+      const from = users.find((u) => u.id === r.fromUserId);
+      if (!from?.email) throw new ZohoValidationError(`No Zoho user/email for fromUserId ${r.fromUserId}`, 400, "UNKNOWN_SENDER");
+      const res = await http.request<WriteResponse>({
+        method: "POST", path: `/${moduleFor(r.linked.type)}/${encodeURIComponent(r.linked.id)}/actions/send_mail`,
+        body: { data: [{ from: { user_name: from.name, email: from.email }, to: [{ email: r.to }], subject: r.subject, content: r.body, mail_format: "text" }] },
+      });
+      const d = firstResult(res, "send_mail").details;
+      if (!d.message_id) throw new OutcomeUnknownError("send_mail succeeded without message_id");
+      return { messageId: String(d.message_id) };
+    },
+
+    async listActiveLeads(): Promise<Lead[]> {
+      const statuses = ACTIVE_LEAD_STATUSES.map((s) => m.leadStatusValues[s]).filter((v): v is string => !!v).map(coqlStr).join(", ");
+      const rows = await coqlAll(`select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "salesOsManaged")} = true and ${req(lf, "status")} in (${statuses}) order by id asc`);
+      return rows.map((r) => fromZohoLead(m, r));
+    },
+
+    async listActiveOpportunities(): Promise<Opportunity[]> {
+      const stages = ACTIVE_STAGES.map((s) => m.stageValues[s]).filter((v): v is string => !!v).map(coqlStr).join(", ");
+      const rows = await coqlAll(`select ${oppFields.join(", ")} from ${M.opportunity} where ${req(of, "salesOsManaged")} = true and ${req(of, "stage")} in (${stages}) order by id asc`);
+      return rows.map((r) => fromZohoOpportunity(m, r));
+    },
+
+    /** Every managed lead and deal, open or closed (manager funnel). Not on CrmPort yet. // VERIFY COQL limits on large orgs */
+    async listManagedRecords(): Promise<{ leads: Lead[]; opportunities: Opportunity[] }> {
+      const [leadRows, oppRows] = await Promise.all([
+        coqlAll(`select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "salesOsManaged")} = true order by id asc`),
+        coqlAll(`select ${oppFields.join(", ")} from ${M.opportunity} where ${req(of, "salesOsManaged")} = true order by id asc`),
+      ]);
+      return { leads: leadRows.map((r) => fromZohoLead(m, r)), opportunities: oppRows.map((r) => fromZohoOpportunity(m, r)) };
+    },
+
+    listUsers,
+
+    /**
+     * Read-only paged lead listing via COQL (POST /coql is a read). Selects ONLY standard/existing fields, never
+     * the "# NEW" Sales OS custom fields (Zoho is not modified, so those do not exist). Offset cursor.
+     * // VERIFY: COQL datetime literal format for Created_Time, `not in` handling of null Lead_Status, and the
+     *    2000-offset limit (beyond it, switch to Created_Time keyset paging).
+     */
+    async listLeads(o: ListLeadsOptions): Promise<ListLeadsResult> {
+      const READ_KEYS = ["company", "firstName", "lastName", "title", "email", "phone", "linkedinUrl", "industry",
+        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "domain"];
+      const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v)])];
+      const statusF = req(lf, "status");
+      const where: string[] = [];
+      if (o.status) where.push(`${statusF} = ${coqlStr(o.status)}`);
+      if (o.excludeStatuses?.length) where.push(`(${statusF} not in (${o.excludeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
+      if (o.excludeConverted && lf.converted) where.push(`${lf.converted} = false`);
+      if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
+      if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);
+      // COQL has no documented LIKE escape: strip the % and _ wildcards so the term matches literally.
+      const s = o.search?.replace(/[%_]/g, " ").trim();
+      if (s) {
+        const like = coqlStr(`%${s}%`);
+        where.push(`(${[lf.lastName, lf.firstName, lf.company, lf.email].filter(Boolean).map((f) => `${f} like ${like}`).join(" or ")})`);
+      }
+      if (!where.length) where.push("id is not null");
+      const limit = Math.min(Math.max(o.limit, 1), 200);
+      const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
+      const dir = o.order === "created_asc" ? "asc" : "desc";
+      const res = await http.request<DataResponse>({
+        method: "POST", path: "/coql", idempotent: true,
+        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${where.join(" and ")} order by Created_Time ${dir} limit ${offset}, ${limit}` },
+      });
+      const rows = res?.data ?? [];
+      const items: ListedLead[] = rows.map((r) => {
+        const l = fromZohoLead(m, r) as ListedLead;
+        const created = r.Created_Time;
+        if (typeof created === "string") l.createdAt = new Date(created).toISOString();
+        const raw = r[statusF];
+        if (typeof raw === "string" && raw) l.rawStatus = raw;
+        return l;
+      });
+      return { items, nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
+    },
+
+    async upsertConversation(c): Promise<{ id: string }> {
+      // Custom module from mapping.modules.conversation; idempotent upsert on providerRef.
+      const cvf = m.conversationFields;
+      const rec = toZoho(m, "conversation", { name: `Call ${c.meetingTime.slice(0, 16)}`, ...c });
+      const res = await http.request<WriteResponse>({
+        method: "POST", path: `/${M.conversation}/upsert`, idempotent: true,
+        body: { data: [rec], duplicate_check_fields: [req(cvf, "providerRef")] },
+      });
+      return { id: String(firstResult(res, "upsert Conversation").details.id) };
+    },
+  };
+  if (readOnly) {
+    // Sales OS never writes Zoho in this mode, so no Zoho record carries Sales_OS_Managed=true (and the field may
+    // not exist). "Managed" records live in the local overlay (OverlayCrm), so these lists are empty here.
+    crm.listActiveLeads = async () => [];
+    crm.listActiveOpportunities = async () => [];
+    crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
+    // Every read first drops mapped fields that do not exist in this org (see ensureFields).
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads"] as const) {
+      const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
+      (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
+    }
+    for (const name of ZOHO_MUTATING_METHODS) {
+      (crm as unknown as Record<string, unknown>)[name] = async () => {
+        throw new ReadOnlyError(`Zoho is read-only (ZOHO_READ_ONLY=true): ${name} is not allowed`);
+      };
+    }
+  }
+  return crm;
+}

@@ -1,0 +1,43 @@
+/** GET /api/manager/overview: manager and ops_admin only. */
+import type { FastifyInstance } from "fastify";
+import { computeOverview, recordKey } from "../../core/index.js";
+import type { CrmPort } from "../../ports/index.js";
+import type { Lead, NextAction, Opportunity, RecordRef } from "../../schemas/canonical.js";
+import { requireRole } from "../auth.js";
+import type { RouteCtx } from "../types.js";
+
+/**
+ * Optional adapter capability (not yet on CrmPort; see foundation request): every Sales-OS-managed
+ * lead and opportunity, INCLUDING closed ones (nurture, disqualified, converted, won, lost).
+ * The funnel needs them; listActive* alone would always report won = lost = 0.
+ */
+export interface ManagedRecordsSource {
+  listManagedRecords(): Promise<{ leads: Lead[]; opportunities: Opportunity[] }>;
+}
+
+export function hasManagedRecords(crm: CrmPort): crm is CrmPort & ManagedRecordsSource {
+  return typeof (crm as Partial<ManagedRecordsSource>).listManagedRecords === "function";
+}
+
+export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
+  const { deps } = ctx;
+  api.get("/manager/overview", { preHandler: requireRole("manager", "ops_admin") }, async () => {
+    const [leads, opportunities] = await Promise.all([deps.crm.listActiveLeads(), deps.crm.listActiveOpportunities()]);
+    const refs: RecordRef[] = [
+      ...leads.map((l) => ({ type: "lead" as const, id: l.id })),
+      ...opportunities.map((o) => ({ type: "opportunity" as const, id: o.id })),
+    ];
+    const tasksByRecord: Record<string, NextAction[]> = {};
+    for (const ref of refs) tasksByRecord[recordKey(ref)] = await deps.crm.openTasks(ref);
+    const now = deps.clock.now();
+    const overview = computeOverview({ leads, opportunities, tasksByRecord, now, sla: deps.config.sla });
+    if (hasManagedRecords(deps.crm)) {
+      // computeOverview filters to active records for stale/aging/coverage, so only the funnel changes.
+      const all = await deps.crm.listManagedRecords();
+      overview.funnel = computeOverview({ leads: all.leads, opportunities: all.opportunities, tasksByRecord: {}, now, sla: deps.config.sla }).funnel;
+    } else {
+      deps.log.warn({}, "manager overview: CRM adapter cannot list closed records; funnel counts active records only");
+    }
+    return overview;
+  });
+}

@@ -1,0 +1,380 @@
+{
+  "$comment": "Declarative Phase 1 Zoho setup derived from config/zoho-mapping.yaml (entries marked NEW). Applied by zoho-setup/apply.ts, SANDBOX FIRST. Never deletes or renames.",
+  "generatedFrom": "config/zoho-mapping.yaml",
+  "fields": [
+    {
+      "module": "Leads",
+      "api_name": "Sales_OS_Managed",
+      "label": "Sales OS Managed",
+      "data_type": "boolean",
+      "note": "Scope flag for Blueprint, validation rule and conversion mapping"
+    },
+    {
+      "module": "Leads",
+      "api_name": "Enrichment_Source",
+      "label": "Enrichment Source",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Apollo",
+        "Clay",
+        "Manual",
+        "Legacy"
+      ]
+    },
+    {
+      "module": "Leads",
+      "api_name": "Source_Record_Id",
+      "label": "Source Record Id",
+      "data_type": "text",
+      "length": 255,
+      "unique": true
+    },
+    {
+      "module": "Leads",
+      "api_name": "Enriched_At",
+      "label": "Enriched At",
+      "data_type": "datetime"
+    },
+    {
+      "module": "Leads",
+      "api_name": "ICP_Fit",
+      "label": "ICP Fit",
+      "data_type": "integer"
+    },
+    {
+      "module": "Leads",
+      "api_name": "Priority",
+      "label": "Priority",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    {
+      "module": "Leads",
+      "api_name": "Last_Contacted_At",
+      "label": "Last Contacted At",
+      "data_type": "datetime"
+    },
+    {
+      "module": "Leads",
+      "api_name": "Next_Action",
+      "label": "Next Action",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Leads",
+      "api_name": "Next_Action_At",
+      "label": "Next Action At",
+      "data_type": "datetime"
+    },
+    {
+      "module": "Leads",
+      "api_name": "Disqualification_Reason",
+      "label": "Disqualification Reason",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Leads",
+      "api_name": "Nurture_Reason",
+      "label": "Nurture Reason",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Leads",
+      "api_name": "WhatsApp_Consent",
+      "label": "WhatsApp Consent",
+      "data_type": "boolean"
+    },
+    {
+      "module": "Contacts",
+      "api_name": "LinkedIn_Profile_Url",
+      "label": "LinkedIn Profile Url",
+      "data_type": "website"
+    },
+    {
+      "module": "Contacts",
+      "api_name": "WhatsApp_Consent",
+      "label": "WhatsApp Consent",
+      "data_type": "boolean"
+    },
+    {
+      "module": "Contacts",
+      "api_name": "Source_Record_Id",
+      "label": "Source Record Id",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Contacts",
+      "api_name": "Sales_OS_Managed",
+      "label": "Sales OS Managed",
+      "data_type": "boolean",
+      "note": "Target of lead-conversion mapping (not in zoho-mapping.yaml contactFields)"
+    },
+    {
+      "module": "Contacts",
+      "api_name": "Enrichment_Source",
+      "label": "Enrichment Source",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Apollo",
+        "Clay",
+        "Manual",
+        "Legacy"
+      ],
+      "note": "Target of lead-conversion mapping"
+    },
+    {
+      "module": "Accounts",
+      "api_name": "Segment",
+      "label": "Segment",
+      "data_type": "text",
+      "length": 100,
+      "note": "D1: may become a picklist once segments are confirmed"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Sales_OS_Managed",
+      "label": "Sales OS Managed",
+      "data_type": "boolean",
+      "note": "Blueprint criteria; carried by lead-conversion mapping"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Source_Record_Id",
+      "label": "Source Record Id",
+      "data_type": "text",
+      "length": 255,
+      "note": "Target of lead-conversion mapping"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Enrichment_Source",
+      "label": "Enrichment Source",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Apollo",
+        "Clay",
+        "Manual",
+        "Legacy"
+      ],
+      "note": "Target of lead-conversion mapping"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Next_Action",
+      "label": "Next Action",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Deals",
+      "api_name": "Next_Action_At",
+      "label": "Next Action At",
+      "data_type": "datetime"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Stage_Evidence",
+      "label": "Stage Evidence",
+      "data_type": "textarea"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Handover_Status",
+      "label": "Handover Status",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Pending",
+        "In Progress",
+        "Confirmed"
+      ]
+    },
+    {
+      "module": "Deals",
+      "api_name": "Handover_Owner",
+      "label": "Handover Owner",
+      "data_type": "userlookup"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Discovery_Confidence",
+      "label": "Discovery Confidence",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "High",
+        "Medium",
+        "Low"
+      ]
+    },
+    {
+      "module": "Deals",
+      "api_name": "Problem_Statement",
+      "label": "Problem Statement",
+      "data_type": "textarea"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Use_Case",
+      "label": "Use Case",
+      "data_type": "textarea"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Current_Process",
+      "label": "Current Process",
+      "data_type": "textarea"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Pain_Impact",
+      "label": "Pain / Impact",
+      "data_type": "textarea"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Stakeholders",
+      "label": "Stakeholders",
+      "data_type": "textarea",
+      "note": "Newline-separated list"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Budget_Signal",
+      "label": "Budget Signal",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Unknown",
+        "Mentioned",
+        "Confirmed"
+      ]
+    },
+    {
+      "module": "Deals",
+      "api_name": "Buying_Timeline_Bucket",
+      "label": "Buying Timeline Bucket",
+      "data_type": "picklist",
+      "pick_list_values": [
+        "Now",
+        "<30d",
+        "30-90d",
+        "Later"
+      ]
+    },
+    {
+      "module": "Deals",
+      "api_name": "Objections",
+      "label": "Objections",
+      "data_type": "multiselectpicklist",
+      "pick_list_values": [
+        "Price",
+        "Timing",
+        "Competitor",
+        "No Budget",
+        "No Authority",
+        "Need Unclear",
+        "Other"
+      ],
+      "note": "Values are a placeholder; confirm with sales leadership"
+    },
+    {
+      "module": "Deals",
+      "api_name": "Competitor_Alternative",
+      "label": "Competitor / Alternative",
+      "data_type": "text",
+      "length": 255
+    },
+    {
+      "module": "Deals",
+      "api_name": "Next_Step",
+      "label": "Next Step",
+      "data_type": "text",
+      "length": 255
+    }
+  ],
+  "picklistAdditions": [
+    {
+      "module": "Leads",
+      "api_name": "Lead_Status",
+      "add": [
+        "New / Enriched",
+        "Assigned",
+        "Engaged",
+        "Nurture",
+        "Disqualified"
+      ]
+    },
+    {
+      "module": "Deals",
+      "api_name": "Stage",
+      "add": [
+        "Discovery",
+        "Demo / Presentation",
+        "Proposal",
+        "Negotiation"
+      ],
+      "note": "Deal stages also carry probability and forecast type; set those in the UI (docs/zoho-setup.md step 4)"
+    }
+  ],
+  "customModules": [
+    {
+      "api_name": "Conversations",
+      "singular_label": "Conversation",
+      "plural_label": "Conversations",
+      "fields": [
+        {
+          "module": "Conversations",
+          "api_name": "Provider_Ref",
+          "label": "Provider Ref",
+          "data_type": "text",
+          "length": 255,
+          "unique": true
+        },
+        {
+          "module": "Conversations",
+          "api_name": "Meeting_Time",
+          "label": "Meeting Time",
+          "data_type": "datetime"
+        },
+        {
+          "module": "Conversations",
+          "api_name": "Summary",
+          "label": "Summary",
+          "data_type": "textarea"
+        },
+        {
+          "module": "Conversations",
+          "api_name": "Confidence",
+          "label": "Confidence",
+          "data_type": "picklist",
+          "pick_list_values": [
+            "High",
+            "Medium",
+            "Low"
+          ]
+        },
+        {
+          "module": "Conversations",
+          "api_name": "Deal",
+          "label": "Deal",
+          "data_type": "lookup",
+          "lookup_module": "Deals"
+        },
+        {
+          "module": "Conversations",
+          "api_name": "Lead",
+          "label": "Lead",
+          "data_type": "lookup",
+          "lookup_module": "Leads"
+        }
+      ],
+      "note": "Name is the module default field. Raw transcripts are never stored here (D6)."
+    }
+  ]
+}

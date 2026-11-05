@@ -1,0 +1,144 @@
+# Canonical -> Zoho CRM mapping (spec §5, plan B2). Field API names live ONLY here.
+# Existing fields verified read-only against the target org.
+# Fields marked NEW must be created by zoho-setup/ before go-live (sandbox first).
+modules:
+  lead: Leads
+  contact: Contacts
+  account: Accounts
+  opportunity: Deals
+  task: Tasks
+  event: Events
+  note: Notes
+  call: Calls
+  conversation: Conversations        # NEW custom module
+leadFields:
+  company: Company
+  firstName: First_Name
+  lastName: Last_Name
+  title: Designation
+  email: Email
+  phone: Phone
+  linkedinUrl: LinkedIn_Profile_Url  # existing custom
+  industry: Industry
+  employeeCount: No_of_Employees
+  country: Country
+  ownerId: Owner
+  status: Lead_Status
+  emailOptOut: Email_Opt_Out
+  converted: Converted__s
+  modifiedAt: Modified_Time
+  domain: Website
+  salesOsManaged: Sales_OS_Managed   # NEW boolean
+  source: Enrichment_Source          # NEW picklist Apollo/Clay/Manual
+  sourceRecordId: Source_Record_Id   # NEW text (unique)
+  enrichedAt: Enriched_At            # NEW datetime
+  icpFit: ICP_Fit                    # NEW integer
+  priority: Priority                 # NEW picklist P1/P2/P3
+  lastContactedAt: Last_Contacted_At # NEW datetime
+  nextAction: Next_Action            # NEW text
+  nextActionAt: Next_Action_At       # NEW datetime
+  disqualificationReason: Disqualification_Reason  # NEW text
+  nurtureReason: Nurture_Reason      # NEW text
+  whatsappConsent: WhatsApp_Consent  # NEW boolean
+contactFields:
+  firstName: First_Name
+  lastName: Last_Name
+  title: Title
+  email: Email
+  phone: Phone
+  accountId: Account_Name
+  ownerId: Owner
+  emailOptOut: Email_Opt_Out
+  linkedinUrl: LinkedIn_Profile_Url  # NEW on Contacts
+  whatsappConsent: WhatsApp_Consent  # NEW
+  sourceRecordId: Source_Record_Id   # NEW
+accountFields:
+  name: Account_Name
+  domain: Website
+  industry: Industry
+  employeeCount: Employees
+  ownerId: Owner
+  segment: Segment                   # NEW
+opportunityFields:
+  name: Deal_Name
+  accountId: Account_Name
+  contactId: Contact_Name
+  stage: Stage
+  amount: Amount
+  closeTarget: Closing_Date
+  ownerId: Owner
+  lossReason: Reason_For_Loss__s     # existing system field
+  stageEnteredAt: Stage_Modified_Time
+  modifiedAt: Modified_Time
+  lastActivityAt: Last_Activity_Time
+  salesOsManaged: Sales_OS_Managed   # NEW (carried by lead-conversion mapping)
+  nextAction: Next_Action            # NEW
+  nextActionAt: Next_Action_At       # NEW
+  stageEvidence: Stage_Evidence      # NEW textarea
+  handoverStatus: Handover_Status    # NEW picklist
+  handoverOwnerId: Handover_Owner    # NEW userlookup
+  discoveryConfidence: Discovery_Confidence  # NEW picklist
+  discovery.problemStatement: Problem_Statement      # NEW
+  discovery.useCase: Use_Case                        # NEW
+  discovery.currentProcess: Current_Process          # NEW
+  discovery.painImpact: Pain_Impact                  # NEW
+  discovery.stakeholders: Stakeholders               # NEW textarea (newline list)
+  discovery.budgetSignal: Budget_Signal              # NEW picklist
+  discovery.timeline: Buying_Timeline_Bucket         # NEW picklist
+  discovery.objections: Objections                   # NEW multiselect
+  discovery.competitorAlternative: Competitor_Alternative  # NEW
+  discovery.nextStep: Next_Step                      # NEW
+conversationFields:
+  name: Name
+  providerRef: Provider_Ref
+  meetingTime: Meeting_Time
+  summary: Summary
+  confidence: Confidence
+  opportunityId: Deal
+  leadId: Lead
+leadStatusValues:
+  new_enriched: "New / Enriched"     # NEW value
+  qualified: "Qualified"             # existing
+  assigned: "Assigned"               # NEW value
+  contacted: "Contacted"             # existing
+  engaged: "Engaged"                 # NEW value
+  nurture: "Nurture"                 # NEW value
+  disqualified: "Disqualified"       # NEW value
+# Legacy values: READ path only (how to interpret a legacy record).
+# Stored records are remapped only in Phase 6 (plan B7) after user confirmation.
+legacyLeadStatusMap:
+  "Untouched Lead": new_enriched
+  "Follow-up": contacted
+  "Not Reachable": contacted
+  "Semi-Qualified Lead": engaged
+  "Lead Lost": null
+  "Dead Lead": disqualified
+  "Looking For Job": disqualified
+stageValues:
+  discovery: "Discovery"                       # NEW value
+  qualified_opportunity: "Qualified Deal"      # existing (D9)
+  demo_presentation: "Demo / Presentation"     # NEW value
+  proposal: "Proposal"                         # NEW value
+  negotiation: "Negotiation"                   # NEW value
+  won: "Commercials Accepted"                  # existing (D9)
+  lost: "Deal Lost"                            # existing
+  delivery_in_progress: "Project In Progress"  # existing
+  delivery_completed: "Project Completed"      # existing
+  deal_complete: "Deal Complete"               # existing
+legacyStageMap:
+  "Open Deal Flow": null
+enumValues:
+  priority: { P1: "P1", P2: "P2", P3: "P3" }
+  budgetSignal: { unknown: "Unknown", mentioned: "Mentioned", confirmed: "Confirmed" }
+  timeline: { now: "Now", lt_30d: "<30d", d30_90: "30-90d", later: "Later" }
+  confidence: { high: "High", medium: "Medium", low: "Low" }
+  handoverStatus: { pending: "Pending", in_progress: "In Progress", confirmed: "Confirmed" }
+  source: { apollo: "Apollo", clay: "Clay", manual: "Manual", legacy: "Legacy" }
+blueprint:
+  enabled: true
+  # Fill with transition ids from Zoho Blueprint (GET /Deals/{id}/actions/blueprint) after setup.
+  transitionIds: {}
+duplicateCheckFields:
+  lead: [Source_Record_Id, Email]
+  contact: [Email]
+  account: [Website]

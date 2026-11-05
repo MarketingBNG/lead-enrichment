@@ -1,0 +1,105 @@
+/**
+ * Handler for "call.completed" (spec §7, §9; AC5, AC6).
+ * Fetch the Fireflies meeting, resolve the record, extract discovery facts with the LLM, drop any
+ * field whose evidence quote is not in the transcript, and queue a discovery_facts review.
+ * NOTHING is written to the CRM here: facts reach Zoho only after human approval.
+ */
+import type { Deps, Handler } from "../deps.js";
+import { TransientError, type TranscriptSentence } from "../ports/index.js";
+import { DiscoveryExtractionLlmOutput } from "../schemas/llm.js";
+import type { RecordRef } from "../schemas/canonical.js";
+import { flagForValidation, type RawExtractedField } from "../core/index.js";
+import { buildDiscoveryExtractionPrompt, PROMPT_VERSION } from "../adapters/llm/prompts.js";
+import { resolveByEmails } from "../review/resolve.js";
+import { firstManagerId, notifySafe, reviewUrl } from "../review/common.js";
+
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** §2.2: keep only evidence quotes that appear verbatim (case-insensitive) in the transcript; drop fields left with none. */
+export function verifyEvidence(fields: RawExtractedField[], sentences: TranscriptSentence[]): { kept: RawExtractedField[]; dropped: string[] } {
+  const transcript = norm(sentences.map((s) => s.text).join(" "));
+  const kept: RawExtractedField[] = [];
+  const dropped: string[] = [];
+  for (const f of fields) {
+    if (f.value === null || f.value === undefined) continue;
+    const evidence = (f.evidence ?? []).filter((e) => {
+      const q = norm(e.quote ?? "");
+      return q.length > 0 && transcript.includes(q);
+    });
+    if (evidence.length === 0) { dropped.push(f.field); continue; }
+    kept.push({ ...f, evidence });
+  }
+  return { kept, dropped };
+}
+
+async function unmatched(deps: Deps, providerRef: string, detail: string, input: unknown, candidates: RecordRef[] = [], reason: "ambiguous_match" | "existing_customer_contact" = "ambiguous_match") {
+  const mgr = await firstManagerId(deps);
+  const item = await deps.stores.reviews.create({
+    kind: "lead_quality",
+    record: { type: "conversation", id: providerRef },
+    ...(mgr ? { assigneeId: mgr } : {}),
+    title: `Unlinked call: ${detail}`,
+    payload: { reason, input, candidates, detail },
+    idempotencyKey: `lq:call:${providerRef}`,
+  });
+  await notifySafe(deps, mgr, `A completed call could not be linked to a CRM record: ${detail}`, reviewUrl(deps, item.id));
+}
+
+export const handle: Handler = async (deps, event) => {
+  const providerRef = String(event.data.providerRef ?? event.object_id ?? "");
+  if (!providerRef) throw new Error("call.completed: missing providerRef");
+  const meeting = await deps.fireflies.getMeeting(providerRef);
+  if (!meeting || meeting.sentences.length === 0) {
+    throw new TransientError(`call.completed: transcript ${providerRef} not ready`, 5 * 60_000);
+  }
+
+  const res = await resolveByEmails(deps, meeting.attendeeEmails);
+  const meetingInfo = { providerRef, title: meeting.title, meetingTime: meeting.meetingTime, attendeeEmails: meeting.attendeeEmails };
+  if (res.kind === "unmatched") return unmatched(deps, providerRef, meeting.title, meetingInfo);
+  if (res.kind === "contact_only") {
+    return unmatched(deps, providerRef, `${meeting.title} (existing contact, no open deal)`, meetingInfo,
+      res.contacts.map((c) => ({ type: "contact" as const, id: c.id })), "existing_customer_contact");
+  }
+
+  const isLead = res.kind === "lead";
+  const ownerId = isLead ? res.lead.ownerId : res.opportunity.ownerId;
+  const knownFacts = isLead ? {} : res.opportunity.discovery;
+
+  const p = buildDiscoveryExtractionPrompt({
+    meetingTitle: meeting.title, meetingTime: meeting.meetingTime, attendees: meeting.attendeeEmails,
+    sentences: meeting.sentences, ...(meeting.summary ? { providerSummary: meeting.summary } : {}), knownFacts,
+  });
+  const out = await deps.llm.structured({ task: "discovery_extraction", system: p.system, prompt: p.prompt, schema: DiscoveryExtractionLlmOutput });
+
+  const { kept, dropped } = verifyEvidence(out.fields as RawExtractedField[], meeting.sentences);
+  if (dropped.length) deps.log.warn({ providerRef, dropped }, "discovery extraction: dropped fields with unverifiable evidence");
+  const fields = flagForValidation(kept, deps.config.policy);
+
+  const existing = await deps.stores.conversations.byProviderRef(providerRef);
+  const conversationId = existing?.id ?? deps.ids.next("conv");
+  await deps.stores.conversations.upsert({
+    id: conversationId, providerRef, meetingTime: meeting.meetingTime, linked: res.ref,
+    ...(meeting.transcriptUrl ? { transcriptUrl: meeting.transcriptUrl } : {}),
+    summary: out.summary,
+    extraction: {
+      fields, droppedFields: dropped, summary: out.summary, actionItems: out.actionItems, stageSignals: out.stageSignals,
+      promptVersion: PROMPT_VERSION,
+      ...(deps.config.policy.transcripts.storeRaw ? { sentences: meeting.sentences } : {}),
+    },
+  });
+
+  const assignee = ownerId ?? (await firstManagerId(deps));
+  const item = await deps.stores.reviews.create({
+    kind: "discovery_facts",
+    record: res.ref,
+    ...(assignee ? { assigneeId: assignee } : {}),
+    title: `Discovery facts from "${meeting.title}"`,
+    payload: {
+      conversationId, fields, summary: out.summary, actionItems: out.actionItems,
+      proposedConversion: isLead, stageSignals: out.stageSignals, providerRef,
+      meetingTime: meeting.meetingTime, meetingTitle: meeting.title, droppedFields: dropped, promptVersion: PROMPT_VERSION,
+    },
+    idempotencyKey: `df:${providerRef}`,
+  });
+  await notifySafe(deps, assignee, `Review discovery facts from "${meeting.title}"`, reviewUrl(deps, item.id));
+};

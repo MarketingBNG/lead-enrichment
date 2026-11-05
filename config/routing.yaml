@@ -1,0 +1,12 @@
+# D10: audit the existing Rotation_Index round-robin and retire or reuse it before enabling this router.
+# Fill in user ids from Zoho Users (GET /users). An empty pool falls back to defaultPoolUserIds.
+strategy: segment_round_robin
+respectCapacity: true
+rules:
+  - name: us_companies
+    when: [{ field: country, op: in, value: ["US", "United States", "USA"] }]
+    poolUserIds: []
+  - name: india_companies
+    when: [{ field: country, op: in, value: ["IN", "India"] }]
+    poolUserIds: []
+defaultPoolUserIds: []

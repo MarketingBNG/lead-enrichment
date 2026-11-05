@@ -1,0 +1,160 @@
+/**
+ * Composition root. Picks real adapters when credentials exist, otherwise fakes (development/test
+ * only, with a loud warning). Production refuses to start without the required credentials.
+ */
+import { pino } from "pino";
+import type { Deps } from "./deps.js";
+import type { AppConfig, EnvConfig } from "./config/schema.js";
+import type { ApolloPort, CrmPort, LlmPort, Logger, MeetingIntelPort, Notifier, Stores } from "./ports/index.js";
+import { systemClock } from "./util/clock.js";
+import { randomIds } from "./util/ids.js";
+import { createMemoryStores } from "./store/memory/index.js";
+import { createPgStores, createPool } from "./store/postgres/index.js";
+import { createZohoCrm } from "./adapters/zoho/index.js";
+import { createApollo, createApolloEnricher } from "./adapters/apollo/index.js";
+import { createClayEnricher } from "./adapters/clay/index.js";
+import { createFireflies } from "./adapters/fireflies/index.js";
+import { createAnthropicLlm } from "./adapters/llm/index.js";
+import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
+import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo } from "./adapters/fakes/index.js";
+import { OverlayCrm } from "./adapters/overlay/index.js";
+import { createDispatcher, type Dispatcher, type DispatcherOptions, type HandlerRegistry } from "./bus/dispatcher.js";
+import { MemoryBus } from "./bus/memory-bus.js";
+import { PgBossBus } from "./bus/pgboss-bus.js";
+import { registry as defaultRegistry } from "./handlers/index.js";
+
+export class MissingCredentialsError extends Error {
+  constructor(public readonly missing: string[]) {
+    super(`Missing required credentials in production: ${missing.join(", ")}`);
+    this.name = "MissingCredentialsError";
+  }
+}
+
+/** Placeholder bus until buildRuntime binds the real one; publishing through it is a bug. */
+const unboundBus = { publish: async () => { throw new Error("bus not bound: use buildRuntime()"); } };
+
+function has(...v: (string | undefined)[]): boolean {
+  return v.every((x) => typeof x === "string" && x.trim().length > 0);
+}
+
+/** Builds the dependency container. `bus` is a placeholder unless supplied in overrides. */
+export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Partial<Deps> & { fetch?: typeof fetch } = {}): Promise<Deps> {
+  const prod = env.NODE_ENV === "production";
+  const log: Logger = overrides.log ?? pino({ level: env.NODE_ENV === "test" ? "silent" : "info" });
+  const clock = overrides.clock ?? systemClock;
+  const ids = overrides.ids ?? randomIds();
+  const f = overrides.fetch ?? globalThis.fetch;
+
+  const missing: string[] = [];
+  const zohoOk = has(env.ZOHO_CLIENT_ID, env.ZOHO_CLIENT_SECRET, env.ZOHO_REFRESH_TOKEN);
+  const llmOk = has(env.ANTHROPIC_API_KEY);
+  if (prod && !overrides.crm && !zohoOk) missing.push("ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN");
+  if (prod && !overrides.llm && !llmOk) missing.push("ANTHROPIC_API_KEY");
+  if (prod && !overrides.stores && env.STORE !== "postgres") missing.push("STORE=postgres");
+  if (prod && !overrides.stores && !has(env.DATABASE_URL)) missing.push("DATABASE_URL");
+  if (missing.length) throw new MissingCredentialsError(missing);
+
+  let crm: CrmPort;
+  if (overrides.crm) crm = overrides.crm;
+  else if (zohoOk) crm = createZohoCrm({ env, mapping: config.zoho, policy: config.policy, sla: config.sla, clock, log, fetch: f });
+  else {
+    log.warn("[sales-os] Zoho credentials missing: using FakeCrm with demo data. Nothing is written to Zoho.");
+    const fake = new FakeCrm({ policy: config.policy, clock, ids });
+    if (env.NODE_ENV === "development") seedDemo(fake, clock);
+    crm = fake;
+  }
+
+  let apollo: ApolloPort;
+  if (overrides.apollo) apollo = overrides.apollo;
+  else if (has(env.APOLLO_API_KEY)) apollo = createApollo({ apiKey: env.APOLLO_API_KEY!, baseUrl: env.APOLLO_BASE_URL, fetch: f, clock, query: {} });
+  else { log.warn("[sales-os] APOLLO_API_KEY missing: Apollo pulls are disabled (FakeApollo returns nothing)."); apollo = new FakeApollo(); }
+
+  let fireflies: MeetingIntelPort;
+  if (overrides.fireflies) fireflies = overrides.fireflies;
+  else if (has(env.FIREFLIES_API_KEY)) fireflies = createFireflies({ apiKey: env.FIREFLIES_API_KEY!, apiUrl: env.FIREFLIES_API_URL, fetch: f });
+  else { log.warn("[sales-os] FIREFLIES_API_KEY missing: using FakeFireflies (no call intelligence)."); fireflies = new FakeFireflies(); }
+
+  let llm: LlmPort;
+  if (overrides.llm) llm = overrides.llm;
+  else if (llmOk) llm = createAnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log });
+  else { log.warn("[sales-os] ANTHROPIC_API_KEY missing: using FakeLlm canned drafts."); llm = new FakeLlm(); }
+
+  const notifier: Notifier = overrides.notifier
+    ?? (has(env.ALERT_WEBHOOK_URL) ? webhookNotifier({ url: env.ALERT_WEBHOOK_URL!, fetch: f, log }) : logNotifier(log));
+
+  let stores: Stores;
+  if (overrides.stores) stores = overrides.stores;
+  else if (env.STORE === "postgres") {
+    if (!has(env.DATABASE_URL)) throw new Error("STORE=postgres requires DATABASE_URL");
+    stores = createPgStores(createPool(env.DATABASE_URL!), clock, ids);
+  } else stores = createMemoryStores(clock, ids);
+
+  // ZOHO_READ_ONLY (default): Zoho is never written. Wrap the CRM (Zoho, or FakeCrm in dev) in the local
+  // overlay, and treat every outreach channel as manual (email is copied and sent from the rep's mailbox).
+  // An injected overrides.crm is used as given.
+  if (env.ZOHO_READ_ONLY && !overrides.crm) {
+    if (!stores.overlay) throw new Error("ZOHO_READ_ONLY requires a Stores implementation with an overlay store");
+    crm = new OverlayCrm({ inner: crm, store: stores.overlay, clock, ids, policy: config.policy });
+    config = readOnlyConfig(config);
+    log.info("[sales-os] Zoho is read-only: writes go to the local overlay; email is sent manually.");
+  }
+
+  // Enrichment providers: disabled (enabled() === false) when their credentials are missing.
+  const enrichers = overrides.enrichers ?? {
+    apollo: createApolloEnricher({
+      apiKey: env.APOLLO_API_KEY ?? "", baseUrl: env.APOLLO_BASE_URL, fetch: f,
+      revealPersonalEmails: config.enrichment.apollo.revealPersonalEmails, revealPhone: config.enrichment.apollo.revealPhone,
+    }),
+    clay: createClayEnricher({
+      fetch: f,
+      ...(has(env.CLAY_TABLE_WEBHOOK_URL) ? { tableWebhookUrl: env.CLAY_TABLE_WEBHOOK_URL! } : {}),
+      ...(has(env.CLAY_TABLE_WEBHOOK_TOKEN) ? { tableWebhookToken: env.CLAY_TABLE_WEBHOOK_TOKEN! } : {}),
+    }),
+  };
+  if (!has(env.APOLLO_API_KEY)) log.warn("[sales-os] APOLLO_API_KEY missing: Apollo enrichment disabled.");
+  if (!has(env.CLAY_TABLE_WEBHOOK_URL)) log.warn("[sales-os] CLAY_TABLE_WEBHOOK_URL missing: Clay enrichment disabled.");
+
+  return {
+    env, config, clock, ids, log, crm, apollo, fireflies, llm, notifier, stores, enrichers,
+    bus: overrides.bus ?? unboundBus,
+  };
+}
+
+/** Copy of config for read-only mode: no system-connected channel; email becomes a manual channel. Never mutates the input. */
+export function readOnlyConfig(config: AppConfig): AppConfig {
+  const manual = config.policy.manualChannels.includes("email") ? config.policy.manualChannels : ["email" as const, ...config.policy.manualChannels];
+  return { ...config, policy: { ...config.policy, connectedChannels: [], manualChannels: manual } };
+}
+
+export interface Runtime {
+  deps: Deps;
+  dispatcher: Dispatcher;
+  bus: MemoryBus | PgBossBus;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export interface RuntimeOptions {
+  overrides?: Partial<Deps> & { fetch?: typeof fetch };
+  registry?: HandlerRegistry;
+  dispatcher?: DispatcherOptions;
+  /** MemoryBus only: process published events in the background. Default true outside test. */
+  autoDrain?: boolean;
+}
+
+export async function buildRuntime(env: EnvConfig, config: AppConfig, opts: RuntimeOptions = {}): Promise<Runtime> {
+  const { bus: _ignored, ...overrides } = opts.overrides ?? {};
+  const base = await buildDeps(env, config, overrides);
+  const { bus: _placeholder, ...noBus } = base;
+  const dispatcher = createDispatcher(noBus, opts.registry ?? defaultRegistry, opts.dispatcher);
+  const bus = env.STORE === "postgres" && !overrides.stores
+    ? new PgBossBus({ connectionString: env.DATABASE_URL!, dispatcher, log: base.log })
+    : new MemoryBus(dispatcher, { autoDrain: opts.autoDrain ?? env.NODE_ENV !== "test", log: base.log });
+  dispatcher.setBus(bus);
+  const deps: Deps = { ...base, bus };
+  return {
+    deps, dispatcher, bus,
+    start: async () => { if (bus instanceof PgBossBus) await bus.start(); },
+    stop: async () => { if (bus instanceof PgBossBus) await bus.stop(); },
+  };
+}

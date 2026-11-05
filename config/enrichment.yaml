@@ -1,0 +1,16 @@
+# Enrichment (Apollo + Clay). Results are stored in Sales OS only; NOTHING is written to Zoho.
+# Every provider lookup costs credits: caps are hard, per provider, per UTC day, per reason.
+providers: [apollo, clay]
+backfillDailyCap: 50      # existing Zoho leads per day (enrichmentBackfill job)
+newLeadDailyCap: 100      # new Zoho leads per day (newLeadsSync job)
+onDemandDailyCap: 25      # console "Enrich" requests per day
+onDemandPerUserDailyCap: 10  # console "Enrich" requests per user per provider per day
+forceMinHours: 72         # manager force still needs this many hours since the last attempt
+refreshDays: 90           # skip leads enriched within this many days (manager/ops may force)
+excludedStatuses: ["Dead Lead", "Lead Lost", "Looking For Job", "Junk Lead"]   # raw Zoho Lead_Status values
+apollo:
+  revealPersonalEmails: false   # costs credits
+  revealPhone: false            # mobile costs ~8 credits and needs a webhook_url; keep off
+  searchPullEnabled: false      # legacy People Search pull job (apolloPoll); off by default
+clay:
+  enabled: true                 # also requires CLAY_TABLE_WEBHOOK_URL

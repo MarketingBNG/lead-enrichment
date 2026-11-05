@@ -1,0 +1,5 @@
+# Console access is Google sign-in only; Zoho does not decide access.
+# Identifying settings live in env, never in this file:
+#   ALLOWED_EMAIL_DOMAINS (comma-separated, required in production), MANAGER_EMAILS, OPS_ADMIN_EMAILS.
+# Everyone in an allowed domain who is not listed in those env vars gets defaultRole.
+defaultRole: salesperson

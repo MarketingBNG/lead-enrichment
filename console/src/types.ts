@@ -1,0 +1,238 @@
+/**
+ * Types mirrored from service/src/schemas and service/src/ports.
+ * Copied by hand on purpose: the console never imports across packages.
+ */
+
+export type Role = "salesperson" | "manager" | "ops_admin";
+export interface Me { id: string; name: string; email: string; role: Role; zohoUserId: string | null }
+export interface AdminUser { email: string; name: string | null; role: Role; source: "env" | "db" | "default"; lastSeenAt: string | null; locked: boolean }
+
+export type RecordType = "lead" | "contact" | "account" | "opportunity" | "task" | "event" | "conversation";
+export interface RecordRef { type: RecordType; id: string }
+
+export type Channel = "email" | "linkedin" | "whatsapp" | "call";
+export type Confidence = "high" | "medium" | "low";
+
+export type OpportunityStage =
+  | "discovery" | "qualified_opportunity" | "demo_presentation" | "proposal" | "negotiation"
+  | "won" | "lost" | "delivery_in_progress" | "delivery_completed" | "deal_complete";
+
+export const STAGE_LABELS: Record<OpportunityStage, string> = {
+  discovery: "Discovery",
+  qualified_opportunity: "Qualified Opportunity",
+  demo_presentation: "Demo / Presentation",
+  proposal: "Proposal",
+  negotiation: "Negotiation",
+  won: "Won",
+  lost: "Lost",
+  delivery_in_progress: "Project In Progress",
+  delivery_completed: "Project Completed",
+  deal_complete: "Deal Complete",
+};
+
+export const REVIEW_KINDS = [
+  "outreach_draft",
+  "discovery_facts",
+  "stage_suggestion",
+  "lead_quality",
+  "lead_conversion",
+  "handover",
+  "send_unknown",
+  "stale_escalation",
+] as const;
+export type ReviewKind = (typeof REVIEW_KINDS)[number];
+
+export const KIND_LABELS: Record<ReviewKind, string> = {
+  outreach_draft: "Outreach drafts",
+  discovery_facts: "Discovery facts",
+  stage_suggestion: "Stage suggestions",
+  lead_quality: "Lead quality",
+  lead_conversion: "Conversions",
+  handover: "Handovers",
+  send_unknown: "Send unknown",
+  stale_escalation: "Stale",
+};
+
+export type ReviewStatus = "pending" | "approved" | "rejected" | "superseded";
+
+export interface EvidenceSpan { quote: string; speaker?: string; startSeconds?: number }
+
+export type DiscoveryFieldKey =
+  | "problemStatement" | "useCase" | "currentProcess" | "painImpact" | "stakeholders"
+  | "budgetSignal" | "timeline" | "objections" | "competitorAlternative" | "nextStep" | "nextActionAt";
+
+export interface ExtractedField {
+  field: DiscoveryFieldKey;
+  value: unknown;
+  confidence: Confidence;
+  evidence: EvidenceSpan[];
+  requiresValidation: boolean;
+}
+
+export type RiskFlag = "unverified_claim" | "pricing_commitment" | "sensitive_personal_data" | "aggressive_tone" | "other";
+
+export interface OutreachDraftPayload {
+  channel: Channel;
+  sequenceStep: number;
+  subject?: string;
+  body: string;
+  talkingPoints: string[];
+  toEmail?: string;
+  /** Present when the draft service passes through the LLM risk flags (§11). */
+  riskFlags?: RiskFlag[];
+}
+export interface DiscoveryFactsPayload {
+  conversationId: string;
+  fields: ExtractedField[];
+  summary: string;
+  actionItems: string[];
+  proposedConversion: boolean;
+}
+export interface StageSuggestionPayload { from: OpportunityStage | null; to: OpportunityStage; evidence: string }
+export interface LeadQualityPayload {
+  reason: "ambiguous_match" | "invalid_record" | "adopt_legacy" | "existing_customer_contact";
+  input: unknown;
+  candidates: RecordRef[];
+  detail?: string;
+}
+export interface ConversionPayload { leadId: string; dealName: string; meetingId?: string }
+export interface HandoverPayload {
+  opportunityId: string;
+  checklist: { item: string; done: boolean }[];
+  receivingOwnerId?: string;
+}
+export interface SendUnknownPayload { draftReviewId: string; attemptId: string; error: string }
+export interface StalePayload { daysSinceActivity: number; level: "owner" | "manager" }
+
+export interface ReviewItem {
+  id: string;
+  kind: ReviewKind;
+  status: ReviewStatus;
+  record: RecordRef;
+  assigneeId?: string;
+  title: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  decisionNote?: string;
+  edits?: Record<string, unknown>;
+  idempotencyKey: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  record: RecordRef;
+  action: string;
+  fields: Record<string, { before?: unknown; after?: unknown }>;
+  source: string;
+  workflowVersion: string;
+  actorType: "human" | "system";
+  actorId: string;
+  reason: string;
+}
+
+export interface ReviewDetail { item: ReviewItem; record: Record<string, unknown> | null; audit: AuditEntry[] }
+
+export interface NextAction {
+  id: string;
+  type: string;
+  subject: string;
+  dueAt: string;
+  ownerId: string;
+  status: "open" | "done" | "cancelled";
+  source: "system" | "human";
+  rationale?: string;
+  linked: RecordRef;
+}
+export type QueueItem = NextAction & { recordTitle: string; overdue: boolean };
+
+export interface PreCallBrief {
+  record: RecordRef;
+  who: { name: string; role?: string; company: string; accountOwner?: string };
+  whyNow: string[];
+  hypothesis: string;
+  history: { at: string; type: string; outcome?: string }[];
+  openTasks: { subject: string; dueAt: string }[];
+  opener: string;
+  questions: string[];
+  watchOuts: string[];
+  goal: string;
+  generatedAt: string;
+  provenance: { hypothesis: "generated"; opener: "generated"; questions: "generated" | "playbook" };
+}
+
+export interface ManagerOverview {
+  stale: Array<Record<string, unknown>>;
+  overdue: Array<Record<string, unknown>>;
+  stageAging: { stage: string; count: number; avgDays: number }[];
+  nextActionCoverage: { leads: number; opportunities: number };
+  funnel: Record<string, number>;
+}
+
+export interface EventEnvelope {
+  event_id: string;
+  event_type: string;
+  occurred_at: string;
+  source: string;
+  object_type: RecordType;
+  object_id: string;
+  idempotency_key: string;
+  payload_version: "1.0";
+  data: Record<string, unknown>;
+}
+export interface DeadLetter { id: string; eventId: string; event: EventEnvelope; reason: string; createdAt: string; replayedAt?: string }
+export interface OpsSummary {
+  eventsByStatus: Record<string, number>;
+  deadLetterCount: number;
+  backlog: number;
+  duplicateRate: number;
+  errorRate: number;
+}
+
+/* ---------- Leads and enrichment (Zoho is read-only; enrichment lives in Sales OS) ---------- */
+export type EnrichmentProvider = "apollo" | "clay";
+export type EnrichmentStatus = "none" | "requested" | "done" | "not_found" | "failed";
+export interface LeadRow {
+  id: string;
+  company: string;
+  firstName?: string;
+  lastName: string;
+  title?: string;
+  email?: string;
+  phone?: string;
+  linkedinUrl?: string;
+  domain?: string;
+  industry?: string;
+  country?: string;
+  employeeCount?: number;
+  ownerId?: string;
+  status: string | null;
+  rawStatus?: string;
+  legacyStatus?: string;
+  createdAt?: string;
+  enrichment?: { status: EnrichmentStatus; lastEnrichedAt: string | null; providers: EnrichmentProvider[] };
+  [k: string]: unknown;
+}
+export interface LeadPage { items: LeadRow[]; nextCursor: string | null }
+export interface EnrichedField { value: unknown; source: EnrichmentProvider; at: string }
+export interface EnrichmentHistoryItem {
+  id: string; provider: EnrichmentProvider; status: Exclude<EnrichmentStatus, "none">;
+  reason: "new" | "backfill" | "on_demand"; requestedBy?: string; requestedAt: string; completedAt?: string; error?: string;
+}
+export interface LeadDetail {
+  lead: LeadRow;
+  profile: { zohoLeadId: string; fields: Record<string, EnrichedField>; lastEnrichedAt: string | null };
+  history: EnrichmentHistoryItem[];
+}
+export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found";
+export interface EnqueueResult { status: EnqueueStatus; providers: { provider: EnrichmentProvider; status: string; enrichmentId?: string }[] }
+export interface EnrichmentUsage {
+  day: string;
+  providers: EnrichmentProvider[];
+  caps: { new: number; backfill: number; on_demand: number; on_demand_per_user?: number };
+  used: { provider: EnrichmentProvider; bucket: string; used: number }[];
+  queue: Record<string, number>;
+  refreshDays: number;
+}

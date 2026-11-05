@@ -1,0 +1,20 @@
+# D1 placeholder: confirm with sales leadership.
+# Hard gates disqualify. Signals add weight to a 0-100 score.
+version: "2026-11-05-draft"
+requiredFields: [person.lastName, company.name]
+hardGates:
+  - { name: contactable, field: person.email, op: exists, failReason: "No verified email" }
+  - { name: has_domain, field: company.domain, op: exists, failReason: "No company domain" }
+  - name: not_job_seeker
+    field: person.title
+    op: matches
+    value: "^(?!.*(student|intern|job seeker|looking for)).*$"
+    failReason: "Not a buyer (job seeker or student)"
+signals:
+  - { name: us_india_cross_border, field: company.countries, op: contains_any, value: ["US", "United States", "India"], weight: 30 }
+  - { name: smb_midmarket_size, field: company.employeeCount, op: gte, value: 10, weight: 20 }
+  - { name: not_too_large, field: company.employeeCount, op: lte, value: 2000, weight: 10 }
+  - { name: finance_leader, field: person.title, op: matches, value: "(cfo|finance|founder|ceo|owner|controller|director)", weight: 25 }
+  - { name: target_industry, field: company.industry, op: in, value: ["Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services"], weight: 15 }
+qualifyThreshold: 40
+priority: { P1: 70, P2: 50 }

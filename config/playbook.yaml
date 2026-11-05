@@ -1,0 +1,20 @@
+stageGoals:
+  lead: "Book a 20-minute discovery call"
+  discovery: "Confirm the problem and stakeholders, and agree the next meeting"
+  qualified_opportunity: "Agree the demo or proposal plan and the decision process"
+  demo_presentation: "Surface objections and agree the proposal scope"
+  proposal: "Walk through the proposal and confirm the decision timeline"
+  negotiation: "Agree terms and the close plan"
+questionBank:
+  default:
+    - "How are you handling finance and compliance across the US and India today?"
+    - "Who owns month-end close and reporting right now?"
+    - "What triggered you to look at this now?"
+    - "Who else would be involved in a decision like this?"
+    - "What would a good outcome look like in the next 90 days?"
+    - "What have you tried so far, and what did not work?"
+valueProps:
+  - "Fractional CFO and accounting for US-India cross-border businesses"
+  - "US incorporation, tax and compliance handled end to end"
+  - "Investor-ready reporting and month-end close"
+senderSignature: "Your Company"

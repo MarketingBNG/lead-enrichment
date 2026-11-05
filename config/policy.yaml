@@ -1,0 +1,28 @@
+# §11 safety rail, plus placeholders for D3, D4, D5, D6, D13 and D14.
+autoSendEnabled: false          # Never set to true without an explicit, documented policy decision
+# ZOHO_READ_ONLY=true (default): connectedChannels is treated as [] and email as manual. Nothing is sent through Zoho.
+connectedChannels: [email]
+manualChannels: [linkedin, whatsapp, call]
+extraction:
+  commerciallyImportantFields: [budgetSignal, timeline, stakeholders, nextActionAt, competitorAlternative]
+  autoApplyMinConfidence: never # In v1, every extracted fact goes through human review
+nurtureEligibleLossReasons: ["Future Interest", "Lack of response", "Price", "Expectation Mismatch"]
+nurtureReactivationDays: 90
+conversion: { trigger: meeting_scheduled_or_engaged, initialStage: discovery }
+collision: { rerouteOwned: false, overwriteHumanValues: false, adoptLegacyRequiresOwnerApproval: true }
+transcripts: { storeRaw: false, retentionDays: 365, viewerRoles: [salesperson, manager] }
+handoverChecklist:
+  - "Scope confirmed with customer"
+  - "Receiving delivery owner confirmed"
+  - "Engagement letter signed (EL_Signed)"
+  - "Payment terms and first invoice confirmed"
+  - "Zoho Projects created (Projects_Created)"
+  - "Customer expectations and key contacts documented"
+stageEvidence:
+  discovery: [discovery.problemStatement, discovery.stakeholders]
+  qualified_opportunity: [discovery.problemStatement, discovery.useCase, discovery.timeline, discovery.budgetSignal, nextActionAt]
+  demo_presentation: [stageEvidence, nextActionAt]
+  proposal: [amount, stageEvidence, nextActionAt]
+  negotiation: [amount, stageEvidence, nextActionAt]
+  won: [amount, stageEvidence]
+  lost: [lossReason]

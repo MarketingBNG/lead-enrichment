@@ -1,0 +1,97 @@
+/** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
+import type {
+  AdminUser, Role,
+  Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
+  ReviewDetail, ReviewItem, ReviewKind,
+  EnqueueResult, EnrichmentUsage, LeadDetail, LeadPage,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public body: unknown) {
+    super(message);
+  }
+  get isConflict() { return this.status === 409; }
+  get isUnauthorized() { return this.status === 401; }
+}
+
+function messageFrom(body: unknown, fallback: string): string {
+  if (body && typeof body === "object") {
+    const b = body as Record<string, unknown>;
+    for (const k of ["message", "error", "detail"]) {
+      if (typeof b[k] === "string" && b[k]) return b[k] as string;
+    }
+  }
+  if (typeof body === "string" && body) return body;
+  return fallback;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: "include",
+    headers: body !== undefined ? { "content-type": "application/json", accept: "application/json" } : { accept: "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let parsed: unknown = undefined;
+  if (text) {
+    try { parsed = JSON.parse(text); } catch { parsed = text; }
+  }
+  if (!res.ok) throw new ApiError(res.status, messageFrom(parsed, `${res.status} ${res.statusText}`), parsed);
+  return parsed as T;
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+  me: () => request<Me>("GET", "/sapi/me"),
+  devLogin: (userId: string) => request<unknown>("POST", "/sapi/auth/dev-login", { userId }),
+  authConfig: () => request<{ devLogin: boolean }>("GET", "/sapi/auth/config"),
+  logout: () => request<unknown>("POST", "/sapi/auth/logout"),
+  adminUsers: () => request<AdminUser[]>("GET", "/sapi/admin/users"),
+  setUserRole: (email: string, role: Role) => request<unknown>("PUT", `/sapi/admin/users/${enc(email)}`, { role }),
+
+  listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (q.kind) p.set("kind", q.kind);
+    p.set("status", q.status ?? "pending");
+    if (q.mine) p.set("mine", "1");
+    if (q.limit) p.set("limit", String(q.limit));
+    return request<ReviewItem[]>("GET", `/sapi/reviews?${p}`);
+  },
+  getReview: (id: string) => request<ReviewDetail>("GET", `/sapi/reviews/${enc(id)}`),
+  approve: (id: string, body: { edits?: Record<string, unknown>; note?: string }) =>
+    request<{ item: ReviewItem; result: unknown }>("POST", `/sapi/reviews/${enc(id)}/approve`, body),
+  reject: (id: string, note: string) => request<{ item: ReviewItem }>("POST", `/sapi/reviews/${enc(id)}/reject`, { note }),
+  markSent: (reviewId: string, channel: Channel) =>
+    request<unknown>("POST", `/sapi/outreach/${enc(reviewId)}/mark-sent`, { channel }),
+  markReplied: (type: string, id: string, channel: Channel, note?: string) =>
+    request<unknown>("POST", `/sapi/records/${enc(type)}/${enc(id)}/mark-replied`, { channel, note }),
+
+  brief: (type: string, id: string, refresh = false) =>
+    request<PreCallBrief>("GET", `/sapi/briefs/${enc(type)}/${enc(id)}${refresh ? "?refresh=1" : ""}`),
+  queue: () => request<{ items: QueueItem[] }>("GET", "/sapi/queue"),
+  record: (type: string, id: string) => request<Record<string, unknown>>("GET", `/sapi/records/${enc(type)}/${enc(id)}`),
+
+  managerOverview: () => request<ManagerOverview>("GET", "/sapi/manager/overview"),
+  deadLetters: () => request<DeadLetter[]>("GET", "/sapi/ops/dead-letters"),
+  replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
+  opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
+
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; cursor?: string } = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+    const s = p.toString();
+    return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
+  },
+  getLead: (id: string) => request<LeadDetail>("GET", `/sapi/leads/${enc(id)}`),
+  /** 429 (capped) is returned as a result, not thrown. */
+  enrichLead: async (id: string, force = false): Promise<EnqueueResult> => {
+    try { return await request<EnqueueResult>("POST", `/sapi/leads/${enc(id)}/enrich`, force ? { force: true } : {}); }
+    catch (e) {
+      if (e instanceof ApiError && e.status === 429 && e.body && typeof e.body === "object") return e.body as EnqueueResult;
+      throw e;
+    }
+  },
+  enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
+};

@@ -1,0 +1,44 @@
+/** Ops routes (ops_admin): dead letters, replay, event summary. */
+import type { FastifyInstance } from "fastify";
+import { rate } from "../../core/index.js";
+import type { Deps } from "../../deps.js";
+import { EventStatus } from "../../schemas/events.js";
+import { requireRole } from "../auth.js";
+import { HttpError, type RouteCtx } from "../types.js";
+
+const COUNT_LIMIT = 100_000;
+
+/** Counts events per status. The EventStore has no count(), so this lists with a high limit. */
+export async function eventsByStatus(deps: Pick<Deps, "stores">): Promise<Record<EventStatus, number>> {
+  const out = {} as Record<EventStatus, number>;
+  for (const s of EventStatus.options) out[s] = (await deps.stores.events.list({ status: s, limit: COUNT_LIMIT })).length;
+  return out;
+}
+
+export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
+  const { deps, dispatcher } = ctx;
+  const ops = { preHandler: requireRole("ops_admin") };
+
+  api.get("/ops/dead-letters", ops, async () => deps.stores.deadLetters.list(200));
+
+  api.post<{ Params: { id: string } }>("/ops/dead-letters/:id/replay", ops, async (req) => {
+    const dl = await deps.stores.deadLetters.get(req.params.id);
+    if (!dl) throw new HttpError(404, "not_found");
+    if (dl.replayedAt) throw new HttpError(409, "already replayed");
+    deps.log.info({ deadLetterId: dl.id, eventId: dl.eventId, by: req.user?.id }, "dead letter replay requested");
+    const outcome = await dispatcher.replay(dl.id);
+    return { outcome };
+  });
+
+  api.get("/ops/summary", ops, async () => {
+    const byStatus = await eventsByStatus(deps);
+    const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
+    return {
+      eventsByStatus: byStatus,
+      deadLetterCount: await deps.stores.deadLetters.count(),
+      backlog: byStatus.received + byStatus.processing + byStatus.failed,
+      duplicateRate: rate(byStatus.skipped_duplicate, total),
+      errorRate: rate(byStatus.failed + byStatus.dead_lettered, total),
+    };
+  });
+}

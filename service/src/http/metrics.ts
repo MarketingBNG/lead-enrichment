@@ -1,0 +1,43 @@
+/** GET /healthz and GET /metrics (Prometheus text exposition format 0.0.4). */
+import type { FastifyInstance } from "fastify";
+import type { Deps } from "../deps.js";
+import { ReviewKind } from "../schemas/review.js";
+import { eventsByStatus } from "./routes/ops.js";
+
+const COUNT_LIMIT = 100_000;
+
+function esc(v: string): string {
+  return v.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
+}
+
+export async function renderMetrics(deps: Deps, startedAt: Date): Promise<string> {
+  const lines: string[] = [];
+  const metric = (name: string, help: string, type: "gauge" | "counter", samples: [Record<string, string>, number][]) => {
+    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
+    for (const [labels, value] of samples) {
+      const l = Object.entries(labels).map(([k, v]) => `${k}="${esc(v)}"`).join(",");
+      lines.push(`${name}${l ? `{${l}}` : ""} ${value}`);
+    }
+  };
+
+  const byStatus = await eventsByStatus(deps);
+  metric("events_by_status", "Events in the operational store by status.", "gauge",
+    Object.entries(byStatus).map(([status, n]) => [{ status }, n]));
+  metric("dead_letters_total", "Dead-lettered events.", "gauge", [[{}, await deps.stores.deadLetters.count()]]);
+  const pending: [Record<string, string>, number][] = [];
+  for (const kind of ReviewKind.options) {
+    pending.push([{ kind }, (await deps.stores.reviews.list({ kind, status: "pending", limit: COUNT_LIMIT })).length]);
+  }
+  metric("reviews_pending_by_kind", "Pending review items by kind.", "gauge", pending);
+  const uptime = Math.max(0, (deps.clock.now().getTime() - startedAt.getTime()) / 1000);
+  metric("process_uptime_seconds", "Seconds since the HTTP server was built.", "gauge", [[{}, uptime]]);
+  return lines.join("\n") + "\n";
+}
+
+export function registerHealthAndMetrics(app: FastifyInstance, deps: Deps, startedAt: Date): void {
+  app.get("/healthz", async () => ({ ok: true }));
+  app.get("/metrics", async (_req, reply) => {
+    reply.header("content-type", "text/plain; version=0.0.4; charset=utf-8");
+    return renderMetrics(deps, startedAt);
+  });
+}
