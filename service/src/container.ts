@@ -30,6 +30,11 @@ export class MissingCredentialsError extends Error {
   }
 }
 
+/** Production without ANTHROPIC_API_KEY: never fakes output, fails each AI call with a clear reason. */
+const disabledLlm: LlmPort = {
+  structured: async ({ task }) => { throw new Error(`AI is disabled (ANTHROPIC_API_KEY not set): cannot run "${task}"`); },
+};
+
 /** Placeholder bus until buildRuntime binds the real one; publishing through it is a bug. */
 const unboundBus = { publish: async () => { throw new Error("bus not bound: use buildRuntime()"); } };
 
@@ -49,7 +54,6 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   const zohoOk = has(env.ZOHO_CLIENT_ID, env.ZOHO_CLIENT_SECRET, env.ZOHO_REFRESH_TOKEN);
   const llmOk = has(env.ANTHROPIC_API_KEY);
   if (prod && !overrides.crm && !zohoOk) missing.push("ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN");
-  if (prod && !overrides.llm && !llmOk) missing.push("ANTHROPIC_API_KEY");
   if (prod && !overrides.stores && env.STORE !== "postgres") missing.push("STORE=postgres");
   if (prod && !overrides.stores && !has(env.DATABASE_URL)) missing.push("DATABASE_URL");
   if (missing.length) throw new MissingCredentialsError(missing);
@@ -78,7 +82,11 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   let llm: LlmPort;
   if (overrides.llm) llm = overrides.llm;
   else if (llmOk) llm = createAnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log });
-  else { log.warn("[sales-os] ANTHROPIC_API_KEY missing: using FakeLlm canned drafts."); llm = new FakeLlm(); }
+  else if (prod) {
+    // Optional in production: AI drafts, briefs and extraction are off; everything else runs.
+    log.warn("[sales-os] ANTHROPIC_API_KEY missing: AI drafts, briefs and extraction are disabled.");
+    llm = disabledLlm;
+  } else { log.warn("[sales-os] ANTHROPIC_API_KEY missing: using FakeLlm canned drafts."); llm = new FakeLlm(); }
 
   const notifier: Notifier = overrides.notifier
     ?? (has(env.ALERT_WEBHOOK_URL) ? webhookNotifier({ url: env.ALERT_WEBHOOK_URL!, fetch: f, log }) : logNotifier(log));
