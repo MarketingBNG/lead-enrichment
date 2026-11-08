@@ -32,7 +32,9 @@ async function proxy(req: Request, ctx: Ctx): Promise<Response> {
   }
 
   const session = await auth();
-  const email = session?.user?.email;
+  // Development only: AUTH_DISABLED=true signs every request as a fixed user, no Google sign-in needed.
+  const authDisabled = !isProd && process.env.AUTH_DISABLED === "true";
+  const email = session?.user?.email ?? (authDisabled ? (process.env.AUTH_DISABLED_EMAIL ?? "marketing@usaindiacfo.com") : undefined);
   if (email && !isAuth) {
     const secret = process.env.SERVICE_SHARED_SECRET;
     if (!secret) return Response.json({ error: "SERVICE_SHARED_SECRET is not configured" }, { status: 500 });

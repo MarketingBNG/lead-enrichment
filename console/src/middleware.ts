@@ -8,6 +8,8 @@ export default auth((req) => {
   const { pathname, search } = req.nextUrl;
   if (pathname === "/login" || pathname.startsWith("/api/auth/") || pathname.startsWith("/sapi/")) return NextResponse.next();
   if (req.auth?.user?.email) return NextResponse.next();
+  // Development only: AUTH_DISABLED=true skips sign-in entirely (the /sapi proxy acts as AUTH_DISABLED_EMAIL).
+  if (process.env.NODE_ENV !== "production" && process.env.AUTH_DISABLED === "true") return NextResponse.next();
   // Development only: a service dev-login cookie stands in for a Google session.
   if (process.env.NODE_ENV !== "production" && req.cookies.get(DEV_COOKIE)) return NextResponse.next();
   const url = new URL("/login", req.nextUrl.origin);
