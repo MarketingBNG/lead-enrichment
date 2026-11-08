@@ -182,7 +182,13 @@ export const EnrichmentConfig = z.object({
     monthlyCap: z.number().int().min(0).default(450),
     refreshDays: z.number().int().min(0).default(90),
     /** Server-side web searches per lead (bounded by the API). */
-    maxWebSearches: z.number().int().min(0).max(10).default(3),
+    maxWebSearches: z.number().int().min(0).max(10).default(5),
+    /** Find other decision makers at the company: Claude (web) + Apollo People Search (FREE, no credits). */
+    findDecisionMakers: z.object({
+      enabled: z.boolean().default(true),
+      apolloSeniorities: z.array(z.string()).default(["owner", "founder", "c_suite", "partner", "vp", "head", "director"]),
+      maxApolloResults: z.number().int().min(0).max(25).default(10),
+    }).default({}),
     /** Anthropic server tool type. web_search_20260209 needs a newer SDK (see adapters/llm/anthropic.ts). */
     webSearchTool: z.string().default("web_search_20250305"),
     blockedDomains: z.array(z.string()).default([]),

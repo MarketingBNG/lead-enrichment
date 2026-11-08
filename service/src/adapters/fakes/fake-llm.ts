@@ -1,6 +1,6 @@
 /** Deterministic LlmPort fake. Records every call; output is validated with the caller's schema like the real adapter. */
 import type { LlmPort, LlmUsage, WebSearchOptions } from "../../ports/index.js";
-import type { ResearchData } from "../../schemas/research.js";
+import type { ResearchLlmData } from "../../schemas/research.js";
 import type { BriefLlmOutput } from "../../schemas/brief.js";
 import type { DiscoveryExtractionLlmOutput, OutreachDraftLlmOutput } from "../../schemas/llm.js";
 
@@ -63,7 +63,7 @@ export const defaultResponders: Record<string, LlmResponder> = {
       riskFlags: [],
     };
   },
-  lead_research: ({ prompt }): ResearchData => {
+  lead_research: ({ prompt }): ResearchLlmData => {
     const title = firstMatch(prompt, /"title":\s*"([^"]*)"/i) ?? "";
     const company = firstMatch(prompt, /"name":\s*"([^"]*)"/i) ?? "the company";
     const country = firstMatch(prompt, /"country":\s*"([^"]*)"/i);
@@ -76,6 +76,7 @@ export const defaultResponders: Record<string, LlmResponder> = {
         crossBorderEvidence: ["Demo: India engineering office"], website: null, signals: [], publiclyListed: false,
       },
       poc: { decisionMaker: dm, confirmedTitle: title || null, reasoning: "Demo verdict from the Zoho title.", linkedinFound: false },
+      contacts: [{ name: "Demo Founder", title: "Founder & CEO", linkedinUrl: null, decisionMaker: "yes", evidence: "Demo: team page", sourceUrl: null }],
       sources: [{ url: "https://example.com/demo", note: "demo source" }],
       confidence: "low",
     };

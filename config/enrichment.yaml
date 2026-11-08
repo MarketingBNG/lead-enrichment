@@ -41,5 +41,11 @@ research:
   onDemandDailyCap: 10
   monthlyCap: 450              # hard stop: ~$55/month on Sonnet, ~$100 on Opus
   refreshDays: 90
-  maxWebSearches: 3
+  maxWebSearches: 5             # more searches = deeper research (~$0.01 each + tokens)
+  # Other decision makers at the company: Claude (web) + Apollo People Search (free; reveals nothing).
+  # "Reveal" on a contact uses 1 Apollo credit (on-demand cap).
+  findDecisionMakers:
+    enabled: true
+    apolloSeniorities: [owner, founder, c_suite, partner, vp, head, director]
+    maxApolloResults: 10
   webSearchTool: web_search_20250305

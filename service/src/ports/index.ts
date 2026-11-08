@@ -115,7 +115,21 @@ export interface CrmPort {
 
 // ---------------------------------------------------------------- providers
 export interface LeadSourceBatch { items: { raw: unknown; input: EnrichedLeadInput }[]; nextCursor: string | null }
-export interface ApolloPort { pull(cursor: string | null): Promise<LeadSourceBatch> }
+export interface ApolloPersonHit {
+  apolloId: string; firstName: string; lastName?: string; title?: string; linkedinUrl?: string;
+  hasEmail?: boolean; hasDirectPhone?: boolean;
+}
+/** Revealed contact (People Enrichment; CONSUMES an Apollo credit). */
+export interface ApolloRevealed {
+  apolloId?: string; name: string; title?: string; email?: string; emailStatus?: string; phone?: string; linkedinUrl?: string; seniority?: string;
+}
+export interface ApolloPort {
+  pull(cursor: string | null): Promise<LeadSourceBatch>;
+  /** People API Search: FREE (no credits), never reveals email/phone. Senior people at a company domain. */
+  searchPeople?(q: { domain: string; seniorities: string[]; perPage?: number }): Promise<ApolloPersonHit[]>;
+  /** People Enrichment by Apollo id / LinkedIn / name+domain: 1 credit when found. null = not found (no charge). */
+  revealPerson?(q: { apolloId?: string; linkedinUrl?: string; firstName?: string; lastName?: string; domain?: string }): Promise<ApolloRevealed | null>;
+}
 
 export interface TranscriptSentence { speaker: string; text: string; startSeconds: number }
 export interface MeetingIntel {

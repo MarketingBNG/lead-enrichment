@@ -11,7 +11,8 @@ import { decideGate, triage } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
-import { ResearchLlmOutput } from "../schemas/research.js";
+import { ResearchLlmOutput, type ResearchData } from "../schemas/research.js";
+import { apolloDecisionMakers, mergeDecisionMakers } from "./contacts.js";
 
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.researchId ?? "");
@@ -52,9 +53,11 @@ export const handle: Handler = async (deps, event) => {
   });
 
   let usage: LlmUsage | undefined;
-  let data;
+  let llmOut;
+  // Apollo People Search is free and independent of the LLM: run both at once.
+  const apolloHits = apolloDecisionMakers(deps, tier0.companyDomain);
   try {
-    data = await deps.llm.structured({
+    llmOut = await deps.llm.structured({
       task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
       webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
       onUsage: (u) => { usage = u; },
@@ -68,6 +71,11 @@ export const handle: Handler = async (deps, event) => {
     return;
   }
 
+  const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+  const data: ResearchData = {
+    ...llmOut,
+    decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
+  };
   const gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
   const done = await deps.stores.research.complete(rec.id, {
     status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles, Telescope } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
@@ -11,6 +11,17 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+/** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
+export function usePollWhile(active: boolean, reload: () => void, ms = 4000) {
+  const fn = useRef(reload);
+  fn.current = reload;
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => fn.current(), ms);
+    return () => clearInterval(t);
+  }, [active, ms]);
+}
 
 export const PROVIDER_LABEL: Record<string, string> = { apollo: "Apollo", clay: "Clay" };
 
@@ -257,6 +268,8 @@ export function LeadsPage(_props: { me: Me }) {
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const reloadAll = () => { leads.reload(); usage.reload(); };
+  const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
+  usePollWhile(running, reloadAll);
 
   const apply = (e: FormEvent) => {
     e.preventDefault();

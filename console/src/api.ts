@@ -3,8 +3,7 @@ import type {
   AdminUser, Role,
   Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage,
-} from "./types";
+  EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -101,6 +100,14 @@ export const api = {
     try { return await request<EvaluateResult>("POST", `/sapi/leads/${enc(id)}/research`, force ? { force: true } : {}); }
     catch (e) {
       if (e instanceof ApiError && e.status === 429 && e.body && typeof e.body === "object") return e.body as EvaluateResult;
+      throw e;
+    }
+  },
+  /** Apollo People Enrichment for one decision maker (1 Apollo credit). 429/400/503 bodies are returned as results. */
+  revealContact: async (id: string, who: { apolloId?: string; linkedinUrl?: string; name?: string }): Promise<RevealResult> => {
+    try { return await request<RevealResult>("POST", `/sapi/leads/${enc(id)}/contacts/reveal`, who); }
+    catch (e) {
+      if (e instanceof ApiError && [400, 429, 503].includes(e.status) && e.body && typeof e.body === "object") return e.body as RevealResult;
       throw e;
     }
   },

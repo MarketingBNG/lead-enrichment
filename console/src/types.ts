@@ -239,7 +239,18 @@ export interface ResearchData {
   poc: { decisionMaker: "yes" | "likely" | "unlikely" | "unknown"; confirmedTitle: string | null; reasoning: string; linkedinFound: boolean };
   sources: { url: string; note: string }[];
   confidence: Confidence;
+  decisionMakers?: DecisionMakerContact[];
 }
+export type DmVerdict = "yes" | "likely" | "unlikely" | "unknown";
+export interface DecisionMakerContact {
+  name: string; title: string | null; decisionMaker: DmVerdict; source: "web" | "apollo" | "both";
+  linkedinUrl?: string | null; evidence?: string; sourceUrl?: string | null; apolloId?: string; hasEmail?: boolean; hasDirectPhone?: boolean;
+}
+export interface RevealedContact {
+  apolloId?: string; name: string; title?: string; email?: string; emailStatus?: string; phone?: string; linkedinUrl?: string;
+  revealedAt: string; revealedBy: string;
+}
+export interface RevealResult { status: "done" | "already_revealed" | "not_found" | "capped" | "unavailable" | "invalid"; contact?: RevealedContact }
 export interface LlmUsage { inputTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string }
 export interface ResearchRecord {
   id: string; zohoLeadId: string; status: Exclude<ResearchStatus, "none">; reason: "new" | "backfill" | "on_demand";
@@ -259,6 +270,7 @@ export interface LeadDetail {
   profile: { zohoLeadId: string; fields: Record<string, EnrichedField>; lastEnrichedAt: string | null };
   history: EnrichmentHistoryItem[];
   research?: { latest: ResearchRecord | null; lastDone: ResearchRecord | null; history: ResearchRecord[] };
+  revealedContacts?: RevealedContact[];
 }
 export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found"
   | "research_required" | "gate_hold";

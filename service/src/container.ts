@@ -72,7 +72,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
 
   let apollo: ApolloPort;
   if (overrides.apollo) apollo = overrides.apollo;
-  else if (has(env.APOLLO_API_KEY)) apollo = createApollo({ apiKey: env.APOLLO_API_KEY!, baseUrl: env.APOLLO_BASE_URL, fetch: f, clock, query: {} });
+  else if (has(env.APOLLO_API_KEY)) apollo = createApollo({ apiKey: env.APOLLO_API_KEY!, baseUrl: env.APOLLO_BASE_URL, fetch: f, clock, query: {}, revealPersonalEmails: config.enrichment.apollo.revealPersonalEmails });
   else { log.warn("[sales-os] APOLLO_API_KEY missing: Apollo pulls are disabled (FakeApollo returns nothing)."); apollo = new FakeApollo(); }
 
   let fireflies: MeetingIntelPort;

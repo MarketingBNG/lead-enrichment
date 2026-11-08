@@ -27,7 +27,33 @@ export const ResearchLlmOutput = z.object({
     reasoning: z.string().max(400),
     linkedinFound: z.boolean(),
   }),
+  /** Other leaders at the company found on the web (owners, founders, C-level, directors, finance heads). */
+  contacts: z.array(z.object({
+    name: z.string().max(120),
+    title: z.string().max(120).nullable(),
+    linkedinUrl: z.string().max(300).nullable(),
+    decisionMaker: DmVerdict,
+    evidence: z.string().max(200),
+    sourceUrl: z.string().max(300).nullable(),
+  })).max(6),
   sources: z.array(z.object({ url: z.string().max(300), note: z.string().max(160) })).max(8),
   confidence: z.enum(["high", "medium", "low"]),
 });
-export type ResearchData = z.infer<typeof ResearchLlmOutput>;
+export type ResearchLlmData = z.infer<typeof ResearchLlmOutput>;
+
+/** A decision-maker candidate at the lead's company: from the web (Claude), Apollo people search (free), or both. */
+export interface DecisionMakerContact {
+  name: string;
+  title: string | null;
+  decisionMaker: z.infer<typeof DmVerdict>;
+  source: "web" | "apollo" | "both";
+  linkedinUrl?: string | null;
+  evidence?: string;
+  sourceUrl?: string | null;
+  /** Apollo person id: lets "Reveal" match exactly (1 Apollo credit). */
+  apolloId?: string;
+  hasEmail?: boolean;
+  hasDirectPhone?: boolean;
+}
+/** Stored research: the LLM output plus the merged decision-maker list (older rows lack both new fields). */
+export type ResearchData = Omit<ResearchLlmData, "contacts"> & { contacts?: ResearchLlmData["contacts"]; decisionMakers?: DecisionMakerContact[] };

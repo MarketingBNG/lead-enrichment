@@ -2,10 +2,10 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope } from "lucide-react";
 import { api } from "../api";
 import { href } from "../router";
-import type { GateResult, Me, Presence, ResearchData, ResearchRecord } from "../types";
-import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, useAsync } from "../ui";
+import type { DecisionMakerContact, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact } from "../types";
+import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
-  DM_LABEL, EnrichmentBadge, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
+  DM_LABEL, EnrichmentBadge, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
   reasonLabel, tierOf, toastEnqueue, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -87,7 +87,76 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
   );
 }
 
-function ResearchPanel({ rec }: { rec: ResearchRecord | null | undefined }) {
+const SOURCE_LABEL: Record<DecisionMakerContact["source"], string> = { web: "Web", apollo: "Apollo", both: "Web + Apollo" };
+const dmTone = (v: string) => (v === "yes" || v === "likely" ? "ok" : v === "unlikely" ? "danger" : "neutral") as "ok" | "danger" | "neutral";
+const sameFirst = (a: string, b: string) => a.trim().split(/\s+/)[0]?.toLowerCase() === b.trim().split(/\s+/)[0]?.toLowerCase();
+
+/** Other decision makers at the company (web + free Apollo search). "Reveal" costs 1 Apollo credit. */
+function DecisionMakers({ leadId, list, revealed, reload }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const reveal = async (c: DecisionMakerContact) => {
+    const key = c.apolloId ?? c.linkedinUrl ?? c.name;
+    setBusy(key);
+    try {
+      const r = await api.revealContact(leadId, c.apolloId ? { apolloId: c.apolloId } : c.linkedinUrl ? { linkedinUrl: c.linkedinUrl } : { name: c.name });
+      if (r.status === "done") toastOk(`Revealed ${r.contact?.name}`, "1 Apollo credit used.");
+      else if (r.status === "already_revealed") toastOk("Already revealed", "No credit used.");
+      else if (r.status === "not_found") toastError(new Error("Apollo has no contact details for this person. No credit used."), "Not found");
+      else if (r.status === "capped") toastError(new Error("Today's Apollo on-demand limit is reached."), "Limit reached");
+      else if (r.status === "invalid") toastError(new Error("Need a LinkedIn URL or full name plus a company domain."), "Can't look up");
+      else toastError(new Error("Apollo is not configured."), "Unavailable");
+      reload();
+    } catch (e) { toastError(e); } finally { setBusy(null); }
+  };
+  const findRevealed = (c: DecisionMakerContact) => revealed.find((r) => (c.apolloId && r.apolloId === c.apolloId) || (c.linkedinUrl && r.linkedinUrl === c.linkedinUrl) || (!c.apolloId && !c.linkedinUrl && sameFirst(r.name, c.name)));
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle>Decision makers at this company</CardTitle>
+        <CardDescription>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (
+          <Table>
+            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Title</TableHead><TableHead>Decision maker</TableHead><TableHead>Found via</TableHead><TableHead>Contact</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {list.map((c) => {
+                const r = findRevealed(c);
+                const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
+                const src = safeUrl(c.sourceUrl ?? "");
+                const key = c.apolloId ?? c.linkedinUrl ?? c.name;
+                const canReveal = !!(c.apolloId || c.linkedinUrl);
+                return (
+                  <TableRow key={key}>
+                    <TableCell className="font-medium">
+                      {r?.name ?? c.name}
+                      {li && <a className="ml-1 inline-flex text-primary" href={li} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"><ExternalLink className="h-3 w-3" /></a>}
+                      {c.evidence && <div className="text-xs text-muted-foreground">{c.evidence}{src && <> · <a className="text-primary hover:underline" href={src} target="_blank" rel="noopener noreferrer">source</a></>}</div>}
+                    </TableCell>
+                    <TableCell>{r?.title ?? c.title ?? "—"}</TableCell>
+                    <TableCell><Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge></TableCell>
+                    <TableCell>{SOURCE_LABEL[c.source]}{c.hasEmail ? <div className="text-xs text-muted-foreground">email in Apollo</div> : null}</TableCell>
+                    <TableCell className="[overflow-wrap:anywhere]">
+                      {r ? (
+                        <div className="text-sm">{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
+                      ) : canReveal ? (
+                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
+                          {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
+                        </Button>
+                      ) : <span className="text-xs text-muted-foreground">No Apollo or LinkedIn match</span>}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
   return (
@@ -146,6 +215,7 @@ function ResearchPanel({ rec }: { rec: ResearchRecord | null | undefined }) {
           </CardContent>
         </Card>
       </div>
+      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} />
     </div>
   );
 }
@@ -153,6 +223,8 @@ function ResearchPanel({ rec }: { rec: ResearchRecord | null | undefined }) {
 export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const d = useAsync(() => api.getLead(id), [id]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
+  const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
+  usePollWhile(!!running, () => { d.reload(); usage.reload(); });
   const [busy, setBusy] = useState<"research" | "enrich" | "override" | "force" | null>(null);
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
@@ -255,7 +327,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           )}
         </TabsContent>
         <TabsContent value="research">
-          <ResearchPanel rec={research?.lastDone} />
+          <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} />
         </TabsContent>
         <TabsContent value="enriched">
           <Card>

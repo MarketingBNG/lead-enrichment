@@ -6,6 +6,8 @@
  *   POST /api/leads/:id/enrich {force?, includeExcluded?, override?}
  *        queue on_demand (per-user daily cap). With the gate on: 409 research_required / gate_hold unless override
  *        ("Enrich anyway", any role, audited). force/includeExcluded: manager/ops only
+ *   POST /api/leads/:id/contacts/reveal {apolloId?|linkedinUrl?|name?}  Apollo People Enrichment for one decision maker
+ *        (1 Apollo credit, on-demand cap; 429 when capped). Stored in Sales OS, audited.
  *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
 import type { FastifyInstance } from "fastify";
@@ -15,6 +17,8 @@ import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile } from "../../enrichment/profile.js";
 import type { EnrichmentRecord, ResearchRecord } from "../../ports/index.js";
+import { revealContact, revealedContacts } from "../../research/contacts.js";
+import { companyDomainOf } from "../../core/gate.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
@@ -70,14 +74,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
-    const [profile, history, research] = await Promise.all([
+    const [profile, history, research, contacts] = await Promise.all([
       getEnrichedProfile(deps, req.params.id),
       deps.stores.enrichment.forLead(req.params.id, 50),
       deps.stores.research.forLead(req.params.id, 20),
+      revealedContacts(deps, req.params.id),
     ]);
     // raw provider payloads stay server-side
     return {
-      lead, profile, history: history.map(({ data: _d, ...h }) => h),
+      lead, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
       research: {
         latest: research[0] ?? null,
         /** Latest row with research data (the latest row may be a newer skipped or failed one). */
@@ -94,6 +99,17 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     const res = await evaluateLead(deps, req.params.id, { reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never });
     const code = res.status === "queued" ? 202 : res.status === "research_capped" ? 429 : 200;
+    return reply.code(code).send(res);
+  });
+
+  api.post<{ Params: { id: string }; Body: { apolloId?: string; linkedinUrl?: string; name?: string } | undefined }>("/leads/:id/contacts/reveal", async (req, reply) => {
+    const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }) as never as Parameters<typeof companyDomainOf>[0];
+    const b = req.body ?? {};
+    const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : undefined);
+    const domain = companyDomainOf(lead, deps.config.enrichment.gate.freeMailDomains);
+    const q = { apolloId: str(b.apolloId), linkedinUrl: str(b.linkedinUrl), name: str(b.name), domain };
+    const res = await revealContact(deps, req.params.id, Object.fromEntries(Object.entries(q).filter(([, v]) => v)) as never, user(req).id);
+    const code = res.status === "capped" ? 429 : res.status === "invalid" ? 400 : res.status === "unavailable" ? 503 : 200;
     return reply.code(code).send(res);
   });
 
