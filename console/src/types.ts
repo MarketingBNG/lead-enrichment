@@ -260,8 +260,11 @@ export interface LlmUsage { inputTokens: number; outputTokens: number; webSearch
 export interface ResearchRecord {
   id: string; zohoLeadId: string; status: Exclude<ResearchStatus, "none">; reason: "new" | "backfill" | "on_demand";
   requestedBy?: string; model?: string; promptVersion?: string; data?: ResearchData; gate?: GateResult; usage?: LlmUsage;
-  error?: string; requestedAt: string; completedAt?: string;
+  error?: string; requestedAt: string; completedAt?: string; feedback?: ResearchFeedback;
 }
+export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" | "triggers" | "outreach";
+export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
+export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
 export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
 export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
 export interface LeadPage { items: LeadRow[]; nextCursor: string | null }
@@ -292,6 +295,7 @@ export interface EnrichmentUsage {
     enabled: boolean; available: boolean; model: string;
     caps: { new: number; backfill: number; on_demand: number; monthly: number };
     usedThisMonth: number; month: string; maxWebSearches: number; refreshDays: number;
+    accuracy?: Record<FeedbackPart, { correct: number; wrong: number }>;
   };
   gate?: {
     enabled: boolean; minPreScore: number; maxEmployees?: number; holdPublicCompanies?: boolean; requireUsPresence?: boolean;

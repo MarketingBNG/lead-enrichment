@@ -10,3 +10,6 @@ config/local/
 
 # meeting transcripts (local only)
 Nov-*.md
+
+# accuracy test sheets (real lead data)
+research-eval*.csv

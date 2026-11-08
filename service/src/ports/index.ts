@@ -414,7 +414,13 @@ export interface ResearchRecord {
   requestedAt: string;
   dispatchedAt?: string;
   completedAt?: string;
+  /** Human 👍/👎 per part of the research (accuracy tracking). */
+  feedback?: ResearchFeedback;
 }
+export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" | "triggers" | "outreach";
+export const FEEDBACK_PARTS: FeedbackPart[] = ["company", "poc", "decisionMakers", "financeHead", "triggers", "outreach"];
+export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
+export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
 export interface ResearchStore {
   /** Idempotent on requestKey: created=false returns the existing row. */
   create(r: { zohoLeadId: string; requestKey: string; reason: EnrichmentReason; day: string; requestedBy?: string; status: "requested" | "skipped"; gate?: import("../core/gate.js").GateResult }): Promise<{ record: ResearchRecord; created: boolean }>;
@@ -428,6 +434,10 @@ export interface ResearchStore {
   markDispatched(id: string): Promise<boolean>;
   clearDispatched(id: string): Promise<void>;
   countByStatus(): Promise<Record<ResearchStatus, number>>;
+  /** Sets (or with null clears) one part's feedback; returns the updated record, null if missing. */
+  setFeedback(id: string, part: FeedbackPart, entry: FeedbackEntry | null): Promise<ResearchRecord | null>;
+  /** Correct / wrong counts per part across all research (latest verdict per row and part). */
+  feedbackStats(): Promise<Record<FeedbackPart, { correct: number; wrong: number }>>;
 }
 
 // ---------------------------------------------------------------- bus

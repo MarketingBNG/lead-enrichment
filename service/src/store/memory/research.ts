@@ -1,5 +1,5 @@
 /** In-memory ResearchStore. Every check-and-mutate runs without an await in between (atomic on one event loop). */
-import type { Clock, IdGen, ResearchRecord, ResearchStatus, ResearchStore } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
 import { ID_PREFIX } from "../shared.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -58,6 +58,19 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       for (const r of rows.values()) out[r.status]++;
+      return out;
+    },
+    async setFeedback(id, part, entry) {
+      const cur = rows.get(id);
+      if (!cur) return null;
+      const fb = { ...(cur.feedback ?? {}) };
+      if (entry) fb[part] = clone(entry); else delete fb[part];
+      if (Object.keys(fb).length) cur.feedback = fb; else delete cur.feedback;
+      return clone(cur);
+    },
+    async feedbackStats() {
+      const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
+      for (const r of rows.values()) for (const [p, e] of Object.entries(r.feedback ?? {})) if (e && out[p as FeedbackPart]) out[p as FeedbackPart][e.verdict]++;
       return out;
     },
   };

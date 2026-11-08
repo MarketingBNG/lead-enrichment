@@ -8,6 +8,7 @@
  *        ("Enrich anyway", any role, audited). force/includeExcluded: manager/ops only
  *   POST /api/leads/:id/contacts/reveal {apolloId?|linkedinUrl?|name?}  Apollo People Enrichment for one decision maker
  *        (1 Apollo credit, on-demand cap; 429 when capped). Stored in Sales OS, audited.
+ *   POST /api/leads/:id/research/:rid/feedback {part, verdict: correct|wrong|null, note?}  accuracy tracking
  *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
 import type { FastifyInstance } from "fastify";
@@ -16,7 +17,7 @@ import { HttpError } from "../types.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile } from "../../enrichment/profile.js";
-import type { EnrichmentRecord, ResearchRecord } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { companyDomainOf } from "../../core/gate.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
@@ -106,6 +107,20 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return reply.code(code).send(res);
   });
 
+  api.post<{ Params: { id: string; rid: string }; Body: { part?: unknown; verdict?: unknown; note?: unknown } | undefined }>("/leads/:id/research/:rid/feedback", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const b = req.body ?? {};
+    const part = String(b.part ?? "") as FeedbackPart;
+    if (!FEEDBACK_PARTS.includes(part)) throw new HttpError(400, "invalid part", { parts: FEEDBACK_PARTS });
+    if (b.verdict !== null && b.verdict !== "correct" && b.verdict !== "wrong") throw new HttpError(400, "verdict must be correct, wrong or null");
+    const rec = await deps.stores.research.get(req.params.rid);
+    if (!rec || rec.zohoLeadId !== req.params.id) throw new HttpError(404, "research not found");
+    const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 500) : undefined;
+    const entry = b.verdict === null ? null : { verdict: b.verdict as "correct" | "wrong", by: user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}) };
+    const updated = await deps.stores.research.setFeedback(rec.id, part, entry);
+    return { feedback: updated?.feedback ?? {} };
+  });
+
   api.post<{ Params: { id: string }; Body: { apolloId?: string; linkedinUrl?: string; name?: string } | undefined }>("/leads/:id/contacts/reveal", async (req, reply) => {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }) as never as Parameters<typeof companyDomainOf>[0];
     const b = req.body ?? {};
@@ -161,6 +176,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         usedThisMonth: await researchUsedThisMonth(deps),
         month: monthRange(deps.clock.now())[0].slice(0, 7),
         maxWebSearches: e.research.maxWebSearches, refreshDays: e.research.refreshDays,
+        /** Human feedback per part: correct / wrong counts (accuracy = correct / (correct + wrong)). */
+        accuracy: await deps.stores.research.feedbackStats(),
       },
       gate: {
         enabled: e.gate.enabled, minPreScore: e.gate.minPreScore, maxEmployees: e.gate.maxEmployees,

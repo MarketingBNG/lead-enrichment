@@ -60,6 +60,17 @@ export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string
   return normalizeDomain(email.split("@")[1]);
 }
 
+const JUNK_COMPANY = /^(self[\s-]*employed|freelanc\w*|independent|individual|personal|private|own business|business ?owner|student|unemployed|home ?maker|housewife|retired|na|n\/a|none|nil|null|test|not applicable|no company|company|[-.\s]*)$/i;
+const squash = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
+/** "Self-Employed", "NA", or the person's own name typed as the company (only matters when there is no company domain). */
+export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastName">): boolean {
+  const c = lead.company?.trim() ?? "";
+  if (JUNK_COMPANY.test(c)) return true;
+  const sq = squash(c);
+  const first = squash(lead.firstName), last = squash(lead.lastName);
+  return !!sq && (sq === first + last || sq === last + first || (!!first && sq === first) || (!!last && last.length > 2 && sq === last));
+}
+
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const g = cfg.enrichment.gate;
   const holdReasons: string[] = [];
@@ -68,6 +79,7 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   else if (dm === "not_decision_maker" && g.requireDecisionMaker) holdReasons.push("not_decision_maker");
   const companyDomain = companyDomainOf(lead, g.freeMailDomains);
   if (!lead.company?.trim() && !companyDomain) holdReasons.push("insufficient_data");
+  else if (!companyDomain && isJunkCompany(lead)) holdReasons.push("no_real_company");
   return { dm, holdReasons, ...(companyDomain ? { companyDomain } : {}) };
 }
 

@@ -39,6 +39,24 @@ export function onDemandCapped(u?: EnrichmentUsage): boolean {
   return u.providers.every((p) => usedFor(u, p, "on_demand") >= u.caps.on_demand);
 }
 
+const PART_LABEL: Record<string, string> = {
+  company: "Company facts", poc: "Contact verdict", decisionMakers: "Decision makers", financeHead: "Finance head", triggers: "Triggers", outreach: "Outreach",
+};
+/** Overall and per-part accuracy from reps' thumbs up / down. null until someone has given feedback. */
+export function accuracyOf(u?: EnrichmentUsage): { pct: number; n: number; parts: string[] } | null {
+  const acc = u?.research?.accuracy;
+  if (!acc) return null;
+  let c = 0, n = 0;
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(acc)) {
+    const t = v.correct + v.wrong;
+    if (!t) continue;
+    c += v.correct; n += t;
+    parts.push(`${PART_LABEL[k] ?? k}: ${Math.round((100 * v.correct) / t)}% (${v.correct}/${t})`);
+  }
+  return n ? { pct: Math.round((100 * c) / n), n, parts } : null;
+}
+
 export function usageTooltip(u?: EnrichmentUsage): string {
   if (!u) return "";
   if (u.providers.length === 0) return "No enrichment provider is configured (set APOLLO_API_KEY or CLAY_TABLE_WEBHOOK_URL).";
@@ -48,7 +66,8 @@ export function usageTooltip(u?: EnrichmentUsage): string {
     + (u.research?.enabled
       ? `\nResearch (${u.research.model}): ${u.research.usedThisMonth}/${u.research.caps.monthly} this month; today on-demand ${usedFor(u, "research", "on_demand")}/${u.research.caps.on_demand}, new ${usedFor(u, "research", "new")}/${u.research.caps.new}, backfill ${usedFor(u, "research", "backfill")}/${u.research.caps.backfill}.`
       : "")
-    + (u.strategy === "waterfall" ? "\nApollo runs first; Clay only when Apollo finds nothing or key fields are missing." : "");
+    + (u.strategy === "waterfall" ? "\nApollo runs first; Clay only when Apollo finds nothing or key fields are missing." : "")
+    + ((a) => (a ? `\nAI accuracy from reps' 👍/👎:\n${a.parts.map((p) => `• ${p}`).join("\n")}` : ""))(accuracyOf(u));
 }
 
 /** Wraps a (possibly disabled) control in a tooltip; the span keeps hover working on disabled buttons. */
@@ -84,6 +103,10 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
               {usage.research.available ? `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month` : "Research off (no AI key)"}
             </Badge>
           )}
+          {(() => {
+            const a = accuracyOf(usage);
+            return a ? <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge> : null;
+          })()}
         </div>
       </TooltipTrigger>
       <TooltipContent>{usageTooltip(usage)}</TooltipContent>
@@ -129,6 +152,7 @@ export const REASON_LABEL: Record<string, string> = {
   too_large: "company too large",
   public_company: "publicly listed company",
   no_us_presence: "no US presence found",
+  no_real_company: "no real company (e.g. self-employed)",
   "gate:not_job_seeker": "job seeker or student",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");

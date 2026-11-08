@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
-import { classifyTitle, combineDm, companyDomainOf, decideGate, isFreeMail, triage } from "../../src/core/gate.js";
+import { classifyTitle, isJunkCompany, combineDm, companyDomainOf, decideGate, isFreeMail, triage } from "../../src/core/gate.js";
 import type { ResearchData } from "../../src/schemas/research.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
@@ -58,6 +58,16 @@ describe("triage", () => {
   it("passes a CEO with a corporate email", () => {
     const t = triage(lead({ title: "CEO", email: "a@acme.com" }), cfg);
     expect(t).toMatchObject({ dm: "decision_maker", holdReasons: [], companyDomain: "acme.com" });
+  });
+});
+
+describe("isJunkCompany / no_real_company", () => {
+  it.each([
+    ["Self-Employed", true], ["NA", true], ["freelancer", true], ["-", true], ["Ashwani Kumar", true], ["Acme Pvt Ltd", false], ["Kumar Industries", false],
+  ])("%s -> %s", (company, junk) => expect(isJunkCompany({ company, firstName: "Ashwani", lastName: "Kumar" })).toBe(junk));
+  it("holds only without a company domain", () => {
+    expect(triage(lead({ title: "CEO", company: "Self-Employed", email: "a@gmail.com" }), cfg).holdReasons).toContain("no_real_company");
+    expect(triage(lead({ title: "CEO", company: "Self-Employed", email: "a@acme.com" }), cfg).holdReasons).not.toContain("no_real_company");
   });
 });
 

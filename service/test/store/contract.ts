@@ -325,6 +325,21 @@ export function storeContract(name: string, make: MakeStores): void {
         expect(await s.research.forLeads([])).toEqual({});
         expect(await s.research.countByStatus()).toEqual({ requested: 2, done: 0, failed: 0, skipped: 1 });
       });
+
+      it("setFeedback merges per part, clears with null; feedbackStats counts", async () => {
+        const a = (await s.research.create({ ...base, requestKey: "fa", status: "requested" })).record;
+        const b = (await s.research.create({ ...base, zohoLeadId: "L2", requestKey: "fb", status: "requested" })).record;
+        const e = (verdict: "correct" | "wrong") => ({ verdict, by: "rep_1", at: "2026-01-01T10:00:00.000Z" });
+        await s.research.setFeedback(a.id, "poc", e("correct"));
+        expect((await s.research.setFeedback(a.id, "triggers", { ...e("wrong"), note: "old news" }))?.feedback).toEqual({ poc: e("correct"), triggers: { ...e("wrong"), note: "old news" } });
+        await s.research.setFeedback(b.id, "poc", e("wrong"));
+        await s.research.setFeedback(b.id, "poc", e("correct"));
+        const st = await s.research.feedbackStats();
+        expect(st.poc).toEqual({ correct: 2, wrong: 0 });
+        expect(st.triggers).toEqual({ correct: 0, wrong: 1 });
+        expect((await s.research.setFeedback(a.id, "triggers", null))?.feedback).toEqual({ poc: e("correct") });
+        expect(await s.research.setFeedback("nope", "poc", e("correct"))).toBeNull();
+      });
     });
 
     describe("enrichment credits (research provider and month sums)", () => {

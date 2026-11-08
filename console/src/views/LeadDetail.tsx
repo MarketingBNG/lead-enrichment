@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
 import { href } from "../router";
-import type { DecisionMakerContact, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact } from "../types";
+import type { DecisionMakerContact, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -88,13 +88,13 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
 }
 
 /** Buying triggers + finance-team check (why they may need a fractional CFO now). */
-function TriggersCard({ data }: { data: ResearchData }) {
+function TriggersCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) => React.ReactNode }) {
   const t = data.triggers ?? [];
   const f = data.financeTeam;
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Buying triggers</CardTitle>
+        <CardTitle className="flex items-center gap-2">Buying triggers {fb("triggers")}</CardTitle>
         <CardDescription>Why they may need a fractional CFO now. Each one raises the fit score.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -105,6 +105,7 @@ function TriggersCard({ data }: { data: ResearchData }) {
               : f.hasFinanceHead === "yes" ? <Badge tone="neutral">{f.financeHeadName ?? "Yes"}</Badge>
               : <Badge tone="neutral">Unknown</Badge>}
             {f.note && <span className="text-muted-foreground">{f.note}</span>}
+            {fb("financeHead")}
           </div>
         )}
         {t.length === 0 ? <Empty>No buying triggers found.</Empty> : (
@@ -126,7 +127,7 @@ function TriggersCard({ data }: { data: ResearchData }) {
 }
 
 /** Suggested opening line and talking points for the rep. */
-function OutreachCard({ data }: { data: ResearchData }) {
+function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) => React.ReactNode }) {
   const o = data.outreach;
   if (!o?.openingLine && !o?.talkingPoints?.length) return null;
   const text = [o.openingLine, ...o.talkingPoints.map((p) => `- ${p}`)].filter(Boolean).join("\n");
@@ -134,7 +135,7 @@ function OutreachCard({ data }: { data: ResearchData }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center justify-between gap-2">Outreach <Button size="sm" variant="outline" onClick={copy}>Copy</Button></CardTitle>
+        <CardTitle className="flex items-center gap-2">Outreach <Button size="sm" variant="outline" onClick={copy}>Copy</Button>{fb("outreach")}</CardTitle>
         <CardDescription>AI draft from the research above. Check the facts before sending.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
@@ -145,12 +146,31 @@ function OutreachCard({ data }: { data: ResearchData }) {
   );
 }
 
+/** Thumbs up / down on one part of the research (accuracy tracking). Wrong asks for an optional note. */
+function Thumbs({ leadId, rec, part }: { leadId: string; rec: ResearchRecord; part: FeedbackPart }) {
+  const [cur, setCur] = useState(rec.feedback?.[part]?.verdict ?? null);
+  const [busy, setBusy] = useState(false);
+  const send = async (v: "correct" | "wrong") => {
+    const next = cur === v ? null : v;
+    const note = next === "wrong" ? window.prompt("What was wrong? (optional)") ?? undefined : undefined;
+    setBusy(true);
+    try { await api.researchFeedback(leadId, rec.id, part, next, note); setCur(next); } catch (e) { toastError(e); } finally { setBusy(false); }
+  };
+  const btn = (v: "correct" | "wrong", Icon: typeof ThumbsUp, label: string) => (
+    <Button type="button" size="sm" variant="ghost" disabled={busy} aria-pressed={cur === v} aria-label={label} title={label}
+      className={cur === v ? (v === "correct" ? "text-emerald-600" : "text-red-600") : "text-muted-foreground"} onClick={() => send(v)}>
+      <Icon className="h-3.5 w-3.5" fill={cur === v ? "currentColor" : "none"} />
+    </Button>
+  );
+  return <span className="ml-auto inline-flex">{btn("correct", ThumbsUp, "Correct")}{btn("wrong", ThumbsDown, "Wrong")}</span>;
+}
+
 const SOURCE_LABEL: Record<DecisionMakerContact["source"], string> = { web: "Web", apollo: "Apollo", both: "Web + Apollo" };
 const dmTone = (v: string) => (v === "yes" || v === "likely" ? "ok" : v === "unlikely" ? "danger" : "neutral") as "ok" | "danger" | "neutral";
 const sameFirst = (a: string, b: string) => a.trim().split(/\s+/)[0]?.toLowerCase() === b.trim().split(/\s+/)[0]?.toLowerCase();
 
 /** Other decision makers at the company (web + free Apollo search). "Reveal" costs 1 Apollo credit. */
-function DecisionMakers({ leadId, list, revealed, reload }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void }) {
+function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void; fb: (p: FeedbackPart) => React.ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null);
   const reveal = async (c: DecisionMakerContact) => {
     const key = c.apolloId ?? c.linkedinUrl ?? c.name;
@@ -170,7 +190,7 @@ function DecisionMakers({ leadId, list, revealed, reload }: { leadId: string; li
   return (
     <Card className="lg:col-span-2">
       <CardHeader>
-        <CardTitle>Decision makers at this company</CardTitle>
+        <CardTitle className="flex items-center gap-2">Decision makers at this company {fb("decisionMakers")}</CardTitle>
         <CardDescription>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -217,11 +237,12 @@ function DecisionMakers({ leadId, list, revealed, reload }: { leadId: string; li
 function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
+  const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={rec.data.confidence} /></CardTitle>
+          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={rec.data.confidence} />{fb("company")}</CardTitle>
           <CardDescription>AI research from public web sources. Verify before you rely on it.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
@@ -244,7 +265,7 @@ function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord 
       </Card>
       <div className="grid gap-4">
         <Card>
-          <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Point of contact <Badge tone={poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral"}>{DM_VERDICT[poc.decisionMaker]}</Badge></CardTitle></CardHeader>
+          <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Point of contact <Badge tone={poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral"}>{DM_VERDICT[poc.decisionMaker]}</Badge>{fb("poc")}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
             {poc.confirmedTitle && <div><span className="text-muted-foreground">Title found: </span>{poc.confirmedTitle}</div>}
             <p>{poc.reasoning}</p>
@@ -273,9 +294,9 @@ function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord 
           </CardContent>
         </Card>
       </div>
-      <TriggersCard data={rec.data} />
-      <OutreachCard data={rec.data} />
-      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} />
+      <TriggersCard data={rec.data} fb={fb} />
+      <OutreachCard data={rec.data} fb={fb} />
+      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} />
     </div>
   );
 }

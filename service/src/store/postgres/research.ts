@@ -1,6 +1,6 @@
 /** Postgres ResearchStore (migration 006_lead_research.sql). Semantics match store/memory/research.ts. */
 import type pg from "pg";
-import type { Clock, IdGen, ResearchRecord, ResearchStatus, ResearchStore } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
 import { ID_PREFIX, iso } from "../shared.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -21,6 +21,7 @@ function toRecord(r: Row): ResearchRecord {
   if (r.error != null) e.error = r.error;
   if (r.dispatched_at != null) e.dispatchedAt = iso(r.dispatched_at);
   if (r.completed_at != null) e.completedAt = iso(r.completed_at);
+  if (r.feedback != null && Object.keys(r.feedback).length) e.feedback = r.feedback;
   return e;
 }
 
@@ -70,6 +71,21 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       const r = await q("SELECT status, count(*)::int AS n FROM lead_research GROUP BY status");
       for (const x of r.rows as Row[]) out[x.status as ResearchStatus] = Number(x.n);
+      return out;
+    },
+    async setFeedback(id, part, entry) {
+      const r = entry
+        ? await q("UPDATE lead_research SET feedback = COALESCE(feedback, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1 RETURNING *", [id, part, JSON.stringify(entry)])
+        : await q("UPDATE lead_research SET feedback = COALESCE(feedback, '{}'::jsonb) - $2::text WHERE id=$1 RETURNING *", [id, part]);
+      return r.rows[0] ? toRecord(r.rows[0]) : null;
+    },
+    async feedbackStats() {
+      const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
+      const r = await q("SELECT k AS part, v->>'verdict' AS verdict, count(*)::int AS n FROM lead_research, jsonb_each(feedback) AS f(k, v) WHERE feedback IS NOT NULL GROUP BY 1, 2");
+      for (const x of r.rows as Row[]) {
+        const o = out[x.part as FeedbackPart];
+        if (o && (x.verdict === "correct" || x.verdict === "wrong")) o[x.verdict as "correct" | "wrong"] = Number(x.n);
+      }
       return out;
     },
   };

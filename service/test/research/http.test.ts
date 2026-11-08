@@ -70,4 +70,24 @@ describe("research routes", () => {
     expect(u.gate.researchByStatus.requested).toBe(1);
     expect(u.used.find((x: { provider: string }) => x.provider === "research").used).toBe(1);
   });
+
+  it("feedback is stored per part and shows up as accuracy in usage", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    await t.drain();
+    const rid = (await t.deps.stores.research.forLead("R1"))[0]!.id;
+    const url = `/api/leads/R1/research/${rid}/feedback`;
+    const ok = await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "poc", verdict: "correct" } });
+    expect(ok.json().feedback.poc).toMatchObject({ verdict: "correct", by: "rep_1" });
+    await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "triggers", verdict: "wrong", note: "old" } });
+    expect((await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "nope", verdict: "correct" } })).statusCode).toBe(400);
+    expect((await t.app.inject({ method: "POST", url: `/api/leads/R1/research/res_x/feedback`, cookies: rep, payload: { part: "poc", verdict: "correct" } })).statusCode).toBe(404);
+    expect((await t.app.inject({ method: "POST", url: `/api/leads/R3/research/${rid}/feedback`, cookies: rep, payload: { part: "poc", verdict: "correct" } })).statusCode).toBe(403);
+    const u = (await t.app.inject({ method: "GET", url: "/api/enrichment/usage", cookies: rep })).json();
+    expect(u.research.accuracy.poc).toEqual({ correct: 1, wrong: 0 });
+    expect(u.research.accuracy.triggers).toEqual({ correct: 0, wrong: 1 });
+    const cleared = await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "poc", verdict: null } });
+    expect(cleared.json().feedback.poc).toBeUndefined();
+  });
 });
