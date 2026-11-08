@@ -40,5 +40,8 @@ async function main(): Promise<void> {
   console.log(`Company: ${out.company.summary}`);
   console.log(`Web contacts: ${out.contacts.length}, Apollo hits: ${hits.length}\nDecision makers:`);
   for (const c of dms) console.log(`  - ${c.name} | ${c.title ?? "?"} | ${c.decisionMaker} | via ${c.source}${c.apolloId ? " | revealable" : ""}${c.evidence ? ` | ${c.evidence}` : ""}`);
+  console.log(`Finance head: ${out.financeTeam.hasFinanceHead}${out.financeTeam.financeHeadName ? ` (${out.financeTeam.financeHeadName})` : ""} - ${out.financeTeam.note}`);
+  console.log("Triggers:"); for (const t of out.triggers) console.log(`  - ${t.type} ${t.date ?? ""}: ${t.detail}`);
+  console.log(`Opening line: ${out.outreach.openingLine}`); for (const p of out.outreach.talkingPoints) console.log(`  * ${p}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

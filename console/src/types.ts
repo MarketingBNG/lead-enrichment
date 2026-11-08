@@ -229,7 +229,9 @@ export interface GateResult {
 export interface ResearchSummary {
   status: ResearchStatus; gate: GateOutcome | null; preScore: number | null; priority: "P1" | "P2" | "P3" | null;
   dm: DmClass | null; reasons: string[]; researchedAt: string | null;
+  triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }
+export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "acquisition" | "other";
 export type Presence = "yes" | "likely" | "no" | "unknown";
 export interface ResearchData {
   company: {
@@ -240,6 +242,9 @@ export interface ResearchData {
   sources: { url: string; note: string }[];
   confidence: Confidence;
   decisionMakers?: DecisionMakerContact[];
+  triggers?: { type: TriggerType; detail: string; date: string | null; sourceUrl: string | null }[];
+  financeTeam?: { hasFinanceHead: "yes" | "no" | "unknown"; financeHeadName: string | null; note: string };
+  outreach?: { openingLine: string; talkingPoints: string[] };
 }
 export type DmVerdict = "yes" | "likely" | "unlikely" | "unknown";
 export interface DecisionMakerContact {

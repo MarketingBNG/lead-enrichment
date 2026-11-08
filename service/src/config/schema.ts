@@ -162,6 +162,11 @@ export const EnrichmentConfig = z.object({
     holdOnFailedGates: z.array(z.string()).default(["not_job_seeker"]),
     /** Hold companies larger than this (Zoho count, else research range midpoint). They have in-house finance teams. 0 = off. */
     maxEmployees: z.number().int().min(0).default(1000),
+    /** Pre-score bonus per buying trigger found by research (funding, finance hiring, expansion...), capped. */
+    triggerBonus: z.number().int().min(0).max(50).default(5),
+    maxTriggerBonus: z.number().int().min(0).max(50).default(15),
+    /** Pre-score bonus when research finds no finance head (CFO/VP Finance/Controller): they need us. */
+    noFinanceHeadBonus: z.number().int().min(0).max(50).default(5),
     /** Hold companies research finds are publicly listed. */
     holdPublicCompanies: z.boolean().default(true),
     /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */

@@ -9,7 +9,7 @@ import type { AppConfig, DecisionMakerConfig } from "../config/schema.js";
 import type { EnrichedLeadInput, Lead, Priority } from "../schemas/canonical.js";
 import type { ResearchData } from "../schemas/research.js";
 import type { ListedLead } from "../ports/index.js";
-import { scoreIcp } from "./icp.js";
+import { priorityFor, scoreIcp } from "./icp.js";
 import { getPath } from "./rules.js";
 import { normalizeCountry, normalizeDomain } from "./normalize.js";
 
@@ -128,7 +128,16 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
     if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
   }
-  const icp = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
+  const base = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
+  // Buying triggers and a missing finance head raise the pre-score (and so the tier).
+  const triggers = a.research?.triggers ?? [];
+  const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
+  const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0);
+  const score = Math.min(100, base.score + bonus);
+  const icp = {
+    ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : [])],
+  };
   if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
   const pre = buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain);

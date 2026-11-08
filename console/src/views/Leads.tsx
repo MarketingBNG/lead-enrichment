@@ -138,6 +138,24 @@ export const DM_LABEL: Record<DmClass, string> = {
 /** P1/P2/P3 from the pre-score shown to sales as tier A/B/C. */
 export const tierOf = (p?: string | null) => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : undefined);
 
+export const TRIGGER_LABEL: Record<string, string> = {
+  funding: "Raised funding", finance_hiring: "Hiring in finance", us_expansion: "US expansion", india_expansion: "India expansion",
+  leadership_change: "Finance leadership change", compliance_issue: "Compliance issue", acquisition: "Acquisition", other: "Other trigger",
+};
+
+/** Buying-trigger, no-finance-head and decision-maker count chips next to the gate badge. */
+export function SignalChips({ research }: { research?: ResearchSummary }) {
+  if (!research) return null;
+  const t = research.triggers ?? [];
+  return (
+    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+      {t.length > 0 && <WithTip tip={t.map((x) => `• ${TRIGGER_LABEL[x] ?? x}`).join("\n")}><Badge tone="info">{t.length} trigger{t.length > 1 ? "s" : ""}</Badge></WithTip>}
+      {research.noFinanceHead && <Badge tone="info">No CFO</Badge>}
+      {(research.decisionMakers ?? 0) > 0 && <Badge tone="neutral">{research.decisionMakers} DM{research.decisionMakers! > 1 ? "s" : ""} found</Badge>}
+    </span>
+  );
+}
+
 export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none") return <span className="text-xs text-muted-foreground">Not researched</span>;
   if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
@@ -358,7 +376,7 @@ export function LeadsPage(_props: { me: Me }) {
                   <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{l.company}</TableCell>
                   <TableCell>{l.rawStatus ?? l.legacyStatus ?? l.status ?? "—"}</TableCell>
                   <TableCell className="hidden text-xs md:table-cell">{l.ownerId ?? "—"}</TableCell>
-                  <TableCell><GateBadge research={l.research} /></TableCell>
+                  <TableCell><GateBadge research={l.research} /><SignalChips research={l.research} /></TableCell>
                   <TableCell><EnrichmentBadge status={l.enrichment?.status} lastEnrichedAt={l.enrichment?.lastEnrichedAt} /></TableCell>
                   <TableCell><LeadActions lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
                 </TableRow>

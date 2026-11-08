@@ -5,7 +5,7 @@ import { href } from "../router";
 import type { DecisionMakerContact, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
-  DM_LABEL, EnrichmentBadge, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
+  DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
   reasonLabel, tierOf, toastEnqueue, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -82,6 +82,64 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             </TableRow>
           </TableBody></Table>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Buying triggers + finance-team check (why they may need a fractional CFO now). */
+function TriggersCard({ data }: { data: ResearchData }) {
+  const t = data.triggers ?? [];
+  const f = data.financeTeam;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Buying triggers</CardTitle>
+        <CardDescription>Why they may need a fractional CFO now. Each one raises the fit score.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {f && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">Finance head:</span>
+            {f.hasFinanceHead === "no" ? <Badge tone="ok">None found: opportunity</Badge>
+              : f.hasFinanceHead === "yes" ? <Badge tone="neutral">{f.financeHeadName ?? "Yes"}</Badge>
+              : <Badge tone="neutral">Unknown</Badge>}
+            {f.note && <span className="text-muted-foreground">{f.note}</span>}
+          </div>
+        )}
+        {t.length === 0 ? <Empty>No buying triggers found.</Empty> : (
+          <ul className="space-y-2">
+            {t.map((x, i) => {
+              const u = safeUrl(x.sourceUrl ?? "");
+              return (
+                <li key={i}>
+                  <Badge tone="info">{TRIGGER_LABEL[x.type] ?? x.type}</Badge>{x.date && <span className="ml-1 text-xs text-muted-foreground">{x.date}</span>}
+                  <div>{x.detail}{u && <> <a className="inline-flex items-center text-primary" href={u} target="_blank" rel="noopener noreferrer" aria-label="source"><ExternalLink className="h-3 w-3" /></a></>}</div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Suggested opening line and talking points for the rep. */
+function OutreachCard({ data }: { data: ResearchData }) {
+  const o = data.outreach;
+  if (!o?.openingLine && !o?.talkingPoints?.length) return null;
+  const text = [o.openingLine, ...o.talkingPoints.map((p) => `- ${p}`)].filter(Boolean).join("\n");
+  const copy = async () => { try { await navigator.clipboard.writeText(text); toastOk("Copied"); } catch (e) { toastError(e); } };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center justify-between gap-2">Outreach <Button size="sm" variant="outline" onClick={copy}>Copy</Button></CardTitle>
+        <CardDescription>AI draft from the research above. Check the facts before sending.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {o.openingLine && <p className="italic">"{o.openingLine}"</p>}
+        {o.talkingPoints.length > 0 && <ul className="list-disc pl-4">{o.talkingPoints.map((p) => <li key={p}>{p}</li>)}</ul>}
       </CardContent>
     </Card>
   );
@@ -215,6 +273,8 @@ function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord 
           </CardContent>
         </Card>
       </div>
+      <TriggersCard data={rec.data} />
+      <OutreachCard data={rec.data} />
       <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} />
     </div>
   );

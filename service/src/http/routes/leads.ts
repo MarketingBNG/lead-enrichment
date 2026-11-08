@@ -23,8 +23,12 @@ import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } fr
 
 const PAGE = 50;
 const lastDone = (h: EnrichmentRecord[]) => h.find((r) => r.status === "done");
-function researchSummary(r: ResearchRecord | undefined) {
+function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
+  const d = done?.data;
   return {
+    triggers: [...new Set((d?.triggers ?? []).map((t) => t.type))],
+    noFinanceHead: d?.financeTeam?.hasFinanceHead === "no",
+    decisionMakers: (d?.decisionMakers ?? []).filter((c) => c.decisionMaker === "yes" || c.decisionMaker === "likely").length,
     status: r?.status ?? "none",
     gate: r?.gate?.outcome ?? null,
     preScore: r?.gate?.preScore ?? null,
@@ -55,7 +59,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const done = lastDone(h);
       return {
         ...l,
-        research: researchSummary(rhist[l.id]?.[0]),
+        research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
         enrichment: {
           status: h[0]?.status ?? "none",
           lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,

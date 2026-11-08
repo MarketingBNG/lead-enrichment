@@ -81,7 +81,8 @@ describe("evaluateLead: research", () => {
     t.llm.setResponder("lead_research", () => ({
       company: { found: true, summary: "s", industry: "Software", employeeRange: "51-200", hqCountry: "US", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false },
       poc: { decisionMaker: "unlikely", confirmedTitle: "Software Engineer", reasoning: "IC role", linkedinFound: true },
-      contacts: [], sources: [], confidence: "high",
+      contacts: [], triggers: [], financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "" }, outreach: { openingLine: "", talkingPoints: [] },
+      sources: [], confidence: "high",
     }));
     await evaluateLead(t.deps, "L1", { reason: "new" });
     await t.drain();

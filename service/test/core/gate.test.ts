@@ -76,6 +76,15 @@ describe("decideGate", () => {
     expect(g.preScore).toBeGreaterThanOrEqual(cfg.enrichment.gate.minPreScore);
     expect(g.basis).toBe("research");
   });
+  it("buying triggers and no finance head raise the pre-score, capped", () => {
+    const x = lead({ title: "CFO", email: "a@acme.com", country: "US" });
+    const base = decideGate({ lead: x, tier0: triage(x, cfg), research: research(), cfg, now }).preScore!;
+    const t = (type: "funding" | "finance_hiring" | "us_expansion" | "acquisition") => ({ type, detail: "d", date: null, sourceUrl: null });
+    const r = { ...research(), triggers: [t("funding"), t("finance_hiring"), t("us_expansion"), t("acquisition")], financeTeam: { hasFinanceHead: "no" as const, financeHeadName: null, note: "" } };
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now });
+    expect(g.preScore).toBe(Math.min(100, base + 15 + 5));
+    expect(g.matchedSignals).toEqual(expect.arrayContaining(["trigger:funding", "trigger:finance_hiring", "no_finance_head"]));
+  });
   it("holds an unknown role by default", () => {
     const x = lead({ title: "Software Engineer", email: "a@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");

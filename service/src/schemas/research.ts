@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const DmVerdict = z.enum(["yes", "likely", "unlikely", "unknown"]);
 export const Presence = z.enum(["yes", "likely", "no", "unknown"]);
+export const TriggerType = z.enum(["funding", "finance_hiring", "us_expansion", "india_expansion", "leadership_change", "compliance_issue", "acquisition", "other"]);
 export const EmployeeRange = z.enum(["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5000+", "unknown"]);
 
 export const ResearchLlmOutput = z.object({
@@ -36,6 +37,24 @@ export const ResearchLlmOutput = z.object({
     evidence: z.string().max(200),
     sourceUrl: z.string().max(300).nullable(),
   })).max(6),
+  /** Reasons they may need a fractional CFO now. Only with a source; recent (last ~12 months) preferred. */
+  triggers: z.array(z.object({
+    type: TriggerType,
+    detail: z.string().max(200),
+    date: z.string().max(20).nullable(),
+    sourceUrl: z.string().max(300).nullable(),
+  })).max(5),
+  /** Does the company have a finance leader (CFO, VP Finance, Finance Director, Controller)? "no" = opportunity. */
+  financeTeam: z.object({
+    hasFinanceHead: z.enum(["yes", "no", "unknown"]),
+    financeHeadName: z.string().max(120).nullable(),
+    note: z.string().max(200),
+  }),
+  /** For the sales rep: grounded in the research above, no invented facts. */
+  outreach: z.object({
+    openingLine: z.string().max(300),
+    talkingPoints: z.array(z.string().max(200)).max(3),
+  }),
   sources: z.array(z.object({ url: z.string().max(300), note: z.string().max(160) })).max(8),
   confidence: z.enum(["high", "medium", "low"]),
 });
@@ -56,4 +75,4 @@ export interface DecisionMakerContact {
   hasDirectPhone?: boolean;
 }
 /** Stored research: the LLM output plus the merged decision-maker list (older rows lack both new fields). */
-export type ResearchData = Omit<ResearchLlmData, "contacts"> & { contacts?: ResearchLlmData["contacts"]; decisionMakers?: DecisionMakerContact[] };
+export type ResearchData = Omit<ResearchLlmData, "contacts" | "triggers" | "financeTeam" | "outreach"> & Partial<Pick<ResearchLlmData, "contacts" | "triggers" | "financeTeam" | "outreach">> & { decisionMakers?: DecisionMakerContact[] };
