@@ -18,3 +18,7 @@ signals:
   - { name: target_industry, field: company.industry, op: in, value: ["Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services"], weight: 15 }
 qualifyThreshold: 40
 priority: { P1: 70, P2: 50 }
+# Decision-maker check on the Zoho title (research gate, Tier 0). Case-insensitive regexes, tested in this order.
+# A "not decision maker" match is held for free, so keep these to clearly junior titles.
+# Defaults live in service/src/config/schema.ts (DecisionMakerConfig); override here only when needed.
+decisionMaker: {}

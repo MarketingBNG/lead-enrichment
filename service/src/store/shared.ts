@@ -6,4 +6,4 @@ export function iso(v: string | Date): string {
   if (Number.isNaN(d.getTime())) throw new Error(`invalid timestamp: ${String(v)}`);
   return d.toISOString();
 }
-export const ID_PREFIX = { deadLetter: "dl", audit: "aud", review: "rev", send: "send" } as const;
+export const ID_PREFIX = { deadLetter: "dl", audit: "aud", review: "rev", send: "send", research: "res" } as const;

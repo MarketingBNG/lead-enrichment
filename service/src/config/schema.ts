@@ -7,6 +7,28 @@ const Rule = z.object({
   value: z.unknown().optional(),
 });
 
+/**
+ * Decision-maker classification of the Zoho title (research gate, Tier 0). Patterns are case-insensitive regexes,
+ * tested in this order: notDecisionMaker first (so "Executive Assistant" is junior), then decisionMaker, then influencer.
+ * "executive" on its own is a junior title in India; the default pattern keeps "Chief Executive Officer" / "Executive Director".
+ */
+export const DecisionMakerConfig = z.object({
+  notDecisionMakerPatterns: z.array(z.string()).default([
+    "\\b(intern|trainee|student|fresher|apprentice|junior|jr\\.?|clerk|receptionist|job ?seeker|looking for)\\b",
+    "\\bassistant\\b(?!\\s+(vice president|general manager|director|controller))",
+    "\\bassociate\\b(?!\\s+(director|vice president|partner|general manager))",
+    "\\bexecutive\\b(?!\\s+(officer|director|vice|chairman|chairperson))",
+  ]),
+  decisionMakerPatterns: z.array(z.string()).default([
+    "\\b(ceo|cfo|coo|cto|cmo|cxo|avp|svp|evp|chief\\b.*\\bofficer)\\b",
+    "\\b(founder|co-?founder|owner|proprietor|promoter|partner|president|chairman|chairperson|managing director|md|director|vp|vice president|head of (finance|accounts|accounting|fp&a|tax|operations|business)|finance director|financial controller|controller|treasurer|general manager)\\b",
+  ]),
+  influencerPatterns: z.array(z.string()).default([
+    "\\b(manager|lead|accountant|analyst|consultant|advisor|cpa|chartered accountant|ca|bookkeeper|specialist|coordinator|administrator)\\b",
+  ]),
+});
+export type DecisionMakerConfig = z.infer<typeof DecisionMakerConfig>;
+
 export const IcpConfig = z.object({
   version: z.string(),
   hardGates: z.array(Rule.extend({ name: z.string(), failReason: z.string() })),
@@ -14,6 +36,7 @@ export const IcpConfig = z.object({
   qualifyThreshold: z.number().min(0).max(100),
   priority: z.object({ P1: z.number(), P2: z.number() }), // score >= P1 -> P1, >= P2 -> P2, else P3
   requiredFields: z.array(z.string()),
+  decisionMaker: DecisionMakerConfig.default({}),
 });
 export type IcpConfig = z.infer<typeof IcpConfig>;
 
@@ -118,6 +141,56 @@ export const EnrichmentConfig = z.object({
     searchPullEnabled: z.boolean().default(false),
   }).default({}),
   clay: z.object({ enabled: z.boolean().default(true) }).default({}),
+  /**
+   * waterfall: only the first active provider (config order, i.e. Apollo) is called; the next one (Clay) runs only when
+   * it returned not_found or the merged profile still lacks a clayIfMissing field. all: every provider at once (legacy).
+   */
+  providerStrategy: z.enum(["waterfall", "all"]).default("waterfall"),
+  clayIfMissing: z.array(z.enum(["title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry", "companyDomain", "companyCountry", "companyRevenue", "technologies"]))
+    .default(["phone", "linkedinUrl", "title"]),
+  /** Research-first gate: nothing is sent to Apollo/Clay until a lead passes (or a human clicks "Enrich anyway"). */
+  gate: z.object({
+    enabled: z.boolean().default(true),
+    /** icp-rules score computed from Zoho + research facts, before any credit is spent. */
+    minPreScore: z.number().min(0).max(100).default(40),
+    requireDecisionMaker: z.boolean().default(true),
+    /** Title missing/unclassifiable and research could not verify the role. */
+    treatUnknownDmAs: z.enum(["hold", "pass"]).default("hold"),
+    /** Finance managers / accountants often run the evaluation for a fractional CFO. */
+    treatInfluencerAs: z.enum(["hold", "pass"]).default("pass"),
+    /** icp hard gates whose failure holds the lead (others are informational before enrichment). */
+    holdOnFailedGates: z.array(z.string()).default(["not_job_seeker"]),
+    /** Hold companies larger than this (Zoho count, else research range midpoint). They have in-house finance teams. 0 = off. */
+    maxEmployees: z.number().int().min(0).default(1000),
+    /** Hold companies research finds are publicly listed. */
+    holdPublicCompanies: z.boolean().default(true),
+    /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */
+    requireUsPresence: z.boolean().default(true),
+    freeMailDomains: z.array(z.string()).default([
+      "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "hotmail.com", "outlook.com",
+      "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me", "rediffmail.com", "rediff.com",
+      "zohomail.com", "zoho.com", "yandex.com", "mail.com", "gmx.com",
+    ]),
+  }).default({}),
+  /** Claude + web search per lead, before enrichment. Caps are per UTC day per reason (credits provider "research"). */
+  research: z.object({
+    enabled: z.boolean().default(true),
+    newLeadDailyCap: z.number().int().min(0).default(25),
+    backfillDailyCap: z.number().int().min(0).default(10),
+    onDemandDailyCap: z.number().int().min(0).default(10),
+    /** Hard ceiling per calendar month (UTC), all reasons together. Sonnet ~$0.12/lead, Opus ~$0.22/lead. */
+    monthlyCap: z.number().int().min(0).default(450),
+    refreshDays: z.number().int().min(0).default(90),
+    /** Server-side web searches per lead (bounded by the API). */
+    maxWebSearches: z.number().int().min(0).max(10).default(3),
+    /** Anthropic server tool type. web_search_20260209 needs a newer SDK (see adapters/llm/anthropic.ts). */
+    webSearchTool: z.string().default("web_search_20250305"),
+    blockedDomains: z.array(z.string()).default([]),
+    industryOptions: z.array(z.string()).default([
+      "Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services",
+      "Healthcare", "Financial Services", "Logistics", "Other",
+    ]),
+  }).default({}),
 });
 export type EnrichmentConfig = z.infer<typeof EnrichmentConfig>;
 
@@ -180,6 +253,8 @@ export const EnvConfig = z.object({
   FIREFLIES_WEBHOOK_SECRET: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   LLM_MODEL: z.string().default("claude-sonnet-5-5"),
+  /** Model for the per-lead research task (web search). Defaults to LLM_MODEL. */
+  RESEARCH_LLM_MODEL: z.string().optional(),
   // Alerts
   ALERT_WEBHOOK_URL: z.string().optional(),
 }).superRefine((e, ctx) => {

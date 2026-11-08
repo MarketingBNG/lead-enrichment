@@ -1,0 +1,64 @@
+/** In-memory ResearchStore. Every check-and-mutate runs without an await in between (atomic on one event loop). */
+import type { Clock, IdGen, ResearchRecord, ResearchStatus, ResearchStore } from "../../ports/index.js";
+import { ID_PREFIX } from "../shared.js";
+
+const clone = <T>(v: T): T => structuredClone(v);
+const newestFirst = (a: ResearchRecord, b: ResearchRecord) => b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id);
+
+export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchStore {
+  const rows = new Map<string, ResearchRecord>();
+  const byKey = new Map<string, string>();
+  return {
+    async create(r) {
+      const existing = byKey.get(r.requestKey);
+      if (existing) return { record: clone(rows.get(existing)!), created: false };
+      const now = clock.now().toISOString();
+      const rec: ResearchRecord = {
+        id: ids.next(ID_PREFIX.research), zohoLeadId: r.zohoLeadId, status: r.status, requestKey: r.requestKey,
+        reason: r.reason, day: r.day, requestedAt: now,
+        ...(r.requestedBy ? { requestedBy: r.requestedBy } : {}),
+        ...(r.gate ? { gate: clone(r.gate) } : {}),
+        ...(r.status === "skipped" ? { completedAt: now } : {}),
+      };
+      rows.set(rec.id, rec);
+      byKey.set(rec.requestKey, rec.id);
+      return { record: clone(rec), created: true };
+    },
+    async get(id) { const r = rows.get(id); return r ? clone(r) : null; },
+    async byRequestKey(key) { const id = byKey.get(key); return id ? clone(rows.get(id)!) : null; },
+    async complete(id, c) {
+      const cur = rows.get(id);
+      if (!cur || cur.status !== "requested") return null;
+      cur.status = c.status;
+      cur.completedAt = clock.now().toISOString();
+      if (c.data !== undefined) cur.data = clone(c.data);
+      if (c.gate !== undefined) cur.gate = clone(c.gate);
+      if (c.usage !== undefined) cur.usage = clone(c.usage);
+      if (c.model !== undefined) cur.model = c.model;
+      if (c.promptVersion !== undefined) cur.promptVersion = c.promptVersion;
+      if (c.error !== undefined) cur.error = c.error;
+      return clone(cur);
+    },
+    async forLead(leadId, limit = 50) {
+      return [...rows.values()].filter((r) => r.zohoLeadId === leadId).sort(newestFirst).slice(0, limit).map(clone);
+    },
+    async forLeads(leadIds) {
+      const set = new Set(leadIds);
+      const out: Record<string, ResearchRecord[]> = {};
+      for (const r of [...rows.values()].sort(newestFirst)) if (set.has(r.zohoLeadId)) (out[r.zohoLeadId] ??= []).push(clone(r));
+      return out;
+    },
+    async markDispatched(id) {
+      const cur = rows.get(id);
+      if (!cur || cur.status !== "requested" || cur.dispatchedAt) return false;
+      cur.dispatchedAt = clock.now().toISOString();
+      return true;
+    },
+    async clearDispatched(id) { const cur = rows.get(id); if (cur) delete cur.dispatchedAt; },
+    async countByStatus() {
+      const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
+      for (const r of rows.values()) out[r.status]++;
+      return out;
+    },
+  };
+}

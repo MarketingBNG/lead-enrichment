@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+import { setupEnrichment, ZOHO_WRITE_METHODS } from "../enrichment/helpers.js";
+import { evaluateLead, monthRange } from "../../src/research/orchestrator.js";
+import { enqueueEnrichment } from "../../src/enrichment/index.js";
+import { newLeadsSync, enrichmentBackfill, NEW_LEADS_CURSOR_KEY } from "../../src/jobs/enrichment.js";
+import { TransientError } from "../../src/ports/index.js";
+
+const NOW = "2026-03-02T05:30:00.000Z";
+const DAY = "2026-03-02";
+const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never;
+
+function setup(config: Record<string, unknown> = {}) {
+  const t = setupEnrichment({ config: { ...(GATED as object), ...config } as never });
+  const add = (id: string, over: Record<string, unknown> = {}) => t.crm.addLead({
+    id, lastName: "Rao", firstName: "Asha", company: "Acme", title: "CFO", email: `asha@acme-${id}.com`, country: "US",
+    employeeCount: 50, industry: "Software", ownerId: "rep_1", ...over,
+  });
+  return { t, add };
+}
+const enrichRows = async (t: ReturnType<typeof setupEnrichment>, id: string) => t.deps.stores.enrichment.forLead(id);
+
+describe("evaluateLead: Tier 0", () => {
+  it("holds a junior title for free: no LLM call, no credit, no enrichment", async () => {
+    const { t, add } = setup();
+    add("L1", { title: "Accounts Executive" });
+    const r = await evaluateLead(t.deps, "L1", { reason: "new" });
+    expect(r.status).toBe("held");
+    expect(r.gate?.reasons).toContain("not_decision_maker");
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(0);
+    expect(await t.deps.stores.enrichment.creditsUsed(DAY)).toEqual([]);
+    expect(await enrichRows(t, "L1")).toEqual([]);
+    expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "skipped", gate: { outcome: "hold", basis: "tier0" } });
+  });
+
+  it("a person asking for research overrides a title-only hold, even the same day", async () => {
+    const { t, add } = setup();
+    add("L1", { title: "Associate" });
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill" })).status).toBe("held");
+    expect((await evaluateLead(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" })).status).toBe("queued");
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(1);
+    const rows = await t.deps.stores.research.forLead("L1");
+    expect(rows.map((r) => r.status).sort()).toEqual(["done", "skipped"]);
+    // No company and only free mail stays held even on demand.
+    add("L2", { company: "", email: "x@gmail.com" });
+    expect((await evaluateLead(t.deps, "L2", { reason: "on_demand" })).status).toBe("held");
+  });
+
+  it("gate disabled keeps the legacy behaviour", async () => {
+    const t = setupEnrichment();
+    t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com", title: "Intern" });
+    const r = await evaluateLead(t.deps, "L1", { reason: "new" });
+    expect(r.status).toBe("passed");
+    expect(r.enrichment?.providers.map((p) => p.provider)).toEqual(["apollo", "clay"]);
+  });
+});
+
+describe("evaluateLead: research", () => {
+  it("researches, passes the gate, then enriches with Apollo only (waterfall)", async () => {
+    const { t, add } = setup();
+    add("L1");
+    expect((await evaluateLead(t.deps, "L1", { reason: "new" })).status).toBe("queued");
+    await t.drain();
+    const calls = t.llm.callsFor("lead_research");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.webSearch).toMatchObject({ maxUses: t.deps.config.enrichment.research.maxWebSearches });
+    const res = (await t.deps.stores.research.forLead("L1"))[0]!;
+    expect(res).toMatchObject({ status: "done", gate: { outcome: "pass", basis: "research", dm: "decision_maker" } });
+    expect(res.usage?.requests).toBe(1);
+    expect(t.apollo.calls).toHaveLength(1);
+    // Apollo's fake result has title but no phone / LinkedIn => Clay follows.
+    expect(t.clay.calls).toHaveLength(1);
+    const used = await t.deps.stores.enrichment.creditsUsed(DAY);
+    expect(used.find((u) => u.provider === "research")?.used).toBe(1);
+  });
+
+  it("holds when research says the POC is unlikely to decide", async () => {
+    const { t, add } = setup();
+    add("L1", { title: "Engineer" });
+    t.llm.setResponder("lead_research", () => ({
+      company: { found: true, summary: "s", industry: "Software", employeeRange: "51-200", hqCountry: "US", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false },
+      poc: { decisionMaker: "unlikely", confirmedTitle: "Software Engineer", reasoning: "IC role", linkedinFound: true },
+      sources: [], confidence: "high",
+    }));
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["not_decision_maker"]) });
+    expect(t.apollo.calls).toHaveLength(0);
+  });
+
+  it("an LLM failure holds with research_failed and keeps the credit", async () => {
+    const { t, add } = setup();
+    add("L1");
+    t.llm.failNext("lead_research", new Error("400 web search disabled"));
+    await evaluateLead(t.deps, "L1", { reason: "on_demand" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "failed", gate: { outcome: "hold", reasons: expect.arrayContaining(["research_failed"]) } });
+    expect(t.apollo.calls).toHaveLength(0);
+  });
+
+  it("a 429 is retried and the LLM succeeds once", async () => {
+    const { t, add } = setup();
+    add("L1");
+    t.llm.failNext("lead_research", new TransientError("429", 10, 429));
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(2);
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("done");
+  });
+
+  it("research unavailable (no API key) falls back to the Tier 0 gate and still enriches", async () => {
+    const { t, add } = setup();
+    Object.defineProperty(t.deps.llm, "available", { value: false });
+    add("L1");
+    const r = await evaluateLead(t.deps, "L1", { reason: "new" });
+    expect(r).toMatchObject({ status: "passed", gate: { basis: "tier0", outcome: "pass" } });
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(0);
+    expect(t.apollo.calls).toHaveLength(1);
+  });
+
+  it("daily and monthly research caps", async () => {
+    const { t, add } = setup({ enrichment: { ...(GATED as { enrichment: object }).enrichment, research: { newLeadDailyCap: 1 } } });
+    add("L1"); add("L2");
+    expect((await evaluateLead(t.deps, "L1", { reason: "new" })).status).toBe("queued");
+    expect((await evaluateLead(t.deps, "L2", { reason: "new" })).status).toBe("research_capped");
+    expect(await t.deps.stores.research.forLead("L2")).toEqual([]);
+
+    const m = setup({ enrichment: { ...(GATED as { enrichment: object }).enrichment, research: { monthlyCap: 1 } } });
+    m.add("L1"); m.add("L2");
+    expect((await evaluateLead(m.t.deps, "L1", { reason: "new" })).status).toBe("queued");
+    expect((await evaluateLead(m.t.deps, "L2", { reason: "on_demand" })).status).toBe("research_capped");
+  });
+
+  it("is idempotent per lead and day and skips recently researched leads", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    expect((await evaluateLead(t.deps, "L1", { reason: "on_demand" })).status).toBe("skipped_recent");
+    expect((await evaluateLead(t.deps, "L1", { reason: "on_demand", force: true })).status).toBe("already_requested");
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(1);
+  });
+
+  it("never writes to Zoho", async () => {
+    const { t, add } = setup();
+    add("L1");
+    const crm = t.crm as unknown as Record<string, unknown>;
+    for (const m of ZOHO_WRITE_METHODS) crm[m] = () => { throw new Error(`Zoho write ${m}`); };
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("done");
+  });
+});
+
+describe("waterfall", () => {
+  it("Apollo with every key field => no Clay", async () => {
+    const t = setupEnrichment({ config: GATED });
+    t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com" });
+    t.apollo.next = { status: "done", data: { title: "CFO", phone: "+1", linkedinUrl: "https://www.linkedin.com/in/x" } };
+    const r = await enqueueEnrichment(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
+    expect(r.providers.map((p) => p.provider)).toEqual(["apollo"]);
+    await t.drain();
+    expect(t.clay.calls).toHaveLength(0);
+  });
+
+  it("Apollo not_found => Clay with the same reason and requester", async () => {
+    const t = setupEnrichment({ config: GATED });
+    t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com" });
+    t.apollo.next = { status: "not_found", charged: false };
+    await enqueueEnrichment(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
+    await t.drain();
+    expect(t.clay.calls).toHaveLength(1);
+    const clay = (await enrichRows(t, "L1")).find((r) => r.provider === "clay")!;
+    expect(clay).toMatchObject({ reason: "on_demand", requestedBy: "rep_1" });
+  });
+
+  it("Apollo failure => no Clay", async () => {
+    const t = setupEnrichment({ config: GATED });
+    t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com" });
+    t.apollo.next = new Error("500");
+    await enqueueEnrichment(t.deps, "L1", { reason: "backfill" });
+    await t.drain();
+    expect(t.clay.calls).toHaveLength(0);
+  });
+});
+
+describe("jobs with the gate on", () => {
+  it("newLeadsSync researches instead of enriching directly", async () => {
+    const { t, add } = setup();
+    await t.deps.stores.kv.set(NEW_LEADS_CURSOR_KEY, "2026-03-01T00:00:00.000Z");
+    add("L1", { createdAt: "2026-03-02T00:00:00.000Z" } as never);
+    add("L2", { title: "Intern", createdAt: "2026-03-02T00:00:01.000Z" } as never);
+    await newLeadsSync(t.deps);
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(1);
+    expect((await t.deps.stores.research.forLead("L2"))[0]!.gate?.outcome).toBe("hold");
+    expect(t.apollo.calls).toHaveLength(1);
+  });
+
+  it("enrichmentBackfill stops at the research backfill cap", async () => {
+    const { t, add } = setup({ enrichment: { ...(GATED as { enrichment: object }).enrichment, research: { backfillDailyCap: 2 } } });
+    for (let i = 0; i < 5; i++) add(`L${i}`);
+    const r = await enrichmentBackfill(t.deps);
+    expect(r.queued).toBe(2);
+  });
+
+  it("monthRange", () => {
+    expect(monthRange(new Date(NOW))).toEqual(["2026-03-01", "2026-04-01"]);
+    expect(monthRange(new Date("2026-12-31T23:00:00Z"))).toEqual(["2026-12-01", "2027-01-01"]);
+  });
+});

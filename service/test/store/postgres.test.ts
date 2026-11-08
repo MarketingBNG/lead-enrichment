@@ -15,7 +15,7 @@ describe.skipIf(!url)("postgres stores", () => {
   afterAll(async () => { await pool?.end(); });
 
   const reset = () => pool.query(
-    "TRUNCATE events, idempotency_keys, dead_letters, audit_log, review_items, send_attempts, conversations, kv, overlay_records, overlay_tasks, overlay_notes, overlay_activities, overlay_conversations RESTART IDENTITY");
+    "TRUNCATE events, idempotency_keys, dead_letters, audit_log, review_items, send_attempts, conversations, kv, overlay_records, overlay_tasks, overlay_notes, overlay_activities, overlay_conversations, enrichments, enrichment_credits, lead_research RESTART IDENTITY");
 
   storeContract("postgres", async (clock) => {
     await reset();

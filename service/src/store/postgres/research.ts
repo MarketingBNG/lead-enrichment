@@ -1,0 +1,76 @@
+/** Postgres ResearchStore (migration 006_lead_research.sql). Semantics match store/memory/research.ts. */
+import type pg from "pg";
+import type { Clock, IdGen, ResearchRecord, ResearchStatus, ResearchStore } from "../../ports/index.js";
+import { ID_PREFIX, iso } from "../shared.js";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
+const json = (v: unknown): string | null => (v === undefined ? null : JSON.stringify(v));
+
+function toRecord(r: Row): ResearchRecord {
+  const e: ResearchRecord = {
+    id: r.id, zohoLeadId: r.zoho_lead_id, status: r.status, requestKey: r.request_key, reason: r.reason,
+    day: r.day, requestedAt: iso(r.requested_at),
+  };
+  if (r.requested_by != null) e.requestedBy = r.requested_by;
+  if (r.model != null) e.model = r.model;
+  if (r.prompt_version != null) e.promptVersion = r.prompt_version;
+  if (r.data != null) e.data = r.data;
+  if (r.gate != null) e.gate = r.gate;
+  if (r.usage != null) e.usage = r.usage;
+  if (r.error != null) e.error = r.error;
+  if (r.dispatched_at != null) e.dispatchedAt = iso(r.dispatched_at);
+  if (r.completed_at != null) e.completedAt = iso(r.completed_at);
+  return e;
+}
+
+export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): ResearchStore {
+  const q = (sql: string, params: unknown[] = []) => pool.query(sql, params);
+  const now = () => clock.now().toISOString();
+  return {
+    async create(r) {
+      const t = now();
+      const ins = await q(
+        `INSERT INTO lead_research (id, zoho_lead_id, status, request_key, reason, day, requested_by, gate, requested_at, completed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT (request_key) DO NOTHING RETURNING *`,
+        [ids.next(ID_PREFIX.research), r.zohoLeadId, r.status, r.requestKey, r.reason, r.day, r.requestedBy ?? null,
+          json(r.gate), t, r.status === "skipped" ? t : null]);
+      if (ins.rows[0]) return { record: toRecord(ins.rows[0]), created: true };
+      const ex = await q("SELECT * FROM lead_research WHERE request_key=$1", [r.requestKey]);
+      return { record: toRecord(ex.rows[0]), created: false };
+    },
+    async get(id) { const r = await q("SELECT * FROM lead_research WHERE id=$1", [id]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
+    async byRequestKey(key) { const r = await q("SELECT * FROM lead_research WHERE request_key=$1", [key]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
+    async complete(id, c) {
+      const r = await q(
+        `UPDATE lead_research SET status=$2, data=COALESCE($3::jsonb, data), gate=COALESCE($4::jsonb, gate),
+           usage=COALESCE($5::jsonb, usage), model=COALESCE($6, model), prompt_version=COALESCE($7, prompt_version),
+           error=COALESCE($8, error), completed_at=$9
+         WHERE id=$1 AND status='requested' RETURNING *`,
+        [id, c.status, json(c.data), json(c.gate), json(c.usage), c.model ?? null, c.promptVersion ?? null, c.error ?? null, now()]);
+      return r.rows[0] ? toRecord(r.rows[0]) : null;
+    },
+    async forLead(leadId, limit = 50) {
+      const r = await q("SELECT * FROM lead_research WHERE zoho_lead_id=$1 ORDER BY requested_at DESC, id DESC LIMIT $2", [leadId, limit]);
+      return r.rows.map(toRecord);
+    },
+    async forLeads(leadIds) {
+      const out: Record<string, ResearchRecord[]> = {};
+      if (leadIds.length === 0) return out;
+      const r = await q("SELECT * FROM lead_research WHERE zoho_lead_id = ANY($1) ORDER BY requested_at DESC, id DESC", [leadIds]);
+      for (const row of r.rows) { const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e); }
+      return out;
+    },
+    async markDispatched(id) {
+      const r = await q("UPDATE lead_research SET dispatched_at=$2 WHERE id=$1 AND status='requested' AND dispatched_at IS NULL", [id, now()]);
+      return r.rowCount === 1;
+    },
+    async clearDispatched(id) { await q("UPDATE lead_research SET dispatched_at=NULL WHERE id=$1", [id]); },
+    async countByStatus() {
+      const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
+      const r = await q("SELECT status, count(*)::int AS n FROM lead_research GROUP BY status");
+      for (const x of r.rows as Row[]) out[x.status as ResearchStatus] = Number(x.n);
+      return out;
+    },
+  };
+}

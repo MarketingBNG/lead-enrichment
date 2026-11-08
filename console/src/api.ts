@@ -3,7 +3,7 @@ import type {
   AdminUser, Role,
   Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  EnqueueResult, EnrichmentUsage, LeadDetail, LeadPage,
+  EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage,
 } from "./types";
 
 export class ApiError extends Error {
@@ -78,18 +78,29 @@ export const api = {
   replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; cursor?: string } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "hold" | "pending" | "none"; cursor?: string } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
     return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
   },
   getLead: (id: string) => request<LeadDetail>("GET", `/sapi/leads/${enc(id)}`),
-  /** 429 (capped) is returned as a result, not thrown. */
-  enrichLead: async (id: string, force = false): Promise<EnqueueResult> => {
-    try { return await request<EnqueueResult>("POST", `/sapi/leads/${enc(id)}/enrich`, force ? { force: true } : {}); }
+  /** 429 (capped) and 409 (research_required / gate_hold) are returned as results, not thrown. */
+  enrichLead: async (id: string, opts: { force?: boolean; override?: boolean } = {}): Promise<EnqueueResult> => {
+    const body: Record<string, boolean> = {};
+    if (opts.force) body.force = true;
+    if (opts.override) body.override = true;
+    try { return await request<EnqueueResult>("POST", `/sapi/leads/${enc(id)}/enrich`, body); }
     catch (e) {
-      if (e instanceof ApiError && e.status === 429 && e.body && typeof e.body === "object") return e.body as EnqueueResult;
+      if (e instanceof ApiError && (e.status === 429 || e.status === 409) && e.body && typeof e.body === "object") return e.body as EnqueueResult;
+      throw e;
+    }
+  },
+  /** Research first (Claude + web search), then the gate. 429 (research_capped) is returned as a result. */
+  researchLead: async (id: string, force = false): Promise<EvaluateResult> => {
+    try { return await request<EvaluateResult>("POST", `/sapi/leads/${enc(id)}/research`, force ? { force: true } : {}); }
+    catch (e) {
+      if (e instanceof ApiError && e.status === 429 && e.body && typeof e.body === "object") return e.body as EvaluateResult;
       throw e;
     }
   },

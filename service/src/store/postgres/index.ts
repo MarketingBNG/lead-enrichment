@@ -10,6 +10,7 @@ import { DEFAULT_LIMIT, ID_PREFIX, iso } from "../shared.js";
 import { createPgOverlayStore } from "./overlay.js";
 import { createPgRoleStore } from "./roles.js";
 import { createPgEnrichmentStore } from "./enrichment.js";
+import { createPgResearchStore } from "./research.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
@@ -233,6 +234,7 @@ export function createPgStores(pool: pg.Pool, clock: Clock, ids: IdGen): Stores 
     overlay: createPgOverlayStore(pool, clock),
     roles: createPgRoleStore(pool, clock),
     enrichment: createPgEnrichmentStore(pool, clock, ids),
+    research: createPgResearchStore(pool, clock, ids),
 
     kv: {
       async get(key) {

@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { loadAppConfig } from "../../src/config/load.js";
+import { classifyTitle, combineDm, companyDomainOf, decideGate, isFreeMail, triage } from "../../src/core/gate.js";
+import type { ResearchData } from "../../src/schemas/research.js";
+import { CONFIG_DIR } from "../helpers/deps.js";
+import { lead } from "./fixtures.js";
+
+const cfg = loadAppConfig(CONFIG_DIR);
+const dmCfg = cfg.icp.decisionMaker;
+const now = new Date("2026-11-07T10:00:00Z");
+
+function research(over: { dm?: ResearchData["poc"]["decisionMaker"]; found?: boolean; us?: ResearchData["company"]["usPresence"]; listed?: boolean; range?: ResearchData["company"]["employeeRange"] } = {}): ResearchData {
+  return {
+    company: {
+      found: over.found ?? true, summary: "s", industry: "Software", employeeRange: over.range ?? "51-200", hqCountry: "US",
+      usPresence: over.us ?? "yes", indiaPresence: "yes", crossBorderEvidence: [], website: "acme.com", signals: [], publiclyListed: over.listed ?? false,
+    },
+    poc: { decisionMaker: over.dm ?? "yes", confirmedTitle: null, reasoning: "r", linkedinFound: false },
+    sources: [], confidence: "medium",
+  };
+}
+
+describe("classifyTitle", () => {
+  it.each([
+    ["CEO", "decision_maker"], ["Chief Executive Officer", "decision_maker"], ["Executive Director", "decision_maker"],
+    ["Co-Founder", "decision_maker"], ["Finance Director", "decision_maker"], ["Head of Finance", "decision_maker"],
+    ["Associate Director", "decision_maker"], ["Assistant Vice President", "decision_maker"], ["AVP Finance", "decision_maker"],
+    ["Associate Vice President - Finance", "decision_maker"],
+    ["Executive Assistant", "not_decision_maker"], ["Senior Executive", "not_decision_maker"], ["Sales Executive", "not_decision_maker"],
+    ["Intern", "not_decision_maker"], ["Associate", "not_decision_maker"],
+    ["Finance Manager", "influencer"], ["Chartered Accountant", "influencer"],
+    ["Software Engineer", "unknown"], ["", "unknown"], [undefined, "unknown"],
+  ])("%s -> %s", (title, want) => {
+    expect(classifyTitle(title as string | undefined, dmCfg)).toBe(want);
+  });
+});
+
+describe("domains", () => {
+  it("free mail and corporate email", () => {
+    expect(isFreeMail("a@gmail.com", cfg.enrichment.gate.freeMailDomains)).toBe(true);
+    expect(isFreeMail("a@acme.com", cfg.enrichment.gate.freeMailDomains)).toBe(false);
+    expect(companyDomainOf(lead({ email: "a@acme.com" }), cfg.enrichment.gate.freeMailDomains)).toBe("acme.com");
+    expect(companyDomainOf(lead({ email: "a@gmail.com" }), cfg.enrichment.gate.freeMailDomains)).toBeUndefined();
+    expect(companyDomainOf(lead({ domain: "https://www.acme.io/x" }), cfg.enrichment.gate.freeMailDomains)).toBe("acme.io");
+  });
+});
+
+describe("triage", () => {
+  it("holds a junior title for free", () => {
+    expect(triage(lead({ title: "Accounts Executive" }), cfg).holdReasons).toEqual(["not_decision_maker"]);
+  });
+  it("holds job seekers", () => {
+    expect(triage(lead({ title: "Student" }), cfg).holdReasons).toContain("job_seeker");
+  });
+  it("holds when there is no company and only free mail", () => {
+    expect(triage(lead({ company: "", email: "x@gmail.com", title: "CEO" }), cfg).holdReasons).toEqual(["insufficient_data"]);
+  });
+  it("passes a CEO with a corporate email", () => {
+    const t = triage(lead({ title: "CEO", email: "a@acme.com" }), cfg);
+    expect(t).toMatchObject({ dm: "decision_maker", holdReasons: [], companyDomain: "acme.com" });
+  });
+});
+
+describe("combineDm", () => {
+  it("title DM wins over research unlikely", () => expect(combineDm("decision_maker", research({ dm: "unlikely" })).dm).toBe("decision_maker"));
+  it("research upgrades unknown", () => expect(combineDm("unknown", research({ dm: "likely" }))).toEqual({ dm: "decision_maker", source: "research" }));
+  it("research downgrades influencer", () => expect(combineDm("influencer", research({ dm: "unlikely" })).dm).toBe("not_decision_maker"));
+  it("no research keeps the title", () => expect(combineDm("unknown").dm).toBe("unknown"));
+});
+
+describe("decideGate", () => {
+  const l = lead({ title: "CFO", email: "a@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+  it("passes a strong lead", () => {
+    const g = decideGate({ lead: l, tier0: triage(l, cfg), research: research(), cfg, now });
+    expect(g.outcome).toBe("pass");
+    expect(g.preScore).toBeGreaterThanOrEqual(cfg.enrichment.gate.minPreScore);
+    expect(g.basis).toBe("research");
+  });
+  it("holds an unknown role by default", () => {
+    const x = lead({ title: "Software Engineer", email: "a@acme.com", country: "US" });
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");
+  });
+  it("holds a low pre-score", () => {
+    const x = lead({ title: "CEO", company: "Tiny", email: "a@tiny.de", country: "Germany" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), cfg, now });
+    expect(g.reasons).toContain("pre_score_below_min");
+  });
+  it("a missing title is not treated as a job seeker", () => {
+    const x = lead({ title: undefined, email: "a@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: research(), cfg, now });
+    expect(g.reasons).not.toContain("gate:not_job_seeker");
+    expect(g.outcome).toBe("pass");
+  });
+  it("holds an India-only company with no US presence", () => {
+    const x = lead({ title: "Founder", email: "a@acme.in", country: "India", employeeCount: 20, industry: "Software" });
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "no" }), cfg, now }).reasons).toContain("no_us_presence");
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "unknown" }), cfg, now }).reasons).not.toContain("no_us_presence");
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "likely" }), cfg, now }).reasons).not.toContain("no_us_presence");
+  });
+  it("holds large and listed companies", () => {
+    const big = lead({ title: "CFO", email: "a@big.com", country: "US", industry: "Software" });
+    const g = decideGate({ lead: big, tier0: triage(big, cfg), research: research({ range: "1001-5000", listed: true }), cfg, now });
+    expect(g.reasons).toEqual(expect.arrayContaining(["too_large", "public_company"]));
+    const zoho = lead({ title: "CFO", email: "a@big.com", country: "US", employeeCount: 5000 });
+    expect(decideGate({ lead: zoho, tier0: triage(zoho, cfg), cfg, now }).reasons).toContain("too_large");
+  });
+  it("holds when research could not find the company and Zoho has no domain", () => {
+    const x = lead({ title: "CEO", email: "x@gmail.com", country: "US", employeeCount: 50 });
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ found: false }), cfg, now }).reasons).toContain("company_not_found");
+  });
+});

@@ -1,6 +1,6 @@
 /** In-memory EnrichmentStore. Every check-and-mutate runs without an await in between (atomic on one event loop). */
 import type {
-  Clock, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
+  Clock, CreditProvider, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
 } from "../../ports/index.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -57,12 +57,20 @@ export function createMemoryEnrichmentStore(clock: Clock, ids: IdGen): Enrichmen
       credits.set(k, Math.max(0, (credits.get(k) ?? 0) - 1));
     },
     async creditsUsed(day) {
-      const out: { provider: EnrichmentProvider; bucket: EnrichmentReason; used: number }[] = [];
+      const out: { provider: CreditProvider; bucket: EnrichmentReason; used: number }[] = [];
       for (const [k, used] of credits) {
         const [provider, d, bucket] = k.split("|");
-        if (d === day) out.push({ provider: provider as EnrichmentProvider, bucket: bucket as EnrichmentReason, used });
+        if (d === day) out.push({ provider: provider as CreditProvider, bucket: bucket as EnrichmentReason, used });
       }
       return out;
+    },
+    async creditsUsedInRange(from, to) {
+      const sums = new Map<string, number>();
+      for (const [k, used] of credits) {
+        const [provider, d] = k.split("|") as [string, string];
+        if (d >= from && d < to) sums.set(provider, (sums.get(provider) ?? 0) + used);
+      }
+      return [...sums].map(([provider, used]) => ({ provider: provider as CreditProvider, used }));
     },
     async markDispatched(id) {
       const cur = rows.get(id);

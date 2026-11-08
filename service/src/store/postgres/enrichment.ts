@@ -1,7 +1,7 @@
-/** Postgres EnrichmentStore (migration 003_enrichment.sql). Semantics match store/memory/enrichment.ts. */
+/** Postgres EnrichmentStore (migrations 004_enrichment.sql, 005_enrichment_dispatch.sql). Semantics match store/memory/enrichment.ts. */
 import type pg from "pg";
 import type {
-  Clock, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
+  Clock, CreditProvider, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
 } from "../../ports/index.js";
 import { iso } from "../shared.js";
 
@@ -69,7 +69,11 @@ export function createPgEnrichmentStore(pool: pg.Pool, clock: Clock, ids: IdGen)
     },
     async creditsUsed(day) {
       const r = await q("SELECT provider, bucket, used FROM enrichment_credits WHERE day=$1", [day]);
-      return r.rows.map((x: Row) => ({ provider: x.provider as EnrichmentProvider, bucket: x.bucket as EnrichmentReason, used: Number(x.used) }));
+      return r.rows.map((x: Row) => ({ provider: x.provider as CreditProvider, bucket: x.bucket as EnrichmentReason, used: Number(x.used) }));
+    },
+    async creditsUsedInRange(from, to) {
+      const r = await q("SELECT provider, SUM(used)::int AS used FROM enrichment_credits WHERE day >= $1 AND day < $2 GROUP BY provider", [from, to]);
+      return r.rows.map((x: Row) => ({ provider: x.provider as CreditProvider, used: Number(x.used) }));
     },
     async markDispatched(id) {
       const r = await q("UPDATE enrichments SET dispatched_at=$2 WHERE id=$1 AND status='requested' AND dispatched_at IS NULL", [id, now()]);

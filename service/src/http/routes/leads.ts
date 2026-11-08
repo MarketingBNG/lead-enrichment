@@ -2,8 +2,11 @@
  * Zoho leads (read-only) with Sales OS enrichment.
  *   GET  /api/leads?search=&status=&enriched=yes|no&cursor=   salesperson: own leads only
  *   GET  /api/leads/:id                                         lead + merged profile (provenance) + history
- *   POST /api/leads/:id/enrich {force?, includeExcluded?}       queue on_demand (per-user daily cap); force/includeExcluded: manager/ops only
- *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts
+ *   POST /api/leads/:id/research {force?, includeExcluded?}     research first (Claude + web search), then the gate; force: manager/ops only
+ *   POST /api/leads/:id/enrich {force?, includeExcluded?, override?}
+ *        queue on_demand (per-user daily cap). With the gate on: 409 research_required / gate_hold unless override
+ *        ("Enrich anyway", any role, audited). force/includeExcluded: manager/ops only
+ *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
@@ -11,15 +14,29 @@ import { HttpError } from "../types.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile } from "../../enrichment/profile.js";
-import type { EnrichmentRecord } from "../../ports/index.js";
+import type { EnrichmentRecord, ResearchRecord } from "../../ports/index.js";
+import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
 const lastDone = (h: EnrichmentRecord[]) => h.find((r) => r.status === "done");
+function researchSummary(r: ResearchRecord | undefined) {
+  return {
+    status: r?.status ?? "none",
+    gate: r?.gate?.outcome ?? null,
+    preScore: r?.gate?.preScore ?? null,
+    priority: r?.gate?.priority ?? null,
+    dm: r?.gate?.dm ?? null,
+    reasons: r?.gate?.reasons ?? [],
+    researchedAt: r?.completedAt ?? null,
+  };
+}
+/** Raw LLM payloads stay out of history rows. */
+const slimResearch = ({ data: _d, ...r }: ResearchRecord) => r;
 
 export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; cursor?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; cursor?: string } }>("/leads", async (req) => {
     const q = req.query;
     const r = await deps.crm.listLeads({
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
@@ -27,12 +44,14 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : {}),
       cursor: q.cursor ?? null, limit: PAGE, order: "created_desc",
     });
-    const hist = await deps.stores.enrichment.forLeads(r.items.map((l) => l.id));
+    const ids = r.items.map((l) => l.id);
+    const [hist, rhist] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids)]);
     let items = r.items.map((l) => {
       const h = hist[l.id] ?? [];
       const done = lastDone(h);
       return {
         ...l,
+        research: researchSummary(rhist[l.id]?.[0]),
         enrichment: {
           status: h[0]?.status ?? "none",
           lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,
@@ -43,24 +62,60 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Applied to the current page only (enrichment lives in Sales OS, not in Zoho).
     if (q.enriched === "yes") items = items.filter((i) => i.enrichment.lastEnrichedAt !== null);
     if (q.enriched === "no") items = items.filter((i) => i.enrichment.lastEnrichedAt === null);
+    if (q.gate === "pass" || q.gate === "hold") items = items.filter((i) => i.research.gate === q.gate);
+    if (q.gate === "pending") items = items.filter((i) => i.research.status === "requested");
+    if (q.gate === "none") items = items.filter((i) => i.research.status === "none");
     return { items, nextCursor: r.nextCursor };
   });
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
-    const [profile, history] = await Promise.all([
+    const [profile, history, research] = await Promise.all([
       getEnrichedProfile(deps, req.params.id),
       deps.stores.enrichment.forLead(req.params.id, 50),
+      deps.stores.research.forLead(req.params.id, 20),
     ]);
     // raw provider payloads stay server-side
-    return { lead, profile, history: history.map(({ data: _d, ...h }) => h) };
+    return {
+      lead, profile, history: history.map(({ data: _d, ...h }) => h),
+      research: {
+        latest: research[0] ?? null,
+        /** Latest row with research data (the latest row may be a newer skipped or failed one). */
+        lastDone: research.find((x) => x.status === "done") ?? null,
+        history: research.map(slimResearch),
+      },
+    };
   });
 
-  api.post<{ Params: { id: string }; Body: { force?: boolean; includeExcluded?: boolean } | undefined }>("/leads/:id/enrich", async (req, reply) => {
+  api.post<{ Params: { id: string }; Body: { force?: boolean; includeExcluded?: boolean } | undefined }>("/leads/:id/research", async (req, reply) => {
     const force = req.body?.force === true;
     const includeExcluded = force && req.body?.includeExcluded === true;
     if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "force is manager or ops only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const res = await evaluateLead(deps, req.params.id, { reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never });
+    const code = res.status === "queued" ? 202 : res.status === "research_capped" ? 429 : 200;
+    return reply.code(code).send(res);
+  });
+
+  api.post<{ Params: { id: string }; Body: { force?: boolean; includeExcluded?: boolean; override?: boolean } | undefined }>("/leads/:id/enrich", async (req, reply) => {
+    const force = req.body?.force === true;
+    const includeExcluded = force && req.body?.includeExcluded === true;
+    const override = req.body?.override === true;
+    if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "force is manager or ops only" });
+    const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    if (deps.config.enrichment.gate.enabled) {
+      const gate = (await deps.stores.research.forLead(req.params.id, 1))[0]?.gate;
+      if (!override && !gate) return reply.code(409).send({ status: "research_required", providers: [] });
+      if (!override && gate?.outcome === "hold") return reply.code(409).send({ status: "gate_hold", gate, providers: [] });
+      if (override) {
+        const held = gate?.reasons.length ? " (held: " + gate.reasons.join(", ") + ")" : "";
+        await deps.stores.audit.append({
+          record: { type: "lead", id: req.params.id }, action: "enrichment.override",
+          fields: { gate: { before: gate?.outcome ?? "none" } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+          actorType: "human", actorId: user(req).id, reason: "Enrich anyway" + held,
+        });
+      }
+    }
     const res = await enqueueEnrichment(deps, req.params.id, {
       reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never,
     });
@@ -78,6 +133,19 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       used: await deps.stores.enrichment.creditsUsed(day),
       queue: await deps.stores.enrichment.countByStatus(),
       refreshDays: e.refreshDays,
+      strategy: e.providerStrategy,
+      research: {
+        enabled: e.research.enabled, available: researchAvailable(deps),
+        model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
+        caps: { new: e.research.newLeadDailyCap, backfill: e.research.backfillDailyCap, on_demand: e.research.onDemandDailyCap, monthly: e.research.monthlyCap },
+        usedThisMonth: await researchUsedThisMonth(deps),
+        month: monthRange(deps.clock.now())[0].slice(0, 7),
+        maxWebSearches: e.research.maxWebSearches, refreshDays: e.research.refreshDays,
+      },
+      gate: {
+        enabled: e.gate.enabled, minPreScore: e.gate.minPreScore, maxEmployees: e.gate.maxEmployees,
+        holdPublicCompanies: e.gate.holdPublicCompanies, requireUsPresence: e.gate.requireUsPresence,
+        treatUnknownDmAs: e.gate.treatUnknownDmAs, researchByStatus: await deps.stores.research.countByStatus() },
     };
   });
 }

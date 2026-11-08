@@ -32,6 +32,7 @@ export class MissingCredentialsError extends Error {
 
 /** Production without ANTHROPIC_API_KEY: never fakes output, fails each AI call with a clear reason. */
 const disabledLlm: LlmPort = {
+  available: false,
   structured: async ({ task }) => { throw new Error(`AI is disabled (ANTHROPIC_API_KEY not set): cannot run "${task}"`); },
 };
 
@@ -81,7 +82,10 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
 
   let llm: LlmPort;
   if (overrides.llm) llm = overrides.llm;
-  else if (llmOk) llm = createAnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log });
+  else if (llmOk) llm = createAnthropicLlm({
+    apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log,
+    ...(has(env.RESEARCH_LLM_MODEL) ? { taskModels: { lead_research: env.RESEARCH_LLM_MODEL! } } : {}),
+  });
   else if (prod) {
     // Optional in production: AI drafts, briefs and extraction are off; everything else runs.
     log.warn("[sales-os] ANTHROPIC_API_KEY missing: AI drafts, briefs and extraction are disabled.");

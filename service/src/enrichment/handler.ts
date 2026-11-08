@@ -13,8 +13,9 @@
  */
 import type { Handler } from "../deps.js";
 import { TransientError } from "../ports/index.js";
+import { continueWaterfall } from "./orchestrator.js";
 
-function isRejectedBeforeProcessing(err: unknown): boolean {
+export function isRejectedBeforeProcessing(err: unknown): boolean {
   if (!(err instanceof TransientError) && (err as Error)?.name !== "TransientError") return false;
   const e = err as TransientError;
   if (e.httpStatus !== undefined) return e.httpStatus === 429;
@@ -62,12 +63,14 @@ export const handle: Handler = async (deps, event) => {
   }
   if (result.status === "pending") return; // Clay calls back on /webhooks/clay/enrichment
   if (result.status === "done") {
-    await deps.stores.enrichment.complete(rec.id, { status: "done", data: result.data });
+    const done = await deps.stores.enrichment.complete(rec.id, { status: "done", data: result.data });
     await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // invalidate the cached brief
+    if (done) await continueWaterfall(deps, done);
     return;
   }
   const done = await deps.stores.enrichment.complete(rec.id, { status: "not_found" });
   if (done && !result.charged) await deps.stores.enrichment.releaseCredit(rec.provider, rec.day, rec.reason);
+  if (done) await continueWaterfall(deps, done);
 
   async function redelivered(r: { id: string; provider: string }): Promise<void> {
     if (r.provider === "clay") {

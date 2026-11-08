@@ -16,6 +16,7 @@ import { handle as reviewApproved } from "./review-approved.js";
 import { handle as reviewRejected } from "./review-rejected.js";
 import { handle as crmUpdated } from "./crm-updated.js";
 import { handle as enrichmentRequested } from "../enrichment/handler.js";
+import { handle as researchRequested } from "../research/handler.js";
 
 export const registry: Record<EventType, Handler> = {
   "lead.enriched": leadEnriched,
@@ -33,4 +34,5 @@ export const registry: Record<EventType, Handler> = {
   "review.rejected": reviewRejected,
   "crm.updated": crmUpdated,
   "enrichment.requested": enrichmentRequested,
+  "research.requested": researchRequested,
 };

@@ -1,9 +1,10 @@
 /** Deterministic LlmPort fake. Records every call; output is validated with the caller's schema like the real adapter. */
-import type { LlmPort } from "../../ports/index.js";
+import type { LlmPort, LlmUsage, WebSearchOptions } from "../../ports/index.js";
+import type { ResearchData } from "../../schemas/research.js";
 import type { BriefLlmOutput } from "../../schemas/brief.js";
 import type { DiscoveryExtractionLlmOutput, OutreachDraftLlmOutput } from "../../schemas/llm.js";
 
-export interface LlmCallArgs { task: string; system: string; prompt: string; maxTokens?: number }
+export interface LlmCallArgs { task: string; system: string; prompt: string; maxTokens?: number; webSearch?: WebSearchOptions }
 export type LlmResponder = (args: LlmCallArgs) => unknown | Promise<unknown>;
 export interface LlmCall extends LlmCallArgs { output?: unknown; error?: string }
 
@@ -62,6 +63,23 @@ export const defaultResponders: Record<string, LlmResponder> = {
       riskFlags: [],
     };
   },
+  lead_research: ({ prompt }): ResearchData => {
+    const title = firstMatch(prompt, /"title":\s*"([^"]*)"/i) ?? "";
+    const company = firstMatch(prompt, /"name":\s*"([^"]*)"/i) ?? "the company";
+    const country = firstMatch(prompt, /"country":\s*"([^"]*)"/i);
+    const dm = /\b(ceo|cfo|founder|owner|director|controller|head of)\b/i.test(title) ? "yes"
+      : /\b(intern|assistant|student)\b/i.test(title) ? "unlikely" : "unknown";
+    return {
+      company: {
+        found: true, summary: `${company} is a demo company used in development.`.slice(0, 600), industry: "Software",
+        employeeRange: "51-200", hqCountry: country ?? "US", usPresence: country === "India" ? "likely" : "yes", indiaPresence: "likely",
+        crossBorderEvidence: ["Demo: India engineering office"], website: null, signals: [], publiclyListed: false,
+      },
+      poc: { decisionMaker: dm, confirmedTitle: title || null, reasoning: "Demo verdict from the Zoho title.", linkedinFound: false },
+      sources: [{ url: "https://example.com/demo", note: "demo source" }],
+      confidence: "low",
+    };
+  },
   discovery_extraction: ({ prompt }): DiscoveryExtractionLlmOutput => {
     const quote = pickEvidence(prompt);
     return {
@@ -89,8 +107,8 @@ export class FakeLlm implements LlmPort {
   }
   callsFor(task: string): LlmCall[] { return this.calls.filter((c) => c.task === task); }
 
-  async structured<T>(args: { task: string; system: string; prompt: string; schema: import("zod").ZodType<T>; maxTokens?: number }): Promise<T> {
-    const call: LlmCall = { task: args.task, system: args.system, prompt: args.prompt, maxTokens: args.maxTokens };
+  async structured<T>(args: { task: string; system: string; prompt: string; schema: import("zod").ZodType<T>; maxTokens?: number; webSearch?: WebSearchOptions; onUsage?: (u: LlmUsage) => void }): Promise<T> {
+    const call: LlmCall = { task: args.task, system: args.system, prompt: args.prompt, maxTokens: args.maxTokens, ...(args.webSearch ? { webSearch: args.webSearch } : {}) };
     this.calls.push(call);
     const err = this.failures.get(args.task)?.shift();
     if (err) { call.error = err.message; throw err; }
@@ -108,6 +126,7 @@ export class FakeLlm implements LlmPort {
       throw e;
     }
     call.output = parsed.data;
+    args.onUsage?.({ inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0, requests: 1, model: "fake" });
     return parsed.data;
   }
 }

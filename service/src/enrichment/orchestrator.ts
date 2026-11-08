@@ -15,6 +15,7 @@ import type {
 import type { Lead } from "../schemas/canonical.js";
 import { makeEvent } from "../util/envelope.js";
 import { rawZohoStatus } from "./normalize.js";
+import { mergeProfile } from "./profile.js";
 
 export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found";
 export interface EnqueueResult {
@@ -30,6 +31,10 @@ export interface EnqueueOptions {
   includeExcluded?: boolean;
   /** Already-loaded lead (saves a Zoho read). */
   lead?: Lead | ListedLead;
+  /** Restrict to these providers (waterfall follow-up). */
+  providers?: EnrichmentProvider[];
+  /** Internal: id of the completed request this waterfall step follows (skips the recency check). */
+  followUpOf?: string;
 }
 
 export type EnrichDeps = Pick<Deps, "config" | "stores" | "clock" | "ids" | "bus" | "crm" | "log" | "enrichers">;
@@ -79,7 +84,9 @@ export function isExcluded(deps: Pick<Deps, "config">, lead: Lead | ListedLead):
 export async function enqueueEnrichment(deps: EnrichDeps, zohoLeadId: string, opts: EnqueueOptions): Promise<EnqueueResult> {
   const now = deps.clock.now();
   const day = utcDay(now);
-  const enrichers = activeEnrichers(deps);
+  let enrichers = activeEnrichers(deps).filter((e) => !opts.providers || opts.providers.includes(e.provider));
+  // Waterfall: only the first active provider (config order); continueWaterfall adds the next one when needed.
+  if (deps.config.enrichment.providerStrategy === "waterfall" && !opts.providers) enrichers = enrichers.slice(0, 1);
   if (enrichers.length === 0) return { status: "no_providers", providers: [] };
 
   const lead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
@@ -87,7 +94,9 @@ export async function enqueueEnrichment(deps: EnrichDeps, zohoLeadId: string, op
   const force = !!opts.force;
   if (!(force && opts.includeExcluded) && isExcluded(deps, lead)) return { status: "excluded", providers: [] };
   const history = await deps.stores.enrichment.forLead(zohoLeadId, 20);
-  if (!force) {
+  if (opts.followUpOf) {
+    // Waterfall step: the primary just completed, so the recency check would always say "recent".
+  } else if (!force) {
     if (recentlyAttempted(history, now, deps.config.enrichment.refreshDays)) return { status: "skipped_recent", providers: [] };
   } else {
     // Force skips refreshDays but never allows paying for the same lead more often than forceMinHours.
@@ -128,4 +137,27 @@ export async function enqueueEnrichment(deps: EnrichDeps, zohoLeadId: string, op
   const has = (s: string) => providers.some((p) => p.status === s);
   const status: EnqueueStatus = has("queued") ? "queued" : has("capped") ? "capped" : has("user_capped") ? "user_capped" : "already_requested";
   return { status, providers };
+}
+
+/**
+ * Waterfall: after a provider completes, enqueue the next active provider (config order) when this one found nothing,
+ * or when the merged profile still lacks a clayIfMissing field. failed => no fallback (visible in history).
+ * Same reason / requestedBy, so daily caps, per-user caps, request keys and markDispatched all still apply.
+ */
+export async function continueWaterfall(deps: EnrichDeps, rec: EnrichmentRecord): Promise<EnqueueResult | null> {
+  const cfg = deps.config.enrichment;
+  if (cfg.providerStrategy !== "waterfall") return null;
+  const order = activeEnrichers(deps).map((e) => e.provider);
+  const i = order.indexOf(rec.provider);
+  const next = i >= 0 ? order[i + 1] : undefined;
+  if (!next) return null;
+  if (rec.status === "done") {
+    const profile = mergeProfile(rec.zohoLeadId, await deps.stores.enrichment.forLead(rec.zohoLeadId, 100));
+    if (!cfg.clayIfMissing.some((f) => profile.fields[f] === undefined)) return null;
+  } else if (rec.status !== "not_found") return null;
+  const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
+    reason: rec.reason, providers: [next], followUpOf: rec.id, ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
+  });
+  deps.log.info({ zohoLeadId: rec.zohoLeadId, from: rec.provider, to: next, status: res.status }, "enrichment waterfall step");
+  return res;
 }

@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { setupEnrichment } from "../enrichment/helpers.js";
+import { buildServer } from "../../src/http/server.js";
+import type { HttpServices } from "../../src/http/types.js";
+import { SESSION_COOKIE } from "../../src/http/session.js";
+
+function setup() {
+  const t = setupEnrichment({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never });
+  t.crm.addLead({ id: "R1", lastName: "One", firstName: "Asha", company: "Acme", title: "CFO", email: "a@acme.com", country: "US", employeeCount: 50, industry: "Software", ownerId: "rep_1" });
+  t.crm.addLead({ id: "R2", lastName: "Two", company: "Beta", title: "Sales Executive", email: "b@beta.com", ownerId: "rep_1" });
+  t.crm.addLead({ id: "R3", lastName: "Three", company: "Gamma", email: "c@gamma.com", ownerId: "rep_2" });
+  const app = buildServer(t.deps, { dispatcher: t.dispatcher, services: {} as HttpServices });
+  const login = async (userId: string) => {
+    const r = await app.inject({ method: "POST", url: "/auth/dev-login", payload: { userId } });
+    return { [SESSION_COOKIE]: r.cookies.find((c) => c.name === SESSION_COOKIE)!.value };
+  };
+  return { ...t, app, login };
+}
+
+describe("research routes", () => {
+  it("research then list shows the gate; detail returns research data", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    const r = await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    expect(r.statusCode).toBe(202);
+    await t.drain();
+    const list = (await t.app.inject({ method: "GET", url: "/api/leads", cookies: rep })).json();
+    const row = list.items.find((i: { id: string }) => i.id === "R1");
+    expect(row.research).toMatchObject({ status: "done", gate: "pass", dm: "decision_maker" });
+    const held = (await t.app.inject({ method: "GET", url: "/api/leads?gate=none", cookies: rep })).json();
+    expect(held.items.map((i: { id: string }) => i.id)).toEqual(["R2"]);
+    const d = (await t.app.inject({ method: "GET", url: "/api/leads/R1", cookies: rep })).json();
+    expect(d.research.lastDone.data.company.found).toBe(true);
+    expect(d.research.history[0].data).toBeUndefined();
+  });
+
+  it("salesperson cannot research another rep's lead or force", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    expect((await t.app.inject({ method: "POST", url: "/api/leads/R3/research", cookies: rep, payload: {} })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: { force: true } })).statusCode).toBe(403);
+  });
+
+  it("enrich needs research, refuses a held lead, and allows an audited override", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    const none = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: {} });
+    expect(none.statusCode).toBe(409);
+    expect(none.json().status).toBe("research_required");
+    // On demand, the junior title does not hold by itself: research runs, and the unverified role keeps it held.
+    expect((await t.app.inject({ method: "POST", url: "/api/leads/R2/research", cookies: rep, payload: {} })).json().status).toBe("queued");
+    await t.drain();
+    const held = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: {} });
+    expect(held.statusCode).toBe(409);
+    expect(held.json()).toMatchObject({ status: "gate_hold", gate: { reasons: expect.arrayContaining(["not_decision_maker"]) } });
+    const ok = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: { override: true } });
+    expect(ok.statusCode).toBe(202);
+    const audit = await t.deps.stores.audit.forRecord({ type: "lead", id: "R2" });
+    expect(audit[0]).toMatchObject({ action: "enrichment.override", actorId: "rep_1" });
+    expect(audit[0]!.reason).toContain("not_decision_maker");
+  });
+
+  it("usage reports research caps and gate counts", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    const u = (await t.app.inject({ method: "GET", url: "/api/enrichment/usage", cookies: rep })).json();
+    expect(u.strategy).toBe("waterfall");
+    expect(u.research).toMatchObject({ enabled: true, available: true, usedThisMonth: 1 });
+    expect(u.gate.researchByStatus.requested).toBe(1);
+    expect(u.used.find((x: { provider: string }) => x.provider === "research").used).toBe(1);
+  });
+});

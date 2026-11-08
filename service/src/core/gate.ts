@@ -1,0 +1,153 @@
+/**
+ * Research-first enrichment gate (pure). Decides, before any Apollo/Clay credit is spent, whether a Zoho lead is
+ * worth enriching:
+ *   Tier 0 (free): classify the Zoho title, hold clearly junior / job-seeker titles and leads with no company or domain.
+ *   Tier 1 (research): Claude + web search facts (see research/handler.ts) refine the decision-maker verdict and the
+ *   pre-score. The DECISION is always made here, in code, from config.
+ */
+import type { AppConfig, DecisionMakerConfig } from "../config/schema.js";
+import type { EnrichedLeadInput, Lead, Priority } from "../schemas/canonical.js";
+import type { ResearchData } from "../schemas/research.js";
+import type { ListedLead } from "../ports/index.js";
+import { scoreIcp } from "./icp.js";
+import { getPath } from "./rules.js";
+import { normalizeCountry, normalizeDomain } from "./normalize.js";
+
+export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
+export type GateOutcome = "pass" | "hold";
+export interface GateResult {
+  outcome: GateOutcome;
+  /** Machine codes, e.g. not_decision_maker, dm_unknown, insufficient_data, pre_score_below_min. Empty when pass. */
+  reasons: string[];
+  dm: DmClass;
+  dmSource: "title" | "research" | "both";
+  preScore: number | null;
+  priority?: Priority;
+  matchedSignals: string[];
+  failedGates: string[];
+  basis: "tier0" | "research";
+  evaluatedAt: string;
+  gateVersion: string;
+}
+export interface Tier0Result { dm: DmClass; holdReasons: string[]; companyDomain?: string }
+
+const JOB_SEEKER = /\b(student|intern|job ?seeker|looking for)\b/i;
+
+function anyMatch(patterns: string[], s: string): boolean {
+  return patterns.some((p) => { try { return new RegExp(p, "i").test(s); } catch { return false; } });
+}
+
+export function classifyTitle(title: string | undefined, cfg: DecisionMakerConfig): DmClass {
+  const t = title?.trim();
+  if (!t) return "unknown";
+  if (anyMatch(cfg.notDecisionMakerPatterns, t)) return "not_decision_maker";
+  if (anyMatch(cfg.decisionMakerPatterns, t)) return "decision_maker";
+  if (anyMatch(cfg.influencerPatterns, t)) return "influencer";
+  return "unknown";
+}
+
+export function isFreeMail(email: string | undefined, freeMailDomains: string[]): boolean {
+  const d = email?.split("@")[1]?.trim().toLowerCase();
+  return !!d && freeMailDomains.includes(d);
+}
+
+/** Zoho Website, else the domain of a corporate (non free-mail) email. */
+export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string[]): string | undefined {
+  const site = normalizeDomain(lead.domain);
+  if (site) return site;
+  const email = lead.email?.trim().toLowerCase();
+  if (!email || !email.includes("@") || isFreeMail(email, freeMailDomains)) return undefined;
+  return normalizeDomain(email.split("@")[1]);
+}
+
+export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
+  const g = cfg.enrichment.gate;
+  const holdReasons: string[] = [];
+  const dm = classifyTitle(lead.title, cfg.icp.decisionMaker);
+  if (lead.title && JOB_SEEKER.test(lead.title)) holdReasons.push("job_seeker");
+  else if (dm === "not_decision_maker" && g.requireDecisionMaker) holdReasons.push("not_decision_maker");
+  const companyDomain = companyDomainOf(lead, g.freeMailDomains);
+  if (!lead.company?.trim() && !companyDomain) holdReasons.push("insufficient_data");
+  return { dm, holdReasons, ...(companyDomain ? { companyDomain } : {}) };
+}
+
+const RANGE_MID: Record<string, number> = {
+  "1-10": 5, "11-50": 30, "51-200": 120, "201-500": 350, "501-1000": 750, "1001-5000": 3000, "5000+": 8000,
+};
+export function employeeCountFromRange(r: string | undefined): number | undefined {
+  return r ? RANGE_MID[r] : undefined;
+}
+
+const present = (v: string | undefined) => v === "yes" || v === "likely";
+
+/** EnrichedLeadInput for scoreIcp from Zoho facts, filled in by research. Zoho values win. */
+export function buildPreScoreInput(lead: Lead | ListedLead, now: Date, research?: ResearchData, companyDomain?: string): EnrichedLeadInput {
+  const c = research?.company;
+  const countries = [...new Set([
+    normalizeCountry(lead.country), normalizeCountry(c?.hqCountry ?? undefined),
+    present(c?.usPresence) ? "US" : undefined, present(c?.indiaPresence) ? "India" : undefined,
+  ].filter((x): x is string => !!x))];
+  const title = research?.poc.confirmedTitle ?? lead.title;
+  const company: EnrichedLeadInput["company"] = {
+    name: lead.company?.trim() || c?.website || "unknown",
+    countries,
+  };
+  const domain = companyDomain ?? normalizeDomain(c?.website ?? undefined);
+  if (domain) company.domain = domain;
+  const industry = lead.industry ?? c?.industry ?? undefined;
+  if (industry) company.industry = industry;
+  const emp = lead.employeeCount ?? employeeCountFromRange(c?.employeeRange);
+  if (emp !== undefined) company.employeeCount = emp;
+  const country = normalizeCountry(lead.country) ?? normalizeCountry(c?.hqCountry ?? undefined);
+  if (country) company.country = country;
+  const person: EnrichedLeadInput["person"] = { lastName: lead.lastName || "unknown" };
+  if (lead.firstName) person.firstName = lead.firstName;
+  if (title) person.title = title;
+  if (lead.email) person.email = lead.email;
+  if (lead.phone) person.phone = lead.phone;
+  if (lead.linkedinUrl) person.linkedinUrl = lead.linkedinUrl;
+  return { source: "legacy", sourceRecordId: lead.id, enrichedAt: now.toISOString(), person, company, signals: {} };
+}
+
+/** An explicit decision-maker title wins; research yes/likely upgrades; research "unlikely" downgrades. */
+export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmClass; source: GateResult["dmSource"] } {
+  if (!research) return { dm: titleDm, source: "title" };
+  const v = research.poc.decisionMaker;
+  if (titleDm === "decision_maker") return { dm: "decision_maker", source: v === "yes" || v === "likely" ? "both" : "title" };
+  if (v === "yes" || v === "likely") return { dm: "decision_maker", source: "research" };
+  if (v === "unlikely") return { dm: "not_decision_maker", source: "research" };
+  return { dm: titleDm, source: "title" };
+}
+
+export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
+  const g = a.cfg.enrichment.gate;
+  const reasons = [...a.tier0.holdReasons];
+  const { dm, source } = combineDm(a.tier0.dm, a.research);
+  if (g.requireDecisionMaker) {
+    if (dm === "not_decision_maker") reasons.push("not_decision_maker");
+    if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
+    if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
+  }
+  const icp = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
+  if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
+  // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
+  const pre = buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain);
+  for (const f of icp.failedGates) {
+    const rule = a.cfg.icp.hardGates.find((h) => h.name === f.name);
+    if (rule && getPath(pre, rule.field) === undefined) continue;
+    if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
+  }
+  if (a.research && !a.research.company.found && !a.tier0.companyDomain) reasons.push("company_not_found");
+  const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
+  if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
+  if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
+  if (g.requireUsPresence && a.research && normalizeCountry(a.lead.country) !== "US"
+    && a.research.company.usPresence === "no") reasons.push("no_us_presence");
+  const uniq = [...new Set(reasons)];
+  return {
+    outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source,
+    preScore: icp.score, priority: icp.priority, matchedSignals: icp.matchedSignals,
+    failedGates: icp.failedGates.map((f) => f.name),
+    basis: a.research ? "research" : "tier0", evaluatedAt: a.now.toISOString(), gateVersion: a.cfg.icp.version,
+  };
+}

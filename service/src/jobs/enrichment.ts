@@ -1,5 +1,6 @@
 /**
- * Gradual enrichment jobs (read Zoho, never write it):
+ * Gradual enrichment jobs (read Zoho, never write it). With enrichment.gate.enabled (default) both jobs call
+ * evaluateLead (research first; credits only on a pass) and the backfill budget is the research backfill cap.
  *  - newLeadsSync: leads created after the kv cursor -> enqueue reason "new" (cap enrichment.newLeadDailyCap).
  *    First run with no cursor starts at "now", so the existing leads are not treated as new.
  *  - enrichmentBackfill: active existing leads newest first, excluding enrichment.excludedStatuses and converted
@@ -8,6 +9,7 @@
  */
 import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
+import { evaluateLead, recentlyResearched, researchCapFor } from "../research/orchestrator.js";
 
 export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
 const PAGE = 100;
@@ -23,6 +25,12 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
     for (const lead of r.items) {
       seen++;
       if (lead.createdAt && lead.createdAt > maxCreated) maxCreated = lead.createdAt;
+      if (deps.config.enrichment.gate.enabled) {
+        const res = await evaluateLead(deps, lead.id, { reason: "new", lead });
+        if (res.status === "queued" || res.status === "passed") queued++;
+        if (res.status === "research_capped") capped++;
+        continue;
+      }
       const res = await enqueueEnrichment(deps, lead.id, { reason: "new", lead });
       if (res.status === "queued") queued++;
       if (res.status === "capped") capped++;
@@ -36,6 +44,7 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
 }
 
 export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number; queued: number; remaining: number }> {
+  if (deps.config.enrichment.gate.enabled) return gatedBackfill(deps);
   const e = deps.config.enrichment;
   const providers = activeEnrichers(deps).map((x) => x.provider);
   if (providers.length === 0) return { scanned: 0, queued: 0, remaining: 0 };
@@ -58,6 +67,36 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
       const res = await enqueueEnrichment(deps, lead.id, { reason: "backfill", lead });
       if (res.status === "queued") queued++;
       if (res.status === "capped") { remaining = 0; break; }
+      remaining = await remainingBudget();
+    }
+    page = r.nextCursor;
+    if (!page) break;
+  }
+  return { scanned, queued, remaining };
+}
+
+/** Backfill with the research gate: spends what is left of today's research backfill cap. */
+async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: number; remaining: number }> {
+  const e = deps.config.enrichment;
+  const day = utcDay(deps.clock.now());
+  const cap = researchCapFor(deps, "backfill");
+  const remainingBudget = async () =>
+    Math.max(0, cap - ((await deps.stores.enrichment.creditsUsed(day)).find((u) => u.provider === "research" && u.bucket === "backfill")?.used ?? 0));
+  let remaining = await remainingBudget();
+  let scanned = 0, queued = 0, page: string | null = null;
+  for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
+    const r = await deps.crm.listLeads({ excludeStatuses: e.excludedStatuses, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
+    const ids = r.items.map((l) => l.id);
+    const [rhist, ehist] = await Promise.all([deps.stores.research.forLeads(ids), deps.stores.enrichment.forLeads(ids)]);
+    const now = deps.clock.now();
+    for (const lead of r.items) {
+      if (remaining <= 0) break;
+      scanned++;
+      if (isExcluded(deps, lead) || recentlyResearched(rhist[lead.id] ?? [], now, e.research.refreshDays)
+        || recentlyAttempted(ehist[lead.id] ?? [], now, e.refreshDays)) continue;
+      const res = await evaluateLead(deps, lead.id, { reason: "backfill", lead });
+      if (res.status === "queued" || res.status === "passed") queued++;
+      if (res.status === "research_capped") { remaining = 0; break; }
       remaining = await remainingBudget();
     }
     page = r.nextCursor;

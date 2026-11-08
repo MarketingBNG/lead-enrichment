@@ -11,6 +11,7 @@ import { DEFAULT_LIMIT, ID_PREFIX, iso } from "../shared.js";
 import { createMemoryOverlayStore } from "./overlay.js";
 import { createMemoryRoleStore } from "../roles.js";
 import { createMemoryEnrichmentStore } from "./enrichment.js";
+import { createMemoryResearchStore } from "./research.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -176,6 +177,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
     overlay: createMemoryOverlayStore(clock),
     roles: createMemoryRoleStore(clock),
     enrichment: createMemoryEnrichmentStore(clock, ids),
+    research: createMemoryResearchStore(clock, ids),
 
     kv: {
       async get(key) { return kv.get(key) ?? null; },

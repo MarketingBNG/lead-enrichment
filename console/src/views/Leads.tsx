@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles, Telescope } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
-import type { EnqueueResult, EnrichmentUsage, LeadRow, Me } from "../types";
+import type { DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -33,7 +33,11 @@ export function usageTooltip(u?: EnrichmentUsage): string {
   if (u.providers.length === 0) return "No enrichment provider is configured (set APOLLO_API_KEY or CLAY_TABLE_WEBHOOK_URL).";
   return u.providers
     .map((p) => `${PROVIDER_LABEL[p] ?? p}: on-demand ${usedFor(u, p, "on_demand")}/${u.caps.on_demand}, new ${usedFor(u, p, "new")}/${u.caps.new}, backfill ${usedFor(u, p, "backfill")}/${u.caps.backfill}`)
-    .join("\n") + `\nCaps reset at 00:00 UTC (today is ${u.day}).`;
+    .join("\n") + `\nCaps reset at 00:00 UTC (today is ${u.day}).`
+    + (u.research?.enabled
+      ? `\nResearch (${u.research.model}): ${u.research.usedThisMonth}/${u.research.caps.monthly} this month; today on-demand ${usedFor(u, "research", "on_demand")}/${u.research.caps.on_demand}, new ${usedFor(u, "research", "new")}/${u.research.caps.new}, backfill ${usedFor(u, "research", "backfill")}/${u.research.caps.backfill}.`
+      : "")
+    + (u.strategy === "waterfall" ? "\nApollo runs first; Clay only when Apollo finds nothing or key fields are missing." : "");
 }
 
 /** Wraps a (possibly disabled) control in a tooltip; the span keeps hover working on disabled buttons. */
@@ -64,6 +68,11 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
               </Badge>
             );
           })}
+          {usage.research?.enabled && (
+            <Badge tone={!usage.research.available ? "warn" : usage.research.usedThisMonth >= usage.research.caps.monthly ? "danger" : "neutral"}>
+              {usage.research.available ? `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month` : "Research off (no AI key)"}
+            </Badge>
+          )}
         </div>
       </TooltipTrigger>
       <TooltipContent>{usageTooltip(usage)}</TooltipContent>
@@ -91,8 +100,95 @@ export function enqueueMessage(r: EnqueueResult): string {
     case "excluded": return "This lead's status is excluded from enrichment.";
     case "no_providers": return "No enrichment provider is configured.";
     case "not_found": return "Lead not found in Zoho.";
+    case "research_required": return "Research this lead first. Credits are only spent on leads that pass.";
+    case "gate_hold": return `Held: ${(r.gate?.reasons ?? []).map(reasonLabel).join(", ") || "did not pass the gate"}. Use "Enrich anyway" to override.`;
     default: return String(r.status);
   }
+}
+
+export const REASON_LABEL: Record<string, string> = {
+  not_decision_maker: "not a decision maker",
+  dm_unknown: "role unknown",
+  influencer: "influencer, not the buyer",
+  insufficient_data: "no company or domain",
+  job_seeker: "job seeker or student",
+  pre_score_below_min: "low fit score",
+  company_not_found: "company not found",
+  research_failed: "research failed",
+  too_large: "company too large",
+  public_company: "publicly listed company",
+  no_us_presence: "no US presence found",
+  "gate:not_job_seeker": "job seeker or student",
+};
+export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
+export const DM_LABEL: Record<DmClass, string> = {
+  decision_maker: "Decision maker", influencer: "Influencer", not_decision_maker: "Not a decision maker", unknown: "Role unknown",
+};
+/** P1/P2/P3 from the pre-score shown to sales as tier A/B/C. */
+export const tierOf = (p?: string | null) => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : undefined);
+
+export function GateBadge({ research }: { research?: ResearchSummary }) {
+  if (!research || research.status === "none") return <span className="text-xs text-muted-foreground">Not researched</span>;
+  if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
+  if (research.gate === "pass") {
+    const tier = tierOf(research.priority);
+    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
+  }
+  if (research.gate === "hold") {
+    const first = research.reasons[0];
+    return (
+      <WithTip tip={`Held before spending credits:\n${research.reasons.map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
+        <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held: {first ? reasonLabel(first) : "gate"}</Badge>
+      </WithTip>
+    );
+  }
+  if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
+  return <span className="text-xs text-muted-foreground">—</span>;
+}
+
+/** Plain-language list of what holds a lead, from the live config. */
+export function gateRules(u?: EnrichmentUsage): string[] {
+  const g = u?.gate;
+  if (!g?.enabled) return [];
+  return [
+    "The contact is not a decision maker (owner, founder, director, CXO or head of finance)" + (g.treatUnknownDmAs === "hold" ? ", or the role cannot be verified" : ""),
+    `Fit score below ${g.minPreScore} out of 100`,
+    ...(g.requireUsPresence ? ["Research found clear evidence of no US presence (India-only). If US presence is just unknown, the lead still passes"] : []),
+    ...(g.maxEmployees ? [`More than ${g.maxEmployees.toLocaleString()} employees (they usually have an in-house finance team)`] : []),
+    ...(g.holdPublicCompanies ? ["Publicly listed company"] : []),
+    "No company or website, or a job seeker or student",
+  ];
+}
+
+export function GateRules({ usage }: { usage?: EnrichmentUsage }) {
+  const rules = gateRules(usage);
+  if (rules.length === 0) return null;
+  return (
+    <details className="mb-4 rounded-md border bg-card p-3 text-sm">
+      <summary className="cursor-pointer font-medium">When is a lead held before spending Apollo or Clay credits?</summary>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">{rules.map((r) => <li key={r}>{r}</li>)}</ul>
+      <p className="mt-2 text-xs text-muted-foreground">Held leads can still be enriched with "Enrich anyway". The override is logged.</p>
+    </details>
+  );
+}
+
+export function evaluateMessage(r: EvaluateResult): string {
+  switch (r.status) {
+    case "queued": return "Researching the company and contact. Credits are spent only if the lead passes.";
+    case "held": return `Held: ${(r.gate?.reasons ?? []).map(reasonLabel).join(", ")}. No credits spent.`;
+    case "passed": return r.enrichment ? `Passed the gate. ${enqueueMessage(r.enrichment)}` : "Passed the gate.";
+    case "research_capped": return "Research limit reached for now (daily or monthly). Try again later.";
+    case "skipped_recent": return "Researched recently; skipped to save cost.";
+    case "already_requested": return "Already researched today.";
+    case "excluded": return "This lead's status is excluded.";
+    case "not_found": return "Lead not found in Zoho.";
+    default: return String(r.status);
+  }
+}
+
+export function toastEvaluate(r: EvaluateResult) {
+  const m = evaluateMessage(r);
+  toastOk(r.status === "queued" || r.status === "passed" ? "Research started" : "Research", m);
 }
 
 /** Toast for an enqueue result: queued is a success, everything else is informational. */
@@ -102,39 +198,59 @@ export function toastEnqueue(r: EnqueueResult) {
   else toastOk("Enrichment not queued", m);
 }
 
-function EnrichButton({ lead, usage, onDone }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
+/** Research first; Enrich only for passed leads; "Enrich anyway" overrides a hold (audited). */
+export function LeadActions({ lead, usage, onDone, compact = true }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void; compact?: boolean }) {
+  const [busy, setBusy] = useState<"research" | "enrich" | null>(null);
   const [msg, setMsg] = useState<string>();
+  const gateOn = usage?.gate?.enabled ?? false;
+  const r = lead.research;
   const capped = onDemandCapped(usage);
   const off = usage !== undefined && usage.providers.length === 0;
-  const tip = capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : usageTooltip(usage);
+  const enriching = lead.enrichment?.status === "requested";
+  const run = async (kind: "research" | "enrich", override = false) => {
+    setBusy(kind); setMsg(undefined);
+    try {
+      if (kind === "research") { const x = await api.researchLead(lead.id); setMsg(evaluateMessage(x)); toastEvaluate(x); }
+      else { const x = await api.enrichLead(lead.id, { override }); setMsg(enqueueMessage(x)); toastEnqueue(x); }
+      onDone();
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); toastError(e, kind === "research" ? "Research failed" : "Enrichment failed"); }
+    finally { setBusy(null); }
+  };
+  const spin = (k: string) => busy === k;
+  const researchBtn = (
+    <Button size="sm" variant="outline" aria-label={`Research ${leadName(lead)}`} disabled={busy !== null || r?.status === "requested"} onClick={() => run("research")}>
+      {spin("research") ? <Loader2 className="animate-spin" /> : <Telescope />}{r?.status === "requested" ? "Researching…" : "Research"}
+    </Button>
+  );
+  const enrichBtn = (label: string, override: boolean) => (
+    <WithTip tip={capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : override ? "Spends Apollo/Clay credits even though the gate held this lead. Logged." : usageTooltip(usage)}>
+      <Button size="sm" variant={override ? "secondary" : "outline"} aria-label={`${label} ${leadName(lead)}`}
+        disabled={busy !== null || capped || off || enriching} onClick={() => run("enrich", override)}>
+        {spin("enrich") ? <Loader2 className="animate-spin" /> : <Sparkles />}{enriching ? "Enriching…" : label}
+      </Button>
+    </WithTip>
+  );
+  let buttons: React.ReactNode;
+  if (!gateOn) buttons = enrichBtn("Enrich", false);
+  else if (!r || r.status === "none" || r.status === "requested") buttons = researchBtn;
+  else if (r.gate === "pass") buttons = enrichBtn("Enrich", false);
+  else buttons = <>{enrichBtn("Enrich anyway", true)}{!compact && researchBtn}</>;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <WithTip tip={tip}>
-        <Button
-          size="sm"
-          variant="outline"
-          aria-label={`Enrich ${leadName(lead)}`}
-          disabled={busy || capped || off || lead.enrichment?.status === "requested"}
-          onClick={async () => {
-            setBusy(true); setMsg(undefined);
-            try { const r = await api.enrichLead(lead.id); setMsg(enqueueMessage(r)); toastEnqueue(r); onDone(); }
-            catch (e) { setMsg(e instanceof Error ? e.message : String(e)); toastError(e, "Enrichment failed"); }
-            finally { setBusy(false); }
-          }}
-        >{busy ? <Loader2 className="animate-spin" /> : <Sparkles />}{busy ? "Queuing…" : "Enrich"}</Button>
-      </WithTip>
+      {buttons}
       {msg && <span className="text-xs text-muted-foreground" role="status">{msg}</span>}
     </div>
   );
 }
 
-type Filters = { search?: string; status?: string; enriched?: "yes" | "no" };
+type GateFilter = "pass" | "hold" | "pending" | "none";
+type Filters = { search?: string; status?: string; enriched?: "yes" | "no"; gate?: GateFilter };
 
 export function LeadsPage(_props: { me: Me }) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [enriched, setEnriched] = useState<"" | "yes" | "no">("");
+  const [gate, setGate] = useState<"" | GateFilter>("");
   const [applied, setApplied] = useState<Filters>({});
   const [cursors, setCursors] = useState<string[]>([]); // cursors of pages after the first
   const cursor = cursors[cursors.length - 1];
@@ -149,6 +265,7 @@ export function LeadsPage(_props: { me: Me }) {
     if (search.trim()) f.search = search.trim();
     if (status.trim()) f.status = status.trim();
     if (enriched) f.enriched = enriched;
+    if (gate) f.gate = gate;
     setApplied(f);
   };
 
@@ -163,9 +280,11 @@ export function LeadsPage(_props: { me: Me }) {
         </Button>
       </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">
-        Leads are read from Zoho CRM, which Sales OS never changes. Apollo and Clay enrichment is stored in Sales OS only.
+        Leads are read from Zoho CRM, which Sales OS never changes. Each lead is researched first (company, and whether the contact
+        is a decision maker); Apollo and Clay credits are spent only on leads that pass, or when someone clicks "Enrich anyway".
       </p>
-      <form className="mb-4 grid gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={apply} role="search">
+      <GateRules usage={usage.data} />
+      <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={apply} role="search">
         <div className="relative">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -186,9 +305,22 @@ export function LeadsPage(_props: { me: Me }) {
             </SelectContent>
           </Select>
         </div>
+        <div>
+          <Label className="sr-only" htmlFor="l-gate">Research gate</Label>
+          <Select value={gate || "any"} onValueChange={(v) => setGate(v === "any" ? "" : (v as GateFilter))}>
+            <SelectTrigger id="l-gate" aria-label="Research gate"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="any">Any fit</SelectItem>
+              <SelectItem value="pass">Passed</SelectItem>
+              <SelectItem value="hold">Held</SelectItem>
+              <SelectItem value="pending">Researching</SelectItem>
+              <SelectItem value="none">Not researched</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <Button type="submit">Apply</Button>
       </form>
-      {applied.enriched && <p className="mb-2 text-xs text-muted-foreground">The enrichment filter applies to each page of 50, so a page may show fewer rows.</p>}
+      {(applied.enriched || applied.gate) && <p className="mb-2 text-xs text-muted-foreground">The enrichment and fit filters apply to each page of 50, so a page may show fewer rows.</p>}
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={6} /> : items.length === 0 ? (
         <Empty>No leads match.</Empty>
@@ -198,7 +330,7 @@ export function LeadsPage(_props: { me: Me }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead>Status</TableHead>
-                <TableHead className="hidden md:table-cell">Owner</TableHead><TableHead>Enrichment</TableHead>
+                <TableHead className="hidden md:table-cell">Owner</TableHead><TableHead>Fit / gate</TableHead><TableHead>Enrichment</TableHead>
                 <TableHead><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
@@ -213,8 +345,9 @@ export function LeadsPage(_props: { me: Me }) {
                   <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{l.company}</TableCell>
                   <TableCell>{l.rawStatus ?? l.legacyStatus ?? l.status ?? "—"}</TableCell>
                   <TableCell className="hidden text-xs md:table-cell">{l.ownerId ?? "—"}</TableCell>
+                  <TableCell><GateBadge research={l.research} /></TableCell>
                   <TableCell><EnrichmentBadge status={l.enrichment?.status} lastEnrichedAt={l.enrichment?.lastEnrichedAt} /></TableCell>
-                  <TableCell><EnrichButton lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
+                  <TableCell><LeadActions lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>

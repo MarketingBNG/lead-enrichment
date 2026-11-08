@@ -1,0 +1,85 @@
+/**
+ * research.requested handler. Each request calls the LLM at most once (markDispatched compare-and-set before the call):
+ *   - redelivered after dispatch => failed (outcome unknown; never pay twice);
+ *   - 429 before processing => marker cleared and rethrown so the dispatcher retries;
+ *   - any other error => failed, gate held with "research_failed" (a human can still click "Enrich anyway").
+ * On success the gate is decided in code; a pass enqueues enrichment (Apollo first). Nothing is written to Zoho.
+ */
+import type { Handler } from "../deps.js";
+import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
+import { decideGate, triage } from "../core/gate.js";
+import { enqueueEnrichment } from "../enrichment/orchestrator.js";
+import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
+import type { LlmUsage } from "../ports/index.js";
+import { ResearchLlmOutput } from "../schemas/research.js";
+
+export const handle: Handler = async (deps, event) => {
+  const id = String(event.data.researchId ?? "");
+  const rec = id ? await deps.stores.research.get(id) : null;
+  if (!rec) { deps.log.warn({ researchId: id }, "research.requested: unknown request; ignoring"); return; }
+  if (rec.status !== "requested") return;
+  if (rec.dispatchedAt) {
+    await deps.stores.research.complete(rec.id, { status: "failed", error: "redelivered after the LLM was called; outcome unknown. Research again on demand." });
+    return;
+  }
+  const lead = await deps.crm.getLead(rec.zohoLeadId);
+  if (!lead) {
+    if (await deps.stores.research.complete(rec.id, { status: "failed", error: "lead not found in Zoho" })) {
+      await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+    }
+    return;
+  }
+  if (!(await deps.stores.research.markDispatched(rec.id))) return;
+
+  const cfg = deps.config;
+  const r = cfg.enrichment.research;
+  const tier0 = triage(lead, cfg);
+  const p = buildResearchPrompt({
+    company: {
+      ...(lead.company ? { name: lead.company } : {}),
+      ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}),
+      ...(lead.country ? { country: lead.country } : {}),
+      ...(lead.industry ? { industry: lead.industry } : {}),
+      ...(lead.employeeCount !== undefined ? { employeeCount: lead.employeeCount } : {}),
+    },
+    poc: {
+      name: [lead.firstName, lead.lastName].filter(Boolean).join(" "),
+      ...(lead.title ? { title: lead.title } : {}),
+      ...(lead.linkedinUrl ? { linkedinUrl: lead.linkedinUrl } : {}),
+    },
+    industryOptions: r.industryOptions,
+    maxSearches: r.maxWebSearches,
+  });
+
+  let usage: LlmUsage | undefined;
+  let data;
+  try {
+    data = await deps.llm.structured({
+      task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
+      webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
+      onUsage: (u) => { usage = u; },
+    });
+  } catch (err) {
+    if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
+    const base = decideGate({ lead, tier0, cfg, now: deps.clock.now() });
+    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...base.reasons, "research_failed"])] };
+    await deps.stores.research.complete(rec.id, { status: "failed", gate, error: String((err as Error)?.message ?? err).slice(0, 500) });
+    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (held; not retried automatically today)");
+    return;
+  }
+
+  const gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+  const done = await deps.stores.research.complete(rec.id, {
+    status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,
+    ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}),
+  });
+  if (!done) return;
+  await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // the brief uses research context
+  if (gate.outcome === "pass") {
+    const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
+      reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,
+      ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
+    });
+    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "research passed the gate");
+  }
+};

@@ -134,9 +134,19 @@ export interface MeetingIntelPort {
   listCompletedSince(sinceIso: string): Promise<string[]>;
 }
 
+export interface LlmUsage { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string }
+export interface WebSearchOptions { maxUses: number; toolType?: string; blockedDomains?: string[] }
 export interface LlmPort {
   /** Returns schema-validated structured output; throws on validation failure after retries. */
-  structured<T>(args: { task: string; system: string; prompt: string; schema: z.ZodType<T>; maxTokens?: number }): Promise<T>;
+  structured<T>(args: {
+    task: string; system: string; prompt: string; schema: z.ZodType<T>; maxTokens?: number;
+    /** Adds Anthropic's server-side web search tool (bounded by maxUses). */
+    webSearch?: WebSearchOptions;
+    /** Called once on success with the summed usage of every request made. */
+    onUsage?: (u: LlmUsage) => void;
+  }): Promise<T>;
+  /** false => production without ANTHROPIC_API_KEY; callers fall back (research gate: Tier 0 only). */
+  readonly available?: boolean;
 }
 
 export interface Notifier {
@@ -288,12 +298,16 @@ export interface Stores {
   roles?: import("../store/roles.js").RoleStore;
   /** Enrichment results and daily credit counters (Sales OS only; never written to Zoho). */
   enrichment: EnrichmentStore;
+  /** Lead research (Claude + web search) and gate verdicts (Sales OS only). */
+  research: ResearchStore;
 }
 
 // ---------------------------------------------------------------- enrichment (Sales OS store; never written to Zoho)
 export type EnrichmentProvider = "apollo" | "clay";
 export type EnrichmentStatus = "requested" | "done" | "not_found" | "failed";
 export type EnrichmentReason = "new" | "backfill" | "on_demand";
+/** Credit counters are shared: research credits use provider "research" in the same table. */
+export type CreditProvider = EnrichmentProvider | "research";
 export interface EnrichmentData {
   title?: string;
   seniority?: string;
@@ -337,10 +351,12 @@ export interface EnrichmentStore {
   /** Newest-first history per lead (list views). */
   forLeads(zohoLeadIds: string[]): Promise<Record<string, EnrichmentRecord[]>>;
   /** Atomic check-and-increment: true (and incremented) if used < cap, false when capped. */
-  reserveCredit(provider: EnrichmentProvider, day: string, bucket: EnrichmentReason, cap: number): Promise<boolean>;
+  reserveCredit(provider: CreditProvider, day: string, bucket: EnrichmentReason, cap: number): Promise<boolean>;
   /** Returns one reserved credit (never below 0). */
-  releaseCredit(provider: EnrichmentProvider, day: string, bucket: EnrichmentReason): Promise<void>;
-  creditsUsed(day: string): Promise<{ provider: EnrichmentProvider; bucket: EnrichmentReason; used: number }[]>;
+  releaseCredit(provider: CreditProvider, day: string, bucket: EnrichmentReason): Promise<void>;
+  creditsUsed(day: string): Promise<{ provider: CreditProvider; bucket: EnrichmentReason; used: number }[]>;
+  /** Sum of credits per provider for days in [fromDay, toDayExclusive). */
+  creditsUsedInRange(fromDay: string, toDayExclusive: string): Promise<{ provider: CreditProvider; used: number }[]>;
   countByStatus(): Promise<Record<EnrichmentStatus, number>>;
   /** Compare-and-set: sets dispatchedAt if the row is "requested" and not yet dispatched. false otherwise. */
   markDispatched(id: string): Promise<boolean>;
@@ -362,6 +378,43 @@ export interface Enricher {
   enrich(req: { requestId: string; lead: Lead }): Promise<EnricherResult>;
 }
 export type Enrichers = Partial<Record<EnrichmentProvider, Enricher>>;
+
+// ---------------------------------------------------------------- lead research (Sales OS store; never written to Zoho)
+export type ResearchStatus = "requested" | "done" | "failed" | "skipped";
+export interface ResearchRecord {
+  id: string;
+  zohoLeadId: string;
+  /** skipped = gate decided without an LLM call (Tier 0 hold, or research unavailable). */
+  status: ResearchStatus;
+  /** research:zohoLeadId:yyyy-mm-dd (UNIQUE). */
+  requestKey: string;
+  reason: EnrichmentReason;
+  day: string;
+  requestedBy?: string;
+  model?: string;
+  promptVersion?: string;
+  data?: import("../schemas/research.js").ResearchData;
+  gate?: import("../core/gate.js").GateResult;
+  usage?: LlmUsage;
+  error?: string;
+  requestedAt: string;
+  dispatchedAt?: string;
+  completedAt?: string;
+}
+export interface ResearchStore {
+  /** Idempotent on requestKey: created=false returns the existing row. */
+  create(r: { zohoLeadId: string; requestKey: string; reason: EnrichmentReason; day: string; requestedBy?: string; status: "requested" | "skipped"; gate?: import("../core/gate.js").GateResult }): Promise<{ record: ResearchRecord; created: boolean }>;
+  get(id: string): Promise<ResearchRecord | null>;
+  byRequestKey(key: string): Promise<ResearchRecord | null>;
+  /** Compare-and-set from "requested". */
+  complete(id: string, r: { status: "done" | "failed"; data?: import("../schemas/research.js").ResearchData; gate?: import("../core/gate.js").GateResult; usage?: LlmUsage; model?: string; promptVersion?: string; error?: string }): Promise<ResearchRecord | null>;
+  /** Newest first. */
+  forLead(zohoLeadId: string, limit?: number): Promise<ResearchRecord[]>;
+  forLeads(zohoLeadIds: string[]): Promise<Record<string, ResearchRecord[]>>;
+  markDispatched(id: string): Promise<boolean>;
+  clearDispatched(id: string): Promise<void>;
+  countByStatus(): Promise<Record<ResearchStatus, number>>;
+}
 
 // ---------------------------------------------------------------- bus
 export interface EventBus {

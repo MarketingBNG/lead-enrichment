@@ -213,8 +213,41 @@ export interface LeadRow {
   legacyStatus?: string;
   createdAt?: string;
   enrichment?: { status: EnrichmentStatus; lastEnrichedAt: string | null; providers: EnrichmentProvider[] };
+  research?: ResearchSummary;
   [k: string]: unknown;
 }
+
+// ---- research-first gate (mirrors service/src/core/gate.ts and service/src/schemas/research.ts)
+export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
+export type GateOutcome = "pass" | "hold";
+export type ResearchStatus = "none" | "requested" | "done" | "failed" | "skipped";
+export interface GateResult {
+  outcome: GateOutcome; reasons: string[]; dm: DmClass; dmSource: "title" | "research" | "both";
+  preScore: number | null; priority?: "P1" | "P2" | "P3"; matchedSignals: string[]; failedGates: string[];
+  basis: "tier0" | "research"; evaluatedAt: string; gateVersion: string;
+}
+export interface ResearchSummary {
+  status: ResearchStatus; gate: GateOutcome | null; preScore: number | null; priority: "P1" | "P2" | "P3" | null;
+  dm: DmClass | null; reasons: string[]; researchedAt: string | null;
+}
+export type Presence = "yes" | "likely" | "no" | "unknown";
+export interface ResearchData {
+  company: {
+    found: boolean; summary: string; industry: string | null; employeeRange: string; hqCountry: string | null;
+    usPresence: Presence; indiaPresence: Presence; crossBorderEvidence: string[]; website: string | null; signals: string[]; publiclyListed?: boolean;
+  };
+  poc: { decisionMaker: "yes" | "likely" | "unlikely" | "unknown"; confirmedTitle: string | null; reasoning: string; linkedinFound: boolean };
+  sources: { url: string; note: string }[];
+  confidence: Confidence;
+}
+export interface LlmUsage { inputTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string }
+export interface ResearchRecord {
+  id: string; zohoLeadId: string; status: Exclude<ResearchStatus, "none">; reason: "new" | "backfill" | "on_demand";
+  requestedBy?: string; model?: string; promptVersion?: string; data?: ResearchData; gate?: GateResult; usage?: LlmUsage;
+  error?: string; requestedAt: string; completedAt?: string;
+}
+export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
+export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
 export interface LeadPage { items: LeadRow[]; nextCursor: string | null }
 export interface EnrichedField { value: unknown; source: EnrichmentProvider; at: string }
 export interface EnrichmentHistoryItem {
@@ -225,14 +258,26 @@ export interface LeadDetail {
   lead: LeadRow;
   profile: { zohoLeadId: string; fields: Record<string, EnrichedField>; lastEnrichedAt: string | null };
   history: EnrichmentHistoryItem[];
+  research?: { latest: ResearchRecord | null; lastDone: ResearchRecord | null; history: ResearchRecord[] };
 }
-export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found";
-export interface EnqueueResult { status: EnqueueStatus; providers: { provider: EnrichmentProvider; status: string; enrichmentId?: string }[] }
+export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found"
+  | "research_required" | "gate_hold";
+export interface EnqueueResult { status: EnqueueStatus; providers: { provider: EnrichmentProvider; status: string; enrichmentId?: string }[]; gate?: GateResult }
 export interface EnrichmentUsage {
   day: string;
   providers: EnrichmentProvider[];
   caps: { new: number; backfill: number; on_demand: number; on_demand_per_user?: number };
-  used: { provider: EnrichmentProvider; bucket: string; used: number }[];
+  used: { provider: EnrichmentProvider | "research"; bucket: string; used: number }[];
   queue: Record<string, number>;
   refreshDays: number;
+  strategy?: "waterfall" | "all";
+  research?: {
+    enabled: boolean; available: boolean; model: string;
+    caps: { new: number; backfill: number; on_demand: number; monthly: number };
+    usedThisMonth: number; month: string; maxWebSearches: number; refreshDays: number;
+  };
+  gate?: {
+    enabled: boolean; minPreScore: number; maxEmployees?: number; holdPublicCompanies?: boolean; requireUsPresence?: boolean;
+    treatUnknownDmAs?: "hold" | "pass"; researchByStatus: Record<string, number>;
+  };
 }

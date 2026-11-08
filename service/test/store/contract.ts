@@ -283,5 +283,60 @@ export function storeContract(name: string, make: MakeStores): void {
         expect(await o.conversationByProviderRef("nope")).toBeNull();
       });
     });
+
+    describe("research", () => {
+      const gate = { outcome: "hold" as const, reasons: ["not_decision_maker"], dm: "not_decision_maker" as const, dmSource: "title" as const,
+        preScore: 20, priority: "P3" as const, matchedSignals: [], failedGates: [], basis: "tier0" as const, evaluatedAt: T0, gateVersion: "t" };
+      const base = { zohoLeadId: "L1", reason: "new" as const, day: "2026-01-01" };
+
+      it("create is idempotent on requestKey; skipped rows are complete with their gate", async () => {
+        const a = await s.research.create({ ...base, requestKey: "research:L1:2026-01-01", status: "skipped", gate });
+        const b = await s.research.create({ ...base, requestKey: "research:L1:2026-01-01", status: "requested" });
+        expect(a.created).toBe(true);
+        expect(b).toMatchObject({ created: false, record: { id: a.record.id, status: "skipped" } });
+        expect(a.record).toMatchObject({ status: "skipped", gate, completedAt: T0, requestedAt: T0 });
+        expect(await s.research.byRequestKey("research:L1:2026-01-01")).toEqual(a.record);
+        expect(await s.research.byRequestKey("nope")).toBeNull();
+      });
+
+      it("markDispatched and complete are compare-and-set", async () => {
+        const { record } = await s.research.create({ ...base, requestKey: "k1", status: "requested", requestedBy: "rep_1" });
+        expect(await s.research.markDispatched(record.id)).toBe(true);
+        expect(await s.research.markDispatched(record.id)).toBe(false);
+        await s.research.clearDispatched(record.id);
+        expect(await s.research.markDispatched(record.id)).toBe(true);
+        clock.advance(1000);
+        const usage = { inputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 5, webSearches: 2, requests: 1, model: "m" };
+        const done = await s.research.complete(record.id, { status: "done", gate, usage, model: "m", promptVersion: "v1" });
+        expect(done).toMatchObject({ status: "done", gate, usage, model: "m", promptVersion: "v1", requestedBy: "rep_1", completedAt: "2026-01-01T10:00:01.000Z" });
+        expect(await s.research.complete(record.id, { status: "failed", error: "x" })).toBeNull();
+        expect(await s.research.markDispatched(record.id)).toBe(false);
+      });
+
+      it("forLead / forLeads newest first; countByStatus", async () => {
+        await s.research.create({ ...base, requestKey: "a", status: "skipped", gate });
+        clock.advance(1000);
+        const r2 = await s.research.create({ ...base, requestKey: "b", status: "requested" });
+        await s.research.create({ ...base, zohoLeadId: "L2", requestKey: "c", status: "requested" });
+        expect((await s.research.forLead("L1")).map((r) => r.requestKey)).toEqual(["b", "a"]);
+        expect((await s.research.forLead("L1", 1)).map((r) => r.id)).toEqual([r2.record.id]);
+        const many = await s.research.forLeads(["L1", "L2", "L3"]);
+        expect(Object.keys(many).sort()).toEqual(["L1", "L2"]);
+        expect(await s.research.forLeads([])).toEqual({});
+        expect(await s.research.countByStatus()).toEqual({ requested: 2, done: 0, failed: 0, skipped: 1 });
+      });
+    });
+
+    describe("enrichment credits (research provider and month sums)", () => {
+      it("creditsUsedInRange sums per provider within [from, to)", async () => {
+        expect(await s.enrichment.reserveCredit("research", "2026-01-01", "new", 5)).toBe(true);
+        expect(await s.enrichment.reserveCredit("research", "2026-01-31", "on_demand", 5)).toBe(true);
+        expect(await s.enrichment.reserveCredit("research", "2026-02-01", "new", 5)).toBe(true);
+        expect(await s.enrichment.reserveCredit("apollo", "2026-01-15", "backfill", 5)).toBe(true);
+        const sum = (await s.enrichment.creditsUsedInRange("2026-01-01", "2026-02-01")).sort((a, b) => a.provider.localeCompare(b.provider));
+        expect(sum).toEqual([{ provider: "apollo", used: 1 }, { provider: "research", used: 2 }]);
+        expect((await s.enrichment.creditsUsed("2026-01-01"))).toEqual([{ provider: "research", bucket: "new", used: 1 }]);
+      });
+    });
   });
 }

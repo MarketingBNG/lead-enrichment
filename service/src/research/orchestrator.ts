@@ -1,0 +1,121 @@
+/**
+ * Research-first enrichment entry point. Jobs and the console call evaluateLead instead of enqueueEnrichment:
+ *   1. excluded / converted leads are skipped (as before);
+ *   2. gate disabled => straight to enqueueEnrichment (legacy behaviour);
+ *   3. recently researched => skipped (refreshDays; failed retries after a day; in-flight requests block for a day);
+ *   4. Tier 0 (free): a clear hold (junior title, job seeker, no company) is stored as a "skipped" row, no LLM, no credit.
+ *      On demand, a junior-title hold is not applied (a person asked for research; titles can be wrong);
+ *   5. research unavailable (no API key / research.enabled=false) => Tier-0-only gate, enqueue on pass (never blocks);
+ *   6. monthly + daily research caps (credits provider "research") => research_capped, nothing stored (retried later);
+ *   7. "requested" row + research.requested event; the handler researches, decides the gate and enqueues on pass.
+ * Nothing is ever written to Zoho.
+ */
+import type { Deps } from "../deps.js";
+import type { EnrichmentReason, ListedLead, ResearchRecord } from "../ports/index.js";
+import type { Lead } from "../schemas/canonical.js";
+import { decideGate, triage, type GateResult } from "../core/gate.js";
+import { enqueueEnrichment, isExcluded, utcDay, type EnqueueResult, type EnrichDeps } from "../enrichment/orchestrator.js";
+import { makeEvent } from "../util/envelope.js";
+
+export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
+export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
+export interface EvaluateOptions {
+  reason: EnrichmentReason;
+  requestedBy?: string;
+  /** Re-research even if done within refreshDays (manager/ops only; still one request per lead and day). */
+  force?: boolean;
+  includeExcluded?: boolean;
+  lead?: Lead | ListedLead;
+}
+export type ResearchDeps = EnrichDeps & Pick<Deps, "llm">;
+
+export const researchKey = (leadId: string, day: string): string => `research:${leadId}:${day}`;
+export const RESEARCH_IN_FLIGHT_TTL_MS = 24 * 3_600_000;
+export const RESEARCH_FAILED_RETRY_MS = 24 * 3_600_000;
+
+export function researchCapFor(deps: Pick<Deps, "config">, reason: EnrichmentReason): number {
+  const r = deps.config.enrichment.research;
+  return reason === "new" ? r.newLeadDailyCap : reason === "backfill" ? r.backfillDailyCap : r.onDemandDailyCap;
+}
+
+export function researchAvailable(deps: Pick<Deps, "config" | "llm">): boolean {
+  return deps.config.enrichment.research.enabled && deps.llm.available !== false;
+}
+
+export function recentlyResearched(history: ResearchRecord[], now: Date, refreshDays: number): boolean {
+  const t = now.getTime();
+  return history.some((r) => {
+    if (r.status === "requested") return t - Date.parse(r.requestedAt) < RESEARCH_IN_FLIGHT_TTL_MS;
+    const at = Date.parse(r.completedAt ?? r.requestedAt);
+    if (r.status === "failed") return t - at < RESEARCH_FAILED_RETRY_MS;
+    return t - at < refreshDays * 86_400_000;
+  });
+}
+
+/** [first day of this UTC month, first day of next month). */
+export function monthRange(now: Date): [string, string] {
+  const y = now.getUTCFullYear(), m = now.getUTCMonth();
+  const d = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 1)).toISOString().slice(0, 10);
+  return [d(y, m), d(y, m + 1)];
+}
+
+export async function researchUsedThisMonth(deps: Pick<Deps, "stores" | "clock">): Promise<number> {
+  const [from, to] = monthRange(deps.clock.now());
+  const rows = await deps.stores.enrichment.creditsUsedInRange(from, to);
+  return rows.find((r) => r.provider === "research")?.used ?? 0;
+}
+
+export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts: EvaluateOptions): Promise<EvaluateResult> {
+  const cfg = deps.config.enrichment;
+  const now = deps.clock.now();
+  const day = utcDay(now);
+  const lead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
+  if (!lead) return { status: "not_found" };
+  const force = !!opts.force;
+  if (!(force && opts.includeExcluded) && isExcluded(deps, lead)) return { status: "excluded" };
+  if (!cfg.gate.enabled) return { status: "passed", enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
+
+  const history = await deps.stores.research.forLead(zohoLeadId, 10);
+  // A title-only hold ("skipped") never blocks an on-demand request: the person wants real research.
+  const blocking = opts.reason === "on_demand" ? history.filter((r) => !(r.status === "skipped" && r.gate?.outcome === "hold")) : history;
+  if (!force && recentlyResearched(blocking, now, cfg.research.refreshDays)) {
+    const latest = history[0];
+    return { status: "skipped_recent", ...(latest?.gate ? { gate: latest.gate } : {}) };
+  }
+  const key = researchKey(zohoLeadId, day);
+  let existing = await deps.stores.research.byRequestKey(key);
+  // Same-day title-only hold, now requested on demand: use a separate key so real research can still run once today.
+  if (existing && opts.reason === "on_demand" && existing.status === "skipped" && existing.gate?.outcome === "hold") {
+    existing = await deps.stores.research.byRequestKey(`${key}:od`);
+  }
+  if (existing) return { status: "already_requested", researchId: existing.id, ...(existing.gate ? { gate: existing.gate } : {}) };
+
+  const sameDayHold = opts.reason === "on_demand" && (await deps.stores.research.byRequestKey(key))?.status === "skipped";
+  const base = { zohoLeadId, requestKey: sameDayHold ? `${key}:od` : key, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
+  const tier0 = triage(lead, deps.config);
+  // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);
+  // no company/domain and job seekers stay held.
+  const holds = opts.reason === "on_demand" ? tier0.holdReasons.filter((r) => r !== "not_decision_maker") : tier0.holdReasons;
+  if (holds.length > 0 || !researchAvailable(deps)) {
+    const gate = decideGate({ lead, tier0, cfg: deps.config, now });
+    const { record } = await deps.stores.research.create({ ...base, status: "skipped", gate });
+    if (gate.outcome === "hold") return { status: "held", researchId: record.id, gate };
+    return { status: "passed", researchId: record.id, gate, enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
+  }
+
+  if (await researchUsedThisMonth(deps) >= cfg.research.monthlyCap) return { status: "research_capped" };
+  if (!(await deps.stores.enrichment.reserveCredit("research", day, opts.reason, researchCapFor(deps, opts.reason)))) {
+    return { status: "research_capped" };
+  }
+  const { record, created } = await deps.stores.research.create({ ...base, status: "requested" });
+  if (!created) {
+    await deps.stores.enrichment.releaseCredit("research", day, opts.reason);
+    return { status: "already_requested", researchId: record.id };
+  }
+  await deps.bus.publish(makeEvent(deps, {
+    type: "research.requested", source: opts.reason === "on_demand" ? "console" : "scheduler",
+    object: { type: "lead", id: zohoLeadId }, key: `research:${zohoLeadId}:${day}`,
+    data: { researchId: record.id, zohoLeadId, reason: opts.reason, force, includeExcluded: !!opts.includeExcluded },
+  }));
+  return { status: "queued", researchId: record.id };
+}
