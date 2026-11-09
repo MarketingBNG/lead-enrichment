@@ -164,6 +164,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
   if (g.requireUsPresence && a.research && normalizeCountry(a.lead.country) !== "US"
     && a.research.company.usPresence === "no") reasons.push("no_us_presence");
+  // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
+  if (!reasons.length && g.reviewLowConfidence && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];
   return {
     outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source,

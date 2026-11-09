@@ -55,6 +55,22 @@ export const ResearchLlmOutput = z.object({
     openingLine: z.string().max(300),
     talkingPoints: z.array(z.string().max(200)).max(3),
   }),
+  /** Proof for the facts the gate relies on: official registry record + the source URLs behind each key fact. */
+  verification: z.object({
+    registry: z.object({
+      found: z.enum(["yes", "no", "unknown"]),
+      /** Legal entity name as registered, e.g. "Acme Technologies Private Limited". */
+      legalName: z.string().max(160).nullable(),
+      jurisdiction: z.string().max(60).nullable(),
+      status: z.string().max(40).nullable(),
+      url: z.string().max(300).nullable(),
+    }),
+    /** URLs (from your searches) backing each fact; 2+ independent sites = verified. */
+    companySources: z.array(z.string().max(300)).max(4),
+    usPresenceSources: z.array(z.string().max(300)).max(4),
+    indiaPresenceSources: z.array(z.string().max(300)).max(4),
+    pocRoleSources: z.array(z.string().max(300)).max(4),
+  }),
   sources: z.array(z.object({ url: z.string().max(300), note: z.string().max(160) })).max(8),
   confidence: z.enum(["high", "medium", "low"]),
 });
@@ -75,4 +91,15 @@ export interface DecisionMakerContact {
   hasDirectPhone?: boolean;
 }
 /** Stored research: the LLM output plus the merged decision-maker list (older rows lack both new fields). */
-export type ResearchData = Omit<ResearchLlmData, "contacts" | "triggers" | "financeTeam" | "outreach"> & Partial<Pick<ResearchLlmData, "contacts" | "triggers" | "financeTeam" | "outreach">> & { decisionMakers?: DecisionMakerContact[] };
+/** Result of the two-source rule (research/verify.ts). */
+export interface VerificationCheck {
+  /** Facts with 2+ independent sources (or an official registry record for the company). */
+  verified: Array<"company" | "usPresence" | "indiaPresence" | "pocRole">;
+  /** Facts the AI said "yes" with fewer than 2 sources: downgraded to "likely". */
+  downgraded: Array<"usPresence" | "indiaPresence" | "pocRole">;
+  registry: boolean;
+  /** The AI's own confidence before the rule. */
+  aiConfidence: "high" | "medium" | "low";
+}
+type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
+export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck };

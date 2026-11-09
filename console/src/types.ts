@@ -233,6 +233,7 @@ export interface ResearchSummary {
 }
 export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "acquisition" | "other";
 export type Presence = "yes" | "likely" | "no" | "unknown";
+export type VerifiedFact = "company" | "usPresence" | "indiaPresence" | "pocRole";
 export interface ResearchData {
   company: {
     found: boolean; summary: string; industry: string | null; employeeRange: string; hqCountry: string | null;
@@ -245,6 +246,11 @@ export interface ResearchData {
   triggers?: { type: TriggerType; detail: string; date: string | null; sourceUrl: string | null }[];
   financeTeam?: { hasFinanceHead: "yes" | "no" | "unknown"; financeHeadName: string | null; note: string };
   outreach?: { openingLine: string; talkingPoints: string[] };
+  verification?: {
+    registry: { found: "yes" | "no" | "unknown"; legalName: string | null; jurisdiction: string | null; status: string | null; url: string | null };
+    companySources: string[]; usPresenceSources: string[]; indiaPresenceSources: string[]; pocRoleSources: string[];
+  };
+  check?: { verified: VerifiedFact[]; downgraded: VerifiedFact[]; registry: boolean; aiConfidence: Confidence };
 }
 export type DmVerdict = "yes" | "likely" | "unlikely" | "unknown";
 export interface DecisionMakerContact {

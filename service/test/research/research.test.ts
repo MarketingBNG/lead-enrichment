@@ -82,6 +82,7 @@ describe("evaluateLead: research", () => {
       company: { found: true, summary: "s", industry: "Software", employeeRange: "51-200", hqCountry: "US", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false },
       poc: { decisionMaker: "unlikely", confirmedTitle: "Software Engineer", reasoning: "IC role", linkedinFound: true },
       contacts: [], triggers: [], financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "" }, outreach: { openingLine: "", talkingPoints: [] },
+      verification: { registry: { found: "unknown", legalName: null, jurisdiction: null, status: null, url: null }, companySources: [], usPresenceSources: [], indiaPresenceSources: [], pocRoleSources: [] },
       sources: [], confidence: "high",
     }));
     await evaluateLead(t.deps, "L1", { reason: "new" });

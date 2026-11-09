@@ -11,6 +11,7 @@ import { createZohoCrm } from "../src/adapters/zoho/index.js";
 import { buildResearchPrompt } from "../src/adapters/llm/prompts.js";
 import { ResearchLlmOutput } from "../src/schemas/research.js";
 import { mergeDecisionMakers } from "../src/research/contacts.js";
+import { applyTwoSourceRule } from "../src/research/verify.js";
 import { decideGate, triage } from "../src/core/gate.js";
 import type { LlmUsage, Logger } from "../src/ports/index.js";
 import type { Lead } from "../src/schemas/canonical.js";
@@ -57,11 +58,12 @@ async function main(): Promise<void> {
       });
       let usage: LlmUsage | undefined;
       try {
-        const [o, hits] = await Promise.all([
+        const [raw, hits] = await Promise.all([
           llm.structured({ task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
             webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
           tier0.companyDomain ? apollo.searchPeople!({ domain: tier0.companyDomain, seniorities: r.findDecisionMakers.apolloSeniorities, perPage: 10 }).catch(() => []) : Promise.resolve([]),
         ]);
+        const o = applyTwoSourceRule(raw);
         const dms = mergeDecisionMakers(o.contacts, hits, pocName, config.icp.decisionMaker);
         const data = { ...o, decisionMakers: dms };
         const gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
@@ -75,6 +77,8 @@ async function main(): Promise<void> {
           `${o.financeTeam.hasFinanceHead}${o.financeTeam.financeHeadName ? ` - ${o.financeTeam.financeHeadName}` : ""}`,
           o.triggers.map((t) => `${t.type}: ${t.detail}`).join("; "),
           o.outreach.openingLine, o.sources.map((s) => s.url).join(" "), o.confidence,
+          o.verification.registry.found === "yes" ? `${o.verification.registry.legalName ?? ""} (${o.verification.registry.jurisdiction ?? "?"}, ${o.verification.registry.status ?? "?"})` : o.verification.registry.found,
+          o.check.verified.join(" "), o.check.downgraded.join(" "),
           "", "", "", "", "", "",
         ].map(csv).join(","));
         console.log(`  ok  ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)`);
@@ -86,7 +90,7 @@ async function main(): Promise<void> {
   await Promise.all([worker(), worker(), worker()]);
   const header = ["Zoho ID", "Company", "POC", "Zoho title", "Country", "Domain", "Gate", "Hold reasons", "Fit",
     "Company found", "Summary", "Employees", "US presence", "India presence", "POC decision maker", "POC reasoning",
-    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence",
+    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)",
     "CHECK: company facts right? (Y/N)", "CHECK: POC verdict right? (Y/N)", "CHECK: decision makers right? (Y/N/partly)",
     "CHECK: finance head right? (Y/N/?)", "CHECK: triggers real? (Y/N/none)", "CHECK: notes"].map(csv).join(",");
   writeFileSync(out, "﻿" + [header, ...rows].join("\r\n"), "utf8");

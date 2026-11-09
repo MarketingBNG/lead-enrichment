@@ -13,6 +13,7 @@ import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, type ResearchData } from "../schemas/research.js";
 import { apolloDecisionMakers, mergeDecisionMakers } from "./contacts.js";
+import { applyTwoSourceRule } from "./verify.js";
 
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.researchId ?? "");
@@ -73,7 +74,7 @@ export const handle: Handler = async (deps, event) => {
 
   const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
   const data: ResearchData = {
-    ...llmOut,
+    ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(llmOut) : llmOut),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
   const gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });

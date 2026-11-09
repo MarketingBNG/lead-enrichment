@@ -153,6 +153,7 @@ export const REASON_LABEL: Record<string, string> = {
   public_company: "publicly listed company",
   no_us_presence: "no US presence found",
   no_real_company: "no real company (e.g. self-employed)",
+  needs_review: "needs human check (facts not verified by 2 sources)",
   "gate:not_job_seeker": "job seeker or student",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");

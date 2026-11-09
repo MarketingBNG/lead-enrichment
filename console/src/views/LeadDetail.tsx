@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
 import { href } from "../router";
-import type { DecisionMakerContact, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact } from "../types";
+import type { DecisionMakerContact, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -234,6 +234,39 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
   );
 }
 
+const FACT_LABEL: Record<VerifiedFact, string> = { company: "Company", usPresence: "US presence", indiaPresence: "India presence", pocRole: "Contact's role" };
+const httpUrl = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u : null);
+
+/** Registry record + which facts have 2+ independent sources (older research has neither). */
+function Verification({ data }: { data: ResearchData }) {
+  const v = data.verification, ck = data.check;
+  if (!v || !ck) return null;
+  const reg = v.registry;
+  const regUrl = httpUrl(reg.url);
+  return (
+    <div className="space-y-1.5 rounded-md border p-2.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-medium">Registry:</span>
+        {reg.found === "yes"
+          ? <Badge tone={reg.status && /struck|dissolv|inactive|strike/i.test(reg.status) ? "danger" : "ok"}>
+              {reg.legalName ?? "Found"}{reg.jurisdiction ? ` · ${reg.jurisdiction}` : ""}{reg.status ? ` · ${reg.status}` : ""}
+            </Badge>
+          : <Badge tone={reg.found === "no" ? "warn" : "neutral"}>{reg.found === "no" ? "Not found" : "Not checked"}</Badge>}
+        {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="text-xs underline">record</a>}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-medium">2-source check:</span>
+        {ck.verified.map((f) => <Badge key={f} tone="ok">✓ {FACT_LABEL[f]}</Badge>)}
+        {ck.downgraded.map((f) => <Badge key={f} tone="warn">1 source: {FACT_LABEL[f]}</Badge>)}
+        {!ck.verified.length && !ck.downgraded.length && <span className="text-muted-foreground">nothing verified</span>}
+      </div>
+      {ck.aiConfidence !== data.confidence && (
+        <p className="text-xs text-muted-foreground">AI said {ck.aiConfidence} confidence; lowered to {data.confidence} because facts lacked a second source.</p>
+      )}
+    </div>
+  );
+}
+
 function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
@@ -253,6 +286,7 @@ function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord 
             <Badge tone={presenceTone(c.indiaPresence)}>India: {c.indiaPresence}</Badge>
             {c.publiclyListed && <Badge tone="warn">Publicly listed</Badge>}
           </div>
+          <Verification data={rec.data} />
           <Table><TableBody>
             <TableRow><TableHead scope="row" className={rowHead}>Industry</TableHead><TableCell>{show(c.industry)}</TableCell></TableRow>
             <TableRow><TableHead scope="row" className={rowHead}>Employees</TableHead><TableCell>{c.employeeRange}</TableCell></TableRow>

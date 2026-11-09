@@ -171,6 +171,10 @@ export const EnrichmentConfig = z.object({
     holdPublicCompanies: z.boolean().default(true),
     /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */
     requireUsPresence: z.boolean().default(true),
+    /** Facts need 2+ independent sites (or a registry record); a "yes" with one source becomes "likely". */
+    twoSourceRule: z.boolean().default(true),
+    /** A lead that would pass but whose research is low-confidence is held as "needs_review" for a person to check. */
+    reviewLowConfidence: z.boolean().default(true),
     freeMailDomains: z.array(z.string()).default([
       "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "hotmail.com", "outlook.com",
       "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me", "rediffmail.com", "rediff.com",
@@ -187,7 +191,7 @@ export const EnrichmentConfig = z.object({
     monthlyCap: z.number().int().min(0).default(450),
     refreshDays: z.number().int().min(0).default(90),
     /** Server-side web searches per lead (bounded by the API). */
-    maxWebSearches: z.number().int().min(0).max(10).default(5),
+    maxWebSearches: z.number().int().min(0).max(10).default(6),
     /** Find other decision makers at the company: Claude (web) + Apollo People Search (FREE, no credits). */
     findDecisionMakers: z.object({
       enabled: z.boolean().default(true),

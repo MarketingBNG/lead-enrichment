@@ -31,6 +31,8 @@ gate:
   maxEmployees: 1000           # hold bigger companies (in-house finance team); 0 = off
   holdPublicCompanies: true    # hold listed companies found by research
   requireUsPresence: true      # hold only when research finds clear evidence of NO US presence ("unknown" passes); false = off
+  twoSourceRule: true          # a fact needs 2+ independent sites (or an official registry record); one source = "likely"
+  reviewLowConfidence: true    # would pass but research is low-confidence -> held as "needs human check"
 
 # Claude + web search, one call per lead before enrichment. Caps are per UTC day per reason, plus a monthly ceiling.
 # Cost per lead (3 searches): Sonnet 5.5 ~$0.12, Opus 5.5 ~$0.22. Model: RESEARCH_LLM_MODEL (defaults to LLM_MODEL).
@@ -41,7 +43,7 @@ research:
   onDemandDailyCap: 10
   monthlyCap: 450              # hard stop: ~$55/month on Sonnet, ~$100 on Opus
   refreshDays: 90
-  maxWebSearches: 5             # more searches = deeper research (~$0.01 each + tokens)
+  maxWebSearches: 6             # includes 1 registry lookup; more searches = deeper research (~$0.01 each + tokens)
   # Other decision makers at the company: Claude (web) + Apollo People Search (free; reveals nothing).
   # "Reveal" on a contact uses 1 Apollo credit (on-demand cap).
   findDecisionMakers:

@@ -80,8 +80,14 @@ export const defaultResponders: Record<string, LlmResponder> = {
       financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "Demo: not checked." },
       outreach: { openingLine: `Noticed ${company} runs teams in the US and India.`, talkingPoints: ["Demo talking point"] },
       contacts: [{ name: "Demo Founder", title: "Founder & CEO", linkedinUrl: null, decisionMaker: "yes", evidence: "Demo: team page", sourceUrl: null }],
+      verification: {
+        registry: { found: "yes", legalName: `${company} Private Limited`.slice(0, 160), jurisdiction: "India", status: "active", url: "https://registry.example.org/demo" },
+        companySources: ["https://example.com/about", "https://example.org/profile"],
+        usPresenceSources: ["https://example.com/contact", "https://example.org/us"], indiaPresenceSources: ["https://example.com/india"],
+        pocRoleSources: dm === "yes" ? ["https://example.com/team", "https://example.org/people"] : [],
+      },
       sources: [{ url: "https://example.com/demo", note: "demo source" }],
-      confidence: "low",
+      confidence: "medium",
     };
   },
   discovery_extraction: ({ prompt }): DiscoveryExtractionLlmOutput => {
