@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { unquoteStrings } from "../../src/adapters/llm/anthropic.js";
 import { applyTwoSourceRule, independentSites, siteOf } from "../../src/research/verify.js";
 import { decideGate, triage } from "../../src/core/gate.js";
 import { ResearchLlmOutput, type ResearchLlmData } from "../../src/schemas/research.js";
@@ -15,6 +16,11 @@ function out(over: Partial<ResearchLlmData["verification"]> = {}, confidence: Re
 }
 
 describe("two-source rule", () => {
+  it("strips quotes the model wraps around short values", () => {
+    expect(unquoteStrings({ confidence: '"low"', summary: '"Acme" builds tools, says "CEO"', list: ["'yes'"] }))
+      .toEqual({ confidence: "low", summary: '"Acme" builds tools, says "CEO"', list: ["yes"] });
+  });
+
   it("groups subdomains and two-part suffixes into one site", () => {
     expect(siteOf("https://in.linkedin.com/in/x")).toBe("linkedin.com");
     expect(siteOf("www.acme.co.in/about")).toBe("acme.co.in");

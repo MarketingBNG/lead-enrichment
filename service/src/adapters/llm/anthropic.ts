@@ -135,7 +135,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           messages.push({ role: "user", content: `You must call the \`${TOOL_NAME}\` tool with the complete result.` });
           continue;
         }
-        const parsed = args.schema.safeParse(call.input);
+        const parsed = args.schema.safeParse(unquoteStrings(call.input));
         if (parsed.success) { args.onUsage?.(usage); return parsed.data; }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         opts.log.warn({ task: args.task, attempt, issues: lastIssues }, "llm: structured output failed validation");
@@ -153,4 +153,15 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
       throw new LlmValidationError(`LLM output for ${args.task} failed validation after retry`, args.task, lastIssues);
     },
   };
+}
+
+/**
+ * Models occasionally wrap a short value in extra quotes ('"low"' for an enum). Strip one layer of wrapping quotes from
+ * short single-token strings so validation does not fail on it. Longer text (summaries, quotes) is left untouched.
+ */
+export function unquoteStrings(v: unknown): unknown {
+  if (typeof v === "string") { const m = /^\s*["']([\w\- +.&/]{1,40})["']\s*$/.exec(v); return m ? m[1] : v; }
+  if (Array.isArray(v)) return v.map(unquoteStrings);
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unquoteStrings(x)]));
+  return v;
 }
