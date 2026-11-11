@@ -128,3 +128,15 @@ describe("decideGate", () => {
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ found: false }), cfg, now }).reasons).toContain("company_not_found");
   });
 });
+
+describe("company domain ignores platform sites", () => {
+  it("linkedin/facebook websites fall back to the work email domain", async () => {
+    const { companyDomainOf, isPlatformDomain } = await import("../../src/core/gate.js");
+    expect(isPlatformDomain("linkedin.com")).toBe(true);
+    expect(isPlatformDomain("in.linkedin.com")).toBe(true);
+    expect(isPlatformDomain("telus.com")).toBe(false);
+    expect(isPlatformDomain("xyz.com")).toBe(false);
+    expect(companyDomainOf({ domain: "https://www.linkedin.com/company/telus", email: "s@telus.com" } as never, [])).toBe("telus.com");
+    expect(companyDomainOf({ domain: "facebook.com/acme", email: "a@gmail.com" } as never, ["gmail.com"])).toBeUndefined();
+  });
+});

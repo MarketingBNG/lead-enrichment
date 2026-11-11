@@ -52,9 +52,13 @@ export function isFreeMail(email: string | undefined, freeMailDomains: string[])
 }
 
 /** Zoho Website, else the domain of a corporate (non free-mail) email. */
+/** Sites people paste as their "website" that are not their company (Apollo would return the platform's own staff). */
+const PLATFORM_DOMAINS = /(^|\.)(linkedin|facebook|fb|instagram|twitter|x|youtube|youtu|google|goo|github|medium|wa|whatsapp|t|telegram|linktr|bit|tinyurl|wix|wixsite|wordpress|blogspot|sites|notion|indiamart|justdial|crunchbase|glassdoor|naukri|indeed|upwork|fiverr|behance|about|carrd|godaddysites|square)\.(com|me|ly|ee|be|co|in|site|so)$/i;
+export const isPlatformDomain = (d: string) => PLATFORM_DOMAINS.test(d);
+
 export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string[]): string | undefined {
   const site = normalizeDomain(lead.domain);
-  if (site) return site;
+  if (site && !isPlatformDomain(site)) return site;
   const email = lead.email?.trim().toLowerCase();
   if (!email || !email.includes("@") || isFreeMail(email, freeMailDomains)) return undefined;
   return normalizeDomain(email.split("@")[1]);
