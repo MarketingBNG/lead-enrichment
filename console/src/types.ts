@@ -302,6 +302,8 @@ export interface EnrichmentUsage {
     caps: { new: number; backfill: number; on_demand: number; monthly: number };
     usedThisMonth: number; month: string; maxWebSearches: number; refreshDays: number;
     accuracy?: Record<FeedbackPart, { correct: number; wrong: number }>;
+    audit?: { at: string; sampled: number; claims: number; confirmed: number; contradicted: number; unverified: number; pct: number | null;
+      wrong: Array<{ zohoLeadId: string; claim: string; note: string }> } | null;
   };
   gate?: {
     enabled: boolean; minPreScore: number; maxEmployees?: number; holdPublicCompanies?: boolean; requireUsPresence?: boolean;

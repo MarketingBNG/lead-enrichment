@@ -14,6 +14,8 @@ import { buildResearchPrompt } from "../src/adapters/llm/prompts.js";
 import { ResearchLlmOutput } from "../src/schemas/research.js";
 import { mergeDecisionMakers } from "../src/research/contacts.js";
 import { applyTwoSourceRule } from "../src/research/verify.js";
+import { factCheck } from "../src/research/factcheck.js";
+import type { ResearchData } from "../src/schemas/research.js";
 import { decideGate, triage } from "../src/core/gate.js";
 import type { LlmUsage, Logger } from "../src/ports/index.js";
 import type { Lead } from "../src/schemas/canonical.js";
@@ -77,9 +79,20 @@ async function main(): Promise<void> {
         ]);
         const o = applyTwoSourceRule(raw);
         const dms = mergeDecisionMakers(o.contacts, hits, pocName, config.icp.decisionMaker);
-        const data = { ...o, decisionMakers: dms };
-        const gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
-        const leadUsd = usage ? costOf(usage) : 0;
+        let data: ResearchData = { ...o, decisionMakers: dms };
+        let gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
+        let fcNote = "";
+        let fcUsd = 0;
+        if (gate.outcome === "pass" && r.factCheck.enabled) {
+          const fc = await factCheck(llm, config, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, new Date());
+          data = { ...fc.data, factCheck: fc.result };
+          gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
+          if (fc.result.failed) gate = { ...gate, outcome: "hold", reasons: [...gate.reasons, "fact_check_failed"] };
+          fcUsd = fc.result.usage ? costOf(fc.result.usage) : 0;
+          fcNote = `${fc.result.confirmed} ok, ${fc.result.contradicted} wrong, ${fc.result.unverified} unverified ($${fcUsd.toFixed(3)})`
+            + fc.result.claims.filter((c) => c.verdict === "contradicted").map((c) => ` | WRONG ${c.id}: ${c.note}`).join("");
+        }
+        const leadUsd = (usage ? costOf(usage) : 0) + fcUsd;
         usd += leadUsd;
         rows.push([
           lead.id, lead.company, pocName, lead.title, lead.country, tier0.companyDomain,
@@ -92,10 +105,10 @@ async function main(): Promise<void> {
           o.outreach.openingLine, o.sources.map((s) => s.url).join(" "), o.confidence,
           o.verification.registry.found === "yes" ? `${o.verification.registry.legalName ?? ""} (${o.verification.registry.jurisdiction ?? "?"}, ${o.verification.registry.status ?? "?"})` : o.verification.registry.found,
           o.check.verified.join(" "), o.check.downgraded.join(" "),
-          leadUsd.toFixed(4), usage?.inputTokens, usage?.cacheWriteTokens, usage?.cacheReadTokens, usage?.outputTokens, usage?.webSearches,
+          fcNote, leadUsd.toFixed(4), usage?.inputTokens, usage?.cacheWriteTokens, usage?.cacheReadTokens, usage?.outputTokens, usage?.webSearches,
           "", "", "", "", "", "",
         ].map(csv).join(","));
-        console.log(`  ok  $${leadUsd.toFixed(3)} ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)`);
+        console.log(`  ok  $${leadUsd.toFixed(3)} ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)${fcNote ? ` FACT CHECK: ${fcNote}` : ""}`);
       } catch (e) {
         console.log(`  ERR ${lead.company}: ${String(e).slice(0, 120)}`);
       }
@@ -104,7 +117,7 @@ async function main(): Promise<void> {
   await Promise.all([worker(), worker(), worker()]);
   const header = ["Zoho ID", "Company", "POC", "Zoho title", "Country", "Domain", "Gate", "Hold reasons", "Fit",
     "Company found", "Summary", "Employees", "US presence", "India presence", "POC decision maker", "POC reasoning",
-    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)", "Cost $", "Input tokens", "Cache write", "Cache read", "Output tokens", "Searches",
+    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)", "Fact check", "Cost $", "Input tokens", "Cache write", "Cache read", "Output tokens", "Searches",
     "CHECK: company facts right? (Y/N)", "CHECK: POC verdict right? (Y/N)", "CHECK: decision makers right? (Y/N/partly)",
     "CHECK: finance head right? (Y/N/?)", "CHECK: triggers real? (Y/N/none)", "CHECK: notes"].map(csv).join(",");
   writeFileSync(out, "﻿" + [header, ...rows].join("\r\n"), "utf8");

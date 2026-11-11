@@ -434,6 +434,8 @@ export interface ResearchStore {
   markDispatched(id: string): Promise<boolean>;
   clearDispatched(id: string): Promise<void>;
   countByStatus(): Promise<Record<ResearchStatus, number>>;
+  /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */
+  sampleDone(sinceIso: string, limit: number): Promise<ResearchRecord[]>;
   /** Sets (or with null clears) one part's feedback; returns the updated record, null if missing. */
   setFeedback(id: string, part: FeedbackPart, entry: FeedbackEntry | null): Promise<ResearchRecord | null>;
   /** Correct / wrong counts per part across all research (latest verdict per row and part). */

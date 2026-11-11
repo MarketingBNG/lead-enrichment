@@ -63,6 +63,10 @@ export const defaultResponders: Record<string, LlmResponder> = {
       riskFlags: [],
     };
   },
+  lead_factcheck: ({ prompt }) => {
+    const ids = [...prompt.matchAll(/"id":\s*"([^"]+)"/g)].map((m) => m[1]!);
+    return { results: ids.map((id) => ({ id, verdict: "confirmed" as const, note: "Demo: confirmed.", sourceUrl: "https://example.com/demo" })) };
+  },
   lead_research: ({ prompt }): ResearchLlmData => {
     const title = firstMatch(prompt, /"title":\s*"([^"]*)"/i) ?? "";
     const company = firstMatch(prompt, /"name":\s*"([^"]*)"/i) ?? "the company";

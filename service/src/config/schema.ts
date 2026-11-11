@@ -192,6 +192,13 @@ export const EnrichmentConfig = z.object({
     refreshDays: z.number().int().min(0).default(90),
     /** Server-side web searches per lead (bounded by the API). */
     maxWebSearches: z.number().int().min(0).max(10).default(6),
+    /** Second AI pass that re-verifies a would-pass lead's key claims before any Apollo credit (~$0.02-0.04). */
+    factCheck: z.object({
+      enabled: z.boolean().default(true),
+      maxWebSearches: z.number().int().min(1).max(6).default(3),
+      /** Weekly audit: fact check this many random researched leads from the last 7 days (0 = off). */
+      weeklyAuditSample: z.number().int().min(0).max(100).default(20),
+    }).default({}),
     /** Find other decision makers at the company: Claude (web) + Apollo People Search (FREE, no credits). */
     findDecisionMakers: z.object({
       enabled: z.boolean().default(true),

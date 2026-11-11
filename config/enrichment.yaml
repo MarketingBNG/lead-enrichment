@@ -35,15 +35,22 @@ gate:
   reviewLowConfidence: true    # would pass but research is low-confidence -> held as "needs human check"
 
 # Claude + web search, one call per lead before enrichment. Caps are per UTC day per reason, plus a monthly ceiling.
-# Cost per lead (3 searches): Sonnet 5.5 ~$0.12, Opus 5.5 ~$0.22. Model: RESEARCH_LLM_MODEL (defaults to LLM_MODEL).
+# Measured cost per lead (11 Nov 2026, with caching): Haiku 5.5 ~$0.043 (+~$0.03 fact check on the ~1/3 that pass),
+# Sonnet 5.5 ~$0.096, Opus 5.5 ~$0.27. Haiku matched Opus on 9/10 gate decisions. Model: RESEARCH_LLM_MODEL (defaults to LLM_MODEL).
 research:
   enabled: true
   newLeadDailyCap: 25
-  backfillDailyCap: 10         # existing Zoho leads; the main cost driver
+  backfillDailyCap: 60         # existing Zoho leads; the main cost driver
   onDemandDailyCap: 10
-  monthlyCap: 450              # hard stop: ~$55/month on Sonnet, ~$100 on Opus
+  monthlyCap: 2800             # hard stop: ~$150/month on Haiku incl. fact checks (budget $200/month)
   refreshDays: 90
   maxWebSearches: 6             # includes 1 registry lookup; more searches = deeper research (~$0.01 each + tokens)
+  # Leads that would pass get a second AI pass that re-checks company, registry, contact role, finance head and
+  # triggers with fresh searches before any Apollo credit. Wrong claims are removed; a wrong company/registry holds the lead.
+  factCheck:
+    enabled: true
+    maxWebSearches: 3
+    weeklyAuditSample: 20      # weekly random audit of researched leads -> accuracy score on the dashboard
   # Other decision makers at the company: Claude (web) + Apollo People Search (free; reveals nothing).
   # "Reveal" on a contact uses 1 Apollo credit (on-demand cap).
   findDecisionMakers:

@@ -79,6 +79,10 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
         : await q("UPDATE lead_research SET feedback = COALESCE(feedback, '{}'::jsonb) - $2::text WHERE id=$1 RETURNING *", [id, part]);
       return r.rows[0] ? toRecord(r.rows[0]) : null;
     },
+    async sampleDone(sinceIso, limit) {
+      const r = await q("SELECT * FROM lead_research WHERE status='done' AND data IS NOT NULL AND completed_at >= $1 ORDER BY random() LIMIT $2", [sinceIso, limit]);
+      return r.rows.map(toRecord);
+    },
     async feedbackStats() {
       const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
       const r = await q("SELECT k AS part, v->>'verdict' AS verdict, count(*)::int AS n FROM lead_research, jsonb_each(feedback) AS f(k, v) WHERE feedback IS NOT NULL GROUP BY 1, 2");

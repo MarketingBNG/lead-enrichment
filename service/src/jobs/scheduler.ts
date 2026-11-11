@@ -8,8 +8,9 @@ import { apolloPoll, firefliesPoll, followupScan, reconciliation, staleScan } fr
 import { sweepSends } from "../services/send.js";
 import { enrichmentBackfill, newLeadsSync } from "./enrichment.js";
 import { activeEnrichers } from "../enrichment/orchestrator.js";
+import { researchAudit } from "../research/audit.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -19,6 +20,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   sendSweep: (d) => sweepSends(d),
   newLeadsSync,
   enrichmentBackfill,
+  researchAudit: (d) => researchAudit(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -30,12 +32,16 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   newLeadsSync: 15 * 60_000,
   // Hourly, spending only what is left of the daily backfill cap.
   enrichmentBackfill: 60 * 60_000,
+  // Checked daily; acts at most once a week (see research/audit.ts).
+  researchAudit: 24 * 60 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
 export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "apolloPoll" && !deps.config.enrichment.apollo.searchPullEnabled) return 0;
   if ((name === "newLeadsSync" || name === "enrichmentBackfill") && activeEnrichers(deps).length === 0) return 0;
+  if (name === "researchAudit" && (!deps.config.enrichment.research.enabled || deps.llm.available === false
+    || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
   return DEFAULT_INTERVALS_MS[name];
 }
 

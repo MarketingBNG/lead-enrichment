@@ -68,6 +68,11 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
       if (Object.keys(fb).length) cur.feedback = fb; else delete cur.feedback;
       return clone(cur);
     },
+    async sampleDone(sinceIso, limit) {
+      const done = [...rows.values()].filter((r) => r.status === "done" && r.data && (r.completedAt ?? "") >= sinceIso);
+      for (let i = done.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [done[i], done[j]] = [done[j]!, done[i]!]; }
+      return done.slice(0, limit).map(clone);
+    },
     async feedbackStats() {
       const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
       for (const r of rows.values()) for (const [p, e] of Object.entries(r.feedback ?? {})) if (e && out[p as FeedbackPart]) out[p as FeedbackPart][e.verdict]++;

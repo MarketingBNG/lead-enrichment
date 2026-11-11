@@ -67,12 +67,35 @@ describe("evaluateLead: research", () => {
     expect(calls[0]!.webSearch).toMatchObject({ maxUses: t.deps.config.enrichment.research.maxWebSearches });
     const res = (await t.deps.stores.research.forLead("L1"))[0]!;
     expect(res).toMatchObject({ status: "done", gate: { outcome: "pass", basis: "research", dm: "decision_maker" } });
-    expect(res.usage?.requests).toBe(1);
+    expect(res.usage?.requests).toBe(2); // research + fact check
+    expect(t.llm.callsFor("lead_factcheck")).toHaveLength(1);
+    expect(res.data?.factCheck).toMatchObject({ contradicted: 0, failed: false });
     expect(t.apollo.calls).toHaveLength(1);
     // Apollo's fake result has title but no phone / LinkedIn => Clay follows.
     expect(t.clay.calls).toHaveLength(1);
     const used = await t.deps.stores.enrichment.creditsUsed(DAY);
     expect(used.find((u) => u.provider === "research")?.used).toBe(1);
+  });
+
+  it("fact check: wrong company facts hold the lead before any Apollo credit", async () => {
+    const { t, add } = setup();
+    add("L1");
+    t.llm.setResponder("lead_factcheck", () => ({ results: [{ id: "company", verdict: "contradicted", note: "different company", sourceUrl: null }] }));
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    const res = (await t.deps.stores.research.forLead("L1"))[0]!;
+    expect(res.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["fact_check_failed"]) });
+    expect(t.apollo.calls).toHaveLength(0);
+  });
+
+  it("fact check: an error holds the lead for a human instead of spending credits", async () => {
+    const { t, add } = setup();
+    add("L1");
+    t.llm.setResponder("lead_factcheck", () => { throw new Error("boom"); });
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["needs_review"]) });
+    expect(t.apollo.calls).toHaveLength(0);
   });
 
   it("holds when research says the POC is unlikely to decide", async () => {
@@ -211,5 +234,30 @@ describe("jobs with the gate on", () => {
   it("monthRange", () => {
     expect(monthRange(new Date(NOW))).toEqual(["2026-03-01", "2026-04-01"]);
     expect(monthRange(new Date("2026-12-31T23:00:00Z"))).toEqual(["2026-12-01", "2027-01-01"]);
+  });
+});
+
+describe("weekly research audit", () => {
+  it("fact-checks a sample of done research, scores it, and runs at most once a week", async () => {
+    const { researchAudit, latestAudit } = await import("../../src/research/audit.js");
+    const { t, add } = setup();
+    add("L1"); add("L2");
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await evaluateLead(t.deps, "L2", { reason: "new" });
+    await t.drain();
+    const before = t.llm.callsFor("lead_factcheck").length;
+    t.llm.setResponder("lead_factcheck", ({ prompt }: { prompt: string }) => {
+      const ids = [...prompt.matchAll(/"id":\s*"([^"]+)"/g)].map((m) => m[1]!);
+      return { results: ids.map((id, i) => ({ id, verdict: i === 0 ? "contradicted" : "confirmed", note: "n", sourceUrl: null })) };
+    });
+    const r = await researchAudit(t.deps);
+    expect(r.ran).toBe(true);
+    expect(r.report).toMatchObject({ sampled: 2, contradicted: 2 });
+    expect(r.report!.pct).toBeLessThan(100);
+    expect(t.llm.callsFor("lead_factcheck").length).toBe(before + 2);
+    expect((await latestAudit(t.deps))?.at).toBe(r.report!.at);
+    expect((await researchAudit(t.deps)).ran).toBe(false); // same week
+    // Stored research is not modified by the audit.
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.data?.factCheck?.contradicted).toBe(0);
   });
 });

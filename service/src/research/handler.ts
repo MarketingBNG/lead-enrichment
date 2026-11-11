@@ -14,6 +14,7 @@ import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, type ResearchData } from "../schemas/research.js";
 import { apolloDecisionMakers, mergeDecisionMakers } from "./contacts.js";
 import { applyTwoSourceRule } from "./verify.js";
+import { factCheck } from "./factcheck.js";
 
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.researchId ?? "");
@@ -73,11 +74,25 @@ export const handle: Handler = async (deps, event) => {
   }
 
   const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
-  const data: ResearchData = {
+  let data: ResearchData = {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(llmOut) : llmOut),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
-  const gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+  let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+  // Fact check before any credit is spent: only leads that would pass.
+  if (gate.outcome === "pass" && r.factCheck.enabled) {
+    try {
+      const fc = await factCheck(deps.llm, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now());
+      data = { ...fc.data, factCheck: fc.result };
+      if (fc.result.usage && usage) usage = sumUsage(usage, fc.result.usage);
+      gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+      if (fc.result.failed) gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "fact_check_failed"])] };
+    } catch (err) {
+      if (isRejectedBeforeProcessing(err)) deps.log.warn({ researchId: rec.id }, "fact check rate-limited; holding for review");
+      deps.log.warn({ researchId: rec.id, err: String(err) }, "fact check failed; lead held for human check");
+      gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "needs_review"])] };
+    }
+  }
   const done = await deps.stores.research.complete(rec.id, {
     status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,
     ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}),
@@ -92,3 +107,11 @@ export const handle: Handler = async (deps, event) => {
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "research passed the gate");
   }
 };
+
+function sumUsage(a: LlmUsage, b: LlmUsage): LlmUsage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens, cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens, outputTokens: a.outputTokens + b.outputTokens,
+    webSearches: a.webSearches + b.webSearches, requests: a.requests + b.requests, ...(a.model ? { model: a.model } : {}),
+  };
+}

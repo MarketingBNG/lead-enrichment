@@ -11,6 +11,7 @@
  *   POST /api/leads/:id/research/:rid/feedback {part, verdict: correct|wrong|null, note?}  accuracy tracking
  *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
+import { latestAudit } from "../../research/audit.js";
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
 import { HttpError } from "../types.js";
@@ -178,6 +179,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         maxWebSearches: e.research.maxWebSearches, refreshDays: e.research.refreshDays,
         /** Human feedback per part: correct / wrong counts (accuracy = correct / (correct + wrong)). */
         accuracy: await deps.stores.research.feedbackStats(),
+        /** Weekly AI fact-check audit of a random sample of researched leads. */
+        audit: await latestAudit(deps),
       },
       gate: {
         enabled: e.gate.enabled, minPreScore: e.gate.minPreScore, maxEmployees: e.gate.maxEmployees,

@@ -285,6 +285,17 @@ export function storeContract(name: string, make: MakeStores): void {
     });
 
     describe("research", () => {
+      it("sampleDone returns only completed research with data since the cutoff", async () => {
+
+        const b9 = { zohoLeadId: "L9", reason: "new" as const, day: "2026-01-01" };
+        const a = await s.research.create({ ...b9, requestKey: "rk-a", status: "requested" });
+        await s.research.complete(a.record.id, { status: "done", data: { company: { found: true, summary: "s", industry: null, employeeRange: "unknown", hqCountry: null, usPresence: "unknown", indiaPresence: "unknown", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false }, poc: { decisionMaker: "unknown", confirmedTitle: null, reasoning: "", linkedinFound: false }, sources: [], confidence: "low" } });
+        await s.research.create({ ...b9, requestKey: "rk-b", status: "requested" });
+        const got = await s.research.sampleDone("2000-01-01T00:00:00Z", 10);
+        expect(got.map((r) => r.id)).toEqual([a.record.id]);
+        expect(await s.research.sampleDone("2999-01-01T00:00:00Z", 10)).toEqual([]);
+      });
+
       const gate = { outcome: "hold" as const, reasons: ["not_decision_maker"], dm: "not_decision_maker" as const, dmSource: "title" as const,
         preScore: 20, priority: "P3" as const, matchedSignals: [], failedGates: [], basis: "tier0" as const, evaluatedAt: T0, gateVersion: "t" };
       const base = { zohoLeadId: "L1", reason: "new" as const, day: "2026-01-01" };

@@ -101,5 +101,6 @@ export interface VerificationCheck {
   /** The AI's own confidence before the rule. */
   aiConfidence: "high" | "medium" | "low";
 }
+import type { FactCheckResult } from "../research/factcheck.js";
 type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
-export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck };
+export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult };

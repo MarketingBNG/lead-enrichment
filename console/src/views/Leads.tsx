@@ -104,8 +104,17 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
             </Badge>
           )}
           {(() => {
+            const au = usage?.research?.audit;
+            const auditBadge = au && au.pct !== null ? (
+              <span title={`Weekly AI fact check (${new Date(au.at).toLocaleDateString()}): ${au.sampled} leads, ${au.confirmed} claims confirmed, ${au.contradicted} wrong, ${au.unverified} could not be checked.${au.wrong.length ? "\nWrong:\n" + au.wrong.slice(0, 5).map((w) => `• ${w.claim} (${w.note})`).join("\n") : ""}`}>
+                <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Fact-checked {au.pct}%</Badge>
+              </span>
+            ) : null;
             const a = accuracyOf(usage);
-            return a ? <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge> : null;
+            return (<>
+              {auditBadge}
+              {a ? <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge> : null}
+            </>);
           })()}
         </div>
       </TooltipTrigger>
@@ -154,6 +163,7 @@ export const REASON_LABEL: Record<string, string> = {
   no_us_presence: "no US presence found",
   no_real_company: "no real company (e.g. self-employed)",
   company_inactive: "company closed per registry (struck off / dissolved)",
+  fact_check_failed: "fact check found the company facts wrong",
   needs_review: "needs human check (facts not verified by 2 sources)",
   "gate:not_job_seeker": "job seeker or student",
 };
