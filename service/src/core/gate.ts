@@ -131,6 +131,8 @@ export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmCl
   return { dm: titleDm, source: "title" };
 }
 
+export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|wound|winding|closed|defunct|revoked|cancel)/i;
+
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
@@ -164,6 +166,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
   if (g.requireUsPresence && a.research && normalizeCountry(a.lead.country) !== "US"
     && a.research.company.usPresence === "no") reasons.push("no_us_presence");
+  // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
+  const reg = a.research?.verification?.registry;
+  if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   if (!reasons.length && g.reviewLowConfidence && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];

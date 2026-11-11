@@ -54,6 +54,17 @@ describe("two-source rule", () => {
     expect(r.confidence).toBe("medium");
   });
 
+  it("gate holds a company the registry shows as struck off", () => {
+    const cfg = loadAppConfig("../config");
+    const lead = { id: "L1", company: "Acme", firstName: "A", lastName: "B", title: "CEO", email: "a@acme.com", website: "acme.com", country: "US" } as never;
+    const reg = (status: string) => applyTwoSourceRule(out({
+      registry: { found: "yes", legalName: "Acme Pvt Ltd", jurisdiction: "India", status, url: "https://www.zaubacorp.com/acme" },
+      pocRoleSources: ["https://a.com", "https://b.com"],
+    }));
+    expect(decideGate({ lead, tier0: triage(lead, cfg), research: reg("Strike Off"), cfg, now: new Date() }).reasons).toContain("company_inactive");
+    expect(decideGate({ lead, tier0: triage(lead, cfg), research: reg("Active"), cfg, now: new Date() }).reasons).not.toContain("company_inactive");
+  });
+
   it("gate holds a would-pass lead with low-confidence research as needs_review", () => {
     const cfg = loadAppConfig("../config");
     const lead = { id: "L1", company: "Acme", firstName: "A", lastName: "B", title: "CEO", email: "a@acme.com", website: "acme.com", country: "US" } as never;

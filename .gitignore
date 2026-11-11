@@ -13,3 +13,5 @@ Nov-*.md
 
 # accuracy test sheets (real lead data)
 research-eval*.csv
+cost-*.csv
+cost-*.log

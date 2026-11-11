@@ -2,8 +2,10 @@
  * Accuracy test set: researches N real Zoho leads (read-only) that pass the free Tier-0 check, runs the same research +
  * free Apollo people search as the pipeline, and writes a CSV for a human to mark right/wrong. Nothing is stored or revealed.
  *   CONFIG_DIR=../config node --env-file=../.env --import tsx scripts/research-eval.ts --n 20 --out ../research-eval.csv
+ * Same leads again (cost / quality comparison): --ids ../research-eval.csv (first column = Zoho ID) [--n 10]
+ * Try another search tool without editing config: --tool web_search_20260209
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { loadAppConfig, loadEnv } from "../src/config/load.js";
 import { createAnthropicLlm } from "../src/adapters/llm/index.js";
 import { createApollo } from "../src/adapters/apollo/index.js";
@@ -32,17 +34,27 @@ async function main(): Promise<void> {
   const llm = createAnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY!, model, log });
   const apollo = createApollo({ apiKey: env.APOLLO_API_KEY!, baseUrl: env.APOLLO_BASE_URL, fetch: globalThis.fetch, clock: systemClock, query: {} });
 
+  const idsFile = arg("ids", "");
+  const toolType = arg("tool", r.webSearchTool);
   // Spread across ages: some recent, some older (skip leads the free check would hold anyway).
   const picked: Lead[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < 6 && picked.length < n; page++) {
+  if (idsFile) {
+    const ids = readFileSync(idsFile, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/).slice(1)
+      .map((l) => l.split(",")[0]!.replace(/"/g, "").trim()).filter(Boolean).slice(0, n);
+    for (const id of ids) { const l = await crm.getLead(id).catch(() => null); if (l) picked.push(l); }
+  }
+  for (let page = 0; !idsFile && page < 6 && picked.length < n; page++) {
     const res = await crm.listLeads({ excludeStatuses: config.enrichment.excludedStatuses, excludeConverted: true, order: "created_desc", limit: 200, ...(cursor ? { cursor } : {}) });
     const ok = res.items.filter((l) => triage(l, config).holdReasons.length === 0);
     for (let i = 0; i < ok.length && picked.length < n; i += Math.max(1, Math.floor(ok.length / 4))) picked.push(ok[i]!);
     if (!res.nextCursor) break;
     cursor = res.nextCursor;
   }
-  console.log(`researching ${picked.length} leads with ${model}...`);
+  console.log(`researching ${picked.length} leads with ${model}, ${toolType}...`);
+  // $ per million tokens (Sonnet 5.5: $2 in, $10 out; cache write 1.25x, cache read 0.1x) + $0.01 per search.
+  const price = /haiku-5-5/.test(model) ? { in: 0.1, out: 0.5 } : /opus-5-5/.test(model) ? { in: 4, out: 20 } : { in: 2, out: 10 };
+  const costOf = (u: LlmUsage) => (u.inputTokens * price.in + u.cacheWriteTokens * price.in * 1.25 + u.cacheReadTokens * price.in * 0.1 + u.outputTokens * price.out) / 1e6 + u.webSearches * 0.01;
 
   const rows: string[] = [];
   let usd = 0;
@@ -60,14 +72,15 @@ async function main(): Promise<void> {
       try {
         const [raw, hits] = await Promise.all([
           llm.structured({ task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
-            webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
+            webSearch: { maxUses: r.maxWebSearches, toolType, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
           tier0.companyDomain ? apollo.searchPeople!({ domain: tier0.companyDomain, seniorities: r.findDecisionMakers.apolloSeniorities, perPage: 10 }).catch(() => []) : Promise.resolve([]),
         ]);
         const o = applyTwoSourceRule(raw);
         const dms = mergeDecisionMakers(o.contacts, hits, pocName, config.icp.decisionMaker);
         const data = { ...o, decisionMakers: dms };
         const gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
-        if (usage) usd += (usage.inputTokens * 2 + usage.outputTokens * 10) / 1e6 + usage.webSearches * 0.01;
+        const leadUsd = usage ? costOf(usage) : 0;
+        usd += leadUsd;
         rows.push([
           lead.id, lead.company, pocName, lead.title, lead.country, tier0.companyDomain,
           gate.outcome, gate.reasons.join("; "), gate.preScore,
@@ -79,9 +92,10 @@ async function main(): Promise<void> {
           o.outreach.openingLine, o.sources.map((s) => s.url).join(" "), o.confidence,
           o.verification.registry.found === "yes" ? `${o.verification.registry.legalName ?? ""} (${o.verification.registry.jurisdiction ?? "?"}, ${o.verification.registry.status ?? "?"})` : o.verification.registry.found,
           o.check.verified.join(" "), o.check.downgraded.join(" "),
+          leadUsd.toFixed(4), usage?.inputTokens, usage?.cacheWriteTokens, usage?.cacheReadTokens, usage?.outputTokens, usage?.webSearches,
           "", "", "", "", "", "",
         ].map(csv).join(","));
-        console.log(`  ok  ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)`);
+        console.log(`  ok  $${leadUsd.toFixed(3)} ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)`);
       } catch (e) {
         console.log(`  ERR ${lead.company}: ${String(e).slice(0, 120)}`);
       }
@@ -90,7 +104,7 @@ async function main(): Promise<void> {
   await Promise.all([worker(), worker(), worker()]);
   const header = ["Zoho ID", "Company", "POC", "Zoho title", "Country", "Domain", "Gate", "Hold reasons", "Fit",
     "Company found", "Summary", "Employees", "US presence", "India presence", "POC decision maker", "POC reasoning",
-    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)",
+    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)", "Cost $", "Input tokens", "Cache write", "Cache read", "Output tokens", "Searches",
     "CHECK: company facts right? (Y/N)", "CHECK: POC verdict right? (Y/N)", "CHECK: decision makers right? (Y/N/partly)",
     "CHECK: finance head right? (Y/N/?)", "CHECK: triggers real? (Y/N/none)", "CHECK: notes"].map(csv).join(",");
   writeFileSync(out, "﻿" + [header, ...rows].join("\r\n"), "utf8");

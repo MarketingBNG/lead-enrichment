@@ -37,6 +37,8 @@ export interface AnthropicLlmOptions {
   forceToolChoice?: boolean;
   /** Per-task model override, e.g. { lead_research: "claude-opus-5-5" }. */
   taskModels?: Record<string, string>;
+  /** Automatic prompt caching on web-search calls (multi-step, so cached reads pay off). Default true. */
+  promptCache?: boolean;
   /** Max pause_turn continuations per attempt. Default 3. */
   maxContinuations?: number;
 }
@@ -98,8 +100,11 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
 
       const send = async (): Promise<Anthropic.Message> => {
         try {
-          const res = await client.messages.create({
+          const res = await client.messages.create(<Anthropic.MessageCreateParamsNonStreaming>{
             model, max_tokens: args.maxTokens ?? 16000, system, tools,
+            // Automatic prompt caching: the stable prefix (tools + system + prompt) and, inside the server-side search
+            // loop and pause_turn continuations, everything already read is billed at 0.1x instead of 1x.
+            ...(ws && opts.promptCache !== false ? { cache_control: { type: "ephemeral" } } : {}),
             tool_choice: force ? { type: "tool", name: TOOL_NAME } : { type: "auto" },
             messages,
           });
