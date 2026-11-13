@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { signOut } from "next-auth/react";
-import { ClipboardCheck, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
+import { ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { Me, Role } from "./types";
@@ -13,6 +13,7 @@ import { ManagerPage } from "./views/Manager";
 import { OpsPage } from "./views/Ops";
 import { UsersPage } from "./views/Users";
 import { LeadsPage } from "./views/Leads";
+import { OverviewPage } from "./views/Overview";
 import { LeadDetailPage } from "./views/LeadDetail";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +51,7 @@ function useTheme(): [Theme, (t: Theme) => void] {
 
 interface NavItem { path: string; label: string; roles: Role[]; icon: typeof Inbox }
 const NAV: NavItem[] = [
+  { path: "/overview", label: "Overview", roles: ["salesperson", "manager", "ops_admin"], icon: Home },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
   { path: "/queue", label: "My Queue", roles: ["salesperson", "manager", "ops_admin"], icon: ListTodo },
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
@@ -79,7 +81,7 @@ export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [meError, setMeError] = useState<unknown>();
   const [menuOpen, setMenuOpen] = useState(false);
-  const section = route.path[0] ?? "leads";
+  const section = route.path[0] ?? "overview";
   const pending = usePendingCount(me, `${section}?${route.query.toString()}`);
 
   const loadMe = () => {
@@ -109,6 +111,7 @@ export function App() {
 
   let page: JSX.Element;
   switch (section) {
+    case "overview": page = <OverviewPage />; break;
     case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
     case "queue": page = <QueuePage />; break;
     case "reviews": page = <ReviewsPage me={me} route={route} />; break;
@@ -119,7 +122,7 @@ export function App() {
       page = allowed(["ops_admin"]) ? <OpsPage /> : <Forbidden who="ops admins" />; break;
     case "users":
       page = allowed(["ops_admin"]) ? <UsersPage /> : <Forbidden who="ops admins" />; break;
-    default: page = <LeadsPage me={me} />;
+    default: page = <OverviewPage />;
   }
 
   const logout = async () => {

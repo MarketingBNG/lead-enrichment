@@ -1,6 +1,6 @@
 /** Postgres ResearchStore (migration 006_lead_research.sql). Semantics match store/memory/research.ts. */
 import type pg from "pg";
-import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type LlmUsage, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
 import { ID_PREFIX, iso } from "../shared.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -82,6 +82,32 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
     async sampleDone(sinceIso, limit) {
       const r = await q("SELECT * FROM lead_research WHERE status='done' AND data IS NOT NULL AND completed_at >= $1 ORDER BY random() LIMIT $2", [sinceIso, limit]);
       return r.rows.map(toRecord);
+    },
+    async overview(fromIso, toIso, topLimit) {
+      const range = [fromIso, toIso];
+      const out = { passed: 0, held: 0, failed: 0, researching: 0, reasons: {} as Record<string, number>, usage: [] as Array<LlmUsage & { model: string }>, topPassed: [] as ResearchRecord[] };
+      const counts = await q(
+        `SELECT CASE WHEN status='requested' THEN 'researching' WHEN gate->>'outcome'='pass' THEN 'passed'
+                     WHEN gate->>'outcome'='hold' THEN 'held' WHEN status='failed' THEN 'failed' ELSE 'other' END AS k, count(*)::int AS n
+           FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 GROUP BY 1`, range);
+      for (const x of counts.rows as Row[]) if (x.k in out && x.k !== "reasons") (out as unknown as Record<string, number>)[x.k] = Number(x.n);
+      const reasons = await q(
+        `SELECT r AS reason, count(*)::int AS n FROM lead_research, jsonb_array_elements_text(gate->'reasons') AS r
+          WHERE requested_at >= $1 AND requested_at < $2 AND status <> 'requested' AND gate->>'outcome'='hold' GROUP BY r`, range);
+      for (const x of reasons.rows as Row[]) out.reasons[x.reason] = Number(x.n);
+      const usage = await q(
+        `SELECT COALESCE(usage->>'model', model, 'unknown') AS m,
+                sum((usage->>'inputTokens')::bigint)::float8 AS i, sum((usage->>'cacheReadTokens')::bigint)::float8 AS cr,
+                sum((usage->>'cacheWriteTokens')::bigint)::float8 AS cw, sum((usage->>'outputTokens')::bigint)::float8 AS o,
+                sum((usage->>'webSearches')::bigint)::float8 AS ws, sum((usage->>'requests')::bigint)::float8 AS rq
+           FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 AND usage IS NOT NULL GROUP BY 1`, range);
+      out.usage = (usage.rows as Row[]).map((x) => ({ model: x.m, inputTokens: Number(x.i ?? 0), cacheReadTokens: Number(x.cr ?? 0),
+        cacheWriteTokens: Number(x.cw ?? 0), outputTokens: Number(x.o ?? 0), webSearches: Number(x.ws ?? 0), requests: Number(x.rq ?? 0) }));
+      const top = await q(
+        `SELECT * FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 AND status='done' AND gate->>'outcome'='pass'
+          ORDER BY (gate->>'preScore')::int DESC NULLS LAST, completed_at DESC LIMIT $3`, [fromIso, toIso, topLimit]);
+      out.topPassed = top.rows.map(toRecord);
+      return out;
     },
     async feedbackStats() {
       const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;

@@ -43,6 +43,7 @@ research:
   backfillDailyCap: 60         # existing Zoho leads; the main cost driver
   onDemandDailyCap: 10
   monthlyCap: 2800             # hard stop: ~$150/month on Haiku incl. fact checks (budget $200/month)
+  monthlyBudgetUsd: 150        # dashboard shows estimated AI spend against this
   refreshDays: 90
   maxWebSearches: 6             # includes 1 registry lookup; more searches = deeper research (~$0.01 each + tokens)
   # Leads that would pass get a second AI pass that re-checks company, registry, contact role, finance head and

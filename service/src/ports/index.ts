@@ -148,6 +148,16 @@ export interface MeetingIntelPort {
   listCompletedSince(sinceIso: string): Promise<string[]>;
 }
 
+export interface ResearchOverview {
+  /** Counts by outcome: passed / held (incl. free Tier-0 holds) / failed / researching (still running). */
+  passed: number; held: number; failed: number; researching: number;
+  /** Hold reasons with counts (a lead held for two reasons counts in both). */
+  reasons: Record<string, number>;
+  /** Summed LLM usage per model (cost is computed by the caller from list prices). */
+  usage: Array<LlmUsage & { model: string }>;
+  /** Best passed leads, highest pre-score first. */
+  topPassed: ResearchRecord[];
+}
 export interface LlmUsage { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string }
 export interface WebSearchOptions { maxUses: number; toolType?: string; blockedDomains?: string[] }
 export interface LlmPort {
@@ -372,6 +382,8 @@ export interface EnrichmentStore {
   /** Sum of credits per provider for days in [fromDay, toDayExclusive). */
   creditsUsedInRange(fromDay: string, toDayExclusive: string): Promise<{ provider: CreditProvider; used: number }[]>;
   countByStatus(): Promise<Record<EnrichmentStatus, number>>;
+  /** Successful enrichments (status done) completed in [fromIso, toIso), counted once per lead. */
+  leadsEnrichedInRange(fromIso: string, toIso: string): Promise<number>;
   /** Compare-and-set: sets dispatchedAt if the row is "requested" and not yet dispatched. false otherwise. */
   markDispatched(id: string): Promise<boolean>;
   /** Clears dispatchedAt (the provider rejected the call before processing it, e.g. 429). */
@@ -436,6 +448,8 @@ export interface ResearchStore {
   countByStatus(): Promise<Record<ResearchStatus, number>>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */
   sampleDone(sinceIso: string, limit: number): Promise<ResearchRecord[]>;
+  /** Dashboard aggregates for research requested in [fromIso, toIso). */
+  overview(fromIso: string, toIso: string, topLimit: number): Promise<ResearchOverview>;
   /** Sets (or with null clears) one part's feedback; returns the updated record, null if missing. */
   setFeedback(id: string, part: FeedbackPart, entry: FeedbackEntry | null): Promise<ResearchRecord | null>;
   /** Correct / wrong counts per part across all research (latest verdict per row and part). */

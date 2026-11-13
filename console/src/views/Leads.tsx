@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles, Telescope } from "lucide-react";
 import { api } from "../api";
-import { href, navigate } from "../router";
+import { href, navigate, useRoute } from "../router";
 import type { DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
@@ -168,6 +168,8 @@ export const REASON_LABEL: Record<string, string> = {
   "gate:not_job_seeker": "job seeker or student",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
+/** Same, starting with a capital letter (table cells and lists). */
+export const reasonTitle = (r: string) => { const s = reasonLabel(r); return s.charAt(0).toUpperCase() + s.slice(1); };
 export const DM_LABEL: Record<DmClass, string> = {
   decision_maker: "Decision maker", influencer: "Influencer", not_decision_maker: "Not a decision maker", unknown: "Role unknown",
 };
@@ -308,15 +310,51 @@ export function LeadActions({ lead, usage, onDone, compact = true }: { lead: Lea
   );
 }
 
+/** One plain word for where the lead stands. */
+export function Verdict({ research }: { research?: ResearchSummary }) {
+  if (!research || research.status === "none") return <span className="text-sm text-muted-foreground">Not researched</span>;
+  if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
+  if (research.gate === "pass") { const t = tierOf(research.priority); return <Badge tone="ok">Ready{t ? ` · Tier ${t}` : ""}</Badge>; }
+  if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held</Badge>;
+  if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
+  return <span className="text-sm text-muted-foreground">—</span>;
+}
+
+/** Why it passed (best buying signal) or why it was held (first reason; the rest on hover). */
+export function Why({ research }: { research?: ResearchSummary }) {
+  if (!research || research.status === "none" || research.status === "requested") return <span className="text-muted-foreground">—</span>;
+  if (research.gate === "pass") {
+    const t = research.triggers ?? [];
+    if (t.length) return <span>{TRIGGER_LABEL[t[0]!] ?? t[0]}{t.length > 1 && <span className="text-muted-foreground"> +{t.length - 1} more</span>}</span>;
+    if (research.noFinanceHead) return <span>No CFO or finance head</span>;
+    return <span>{research.dm === "decision_maker" ? "Decision maker confirmed" : "Good fit"}</span>;
+  }
+  const [first, ...rest] = research.reasons ?? [];
+  if (!first) return <span className="text-muted-foreground">—</span>;
+  return (
+    <WithTip tip={rest.length ? research.reasons.map((r) => `• ${reasonLabel(r)}`).join("\n") : undefined}>
+      <span>{reasonTitle(first)}{rest.length > 0 && <span className="text-muted-foreground"> +{rest.length} more</span>}</span>
+    </WithTip>
+  );
+}
+
+function ContactCell({ lead }: { lead: LeadRow }) {
+  if (lead.enrichment?.status === "requested") return <span className="text-muted-foreground">Looking…</span>;
+  if (lead.enrichment?.lastEnrichedAt) return <Badge tone="ok">Found</Badge>;
+  return <span className="text-muted-foreground">—</span>;
+}
+
 type GateFilter = "pass" | "hold" | "pending" | "none";
 type Filters = { search?: string; status?: string; enriched?: "yes" | "no"; gate?: GateFilter };
 
 export function LeadsPage(_props: { me: Me }) {
+  const q = useRoute().query.get("gate");
+  const initialGate = (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "";
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [enriched, setEnriched] = useState<"" | "yes" | "no">("");
-  const [gate, setGate] = useState<"" | GateFilter>("");
-  const [applied, setApplied] = useState<Filters>({});
+  const [gate, setGate] = useState<"" | GateFilter>(initialGate);
+  const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
   const [cursors, setCursors] = useState<string[]>([]); // cursors of pages after the first
   const cursor = cursors[cursors.length - 1];
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
@@ -341,16 +379,11 @@ export function LeadsPage(_props: { me: Me }) {
   return (
     <section aria-labelledby="leads-h">
       <PageHeader id="leads-h" title="Leads">
-        <UsageWidget usage={usage.data} />
         <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Leads are read from Zoho CRM, which Sales OS never changes. Each lead is researched first (company, and whether the contact
-        is a decision maker); Apollo and Clay credits are spent only on leads that pass, or when someone clicks "Enrich anyway".
-      </p>
-      <GateRules usage={usage.data} />
+      <p className="mb-4 text-sm text-muted-foreground">Click a name to see everything the research found.</p>
       <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={apply} role="search">
         <div className="relative">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
@@ -366,9 +399,9 @@ export function LeadsPage(_props: { me: Me }) {
           <Select value={enriched || "any"} onValueChange={(v) => setEnriched(v === "any" ? "" : (v as "yes" | "no"))}>
             <SelectTrigger id="l-enriched" aria-label="Enrichment"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="any">Any enrichment</SelectItem>
-              <SelectItem value="yes">Enriched</SelectItem>
-              <SelectItem value="no">Not enriched</SelectItem>
+              <SelectItem value="any">Any contact</SelectItem>
+              <SelectItem value="yes">Contact found</SelectItem>
+              <SelectItem value="no">No contact yet</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -377,8 +410,8 @@ export function LeadsPage(_props: { me: Me }) {
           <Select value={gate || "any"} onValueChange={(v) => setGate(v === "any" ? "" : (v as GateFilter))}>
             <SelectTrigger id="l-gate" aria-label="Research gate"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="any">Any fit</SelectItem>
-              <SelectItem value="pass">Passed</SelectItem>
+              <SelectItem value="any">Any verdict</SelectItem>
+              <SelectItem value="pass">Ready</SelectItem>
               <SelectItem value="hold">Held</SelectItem>
               <SelectItem value="pending">Researching</SelectItem>
               <SelectItem value="none">Not researched</SelectItem>
@@ -387,7 +420,7 @@ export function LeadsPage(_props: { me: Me }) {
         </div>
         <Button type="submit">Apply</Button>
       </form>
-      {(applied.enriched || applied.gate) && <p className="mb-2 text-xs text-muted-foreground">The enrichment and fit filters apply to each page of 50, so a page may show fewer rows.</p>}
+      {(applied.enriched || applied.gate) && <p className="mb-2 text-xs text-muted-foreground">Filters apply to each page of 50, so a page may show fewer rows.</p>}
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={6} /> : items.length === 0 ? (
         <Empty>No leads match.</Empty>
@@ -396,8 +429,8 @@ export function LeadsPage(_props: { me: Me }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead>Status</TableHead>
-                <TableHead className="hidden md:table-cell">Owner</TableHead><TableHead>Fit / gate</TableHead><TableHead>Enrichment</TableHead>
+                <TableHead>Lead</TableHead><TableHead>Company</TableHead><TableHead>Verdict</TableHead>
+                <TableHead className="hidden md:table-cell">Why</TableHead><TableHead>Contact</TableHead>
                 <TableHead><span className="sr-only">Actions</span></TableHead>
               </TableRow>
             </TableHeader>
@@ -406,14 +439,17 @@ export function LeadsPage(_props: { me: Me }) {
                 <TableRow key={l.id}>
                   <TableCell>
                     <a className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-                      href={href(`/leads/${l.id}`)} onClick={(e) => { e.preventDefault(); navigate(`/leads/${l.id}`); }}>{leadName(l)}</a>
+                      href={href(`/leads/${l.id}`, l.research && l.research.status !== "none" ? { tab: "research" } : undefined)}
+                      onClick={(e) => { e.preventDefault(); navigate(`/leads/${l.id}`, l.research && l.research.status !== "none" ? { tab: "research" } : undefined); }}>{leadName(l)}</a>
                     {l.title && <div className="text-xs text-muted-foreground">{l.title}</div>}
                   </TableCell>
-                  <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{l.company}</TableCell>
-                  <TableCell>{l.rawStatus ?? l.legacyStatus ?? l.status ?? "—"}</TableCell>
-                  <TableCell className="hidden text-xs md:table-cell">{l.ownerId ?? "—"}</TableCell>
-                  <TableCell><GateBadge research={l.research} /><SignalChips research={l.research} /></TableCell>
-                  <TableCell><EnrichmentBadge status={l.enrichment?.status} lastEnrichedAt={l.enrichment?.lastEnrichedAt} /></TableCell>
+                  <TableCell className="max-w-[22rem] [overflow-wrap:anywhere]">
+                    {l.company}
+                    {(l.rawStatus ?? l.legacyStatus ?? l.status) && <div className="text-xs text-muted-foreground">Zoho: {l.rawStatus ?? l.legacyStatus ?? l.status}</div>}
+                  </TableCell>
+                  <TableCell><Verdict research={l.research} /></TableCell>
+                  <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
+                  <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell><LeadActions lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
                 </TableRow>
               ))}

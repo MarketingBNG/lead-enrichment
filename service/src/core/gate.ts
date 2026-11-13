@@ -135,6 +135,9 @@ export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmCl
   return { dm: titleDm, source: "title" };
 }
 
+/** P1/P2/P3 -> sales tier A/B/C. */
+export const tierOfPriority = (p?: string | null): "A" | "B" | "C" | null => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : null);
+
 export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|wound|winding|closed|defunct|revoked|cancel)/i;
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {

@@ -91,3 +91,27 @@ describe("research routes", () => {
     expect(cleared.json().feedback.poc).toBeUndefined();
   });
 });
+
+describe("GET /api/overview", () => {
+  it("counts this month's passed and held leads, reasons, spend and the ready list", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    await t.app.inject({ method: "POST", url: "/api/leads/R2/research", cookies: rep, payload: {} });
+    await t.drain();
+    const r = await t.app.inject({ method: "GET", url: "/api/overview", cookies: rep });
+    expect(r.statusCode).toBe(200);
+    const o = r.json();
+    expect(o).toMatchObject({ passed: 1, held: 1, researched: 2, researching: 0 });
+    expect(o.reasons[0]).toMatchObject({ reason: "not_decision_maker", count: 1 });
+    expect(o.ready).toHaveLength(1);
+    expect(o.ready[0]).toMatchObject({ leadId: "R1", name: "Asha One", company: "Acme" });
+    expect(o.spend).toMatchObject({ budgetUsd: expect.any(Number), researchCalls: 2 });
+    expect(o.enrichedLeads).toBeGreaterThanOrEqual(0);
+  });
+
+  it("requires sign-in", async () => {
+    const t = setup();
+    expect((await t.app.inject({ method: "GET", url: "/api/overview" })).statusCode).toBe(401);
+  });
+});

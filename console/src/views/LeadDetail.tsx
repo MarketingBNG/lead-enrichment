@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
-import { href } from "../router";
+import { href, useRoute } from "../router";
 import type { DecisionMakerContact, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
@@ -336,6 +336,7 @@ function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord 
 }
 
 export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
+  const tab = useRoute().query.get("tab");
   const d = useAsync(() => api.getLead(id), [id]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
@@ -408,7 +409,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
       </PageHeader>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
-      <Tabs defaultValue="overview" className="mb-4">
+      <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">
         <TabsList className="mb-3 flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="research">Research</TabsTrigger>

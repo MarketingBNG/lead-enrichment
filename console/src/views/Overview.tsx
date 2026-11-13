@@ -1,0 +1,176 @@
+import type React from "react";
+import { ArrowRight, RefreshCw } from "lucide-react";
+import { api } from "../api";
+import { href, navigate } from "../router";
+import type { Overview } from "../types";
+import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { reasonTitle, TRIGGER_LABEL } from "./Leads";
+
+const n = (v: number) => v.toLocaleString();
+const money = (v: number) => `$${v.toFixed(v < 10 ? 2 : 0)}`;
+const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+
+/** Opens a lead straight on its Research tab. */
+export const openResearch = (leadId: string) => navigate(`/leads/${leadId}`, { tab: "research" });
+
+function BigNumber({ value, label, hint, tone }: { value: React.ReactNode; label: string; hint?: string; tone?: "ok" | "warn" }) {
+  return (
+    <Card className="p-4">
+      <div className={`text-3xl font-bold tabular-nums ${tone === "ok" ? "text-emerald-600 dark:text-emerald-400" : tone === "warn" ? "text-amber-600 dark:text-amber-400" : ""}`}>{value}</div>
+      <div className="text-sm font-medium">{label}</div>
+      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+    </Card>
+  );
+}
+
+function FunnelRow({ label, value, max, note }: { label: string; value: number; max: number; note?: string }) {
+  return (
+    <TableRow>
+      <TableHead scope="row" className="w-40 text-sm font-medium normal-case tracking-normal text-foreground">{label}</TableHead>
+      <TableCell className="w-20 text-right tabular-nums">{n(value)}</TableCell>
+      <TableCell className="align-middle"><Bar value={value} max={max} label={`${label}: ${value}`} /></TableCell>
+      <TableCell className="hidden w-48 text-xs text-muted-foreground md:table-cell">{note}</TableCell>
+    </TableRow>
+  );
+}
+
+export function OverviewPage() {
+  const o = useAsync(() => api.overview(), []);
+  const d = o.data;
+  const funnelMax = Math.max(1, d?.researched ?? 0);
+  const reasonMax = Math.max(1, ...(d?.reasons ?? []).map((r) => r.count));
+  const spendPct = d && d.spend.budgetUsd ? d.spend.aiUsd / d.spend.budgetUsd : 0;
+  return (
+    <section aria-labelledby="ov-h">
+      <PageHeader id="ov-h" title={d ? `Overview · ${monthName(d.month)}` : "Overview"}>
+        <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
+          <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
+      <ErrorBox error={o.error} />
+      {o.loading && !d ? <Loading rows={8} /> : d && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <BigNumber value={n(d.researched)} label="Researched" hint={d.researching ? `${d.researching} in progress` : "this month"} />
+            <BigNumber value={n(d.passed)} label="Ready for sales" hint="passed every check" tone="ok" />
+            <BigNumber value={n(d.held)} label="Held" hint="no Apollo credits spent" tone="warn" />
+            <BigNumber value={n(d.enrichedLeads)} label="Contacts found" hint="email or phone from Apollo" />
+          </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between gap-2">
+                Ready to call
+                <Button size="sm" variant="ghost" onClick={() => navigate("/leads", { gate: "pass" })}>View all <ArrowRight /></Button>
+              </CardTitle>
+              <CardDescription>Best leads this month that passed research and the fact check. Click one to see everything we found.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {d.ready.length === 0 ? <Empty>No leads have passed yet this month.</Empty> : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Tier</TableHead><TableHead>Company</TableHead><TableHead>Contact</TableHead>
+                      <TableHead className="hidden md:table-cell">Decision maker</TableHead><TableHead className="hidden lg:table-cell">Why now</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {d.ready.map((r) => (
+                      <TableRow key={r.leadId} className="cursor-pointer hover:bg-muted/50" onClick={() => openResearch(r.leadId)}>
+                        <TableCell>{r.tier ? <Badge tone={r.tier === "A" ? "ok" : r.tier === "B" ? "info" : "neutral"}>Tier {r.tier}</Badge> : "—"}</TableCell>
+                        <TableCell className="font-medium">
+                          <a className="text-primary hover:underline" href={href(`/leads/${r.leadId}`, { tab: "research" })}
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); openResearch(r.leadId); }}>{r.company ?? "(company)"}</a>
+                        </TableCell>
+                        <TableCell>{r.name ?? "—"}{r.title && <div className="text-xs text-muted-foreground">{r.title}</div>}</TableCell>
+                        <TableCell className="hidden md:table-cell">{r.decisionMaker ? <>{r.decisionMaker.name}{r.decisionMaker.title && <div className="text-xs text-muted-foreground">{r.decisionMaker.title}</div>}</> : "—"}</TableCell>
+                        <TableCell className="hidden max-w-xs text-sm lg:table-cell">
+                          {r.trigger ? <><span className="font-medium">{TRIGGER_LABEL[r.trigger.type] ?? r.trigger.type}:</span> {r.trigger.detail}</> : r.noFinanceHead ? "No CFO or finance head found" : <span className="text-muted-foreground">—</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>How leads moved this month</CardTitle>
+                <CardDescription>Each lead is researched first. Apollo credits are only spent on leads that pass.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Table><TableBody>
+                  <FunnelRow label="Researched" value={d.researched} max={funnelMax} note="company and contact checked" />
+                  <FunnelRow label="Ready for sales" value={d.passed} max={funnelMax} note="passed and fact-checked" />
+                  <FunnelRow label="Contacts found" value={d.enrichedLeads} max={funnelMax} note="Apollo returned details" />
+                  <FunnelRow label="Held" value={d.held} max={funnelMax} note="see reasons" />
+                </TableBody></Table>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Why leads were held</CardTitle>
+                <CardDescription>Held leads cost no Apollo credits. Open any lead and click "Enrich anyway" to override.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {d.reasons.length === 0 ? <Empty>Nothing held this month.</Empty> : (
+                  <Table><TableBody>
+                    {d.reasons.slice(0, 8).map((r) => (
+                      <TableRow key={r.reason}>
+                        <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{reasonTitle(r.reason)}</TableHead>
+                        <TableCell className="w-16 text-right tabular-nums">{n(r.count)}</TableCell>
+                        <TableCell className="w-[40%] align-middle"><Bar value={r.count} max={reasonMax} label={`${reasonTitle(r.reason)}: ${r.count}`} /></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody></Table>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Spend this month</CardTitle>
+                <CardDescription>AI cost is estimated from usage at list prices.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 text-sm">
+                <div>
+                  <div className="mb-1 flex justify-between"><span className="font-medium">AI research</span><span className="tabular-nums">{money(d.spend.aiUsd)} of {money(d.spend.budgetUsd)}</span></div>
+                  <Bar value={d.spend.aiUsd} max={Math.max(d.spend.budgetUsd, d.spend.aiUsd, 0.01)} label={`AI spend ${Math.round(spendPct * 100)}% of budget`} />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between"><span className="font-medium">Leads researched</span><span className="tabular-nums">{n(d.spend.researchCalls)} of {n(d.spend.researchCap)} limit</span></div>
+                  <Bar value={d.spend.researchCalls} max={Math.max(1, d.spend.researchCap)} label="research calls vs monthly limit" />
+                </div>
+                <div className="flex justify-between border-t pt-3"><span className="font-medium">Apollo credits used</span><span className="tabular-nums">{n(d.spend.apolloCredits)}</span></div>
+                {d.spend.clayCredits > 0 && <div className="flex justify-between"><span className="font-medium">Clay credits used</span><span className="tabular-nums">{n(d.spend.clayCredits)}</span></div>}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>How accurate is the research?</CardTitle>
+                <CardDescription>Every week the AI re-checks 20 random researched leads against the web.</CardDescription>
+              </CardHeader>
+              <CardContent className="text-sm">
+                {d.accuracy ? (
+                  <div className="space-y-1">
+                    <div className={`text-3xl font-bold tabular-nums ${d.accuracy.pct >= 90 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>{d.accuracy.pct}%</div>
+                    <p>of checked facts were correct ({d.accuracy.checked} facts on {d.accuracy.sampled} leads, {d.accuracy.wrong} wrong).</p>
+                    <p className="text-xs text-muted-foreground">Last check: {new Date(d.accuracy.at).toLocaleDateString()}. Model: {d.model}.</p>
+                  </div>
+                ) : <Empty>The first weekly check hasn't run yet.</Empty>}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

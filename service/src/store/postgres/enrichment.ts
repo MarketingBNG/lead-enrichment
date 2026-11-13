@@ -86,6 +86,10 @@ export function createPgEnrichmentStore(pool: pg.Pool, clock: Clock, ids: IdGen)
       for (const x of r.rows as Row[]) out[x.provider as EnrichmentProvider] = Number(x.n);
       return out;
     },
+    async leadsEnrichedInRange(fromIso, toIso) {
+      const r = await q("SELECT count(DISTINCT zoho_lead_id)::int AS n FROM enrichments WHERE status='done' AND completed_at >= $1 AND completed_at < $2", [fromIso, toIso]);
+      return Number((r.rows[0] as Row | undefined)?.n ?? 0);
+    },
     async countByStatus() {
       const out: Record<EnrichmentStatus, number> = { requested: 0, done: 0, not_found: 0, failed: 0 };
       const r = await q("SELECT status, count(*)::int AS n FROM enrichments GROUP BY status");

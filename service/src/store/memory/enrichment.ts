@@ -84,6 +84,9 @@ export function createMemoryEnrichmentStore(clock: Clock, ids: IdGen): Enrichmen
       for (const r of rows.values()) if (r.requestedBy === by && r.day === day && r.reason === reason) out[r.provider] = (out[r.provider] ?? 0) + 1;
       return out;
     },
+    async leadsEnrichedInRange(fromIso, toIso) {
+      return new Set([...rows.values()].filter((r) => r.status === "done" && r.completedAt && r.completedAt >= fromIso && r.completedAt < toIso).map((r) => r.zohoLeadId)).size;
+    },
     async countByStatus() {
       const out: Record<EnrichmentStatus, number> = { requested: 0, done: 0, not_found: 0, failed: 0 };
       for (const r of rows.values()) out[r.status]++;

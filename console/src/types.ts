@@ -233,6 +233,18 @@ export interface ResearchSummary {
 }
 export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "acquisition" | "other";
 export type Presence = "yes" | "likely" | "no" | "unknown";
+export interface Overview {
+  month: string;
+  researched: number; passed: number; held: number; failed: number; researching: number; enrichedLeads: number;
+  reasons: Array<{ reason: string; count: number }>;
+  spend: { aiUsd: number; budgetUsd: number; researchCalls: number; researchCap: number; apolloCredits: number; clayCredits: number };
+  accuracy: { pct: number; at: string; sampled: number; wrong: number; checked: number } | null;
+  model: string;
+  ready: Array<{
+    leadId: string; name: string | null; title: string | null; company: string | null; tier: "A" | "B" | "C" | null; preScore: number | null;
+    trigger: { type: TriggerType; detail: string } | null; noFinanceHead: boolean; decisionMaker: { name: string; title: string | null } | null; researchedAt: string;
+  }>;
+}
 export type VerifiedFact = "company" | "usPresence" | "indiaPresence" | "pocRole";
 export interface ResearchData {
   company: {

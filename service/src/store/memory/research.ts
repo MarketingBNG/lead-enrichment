@@ -73,6 +73,29 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
       for (let i = done.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [done[i], done[j]] = [done[j]!, done[i]!]; }
       return done.slice(0, limit).map(clone);
     },
+    async overview(fromIso, toIso, topLimit) {
+      const inRange = [...rows.values()].filter((r) => r.requestedAt >= fromIso && r.requestedAt < toIso);
+      const out = { passed: 0, held: 0, failed: 0, researching: 0, reasons: {} as Record<string, number>, usage: [] as Array<import("../../ports/index.js").LlmUsage & { model: string }>, topPassed: [] as ResearchRecord[] };
+      const byModel = new Map<string, import("../../ports/index.js").LlmUsage & { model: string }>();
+      for (const r of inRange) {
+        if (r.status === "requested") out.researching++;
+        else if (r.gate?.outcome === "pass") out.passed++;
+        else if (r.gate?.outcome === "hold") { out.held++; for (const x of r.gate.reasons) out.reasons[x] = (out.reasons[x] ?? 0) + 1; }
+        else if (r.status === "failed") out.failed++;
+        if (r.usage) {
+          const m = r.usage.model ?? r.model ?? "unknown";
+          const u = byModel.get(m) ?? { model: m, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0, requests: 0 };
+          u.inputTokens += r.usage.inputTokens; u.cacheReadTokens += r.usage.cacheReadTokens; u.cacheWriteTokens += r.usage.cacheWriteTokens;
+          u.outputTokens += r.usage.outputTokens; u.webSearches += r.usage.webSearches; u.requests += r.usage.requests;
+          byModel.set(m, u);
+        }
+      }
+      out.usage = [...byModel.values()];
+      out.topPassed = inRange.filter((r) => r.status === "done" && r.gate?.outcome === "pass")
+        .sort((a, b) => (b.gate?.preScore ?? -1) - (a.gate?.preScore ?? -1) || (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+        .slice(0, topLimit).map(clone);
+      return out;
+    },
     async feedbackStats() {
       const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
       for (const r of rows.values()) for (const [p, e] of Object.entries(r.feedback ?? {})) if (e && out[p as FeedbackPart]) out[p as FeedbackPart][e.verdict]++;

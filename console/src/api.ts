@@ -3,7 +3,7 @@ import type {
   AdminUser, Role,
   Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback } from "./types";
+  EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -115,4 +115,5 @@ export const api = {
   researchFeedback: (id: string, rid: string, part: FeedbackPart, verdict: "correct" | "wrong" | null, note?: string) =>
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
+  overview: () => request<Overview>("GET", "/sapi/overview"),
 };
