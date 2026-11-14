@@ -26,7 +26,7 @@ TableRow.displayName = "TableRow";
 const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<HTMLTableCellElement>>(({ className, ...props }, ref) => (
   <th
     ref={ref}
-    className={cn("h-10 px-2 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground [&:has([role=checkbox])]:pr-0", className)}
+    className={cn("h-10 px-2 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground [&:has([role=checkbox])]:pr-0 [&[scope=row]]:h-auto [&[scope=row]]:py-2 [&[scope=row]]:align-top [&[scope=row]]:first-letter:uppercase", className)}
     {...props}
   />
 ));
