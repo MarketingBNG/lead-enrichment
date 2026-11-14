@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogDescription, DialogTitle, SidePanelContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ResearchPanel } from "./LeadDetail";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -23,18 +23,6 @@ export function usePollWhile(active: boolean, reload: () => void, ms = 4000) {
     const t = setInterval(() => fn.current(), ms);
     return () => clearInterval(t);
   }, [active, ms]);
-}
-
-/** True on wide screens, where the lead panel sits beside the list instead of sliding over it. */
-function useWide(q = "(min-width: 1180px)") {
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
-  useEffect(() => {
-    const m = window.matchMedia(q);
-    const on = () => setWide(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, [q]);
-  return wide;
 }
 
 export const PROVIDER_LABEL: Record<string, string> = { apollo: "Apollo", clay: "Clay" };
@@ -392,7 +380,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
         </div>
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
-        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} narrow />
+        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} />
       </div>
     </>
   );
@@ -412,7 +400,6 @@ export function LeadsPage(_props: { me: Me }) {
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
   const [open, setOpen] = useState<string | null>(query.get("lead"));
-  const wide = useWide();
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
@@ -463,8 +450,6 @@ export function LeadsPage(_props: { me: Me }) {
         {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Counts are for this month.</span>}
       </form>
 
-      <div className={wide ? "grid grid-cols-[minmax(0,1fr)_420px] items-start gap-6" : ""}>
-      <div className="min-w-0">
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
         <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}.</Empty>
@@ -507,18 +492,10 @@ export function LeadsPage(_props: { me: Me }) {
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
         <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
       </nav>
-      </div>
-      {wide && (
-        <aside aria-label="Lead details" className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border bg-secondary/40">
-          {open ? <LeadPanel key={open} id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} inline /> : (
-            <div className="p-8 text-center text-sm text-muted-foreground">Click a lead to see what the research found, with sources.</div>
-          )}
-        </aside>
-      )}
-      </div>
-
-      <Dialog open={!wide && !!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
-        <SidePanelContent>{open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} />}</SidePanelContent>
+      <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+        <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} />}
+        </DialogContent>
       </Dialog>
     </section>
   );
