@@ -25,6 +25,18 @@ export function usePollWhile(active: boolean, reload: () => void, ms = 4000) {
   }, [active, ms]);
 }
 
+/** True on wide screens, where the lead panel sits beside the list instead of sliding over it. */
+function useWide(q = "(min-width: 1180px)") {
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [q]);
+  return wide;
+}
+
 export const PROVIDER_LABEL: Record<string, string> = { apollo: "Apollo", clay: "Clay" };
 
 export function leadName(l: Pick<LeadRow, "firstName" | "lastName">): string {
@@ -355,17 +367,20 @@ function ContactCell({ lead }: { lead: LeadRow }) {
 const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
 
 /** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
-function LeadPanel({ id, usage, onChanged }: { id: string; usage?: EnrichmentUsage; onChanged: () => void }) {
+function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; row?: LeadRow; usage?: EnrichmentUsage; onChanged: () => void; inline?: boolean }) {
+  const Title = inline ? "h2" : DialogTitle;
+  const Desc = inline ? "p" : DialogDescription;
   const d = useAsync(() => api.getLead(id), [id]);
   const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
   usePollWhile(!!running, d.reload);
-  if (!d.data) return <div className="p-6"><DialogTitle className="sr-only">Lead</DialogTitle>{d.error ? <ErrorBox error={d.error} /> : <Loading rows={6} />}</div>;
-  const { lead, research } = d.data;
+  if (!d.data) return <div className="p-6"><Title className="sr-only">Lead</Title>{d.error ? <ErrorBox error={d.error} /> : <Loading rows={6} />}</div>;
+  const { research } = d.data;
+  const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
   return (
     <>
       <div className="border-b p-6 pr-12">
-        <DialogTitle className="text-xl">{leadName(lead)}</DialogTitle>
-        <DialogDescription>{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</DialogDescription>
+        <Title className="text-xl font-bold">{leadName(lead)}</Title>
+        <Desc className="text-sm text-muted-foreground">{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</Desc>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
           <Verdict research={lead.research} /><Why research={lead.research} />
         </div>
@@ -376,8 +391,8 @@ function LeadPanel({ id, usage, onChanged }: { id: string; usage?: EnrichmentUsa
           </Button>
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto p-6">
-        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} />
+      <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
+        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} narrow />
       </div>
     </>
   );
@@ -391,11 +406,13 @@ const TABS: Array<{ key: "" | GateFilter; label: string }> = [
 ];
 
 export function LeadsPage(_props: { me: Me }) {
-  const q = useRoute().query.get("gate");
+  const query = useRoute().query;
+  const q = query.get("gate");
   const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(query.get("lead"));
+  const wide = useWide();
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
@@ -413,18 +430,19 @@ export function LeadsPage(_props: { me: Me }) {
   return (
     <section aria-labelledby="leads-h">
       <PageHeader id="leads-h" title="Leads">
+        <span className="hidden text-sm text-muted-foreground sm:inline">Researched by AI, fact-checked, then enriched with Apollo.</span>
         <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
 
-      <div role="tablist" aria-label="Lead views" className="mb-4 flex gap-1 overflow-x-auto border-b [scrollbar-width:none]">
+      <div role="tablist" aria-label="Lead views" className="mb-4 flex flex-wrap gap-2">
         {TABS.map((t) => {
           const active = tab === t.key, c = count(t.key);
           return (
             <button key={t.label} type="button" role="tab" aria-selected={active} onClick={() => set({ ...applied, gate: t.key || undefined })}
-              className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors ${active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
-              {t.label}{c !== undefined && <span className="ml-1.5 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{c.toLocaleString()}</span>}
+              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
+              {t.label}{c !== undefined && <span className="ml-1.5 tabular-nums opacity-60">{c.toLocaleString()}</span>}
             </button>
           );
         })}
@@ -445,11 +463,13 @@ export function LeadsPage(_props: { me: Me }) {
         {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Counts are for this month.</span>}
       </form>
 
+      <div className={wide ? "grid grid-cols-[minmax(0,1fr)_420px] items-start gap-6" : ""}>
+      <div className="min-w-0">
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
         <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}.</Empty>
       ) : (
-        <Card className="overflow-hidden">
+        <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
@@ -459,7 +479,7 @@ export function LeadsPage(_props: { me: Me }) {
             </TableHeader>
             <TableBody>
               {items.map((l) => (
-                <TableRow key={l.id} className={`cursor-pointer hover:bg-muted/50 ${open === l.id ? "bg-muted/60" : ""}`} onClick={() => setOpen(l.id)}>
+                <TableRow key={l.id} className={`cursor-pointer hover:bg-secondary/60 ${open === l.id ? "bg-accent/70" : ""}`} onClick={() => setOpen(l.id)}>
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
@@ -481,15 +501,24 @@ export function LeadsPage(_props: { me: Me }) {
               ))}
             </TableBody>
           </Table>
-        </Card>
+        </div>
       )}
       <nav className="mt-4 flex items-center gap-2" aria-label="Pagination">
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
         <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
       </nav>
+      </div>
+      {wide && (
+        <aside aria-label="Lead details" className="sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto rounded-2xl border bg-secondary/40">
+          {open ? <LeadPanel key={open} id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} inline /> : (
+            <div className="p-8 text-center text-sm text-muted-foreground">Click a lead to see what the research found, with sources.</div>
+          )}
+        </aside>
+      )}
+      </div>
 
-      <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
-        <SidePanelContent>{open && <LeadPanel id={open} usage={usage.data} onChanged={reloadAll} />}</SidePanelContent>
+      <Dialog open={!wide && !!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+        <SidePanelContent>{open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} />}</SidePanelContent>
       </Dialog>
     </section>
   );

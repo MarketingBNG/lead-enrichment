@@ -267,12 +267,12 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
-export function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
+export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className={narrow ? "flex flex-col gap-4" : "grid gap-4 lg:grid-cols-2"}>
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={rec.data.confidence} />{fb("company")}</CardTitle>

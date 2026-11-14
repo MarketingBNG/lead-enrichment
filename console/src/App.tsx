@@ -30,9 +30,9 @@ type Theme = "light" | "dark" | "system";
 function readTheme(): Theme {
   try {
     const t = localStorage.getItem("sos-theme");
-    if (t === "light" || t === "dark") return t;
+    if (t === "light" || t === "dark" || t === "system") return t;
   } catch { /* storage unavailable */ }
-  return "system";
+  return "light";
 }
 
 function useTheme(): [Theme, (t: Theme) => void] {
@@ -42,8 +42,7 @@ function useTheme(): [Theme, (t: Theme) => void] {
     root.classList.remove("light", "dark");
     if (theme !== "system") root.classList.add(theme);
     try {
-      if (theme === "system") localStorage.removeItem("sos-theme");
-      else localStorage.setItem("sos-theme", theme);
+      localStorage.setItem("sos-theme", theme);
     } catch { /* ignore */ }
   }, [theme]);
   return [theme, setTheme];
@@ -159,15 +158,37 @@ export function App() {
     </nav>
   );
 
+  const topNav = (
+    <nav aria-label="Primary">
+      <ul className="flex items-center gap-1">
+        {NAV.filter((n) => allowed(n.roles)).map((n) => {
+          const active = `/${section}` === n.path || (section === "brief" && n.path === "/queue");
+          return (
+            <li key={n.path}>
+              <a href={href(n.path)} aria-current={active ? "page" : undefined}
+                className={cn("flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active && "bg-secondary font-semibold text-foreground")}>
+                {n.label}
+                {n.path === "/reviews" && pending !== undefined && pending > 0 && (
+                  <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
+                )}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
   const userMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-auto w-full min-w-0 justify-start gap-2 px-2 py-1.5 text-left" aria-label={`Account menu for ${me.name}`}>
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground" aria-hidden="true">
+        <Button variant="ghost" className="h-auto min-w-0 justify-start gap-2 rounded-full px-1.5 py-1 text-left" aria-label={`Account menu for ${me.name}`}>
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground" aria-hidden="true">
             {me.name.split(/\s+/).map((s) => s[0]).join("").slice(0, 2).toUpperCase()}
           </span>
-          <span className="min-w-0 flex-1">
+          <span className="hidden min-w-0 flex-1 lg:block">
             <span className="block truncate text-sm font-medium">{me.name}</span>
             <span className="block truncate text-xs text-muted-foreground">{ROLE_LABEL[me.role]}</span>
           </span>
@@ -201,20 +222,12 @@ export function App() {
       >
         Skip to content
       </a>
-      <div className="flex min-h-screen">
-        {/* Desktop sidebar */}
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r bg-card md:flex">
-          <a href={href("/leads")} className="flex h-14 items-center px-5 text-lg font-bold tracking-tight">Sales OS</a>
-          <div className="flex-1 overflow-y-auto px-3">{nav}</div>
-          <div className="border-t p-3">{userMenu}</div>
-        </aside>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Mobile top bar */}
-          <header className="sticky top-0 z-40 flex h-14 items-center gap-2 border-b bg-card px-4 md:hidden">
+      <div className="flex min-h-screen flex-col">
+        <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
+          <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-6 px-4 md:px-6">
             <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
               <DialogTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
+                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
               </DialogTrigger>
               <SheetContent>
                 <DialogTitle className="px-2 text-lg font-bold">Sales OS</DialogTitle>
@@ -222,13 +235,16 @@ export function App() {
                 {nav}
               </SheetContent>
             </Dialog>
-            <a href={href("/leads")} className="font-bold">Sales OS</a>
-            <div className="ml-auto max-w-[60%]">{userMenu}</div>
-          </header>
-          <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 pb-12 pt-5 md:px-6">
-            {page}
-          </main>
-        </div>
+            <a href={href("/leads")} className="flex items-center gap-2 text-base font-extrabold tracking-tight">
+              <span aria-hidden="true" className="h-6 w-6 rounded-md bg-gradient-to-br from-indigo-600 to-cyan-500" />Sales OS
+            </a>
+            <div className="hidden md:block">{topNav}</div>
+            <div className="ml-auto w-auto max-w-[50%]">{userMenu}</div>
+          </div>
+        </header>
+        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1400px] flex-1 px-4 pb-12 pt-6 md:px-6">
+          {page}
+        </main>
       </div>
     </TooltipProvider>
   );
