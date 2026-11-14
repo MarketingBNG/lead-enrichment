@@ -80,15 +80,17 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
-    const [profile, history, research, contacts] = await Promise.all([
+    const [profile, history, research, contacts, manualLinkedin] = await Promise.all([
       getEnrichedProfile(deps, req.params.id),
       deps.stores.enrichment.forLead(req.params.id, 50),
       deps.stores.research.forLead(req.params.id, 20),
       revealedContacts(deps, req.params.id),
+      deps.stores.kv.get(linkedinKey(req.params.id)),
     ]);
     // raw provider payloads stay server-side
     return {
       lead, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
+      manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
         /** Latest row with research data (the latest row may be a newer skipped or failed one). */
@@ -96,6 +98,18 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         history: research.map(slimResearch),
       },
     };
+  });
+
+  /** A rep pastes the contact's LinkedIn profile. Stored in Sales OS only (Zoho stays read-only). Empty url clears it. */
+  api.post<{ Params: { id: string }; Body: { url?: string } | undefined }>("/leads/:id/linkedin", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const raw = (req.body?.url ?? "").trim();
+    if (!raw) { await deps.stores.kv.set(linkedinKey(req.params.id), ""); return { manualLinkedin: null }; }
+    const url = normalizeLinkedin(raw);
+    if (!url) throw new HttpError(400, "invalid_linkedin", { message: "Paste a LinkedIn profile link, like https://www.linkedin.com/in/name" });
+    const v = { url, by: user(req).id, at: deps.clock.now().toISOString() };
+    await deps.stores.kv.set(linkedinKey(req.params.id), JSON.stringify(v));
+    return { manualLinkedin: v };
   });
 
   api.post<{ Params: { id: string }; Body: { force?: boolean; includeExcluded?: boolean } | undefined }>("/leads/:id/research", async (req, reply) => {
@@ -188,4 +202,14 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         treatUnknownDmAs: e.gate.treatUnknownDmAs, researchByStatus: await deps.stores.research.countByStatus() },
     };
   });
+}
+
+const linkedinKey = (leadId: string) => `lead:linkedin:${leadId}`;
+/** https://<any>.linkedin.com/in/<slug> -> https://www.linkedin.com/in/<slug>; anything else -> null. */
+export function normalizeLinkedin(raw: string): string | null {
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
+  if (!/(^|\.)linkedin\.com$/i.test(u.hostname)) return null;
+  const m = u.pathname.match(/^\/in\/([^/?#]{2,100})/i);
+  return m ? `https://www.linkedin.com/in/${m[1]}` : null;
 }

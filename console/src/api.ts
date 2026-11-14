@@ -112,6 +112,7 @@ export const api = {
     }
   },
   /** Mark one part of a research result correct / wrong (null clears). */
+  saveLinkedin: (id: string, url: string) => request<{ manualLinkedin: { url: string } | null }>("POST", `/sapi/leads/${enc(id)}/linkedin`, { url }),
   researchFeedback: (id: string, rid: string, part: FeedbackPart, verdict: "correct" | "wrong" | null, note?: string) =>
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),

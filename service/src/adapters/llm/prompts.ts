@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-10.1";
+export const RESEARCH_PROMPT_VERSION = "2026-11-14.1";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -155,6 +155,9 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "poc.decisionMaker: yes = owner, founder, C-level, MD/director or head of finance who can buy finance services; " +
       "likely = senior finance or operations leader; unlikely = junior, individual contributor or unrelated function; unknown = cannot verify.",
     "poc.reasoning: one or two sentences on why. confirmedTitle only if a source shows it.",
+    "poc.linkedinUrl: the POC's personal LinkedIn profile URL (linkedin.com/in/...) if a search result shows it for this person at this company, else null. " +
+      "If no earlier search surfaced it and you have a search left, spend ONE search on: \"<POC name>\" \"<company>\" linkedin. " +
+      "Set linkedinFound true only when you return a linkedinUrl.",
     "contacts: other people at this company who can buy finance services (owner, founder, CEO, CFO, MD, directors, finance head, controller). " +
       "Look at the company's team/about/leadership pages, LinkedIn results and registries (MCA/ZaubaCorp directors for India, state filings for US). " +
       "Only real people a source names, never the POC again. Up to 6, best first; empty when none found. evidence: where and how you found them.",

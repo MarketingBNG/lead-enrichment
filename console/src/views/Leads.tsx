@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { ResearchPanel } from "./LeadDetail";
+import { linksOf, ResearchPanel } from "./LeadDetail";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
@@ -380,7 +380,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
         </div>
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
-        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} />
+        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
       </div>
     </>
   );

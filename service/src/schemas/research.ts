@@ -27,6 +27,8 @@ export const ResearchLlmOutput = z.object({
     confirmedTitle: z.string().max(120).nullable(),
     reasoning: z.string().max(400),
     linkedinFound: z.boolean(),
+    /** The POC's personal LinkedIn profile URL, when a search result shows it. */
+    linkedinUrl: z.string().max(300).nullable().optional(),
   }),
   /** Other leaders at the company found on the web (owners, founders, C-level, directors, finance heads). */
   contacts: z.array(z.object({

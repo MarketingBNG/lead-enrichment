@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
 import { href, useRoute } from "../router";
-import type { DecisionMakerContact, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
+import type { DecisionMakerContact, LeadDetail, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -10,6 +10,7 @@ import {
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -267,9 +268,57 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
-export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean }) {
+export const linksOf = (d?: LeadDetail) => ({
+  manual: d?.manualLinkedin?.url ?? null,
+  apollo: typeof d?.profile.fields.linkedinUrl?.value === "string" ? d.profile.fields.linkedinUrl.value : null,
+  zoho: d?.lead.linkedinUrl ?? null,
+});
+
+export interface LinkedinLinks { manual?: string | null; research?: string | null; apollo?: string | null; zoho?: string | null }
+
+/** The contact's LinkedIn: a rep's pasted link wins, then research, Apollo, Zoho. Reps can paste or change it. */
+function LinkedinRow({ leadId, links, reload }: { leadId: string; links: LinkedinLinks; reload: () => void }) {
+  const found = links.manual ? { url: links.manual, src: "added by your team" } : links.research ? { url: links.research, src: "found by research" }
+    : links.apollo ? { url: links.apollo, src: "found by Apollo" } : links.zoho ? { url: links.zoho, src: "from Zoho" } : null;
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async (url: string) => {
+    setBusy(true);
+    try { await api.saveLinkedin(leadId, url); toastOk(url ? "LinkedIn saved" : "LinkedIn removed"); setEditing(false); setVal(""); reload(); }
+    catch (e) { toastError(e, "Could not save LinkedIn"); } finally { setBusy(false); }
+  };
+  const safe = found ? safeUrl(found.url) : undefined;
+  return (
+    <div className="space-y-2 text-xs">
+      {found && safe ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <a className="inline-flex items-center gap-1 font-medium text-primary hover:underline" href={safe} target="_blank" rel="noopener noreferrer">LinkedIn profile <ExternalLink className="h-3 w-3" /></a>
+          <span className="text-muted-foreground">· {found.src}</span>
+          {!editing && <button type="button" className="text-muted-foreground underline hover:text-foreground" onClick={() => setEditing(true)}>change</button>}
+          {links.manual && !editing && <button type="button" className="text-muted-foreground underline hover:text-foreground" disabled={busy} onClick={() => void save("")}>remove</button>}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          No LinkedIn profile found.
+          {!editing && <button type="button" className="font-medium text-primary underline" onClick={() => setEditing(true)}>Add it</button>}
+        </div>
+      )}
+      {editing && (
+        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); void save(val); }}>
+          <Input aria-label="LinkedIn profile link" className="h-8 text-xs" placeholder="https://www.linkedin.com/in/name" value={val} onChange={(e) => setVal(e.target.value)} autoFocus />
+          <Button type="submit" size="sm" disabled={busy || !val.trim()}>Save</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, links: linkProps = {} }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research"> }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
+  const links: LinkedinLinks = { ...linkProps, research: poc.linkedinUrl ?? null };
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
   return (
     <div className={narrow ? "flex flex-col gap-4" : "grid gap-4 lg:grid-cols-2"}>
@@ -303,7 +352,7 @@ export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false }:
           <CardContent className="space-y-2 text-sm">
             {poc.confirmedTitle && <div><span className="text-muted-foreground">Title found: </span>{poc.confirmedTitle}</div>}
             <p>{poc.reasoning}</p>
-            <div className="text-xs text-muted-foreground">{poc.linkedinFound ? "LinkedIn profile found in search." : "No LinkedIn profile found in search."}</div>
+            <LinkedinRow leadId={leadId} links={links} reload={reload} />
           </CardContent>
         </Card>
         <Card>
@@ -443,7 +492,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           )}
         </TabsContent>
         <TabsContent value="research">
-          <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} />
+          <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
         </TabsContent>
         <TabsContent value="enriched">
           <Card>

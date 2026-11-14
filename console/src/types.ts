@@ -251,7 +251,7 @@ export interface ResearchData {
     found: boolean; summary: string; industry: string | null; employeeRange: string; hqCountry: string | null;
     usPresence: Presence; indiaPresence: Presence; crossBorderEvidence: string[]; website: string | null; signals: string[]; publiclyListed?: boolean;
   };
-  poc: { decisionMaker: "yes" | "likely" | "unlikely" | "unknown"; confirmedTitle: string | null; reasoning: string; linkedinFound: boolean };
+  poc: { decisionMaker: "yes" | "likely" | "unlikely" | "unknown"; confirmedTitle: string | null; reasoning: string; linkedinFound: boolean; linkedinUrl?: string | null };
   sources: { url: string; note: string }[];
   confidence: Confidence;
   decisionMakers?: DecisionMakerContact[];
@@ -297,6 +297,7 @@ export interface LeadDetail {
   history: EnrichmentHistoryItem[];
   research?: { latest: ResearchRecord | null; lastDone: ResearchRecord | null; history: ResearchRecord[] };
   revealedContacts?: RevealedContact[];
+  manualLinkedin?: { url: string; by: string; at: string } | null;
 }
 export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found"
   | "research_required" | "gate_hold";
