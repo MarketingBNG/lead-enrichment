@@ -215,13 +215,6 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-card focus:px-4 focus:py-2 focus:shadow"
-        onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}
-      >
-        Skip to content
-      </a>
       <div className="flex min-h-screen flex-col overflow-x-clip">
         <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
           <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-6 px-4 md:px-6">
