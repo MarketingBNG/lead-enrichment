@@ -51,8 +51,8 @@ function useTheme(): [Theme, (t: Theme) => void] {
 
 interface NavItem { path: string; label: string; roles: Role[]; icon: typeof Inbox }
 const NAV: NavItem[] = [
-  { path: "/overview", label: "Overview", roles: ["salesperson", "manager", "ops_admin"], icon: Home },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
+  { path: "/overview", label: "Reports", roles: ["salesperson", "manager", "ops_admin"], icon: Home },
   { path: "/queue", label: "My Queue", roles: ["salesperson", "manager", "ops_admin"], icon: ListTodo },
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
   { path: "/manager", label: "Manager", roles: ["manager", "ops_admin"], icon: LayoutDashboard },
@@ -81,7 +81,7 @@ export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [meError, setMeError] = useState<unknown>();
   const [menuOpen, setMenuOpen] = useState(false);
-  const section = route.path[0] ?? "overview";
+  const section = route.path[0] ?? "leads";
   const pending = usePendingCount(me, `${section}?${route.query.toString()}`);
 
   const loadMe = () => {
@@ -122,7 +122,7 @@ export function App() {
       page = allowed(["ops_admin"]) ? <OpsPage /> : <Forbidden who="ops admins" />; break;
     case "users":
       page = allowed(["ops_admin"]) ? <UsersPage /> : <Forbidden who="ops admins" />; break;
-    default: page = <OverviewPage />;
+    default: page = <LeadsPage me={me} />;
   }
 
   const logout = async () => {

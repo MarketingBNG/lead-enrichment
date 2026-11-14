@@ -267,7 +267,7 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
-function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
+export function ResearchPanel({ rec, leadId, revealed, reload }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void }) {
   if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
   const { company: c, poc, sources } = rec.data;
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;

@@ -45,7 +45,7 @@ export function OverviewPage() {
   const spendPct = d && d.spend.budgetUsd ? d.spend.aiUsd / d.spend.budgetUsd : 0;
   return (
     <section aria-labelledby="ov-h">
-      <PageHeader id="ov-h" title={d ? `Overview · ${monthName(d.month)}` : "Overview"}>
+      <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>

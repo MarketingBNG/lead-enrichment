@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, Sparkles, Telescope } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, Sparkles, Telescope } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
 import type { DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Dialog, DialogDescription, DialogTitle, SidePanelContent } from "@/components/ui/dialog";
+import { ResearchPanel } from "./LeadDetail";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
@@ -339,40 +341,72 @@ export function Why({ research }: { research?: ResearchSummary }) {
 }
 
 function ContactCell({ lead }: { lead: LeadRow }) {
-  if (lead.enrichment?.status === "requested") return <span className="text-muted-foreground">Looking…</span>;
-  if (lead.enrichment?.lastEnrichedAt) return <Badge tone="ok">Found</Badge>;
-  return <span className="text-muted-foreground">—</span>;
+  if (lead.enrichment?.status === "requested") return <span className="text-xs text-muted-foreground">Looking…</span>;
+  const found = !!lead.enrichment?.lastEnrichedAt;
+  return (
+    <span className="inline-flex items-center gap-2 text-muted-foreground">
+      <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
+      <Phone className={`h-4 w-4 ${lead.phone ? "text-foreground" : "opacity-30"}`} aria-label={lead.phone ? "Has phone" : "No phone"} />
+      {found && <Badge tone="ok">Enriched</Badge>}
+    </span>
+  );
+}
+
+const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
+
+/** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
+function LeadPanel({ id, usage, onChanged }: { id: string; usage?: EnrichmentUsage; onChanged: () => void }) {
+  const d = useAsync(() => api.getLead(id), [id]);
+  const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
+  usePollWhile(!!running, d.reload);
+  if (!d.data) return <div className="p-6"><DialogTitle className="sr-only">Lead</DialogTitle>{d.error ? <ErrorBox error={d.error} /> : <Loading rows={6} />}</div>;
+  const { lead, research } = d.data;
+  return (
+    <>
+      <div className="border-b p-6 pr-12">
+        <DialogTitle className="text-xl">{leadName(lead)}</DialogTitle>
+        <DialogDescription>{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</DialogDescription>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+          <Verdict research={lead.research} /><Why research={lead.research} />
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} />
+          <Button size="sm" variant="ghost" asChild>
+            <a href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
+          </Button>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto p-6">
+        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} />
+      </div>
+    </>
+  );
 }
 
 type GateFilter = "pass" | "hold" | "pending" | "none";
-type Filters = { search?: string; status?: string; enriched?: "yes" | "no"; gate?: GateFilter };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter };
+const TABS: Array<{ key: "" | GateFilter; label: string }> = [
+  { key: "pass", label: "Ready to call" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
+  { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
+];
 
 export function LeadsPage(_props: { me: Me }) {
   const q = useRoute().query.get("gate");
-  const initialGate = (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("");
-  const [enriched, setEnriched] = useState<"" | "yes" | "no">("");
-  const [gate, setGate] = useState<"" | GateFilter>(initialGate);
   const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
-  const [cursors, setCursors] = useState<string[]>([]); // cursors of pages after the first
+  const [open, setOpen] = useState<string | null>(null);
+  const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
-  const reloadAll = () => { leads.reload(); usage.reload(); };
+  const ov = useAsync(() => api.overview(), []);
+  const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); };
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
   usePollWhile(running, reloadAll);
-
-  const apply = (e: FormEvent) => {
-    e.preventDefault();
-    setCursors([]);
-    const f: Filters = {};
-    if (search.trim()) f.search = search.trim();
-    if (status.trim()) f.status = status.trim();
-    if (enriched) f.enriched = enriched;
-    if (gate) f.gate = gate;
-    setApplied(f);
-  };
+  const set = (f: Filters) => { setCursors([]); setApplied(f); };
+  const tab = applied.gate ?? "";
+  const count = (k: "" | GateFilter) => (k === "pass" ? ov.data?.passed : k === "hold" ? ov.data?.held : k === "pending" ? ov.data?.researching : undefined);
 
   const items = leads.data?.items ?? [];
   const next = leads.data?.nextCursor ?? null;
@@ -383,74 +417,66 @@ export function LeadsPage(_props: { me: Me }) {
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <p className="mb-4 text-sm text-muted-foreground">Click a name to see everything the research found.</p>
-      <form className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]" onSubmit={apply} role="search">
-        <div className="relative">
+
+      <div role="tablist" aria-label="Lead views" className="mb-4 flex gap-1 overflow-x-auto border-b [scrollbar-width:none]">
+        {TABS.map((t) => {
+          const active = tab === t.key, c = count(t.key);
+          return (
+            <button key={t.label} type="button" role="tab" aria-selected={active} onClick={() => set({ ...applied, gate: t.key || undefined })}
+              className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors ${active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+              {t.label}{c !== undefined && <span className="ml-1.5 rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums">{c.toLocaleString()}</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <form className="mb-3 flex flex-wrap items-center gap-2" role="search"
+        onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
+        <div className="relative w-full max-w-sm">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <Input id="l-search" type="search" className="pl-8" placeholder="Name, company or email" value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
+          <Input id="l-search" type="search" className="pl-8" placeholder="Search name, company or email" value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
-        <div>
-          <Label className="sr-only" htmlFor="l-status">Zoho Lead Status</Label>
-          <Input id="l-status" placeholder="Zoho Lead Status" value={status} onChange={(e) => setStatus(e.target.value)} />
-        </div>
-        <div>
-          <Label className="sr-only" htmlFor="l-enriched">Enrichment</Label>
-          <Select value={enriched || "any"} onValueChange={(v) => setEnriched(v === "any" ? "" : (v as "yes" | "no"))}>
-            <SelectTrigger id="l-enriched" aria-label="Enrichment"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="any">Any contact</SelectItem>
-              <SelectItem value="yes">Contact found</SelectItem>
-              <SelectItem value="no">No contact yet</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label className="sr-only" htmlFor="l-gate">Research gate</Label>
-          <Select value={gate || "any"} onValueChange={(v) => setGate(v === "any" ? "" : (v as GateFilter))}>
-            <SelectTrigger id="l-gate" aria-label="Research gate"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="any">Any verdict</SelectItem>
-              <SelectItem value="pass">Ready</SelectItem>
-              <SelectItem value="hold">Held</SelectItem>
-              <SelectItem value="pending">Researching</SelectItem>
-              <SelectItem value="none">Not researched</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Button type="submit">Apply</Button>
+        <Button type="submit" variant="secondary" size="sm">Search</Button>
+        <Button type="button" size="sm" variant={applied.enriched === "yes" ? "default" : "outline"}
+          onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>
+          <Mail /> Has contact details
+        </Button>
+        {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Counts are for this month.</span>}
       </form>
-      {(applied.enriched || applied.gate) && <p className="mb-2 text-xs text-muted-foreground">Filters apply to each page of 50, so a page may show fewer rows.</p>}
+
       <ErrorBox error={leads.error ?? usage.error} />
-      {leads.loading && !leads.data ? <Loading rows={6} /> : items.length === 0 ? (
-        <Empty>No leads match.</Empty>
+      {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
+        <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}.</Empty>
       ) : (
         <Card className="overflow-hidden">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Lead</TableHead><TableHead>Company</TableHead><TableHead>Verdict</TableHead>
-                <TableHead className="hidden md:table-cell">Why</TableHead><TableHead>Contact</TableHead>
-                <TableHead><span className="sr-only">Actions</span></TableHead>
+                <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead className="w-36">Status</TableHead>
+                <TableHead className="hidden md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.map((l) => (
-                <TableRow key={l.id}>
+                <TableRow key={l.id} className={`cursor-pointer hover:bg-muted/50 ${open === l.id ? "bg-muted/60" : ""}`} onClick={() => setOpen(l.id)}>
                   <TableCell>
-                    <a className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
-                      href={href(`/leads/${l.id}`, l.research && l.research.status !== "none" ? { tab: "research" } : undefined)}
-                      onClick={(e) => { e.preventDefault(); navigate(`/leads/${l.id}`, l.research && l.research.status !== "none" ? { tab: "research" } : undefined); }}>{leadName(l)}</a>
-                    {l.title && <div className="text-xs text-muted-foreground">{l.title}</div>}
+                    <div className="flex items-center gap-3">
+                      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
+                      <div className="min-w-0">
+                        <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
+                        {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
+                      </div>
+                    </div>
                   </TableCell>
-                  <TableCell className="max-w-[22rem] [overflow-wrap:anywhere]">
-                    {l.company}
-                    {(l.rawStatus ?? l.legacyStatus ?? l.status) && <div className="text-xs text-muted-foreground">Zoho: {l.rawStatus ?? l.legacyStatus ?? l.status}</div>}
+                  <TableCell className="max-w-[18rem]">
+                    <div className="truncate">{l.company || "—"}</div>
+                    {l.domain && <div className="truncate text-xs text-muted-foreground">{l.domain}</div>}
                   </TableCell>
                   <TableCell><Verdict research={l.research} /></TableCell>
                   <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
-                  <TableCell><LeadActions lead={l} usage={usage.data} onDone={reloadAll} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -461,6 +487,10 @@ export function LeadsPage(_props: { me: Me }) {
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
         <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
       </nav>
+
+      <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+        <SidePanelContent>{open && <LeadPanel id={open} usage={usage.data} onChanged={reloadAll} />}</SidePanelContent>
+      </Dialog>
     </section>
   );
 }
