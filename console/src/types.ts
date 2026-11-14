@@ -240,6 +240,7 @@ export interface Overview {
   spend: { aiUsd: number; budgetUsd: number; researchCalls: number; researchCap: number; apolloCredits: number; clayCredits: number };
   accuracy: { pct: number; at: string; sampled: number; wrong: number; checked: number } | null;
   model: string;
+  outdatedPassed?: number;
   gaps?: { checked: number; passed: number; gaps: Array<{ key: string; label: string; missing: number; ofPassed: number; examples: string[] }> };
   ready: Array<{
     leadId: string; name: string | null; title: string | null; company: string | null; tier: "A" | "B" | "C" | null; preScore: number | null;
@@ -247,7 +248,14 @@ export interface Overview {
   }>;
 }
 export type VerifiedFact = "company" | "usPresence" | "indiaPresence" | "pocRole";
+export interface ResearchDetails {
+  companyLinkedinUrl?: string | null; foundedYear?: string | null; registryId?: string | null; hqAddress?: string | null;
+  usOffice?: string | null; indiaOffice?: string | null; publicPhone?: string | null; publicEmail?: string | null;
+  revenueRange?: string | null; funding?: string | null; openFinanceRoles?: string[] | null;
+  recentNews?: Array<{ headline: string; date: string | null; url: string | null }> | null; pocBackground?: string | null;
+}
 export interface ResearchData {
+  details?: ResearchDetails | null;
   company: {
     found: boolean; summary: string; industry: string | null; employeeRange: string; hqCountry: string | null;
     usPresence: Presence; indiaPresence: Presence; crossBorderEvidence: string[]; website: string | null; signals: string[]; publiclyListed?: boolean;

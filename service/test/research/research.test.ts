@@ -261,3 +261,20 @@ describe("weekly research audit", () => {
     expect((await t.deps.stores.research.forLead("L1"))[0]!.data?.factCheck?.contradicted).toBe(0);
   });
 });
+
+describe("refreshing research on passed leads", () => {
+  it("noEnrich re-researches without spending Apollo or Clay credits again", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    const apolloBefore = t.apollo.calls.length, clayBefore = t.clay.calls.length;
+    (t as unknown as { clock: { advance(ms: number): void } }).clock.advance(86_400_000);
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill", force: true, noEnrich: true })).status).toBe("queued");
+    await t.drain();
+    expect(t.llm.callsFor("lead_research")).toHaveLength(2);
+    expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "done", gate: { outcome: "pass" } });
+    expect(t.apollo.calls.length).toBe(apolloBefore);
+    expect(t.clay.calls.length).toBe(clayBefore);
+  });
+});

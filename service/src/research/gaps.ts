@@ -3,6 +3,7 @@
  * one lead (e.g. "no LinkedIn found") is visible across all leads, not discovered one lead at a time.
  */
 import type { ResearchRecord } from "../ports/index.js";
+import { RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 
 export interface Gap { key: string; label: string; missing: number; ofPassed: number; examples: string[] }
 export interface GapReport { checked: number; passed: number; gaps: Gap[] }
@@ -19,6 +20,13 @@ const CHECKS: Array<{ key: string; label: string; miss: (r: ResearchRecord) => b
   { key: "makers", label: "No other decision makers found", miss: (r) => !r.data?.decisionMakers?.length },
   { key: "financeHead", label: "Unknown whether they have a finance head", miss: (r) => (r.data?.financeTeam?.hasFinanceHead ?? "unknown") === "unknown" },
   { key: "triggers", label: "No buying trigger found", miss: (r) => !r.data?.triggers?.length },
+  { key: "companyLinkedin", label: "Company LinkedIn page not found", miss: (r) => !r.data?.details?.companyLinkedinUrl },
+  { key: "registryId", label: "Registration number (CIN/GST/state ID) not found", miss: (r) => !r.data?.details?.registryId },
+  { key: "address", label: "Office address not found", miss: (r) => !r.data?.details?.hqAddress && !r.data?.details?.usOffice && !r.data?.details?.indiaOffice },
+  { key: "companyContact", label: "Company phone or email not found", miss: (r) => !r.data?.details?.publicPhone && !r.data?.details?.publicEmail },
+  { key: "founded", label: "Founding year not found", miss: (r) => !r.data?.details?.foundedYear },
+  { key: "pocBackground", label: "Contact's background not found", miss: (r) => !r.data?.details?.pocBackground },
+  { key: "outdated", label: "Researched before the latest checks (refresh to update)", miss: (r) => r.promptVersion !== RESEARCH_PROMPT_VERSION },
   { key: "lowConfidence", label: "Low confidence overall", miss: (r) => r.data?.confidence === "low" },
 ];
 
@@ -37,4 +45,18 @@ export function researchGaps(records: ResearchRecord[]): GapReport {
     return { key: c.key, label: c.label, missing: hit.length, ofPassed: passed.filter(c.miss).length, examples: hit.slice(0, 5).map((r) => r.zohoLeadId) };
   }).filter((g) => g.missing > 0).sort((a, b) => b.missing - a.missing);
   return { checked: done.length, passed: passed.length, gaps };
+}
+
+/** Leads whose latest completed research passed but predates the current research checks. Newest first. */
+export function outdatedPassed(records: ResearchRecord[]): string[] {
+  const latest = new Map<string, ResearchRecord>();
+  for (const r of records) {
+    if (r.status !== "done" || !r.data) continue;
+    const cur = latest.get(r.zohoLeadId);
+    if (!cur || (r.completedAt ?? "") > (cur.completedAt ?? "")) latest.set(r.zohoLeadId, r);
+  }
+  return [...latest.values()]
+    .filter((r) => r.gate?.outcome === "pass" && r.promptVersion !== RESEARCH_PROMPT_VERSION)
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+    .map((r) => r.zohoLeadId);
 }

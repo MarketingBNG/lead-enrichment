@@ -117,4 +117,5 @@ export const api = {
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
   overview: () => request<Overview>("GET", "/sapi/overview"),
+  refreshPassed: (limit = 100) => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-passed", { limit }),
 };

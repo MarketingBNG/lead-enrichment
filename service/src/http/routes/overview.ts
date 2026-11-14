@@ -7,7 +7,10 @@ import type { LlmUsage } from "../../ports/index.js";
 import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.js";
 import { latestAudit } from "../../research/audit.js";
 import { tierOfPriority } from "../../core/gate.js";
-import { researchGaps } from "../../research/gaps.js";
+import { outdatedPassed, researchGaps } from "../../research/gaps.js";
+import { evaluateLead } from "../../research/orchestrator.js";
+import { isSalesperson, user } from "./access.js";
+import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
 
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
@@ -25,6 +28,24 @@ export function usageUsd(u: LlmUsage & { model: string }): number {
 
 export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
+
+  /**
+   * Re-research leads that passed before the latest research checks (LinkedIn search, public details). Counts against the
+   * daily backfill research cap; stops when the cap is hit (click again tomorrow). Never spends Apollo/Clay credits again.
+   */
+  api.post<{ Body: { limit?: number } | undefined }>("/research/refresh-passed", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const limit = Math.max(1, Math.min(200, Number(req.body?.limit ?? 100)));
+    const since = new Date(deps.clock.now().getTime() - 120 * 86_400_000).toISOString();
+    const ids = outdatedPassed(await deps.stores.research.sampleDone(since, 5000));
+    const out = { outdated: ids.length, queued: 0, skipped: 0, capped: false };
+    for (const id of ids.slice(0, limit)) {
+      const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: true });
+      if (r.status === "research_capped") { out.capped = true; break; }
+      if (r.status === "queued") out.queued++; else out.skipped++;
+    }
+    return out;
+  });
   api.get("/overview", async () => {
     const now = deps.clock.now();
     const [fromDay, toDay] = monthRange(now);
@@ -71,6 +92,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       accuracy: audit && audit.pct !== null ? { pct: audit.pct, at: audit.at, sampled: audit.sampled, wrong: audit.contradicted, checked: audit.confirmed + audit.contradicted } : null,
       model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
       gaps: researchGaps(sample),
+      outdatedPassed: outdatedPassed(await deps.stores.research.sampleDone(new Date(now.getTime() - 120 * 86_400_000).toISOString(), 5000)).length,
       ready,
     };
   });

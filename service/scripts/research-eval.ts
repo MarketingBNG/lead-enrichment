@@ -22,7 +22,7 @@ import type { Lead } from "../src/schemas/canonical.js";
 import { systemClock } from "../src/util/clock.js";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1]! : d; };
-const log: Logger = { info: () => {}, warn: () => {}, error: (o, m) => console.error("error:", m ?? "", JSON.stringify(o)) };
+const log: Logger = { info: () => {}, warn: (o, m) => console.error("warn:", m ?? "", JSON.stringify(o).slice(0, 1500)), error: (o, m) => console.error("error:", m ?? "", JSON.stringify(o)) };
 const csv = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
 
 async function main(): Promise<void> {
@@ -105,10 +105,11 @@ async function main(): Promise<void> {
           o.outreach.openingLine, o.sources.map((s) => s.url).join(" "), o.confidence,
           o.verification.registry.found === "yes" ? `${o.verification.registry.legalName ?? ""} (${o.verification.registry.jurisdiction ?? "?"}, ${o.verification.registry.status ?? "?"})` : o.verification.registry.found,
           o.check.verified.join(" "), o.check.downgraded.join(" "),
+          o.poc.linkedinUrl ?? "", Object.entries(o.details ?? {}).filter(([, v]) => Array.isArray(v) ? v.length : v).map(([k]) => k).join(" "),
           fcNote, leadUsd.toFixed(4), usage?.inputTokens, usage?.cacheWriteTokens, usage?.cacheReadTokens, usage?.outputTokens, usage?.webSearches,
           "", "", "", "", "", "",
         ].map(csv).join(","));
-        console.log(`  ok  $${leadUsd.toFixed(3)} ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers)${fcNote ? ` FACT CHECK: ${fcNote}` : ""}`);
+        console.log(`  ok  $${leadUsd.toFixed(3)} ${lead.company} -> ${gate.outcome} (${o.poc.decisionMaker}, ${dms.length} DMs, ${o.triggers.length} triggers, LI ${o.poc.linkedinUrl ? "yes" : "no"}, details ${Object.values(o.details ?? {}).filter((v) => Array.isArray(v) ? v.length : v).length}/13)${fcNote ? ` FACT CHECK: ${fcNote}` : ""}`);
       } catch (e) {
         console.log(`  ERR ${lead.company}: ${String(e).slice(0, 120)}`);
       }
@@ -117,7 +118,7 @@ async function main(): Promise<void> {
   await Promise.all([worker(), worker(), worker()]);
   const header = ["Zoho ID", "Company", "POC", "Zoho title", "Country", "Domain", "Gate", "Hold reasons", "Fit",
     "Company found", "Summary", "Employees", "US presence", "India presence", "POC decision maker", "POC reasoning",
-    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)", "Fact check", "Cost $", "Input tokens", "Cache write", "Cache read", "Output tokens", "Searches",
+    "Decision makers found", "Finance head", "Triggers", "Opening line", "Sources", "Confidence", "Registry", "Verified (2 sources)", "Downgraded (1 source)", "POC LinkedIn", "Details found", "Fact check", "Cost $", "Input tokens", "Cache write", "Cache read", "Output tokens", "Searches",
     "CHECK: company facts right? (Y/N)", "CHECK: POC verdict right? (Y/N)", "CHECK: decision makers right? (Y/N/partly)",
     "CHECK: finance head right? (Y/N/?)", "CHECK: triggers real? (Y/N/none)", "CHECK: notes"].map(csv).join(",");
   writeFileSync(out, "﻿" + [header, ...rows].join("\r\n"), "utf8");

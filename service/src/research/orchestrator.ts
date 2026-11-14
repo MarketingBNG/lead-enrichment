@@ -26,6 +26,8 @@ export interface EvaluateOptions {
   force?: boolean;
   includeExcluded?: boolean;
   lead?: Lead | ListedLead;
+  /** Refresh only: update the research but never spend Apollo/Clay credits again. */
+  noEnrich?: boolean;
 }
 export type ResearchDeps = EnrichDeps & Pick<Deps, "llm">;
 
@@ -115,7 +117,7 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   await deps.bus.publish(makeEvent(deps, {
     type: "research.requested", source: opts.reason === "on_demand" ? "console" : "scheduler",
     object: { type: "lead", id: zohoLeadId }, key: `research:${zohoLeadId}:${day}`,
-    data: { researchId: record.id, zohoLeadId, reason: opts.reason, force, includeExcluded: !!opts.includeExcluded },
+    data: { researchId: record.id, zohoLeadId, reason: opts.reason, force, includeExcluded: !!opts.includeExcluded, ...(opts.noEnrich ? { noEnrich: true } : {}) },
   }));
   return { status: "queued", researchId: record.id };
 }

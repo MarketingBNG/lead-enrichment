@@ -82,6 +82,8 @@ export const defaultResponders: Record<string, LlmResponder> = {
       poc: { decisionMaker: dm, confirmedTitle: title || null, reasoning: "Demo verdict from the Zoho title.", linkedinFound: false },
       triggers: [],
       financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "Demo: not checked." },
+      details: { companyLinkedinUrl: null, foundedYear: "2015", registryId: null, hqAddress: null, usOffice: "Austin, TX", indiaOffice: "Pune, MH",
+        publicPhone: null, publicEmail: null, revenueRange: null, funding: null, openFinanceRoles: [], recentNews: [], pocBackground: null },
       outreach: { openingLine: `Noticed ${company} runs teams in the US and India.`, talkingPoints: ["Demo talking point"] },
       contacts: [{ name: "Demo Founder", title: "Founder & CEO", linkedinUrl: null, decisionMaker: "yes", evidence: "Demo: team page", sourceUrl: null }],
       verification: {

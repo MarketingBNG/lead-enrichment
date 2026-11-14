@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-14.1";
+export const RESEARCH_PROMPT_VERSION = "2026-11-14.2";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -161,6 +161,12 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "contacts: other people at this company who can buy finance services (owner, founder, CEO, CFO, MD, directors, finance head, controller). " +
       "Look at the company's team/about/leadership pages, LinkedIn results and registries (MCA/ZaubaCorp directors for India, state filings for US). " +
       "Only real people a source names, never the POC again. Up to 6, best first; empty when none found. evidence: where and how you found them.",
+    "details: every other PUBLIC business fact you saw in your search results; null for anything not shown (never guess): " +
+      "companyLinkedinUrl (linkedin.com/company/...), foundedYear, registryId (India CIN or GSTIN, US state file number), hqAddress, " +
+      "usOffice / indiaOffice (city, state), publicPhone / publicEmail (the company's general contact shown on its site or listings, never a person's), " +
+      "revenueRange (only if a source states it), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
+      "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one). " +
+      "Read these off the pages you already found; do not spend extra searches only for them.",
     "triggers: reasons they may need a fractional CFO now, each with a source from your searches, preferably from the last 12 months: " +
       "funding raised, finance/accounting job openings (finance_hiring), US or India expansion or new entity, CFO/finance-head change (leadership_change), " +
       "audit/tax/compliance problems, acquisition. date as YYYY-MM or null. Empty when none found; never pad.",

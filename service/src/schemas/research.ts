@@ -39,6 +39,22 @@ export const ResearchLlmOutput = z.object({
     evidence: z.string().max(200),
     sourceUrl: z.string().max(300).nullable(),
   })).max(6),
+  /** Everything else public about the company and the contact. Business facts only (no personal phone/email/address). */
+  details: z.object({
+    companyLinkedinUrl: z.string().max(1000).nullable().optional(),
+    foundedYear: z.string().max(40).nullable().optional(),
+    registryId: z.string().max(1000).nullable().optional(),
+    hqAddress: z.string().max(1000).nullable().optional(),
+    usOffice: z.string().max(1000).nullable().optional(),
+    indiaOffice: z.string().max(1000).nullable().optional(),
+    publicPhone: z.string().max(1000).nullable().optional(),
+    publicEmail: z.string().max(1000).nullable().optional(),
+    revenueRange: z.string().max(1000).nullable().optional(),
+    funding: z.string().max(1000).nullable().optional(),
+    openFinanceRoles: z.array(z.string().max(1000)).max(10).nullable().optional(),
+    recentNews: z.array(z.object({ headline: z.string().max(1000), date: z.string().max(40).nullable(), url: z.string().max(1000).nullable() })).max(10).nullable().optional(),
+    pocBackground: z.string().max(1000).nullable().optional(),
+  }).nullable().optional(),
   /** Reasons they may need a fractional CFO now. Only with a source; recent (last ~12 months) preferred. */
   triggers: z.array(z.object({
     type: TriggerType,
@@ -106,3 +122,16 @@ export interface VerificationCheck {
 import type { FactCheckResult } from "../research/factcheck.js";
 type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
 export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult };
+
+/** Lenient limits above avoid paid retries; trim to display sizes when saving. */
+export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {
+  const d = o.details;
+  if (!d) return o;
+  const cut = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : v);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(d)) {
+    if (Array.isArray(v)) out[k] = v.slice(0, 3).map((x) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([a, b]) => [a, cut(b, 300)])) : cut(x, 120)));
+    else out[k] = cut(v, k === "pocBackground" ? 300 : 200);
+  }
+  return { ...o, details: out };
+}

@@ -11,7 +11,7 @@ import { decideGate, triage } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
-import { ResearchLlmOutput, type ResearchData } from "../schemas/research.js";
+import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
 import { apolloDecisionMakers, mergeDecisionMakers } from "./contacts.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck } from "./factcheck.js";
@@ -75,7 +75,7 @@ export const handle: Handler = async (deps, event) => {
 
   const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
   let data: ResearchData = {
-    ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(llmOut) : llmOut),
+    ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
@@ -99,7 +99,7 @@ export const handle: Handler = async (deps, event) => {
   });
   if (!done) return;
   await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // the brief uses research context
-  if (gate.outcome === "pass") {
+  if (gate.outcome === "pass" && event.data.noEnrich !== true) {
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
       reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,
       ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),

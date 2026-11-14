@@ -1,9 +1,10 @@
+import { useState } from "react";
 import type React from "react";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
 import type { Overview } from "../types";
-import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
+import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -34,6 +35,24 @@ function FunnelRow({ label, value, max, note }: { label: string; value: number; 
       <TableCell className="align-middle"><Bar value={value} max={max} label={`${label}: ${value}`} /></TableCell>
       <TableCell className="hidden w-48 text-xs text-muted-foreground md:table-cell">{note}</TableCell>
     </TableRow>
+  );
+}
+
+/** Re-research passed leads that predate the latest checks. Uses the daily backfill cap; never re-spends Apollo credits. */
+function RefreshPassed({ count, onDone }: { count: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.refreshPassed(100);
+      toastOk(`Refreshing ${r.queued} lead${r.queued === 1 ? "" : "s"}`, r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Results appear within a few minutes. No Apollo credits are used.");
+      onDone();
+    } catch (e) { toastError(e, "Refresh failed"); } finally { setBusy(false); }
+  };
+  return (
+    <Button size="sm" onClick={() => void run()} disabled={busy} title="About $0.05 per lead. Apollo credits are not used again.">
+      <RefreshCw className={busy ? "animate-spin" : undefined} /> Refresh {count} ready lead{count === 1 ? "" : "s"} with the new checks
+    </Button>
   );
 }
 
@@ -156,7 +175,9 @@ export function OverviewPage() {
             {d.gaps && d.gaps.checked > 0 && (
               <Card className="lg:col-span-2">
                 <CardHeader>
-                  <CardTitle>What the research couldn't find</CardTitle>
+                  <CardTitle className="flex flex-wrap items-center justify-between gap-2">What the research couldn't find
+                    {(d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
+                  </CardTitle>
                   <CardDescription>Across {n(d.gaps.checked)} leads researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
                 </CardHeader>
                 <CardContent>

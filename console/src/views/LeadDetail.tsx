@@ -89,6 +89,39 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
 }
 
 /** Buying triggers + finance-team check (why they may need a fractional CFO now). */
+/** Other public business facts the research found. Only rows with a value are shown; the rest are listed as not found. */
+function DetailsCard({ data }: { data: ResearchData }) {
+  const d = data.details ?? {};
+  const link = (u?: string | null) => { const x = u ? safeUrl(u) : undefined; return x ? <a className="text-primary hover:underline [overflow-wrap:anywhere]" href={x} target="_blank" rel="noopener noreferrer">{u}</a> : u; };
+  const rows: Array<[string, React.ReactNode]> = [
+    ["Company LinkedIn", link(d.companyLinkedinUrl)], ["Founded", d.foundedYear], ["Registration no.", d.registryId],
+    ["Head office", d.hqAddress], ["US office", d.usOffice], ["India office", d.indiaOffice],
+    ["Company phone", d.publicPhone], ["Company email", d.publicEmail], ["Revenue", d.revenueRange], ["Funding", d.funding],
+    ["Hiring in finance", d.openFinanceRoles?.length ? d.openFinanceRoles.join(", ") : null],
+    ["Contact's background", d.pocBackground],
+  ];
+  const have = rows.filter(([, v]) => v), missing = rows.filter(([, v]) => !v).map(([k]) => k);
+  const news = d.recentNews ?? [];
+  return (
+    <Card>
+      <CardHeader><CardTitle>Company details</CardTitle><CardDescription>Other public facts found on the web.</CardDescription></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {have.length > 0 && (
+          <Table><TableBody>
+            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{k}</TableHead><TableCell className="[overflow-wrap:anywhere]">{v}</TableCell></TableRow>)}
+          </TableBody></Table>
+        )}
+        {news.length > 0 && (
+          <div><div className="font-medium">Recent news</div>
+            <ul className="list-disc pl-4">{news.map((n) => { const u = n.url ? safeUrl(n.url) : undefined; return <li key={n.headline}>{u ? <a className="text-primary hover:underline" href={u} target="_blank" rel="noopener noreferrer">{n.headline}</a> : n.headline}{n.date && <span className="text-muted-foreground"> · {n.date}</span>}</li>; })}</ul>
+          </div>
+        )}
+        {missing.length > 0 && <p className="text-xs text-muted-foreground">Not found publicly: {missing.join(", ")}.</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
 function TriggersCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) => React.ReactNode }) {
   const t = data.triggers ?? [];
   const f = data.financeTeam;
@@ -382,6 +415,7 @@ export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, l
           </CardContent>
         </Card>
       </div>
+      <DetailsCard data={rec.data} />
       <TriggersCard data={rec.data} fb={fb} />
       <OutreachCard data={rec.data} fb={fb} />
       <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} />
