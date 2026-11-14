@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, type Route } from "../router";
@@ -13,6 +13,22 @@ import { cn } from "@/lib/utils";
 export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const list = useAsync(() => api.listReviews({ status: "pending", mine: me.role === "salesperson", limit: 500 }), [me.role]);
   const items = list.data ?? [];
+  // Names for the lead each item is about (shown instead of the internal id); only the visible tab's leads.
+  const [names, setNames] = useState<Record<string, string>>({});
+  const leadIds = [...new Set(items.filter((i) => i.record.type === "lead").map((i) => i.record.id))].filter((id) => !(id in names)).slice(0, 50);
+  useEffect(() => {
+    if (!leadIds.length) return;
+    let live = true;
+    void Promise.all(leadIds.map(async (id) => {
+      try {
+        const { lead } = await api.getLead(id);
+        return [id, [[lead.firstName, lead.lastName].filter(Boolean).join(" "), lead.company].filter(Boolean).join(" · ")] as const;
+      } catch { return [id, ""] as const; }
+    })).then((r) => { if (live) setNames((n) => ({ ...n, ...Object.fromEntries(r) })); });
+    return () => { live = false; };
+  }, [leadIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recordLabel = (r: { type: string; id: string }) =>
+    r.type === "lead" ? names[r.id] || "Lead" : r.type.charAt(0).toUpperCase() + r.type.slice(1);
   const counts = Object.fromEntries(REVIEW_KINDS.map((k) => [k, items.filter((i) => i.kind === k).length])) as Record<ReviewKind, number>;
 
   const kindParam = route.query.get("kind");
@@ -66,7 +82,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                               href={href("/reviews", { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
                               {i.title}
                             </a>
-                            <div className="text-xs text-muted-foreground">{i.record.type} {i.record.id} · {fmtDate(i.createdAt)}</div>
+                            <div className="text-xs text-muted-foreground">{recordLabel(i.record)} · {fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
                             <Badge tone="danger"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
