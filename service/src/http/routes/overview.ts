@@ -7,6 +7,7 @@ import type { LlmUsage } from "../../ports/index.js";
 import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.js";
 import { latestAudit } from "../../research/audit.js";
 import { tierOfPriority } from "../../core/gate.js";
+import { researchGaps } from "../../research/gaps.js";
 import type { RouteCtx } from "../types.js";
 
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
@@ -28,12 +29,13 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const now = deps.clock.now();
     const [fromDay, toDay] = monthRange(now);
     const fromIso = `${fromDay}T00:00:00.000Z`, toIso = `${toDay}T00:00:00.000Z`;
-    const [o, enrichedLeads, credits, audit, used] = await Promise.all([
+    const [o, enrichedLeads, credits, audit, used, sample] = await Promise.all([
       deps.stores.research.overview(fromIso, toIso, 8),
       deps.stores.enrichment.leadsEnrichedInRange(fromIso, toIso),
       deps.stores.enrichment.creditsUsedInRange(fromDay, toDay),
       latestAudit(deps),
       researchUsedThisMonth(deps),
+      deps.stores.research.sampleDone(fromIso, 500),
     ]);
     const ready = await Promise.all(o.topPassed.map(async (r) => {
       const lead = await deps.crm.getLead(r.zohoLeadId).catch(() => null);
@@ -68,6 +70,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       },
       accuracy: audit && audit.pct !== null ? { pct: audit.pct, at: audit.at, sampled: audit.sampled, wrong: audit.contradicted, checked: audit.confirmed + audit.contradicted } : null,
       model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
+      gaps: researchGaps(sample),
       ready,
     };
   });

@@ -316,7 +316,12 @@ function LinkedinRow({ leadId, links, reload }: { leadId: string; links: Linkedi
 }
 
 export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, links: linkProps = {} }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research"> }) {
-  if (!rec?.data) return <Card><CardContent className="pt-6"><Empty>No AI research yet for this lead.</Empty></CardContent></Card>;
+  if (!rec?.data) return (
+    <Card><CardContent className="space-y-4 pt-6">
+      <Empty>No AI research yet for this lead.</Empty>
+      <LinkedinRow leadId={leadId} links={linkProps} reload={reload} />
+    </CardContent></Card>
+  );
   const { company: c, poc, sources } = rec.data;
   const links: LinkedinLinks = { ...linkProps, research: poc.linkedinUrl ?? null };
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;

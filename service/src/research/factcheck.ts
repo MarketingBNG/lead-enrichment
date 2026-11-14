@@ -47,6 +47,7 @@ export function claimsOf(data: ResearchData, pocName: string): Claim[] {
   if (pocName && (data.poc.decisionMaker === "yes" || data.poc.decisionMaker === "likely")) {
     out.push({ id: "poc", kind: "pocRole", text: `${pocName} currently works at this company${data.poc.confirmedTitle ? ` as ${data.poc.confirmedTitle}` : ""}` });
   }
+  if (pocName && data.poc.linkedinUrl) out.push({ id: "linkedin", kind: "pocRole", text: `${data.poc.linkedinUrl} is the LinkedIn profile of ${pocName} at this company` });
   const f = data.financeTeam;
   if (f?.hasFinanceHead === "yes" && f.financeHeadName) out.push({ id: "finance", kind: "financeHead", text: `${f.financeHeadName} is the current finance head (CFO / VP Finance / Controller)` });
   (data.triggers ?? []).slice(0, 5).forEach((t, i) => out.push({ id: `t${i}`, kind: "trigger", text: `${t.type}${t.date ? ` (${t.date})` : ""}: ${t.detail}` }));
@@ -89,6 +90,10 @@ export function applyFactCheck(data: ResearchData, r: Omit<FactCheckResult, "cor
   if (bad.has("poc")) {
     next = { ...next, poc: { ...next.poc, decisionMaker: "unknown", reasoning: `Fact check contradicted the role. ${next.poc.reasoning}`.slice(0, 400) } };
     corrections.push("contact's role not confirmed");
+  }
+  if (bad.has("linkedin")) {
+    next = { ...next, poc: { ...next.poc, linkedinUrl: null, linkedinFound: false } };
+    corrections.push("LinkedIn link removed (not this person)");
   }
   const failed = bad.has("company") || bad.has("registry");
   if (failed) corrections.push("company or registry facts contradicted");

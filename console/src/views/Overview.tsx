@@ -153,6 +153,34 @@ export function OverviewPage() {
               </CardContent>
             </Card>
 
+            {d.gaps && d.gaps.checked > 0 && (
+              <Card className="lg:col-span-2">
+                <CardHeader>
+                  <CardTitle>What the research couldn't find</CardTitle>
+                  <CardDescription>Across {n(d.gaps.checked)} leads researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {d.gaps.gaps.length === 0 ? <Empty>Nothing missing. Every fact was found for every lead.</Empty> : (
+                    <Table><TableBody>
+                      {d.gaps.gaps.map((g) => (
+                        <TableRow key={g.key}>
+                          <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{g.label}</TableHead>
+                          <TableCell className="w-28 text-right tabular-nums">{n(g.missing)} <span className="text-muted-foreground">({Math.round((100 * g.missing) / d.gaps!.checked)}%)</span></TableCell>
+                          <TableCell className="w-[30%] align-middle"><Bar value={g.missing} max={d.gaps!.checked} label={`${g.label}: ${g.missing} of ${d.gaps!.checked}`} /></TableCell>
+                          <TableCell className="hidden text-xs md:table-cell">
+                            {g.examples.slice(0, 3).map((id, i) => (
+                              <a key={id} className="mr-2 text-primary hover:underline" href={href("/leads", { gate: "all", lead: id })}
+                                onClick={(e) => { e.preventDefault(); navigate("/leads", { gate: "all", lead: id }); }}>lead {i + 1}</a>
+                            ))}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody></Table>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             <Card>
               <CardHeader>
                 <CardTitle>How accurate is the research?</CardTitle>
