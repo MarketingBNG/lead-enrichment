@@ -13,7 +13,7 @@ import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
-import { apolloDecisionMakers, mergeDecisionMakers } from "./contacts.js";
+import { apolloDecisionMakers, findPocHit, mergeDecisionMakers } from "./contacts.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck } from "./factcheck.js";
 
@@ -84,6 +84,9 @@ export const handle: Handler = async (deps, event) => {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
+  const pocHit = findPocHit(await apolloHits, pocName);
+  if (pocHit) data = { ...data, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
+    ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
   // Fact check before any credit is spent: only leads that would pass.
   if (gate.outcome === "pass" && r.factCheck.enabled) {
@@ -108,8 +111,10 @@ export const handle: Handler = async (deps, event) => {
   // Save credits: a lead that gave a work email on the company's own domain (and its own phone) needs nothing Apollo sells.
   const hasWorkEmail = !!tier0.companyDomain && !!lead.email && !isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains)
     && lead.email.toLowerCase().endsWith(`@${tier0.companyDomain}`);
-  if (gate.outcome === "pass" && hasWorkEmail && cfg.enrichment.skipWhenWorkEmail && event.data.force !== true) {
-    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "research passed; work email already known, enrichment skipped to save credits");
+  // Nothing to buy: we already have the personal email (from the form) and Apollo's free search says it has no work email.
+  const nothingToBuy = !!lead.email && isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains) && data.apolloPoc?.hasEmail === false;
+  if (gate.outcome === "pass" && event.data.force !== true && ((hasWorkEmail && cfg.enrichment.skipWhenWorkEmail) || nothingToBuy)) {
+    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, nothingToBuy }, "research passed; enrichment skipped to save credits (data already known)");
   } else if (gate.outcome === "pass" && event.data.noEnrich !== true) {
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
       reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,

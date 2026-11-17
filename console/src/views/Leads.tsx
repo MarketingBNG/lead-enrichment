@@ -174,6 +174,7 @@ export const REASON_LABEL: Record<string, string> = {
   pre_score_below_min: "low fit score",
   company_not_found: "company not found",
   research_failed: "research failed, retrying automatically",
+  apollo_title_conflict: "Apollo lists a junior title; check the role",
   too_large: "company too large",
   public_company: "publicly listed company",
   no_us_presence: "no US presence found",

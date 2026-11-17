@@ -176,12 +176,19 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-17.own-domain";
+export const GATE_RULES_VERSION = "2026-11-17.apollo-title";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
-  const combined = combineDm(a.tier0.dm, a.research);
+  let combined = combineDm(a.tier0.dm, a.research);
+  // Apollo's free search title for this person is an independent second source: it settles "unknown",
+  // and a junior Apollo title against a guessed ("likely") web verdict sends the lead to a person.
+  const apolloDm = a.research?.apolloPoc?.title ? classifyTitle(a.research.apolloPoc.title, a.cfg.icp.decisionMaker) : "unknown";
+  const apolloConfirms = apolloDm === "decision_maker" && (combined.dm === "decision_maker" || combined.dm === "unknown");
+  if (combined.dm === "unknown" && apolloDm !== "unknown") combined = { dm: apolloDm, source: "research" };
+  const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
+    && a.research?.poc.decisionMaker !== "yes";
   const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
   const { dm, source } = ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
   if (g.requireDecisionMaker) {
@@ -197,7 +204,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const score = Math.min(100, base.score + bonus);
   const icp = {
     ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(ownDomain ? ["own_domain_email"] : [])],
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : [])],
   };
   if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -219,6 +226,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Unreadable name and the contact's role is not backed by 2 independent sources: a person must check who this is.
   if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
     && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
+  if (apolloConflict) reasons.push("apollo_title_conflict");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   if (!reasons.length && g.reviewLowConfidence && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];

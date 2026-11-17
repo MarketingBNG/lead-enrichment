@@ -55,6 +55,12 @@ export function mergeDecisionMakers(
 }
 
 /** Free Apollo search; never throws (research must not fail because Apollo did). */
+/** The lead's own contact among the free Apollo search hits (names may be partly masked by Apollo). */
+export function findPocHit(hits: ApolloPersonHit[], pocName: string): ApolloPersonHit | undefined {
+  const k = personKey(pocName);
+  return k ? hits.find((h) => personKey([h.firstName, h.lastName].filter(Boolean).join(" ")) === k) : undefined;
+}
+
 export async function apolloDecisionMakers(deps: Deps, domain: string | undefined): Promise<ApolloPersonHit[]> {
   const f = deps.config.enrichment.research.findDecisionMakers;
   if (!f.enabled || !domain || !deps.apollo.searchPeople || f.maxApolloResults === 0) return [];

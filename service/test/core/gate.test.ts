@@ -105,6 +105,17 @@ describe("decideGate", () => {
     expect(g.reasons).not.toContain("dm_unknown");
     expect(g.matchedSignals).toContain("own_domain_email");
   });
+  it("Apollo's free-search title settles an unknown role and flags a conflict with a guessed one", () => {
+    const x = lead({ email: "ravi.rao@gmail.com", country: "US" });
+    const withApollo = (dm: ResearchData["poc"]["decisionMaker"], title: string) =>
+      decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm, range: "11-50" }), apolloPoc: { apolloId: "a1", title } }, cfg, now });
+    const confirmed = withApollo("unknown", "Founder & CEO");
+    expect(confirmed.reasons).not.toContain("dm_unknown");
+    expect(confirmed.matchedSignals).toContain("apollo_title_confirms_dm");
+    expect(withApollo("unknown", "Sales Intern").reasons).toContain("not_decision_maker");
+    expect(withApollo("likely", "Junior Accountant").reasons).toContain("apollo_title_conflict");
+    expect(withApollo("yes", "Junior Accountant").reasons).not.toContain("apollo_title_conflict");
+  });
   it("own-domain rule skips generic mailboxes, free mail, big companies and research that says 'unlikely'", () => {
     const at = (email: string, over: Parameters<typeof research>[0] = {}) => {
       const x = lead({ email, country: "US" });

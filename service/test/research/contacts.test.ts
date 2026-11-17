@@ -28,6 +28,29 @@ describe("decision makers", () => {
     expect(personKey("Ravi Rao")).not.toBe(personKey("Rohan Rao"));
   });
 
+  it("finds the lead's own contact among Apollo hits even with a masked surname", async () => {
+    const { findPocHit } = await import("../../src/research/contacts.js");
+    expect(findPocHit([{ apolloId: "x", firstName: "Bharati", lastName: "Pi***e", title: "Director" }], "Bharati Pinge")?.apolloId).toBe("x");
+    expect(findPocHit([{ apolloId: "x", firstName: "Ravi", lastName: "Rao" }], "Asha Rao")).toBeUndefined();
+  });
+
+  it("saves the Apollo credit when we already have the personal email and Apollo's free search has no work email", async () => {
+    const { t, setHits } = setup();
+    t.crm.addLead({ id: "P1", lastName: "Shah", firstName: "Dev", company: "Acme", title: "Founder", email: "dev.shah@gmail.com", domain: "acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    t.crm.addLead({ id: "P2", lastName: "Shah", firstName: "Dev", company: "Acme", title: "Founder", email: "dev.shah@gmail.com", domain: "acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    setHits([{ apolloId: "d1", firstName: "Dev", lastName: "S***h", title: "Founder", hasEmail: false }]);
+    await evaluateLead(t.deps, "P1", { reason: "new" });
+    await t.drain();
+    const rec = (await t.deps.stores.research.forLead("P1"))[0]!;
+    expect(rec.data?.apolloPoc).toMatchObject({ apolloId: "d1", hasEmail: false });
+    expect(rec.gate?.outcome).toBe("pass");
+    expect(await t.deps.stores.enrichment.forLead("P1")).toHaveLength(0);
+    setHits([{ apolloId: "d1", firstName: "Dev", lastName: "S***h", title: "Founder", hasEmail: true }]);
+    await evaluateLead(t.deps, "P2", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.enrichment.forLead("P2")).length).toBeGreaterThan(0);
+  });
+
   it("merges web + Apollo, drops the POC, ranks decision makers first", () => {
     const cfg = setup().t.deps.config.icp.decisionMaker;
     const out = mergeDecisionMakers(
