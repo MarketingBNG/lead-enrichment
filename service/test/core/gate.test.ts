@@ -96,8 +96,24 @@ describe("decideGate", () => {
     expect(g.matchedSignals).toEqual(expect.arrayContaining(["trigger:funding", "trigger:finance_hiring", "no_finance_head"]));
   });
   it("holds an unknown role by default", () => {
-    const x = lead({ title: "Software Engineer", email: "a@acme.com", country: "US" });
+    const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");
+  });
+  it("a personal mailbox on the company's own domain at a small company counts as a decision maker (unknown title)", () => {
+    const x = lead({ email: "arun@acme.com", country: "US" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown", range: "11-50" }), cfg, now });
+    expect(g.reasons).not.toContain("dm_unknown");
+    expect(g.matchedSignals).toContain("own_domain_email");
+  });
+  it("own-domain rule skips generic mailboxes, free mail, big companies and research that says 'unlikely'", () => {
+    const at = (email: string, over: Parameters<typeof research>[0] = {}) => {
+      const x = lead({ email, country: "US" });
+      return decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown", range: "11-50", ...over }), cfg, now }).reasons;
+    };
+    expect(at("hr@acme.com")).toContain("dm_unknown");
+    expect(at("arun@gmail.com")).toContain("dm_unknown");
+    expect(at("arun@acme.com", { range: "1001-5000" })).toContain("dm_unknown");
+    expect(at("arun@acme.com", { dm: "unlikely" })).toContain("not_decision_maker");
   });
   it("holds a low pre-score", () => {
     const x = lead({ title: "CEO", company: "Tiny", email: "a@tiny.de", country: "Germany" });

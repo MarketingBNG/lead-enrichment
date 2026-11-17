@@ -1,3 +1,4 @@
+import { regateHeld } from "../../src/research/regate.js";
 import { describe, expect, it } from "vitest";
 import { setupEnrichment, ZOHO_WRITE_METHODS } from "../enrichment/helpers.js";
 import { evaluateLead, monthRange } from "../../src/research/orchestrator.js";
@@ -138,6 +139,22 @@ describe("evaluateLead: research", () => {
     expect((await evaluateLead(t.deps, "L1", { reason: "backfill" })).status).toBe("queued");
     await t.drain();
     expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("done");
+  });
+
+  it("re-check of held leads: a hold that passes under current rules is updated and queued once per rules version", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new", noEnrich: true });
+    await t.drain();
+    const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
+    expect(rec.gate!.outcome).toBe("pass");
+    await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "hold", reasons: ["dm_unknown"] }); // held by an older rule
+    const r = await regateHeld(t.deps);
+    expect(r.nowPass).toEqual(["L1"]);
+    expect((await t.deps.stores.research.get(rec.id))!.gate!.outcome).toBe("pass");
+    await t.drain();
+    expect((await t.deps.stores.enrichment.forLead("L1")).length).toBeGreaterThan(0);
+    expect((await regateHeld(t.deps)).checked).toBe(0); // once per rules version
   });
 
   it("a 429 is retried and the LLM succeeds once", async () => {

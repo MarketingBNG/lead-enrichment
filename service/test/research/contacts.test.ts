@@ -40,7 +40,7 @@ describe("decision makers", () => {
 
   it("research stores merged decision makers using the free Apollo search", async () => {
     const { t, searches } = setup();
-    await evaluateLead(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
+    await evaluateLead(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1", noEnrich: true });
     await t.drain();
     const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
     expect(searches).toEqual([expect.objectContaining({ domain: "acme.com" })]);

@@ -26,6 +26,7 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
     },
     async get(id) { const r = rows.get(id); return r ? clone(r) : null; },
     async byRequestKey(key) { const id = byKey.get(key); return id ? clone(rows.get(id)!) : null; },
+    async setGate(id, gate) { const cur = rows.get(id); if (cur) cur.gate = clone(gate); },
     async complete(id, c) {
       const cur = rows.get(id);
       if (!cur || cur.status !== "requested") return null;

@@ -51,6 +51,7 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
         [id, c.status, json(c.data), json(c.gate), json(c.usage), c.model ?? null, c.promptVersion ?? null, c.error ?? null, now()]);
       return r.rows[0] ? toRecord(r.rows[0]) : null;
     },
+    async setGate(id, gate) { await q("UPDATE lead_research SET gate=$2::jsonb WHERE id=$1", [id, json(gate)]); },
     async forLead(leadId, limit = 50) {
       const r = await q("SELECT * FROM lead_research WHERE zoho_lead_id=$1 ORDER BY requested_at DESC, id DESC LIMIT $2", [leadId, limit]);
       return r.rows.map(toRecord);

@@ -448,6 +448,8 @@ export interface ResearchStore {
   markDispatched(id: string): Promise<boolean>;
   clearDispatched(id: string): Promise<void>;
   countByStatus(): Promise<Record<ResearchStatus, number>>;
+  /** Replaces a completed record's gate (re-check of held leads under new rules). */
+  setGate(id: string, gate: import("../core/gate.js").GateResult): Promise<void>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */
   sampleDone(sinceIso: string, limit: number): Promise<ResearchRecord[]>;
   /** Dashboard aggregates for research requested in [fromIso, toIso). */

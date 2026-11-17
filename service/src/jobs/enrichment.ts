@@ -9,6 +9,7 @@
  */
 import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
+import { regateHeld } from "../research/regate.js";
 import { evaluateLead, recentlyResearched, researchCapFor } from "../research/orchestrator.js";
 
 export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
@@ -77,6 +78,8 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
 
 /** Backfill with the research gate: spends what is left of today's research backfill cap. */
 async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: number; remaining: number }> {
+  // Free: after a gate-rule change, re-check held leads against their stored research (once per rules version).
+  await regateHeld(deps).catch((err) => deps.log.warn({ err: String(err) }, "re-check of held leads failed"));
   const e = deps.config.enrichment;
   const day = utcDay(deps.clock.now());
   const cap = researchCapFor(deps, "backfill");

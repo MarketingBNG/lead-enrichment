@@ -12,6 +12,7 @@ import { evaluateLead } from "../../research/orchestrator.js";
 import { isSalesperson, user } from "./access.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
+import { regateHeld } from "../../research/regate.js";
 
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
 const PRICES: Array<[RegExp, { in: number; out: number }]> = [
@@ -45,6 +46,11 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     return out;
+  });
+  api.post("/research/recheck-held", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const r = await regateHeld(deps, { force: true });
+    return { checked: r.checked, nowPass: r.nowPass.length };
   });
   api.get("/overview", async () => {
     const now = deps.clock.now();

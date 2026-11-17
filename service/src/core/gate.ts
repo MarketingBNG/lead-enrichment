@@ -157,10 +157,33 @@ export const tierOfPriority = (p?: string | null): "A" | "B" | "C" | null => (p 
 
 export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|wound|winding|closed|defunct|revoked|cancel)/i;
 
+const GENERIC_MAILBOX = /^(info|contact|contactus|hello|hi|hr|careers?|jobs|sales|support|admin|office|enquir(y|ies)|inquir(y|ies)|reservations?|bookings?|accounts?|billing|team|mail|marketing|pr|media|help|service|services|noreply|no-reply|webmaster|director|ceo|founder)$/i;
+/**
+ * The contact writes from a personal mailbox on the company's own domain (arun@mygolftours.com, not info@ or gmail)
+ * at a company of at most 200 people. At small Indian companies that person is almost always an owner or director,
+ * even when the web shows no title, so an "unknown" decision-maker verdict should not hold them.
+ */
+export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData | undefined, companyDomain: string | undefined): boolean {
+  if (!research?.company.found || !companyDomain) return false;
+  const [local, host] = (lead.email ?? "").trim().toLowerCase().split("@");
+  if (!local || !host) return false;
+  const d = normalizeDomain(host);
+  const site = normalizeDomain(research.company.website ?? undefined);
+  if (!d || (d !== companyDomain && d !== site)) return false;
+  if (GENERIC_MAILBOX.test(local.replace(/[^a-z-]/g, ""))) return false;
+  const size = lead.employeeCount ?? employeeCountFromRange(research.company.employeeRange);
+  return size === undefined || size <= 200;
+}
+
+/** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
+export const GATE_RULES_VERSION = "2026-11-17.own-domain";
+
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
-  const { dm, source } = combineDm(a.tier0.dm, a.research);
+  const combined = combineDm(a.tier0.dm, a.research);
+  const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
+  const { dm, source } = ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
   if (g.requireDecisionMaker) {
     if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
@@ -174,7 +197,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const score = Math.min(100, base.score + bonus);
   const icp = {
     ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : [])],
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(ownDomain ? ["own_domain_email"] : [])],
   };
   if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
