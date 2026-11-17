@@ -68,10 +68,11 @@ export const handle: Handler = async (deps, event) => {
     });
   } catch (err) {
     if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
+    // Only real title/company holds plus research_failed: no-research guesses (dm_unknown, low score) would hide the failure.
     const base = decideGate({ lead, tier0, cfg, now: deps.clock.now() });
-    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...base.reasons, "research_failed"])] };
+    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] };
     await deps.stores.research.complete(rec.id, { status: "failed", gate, error: String((err as Error)?.message ?? err).slice(0, 500) });
-    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (held; not retried automatically today)");
+    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (retried automatically within the hour)");
     return;
   }
 

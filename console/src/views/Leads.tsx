@@ -172,7 +172,7 @@ export const REASON_LABEL: Record<string, string> = {
   job_seeker: "job seeker or student",
   pre_score_below_min: "low fit score",
   company_not_found: "company not found",
-  research_failed: "research failed",
+  research_failed: "research failed, retrying automatically",
   too_large: "company too large",
   public_company: "publicly listed company",
   no_us_presence: "no US presence found",

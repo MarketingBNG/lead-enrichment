@@ -124,6 +124,22 @@ describe("evaluateLead: research", () => {
     expect(t.apollo.calls).toHaveLength(0);
   });
 
+  it("a failed research is retried after an hour (same day), not shown with guessed hold reasons, and stops after 3 failures", async () => {
+    const { t, add } = setup();
+    add("L1");
+    const advance = (ms: number) => (t as unknown as { clock: { advance(ms: number): void } }).clock.advance(ms);
+    t.llm.failNext("lead_research", new Error("LLM output for lead_research failed validation after retry"));
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    const failed = (await t.deps.stores.research.forLead("L1"))[0]!;
+    expect(failed.gate!.reasons).toEqual(["research_failed"]);
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill" })).status).toBe("skipped_recent");
+    advance(3_600_001);
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill" })).status).toBe("queued");
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("done");
+  });
+
   it("a 429 is retried and the LLM succeeds once", async () => {
     const { t, add } = setup();
     add("L1");

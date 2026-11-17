@@ -33,7 +33,9 @@ export type ResearchDeps = EnrichDeps & Pick<Deps, "llm">;
 
 export const researchKey = (leadId: string, day: string): string => `research:${leadId}:${day}`;
 export const RESEARCH_IN_FLIGHT_TTL_MS = 24 * 3_600_000;
-export const RESEARCH_FAILED_RETRY_MS = 24 * 3_600_000;
+/** A failed research (usually a malformed AI answer) is retried after an hour, at most MAX_RESEARCH_FAILURES times in 3 days. */
+export const RESEARCH_FAILED_RETRY_MS = 3_600_000;
+export const MAX_RESEARCH_FAILURES = 3;
 
 export function researchCapFor(deps: Pick<Deps, "config">, reason: EnrichmentReason): number {
   const r = deps.config.enrichment.research;
@@ -46,6 +48,8 @@ export function researchAvailable(deps: Pick<Deps, "config" | "llm">): boolean {
 
 export function recentlyResearched(history: ResearchRecord[], now: Date, refreshDays: number): boolean {
   const t = now.getTime();
+  const recentFailures = history.filter((r) => r.status === "failed" && t - Date.parse(r.completedAt ?? r.requestedAt) < 3 * 86_400_000).length;
+  if (recentFailures >= MAX_RESEARCH_FAILURES) return true;
   return history.some((r) => {
     if (r.status === "requested") return t - Date.parse(r.requestedAt) < RESEARCH_IN_FLIGHT_TTL_MS;
     const at = Date.parse(r.completedAt ?? r.requestedAt);
@@ -90,10 +94,15 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   if (existing && opts.reason === "on_demand" && existing.status === "skipped" && existing.gate?.outcome === "hold") {
     existing = await deps.stores.research.byRequestKey(`${key}:od`);
   }
+  // Today's request failed: retry under a numbered key (recentlyResearched above already spaced and capped retries).
+  for (let n = 1; existing?.status === "failed" && n < MAX_RESEARCH_FAILURES; n++) existing = await deps.stores.research.byRequestKey(`${key}:retry${n}`);
   if (existing) return { status: "already_requested", researchId: existing.id, ...(existing.gate ? { gate: existing.gate } : {}) };
 
   const sameDayHold = opts.reason === "on_demand" && (await deps.stores.research.byRequestKey(key))?.status === "skipped";
-  const base = { zohoLeadId, requestKey: sameDayHold ? `${key}:od` : key, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
+  const failedToday = (await Promise.all([key, ...Array.from({ length: MAX_RESEARCH_FAILURES - 1 }, (_, i) => `${key}:retry${i + 1}`)]
+    .map((k) => deps.stores.research.byRequestKey(k)))).filter((x) => x?.status === "failed").length;
+  const requestKey = sameDayHold ? `${key}:od` : failedToday ? `${key}:retry${failedToday}` : key;
+  const base = { zohoLeadId, requestKey, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
   const tier0 = triage(lead, deps.config);
   // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);
   // no company/domain and job seekers stay held.
@@ -116,7 +125,7 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   }
   await deps.bus.publish(makeEvent(deps, {
     type: "research.requested", source: opts.reason === "on_demand" ? "console" : "scheduler",
-    object: { type: "lead", id: zohoLeadId }, key: `research:${zohoLeadId}:${day}`,
+    object: { type: "lead", id: zohoLeadId }, key: requestKey,
     data: { researchId: record.id, zohoLeadId, reason: opts.reason, force, includeExcluded: !!opts.includeExcluded, ...(opts.noEnrich ? { noEnrich: true } : {}) },
   }));
   return { status: "queued", researchId: record.id };
