@@ -7,7 +7,7 @@
  */
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { decideGate, triage } from "../core/gate.js";
+import { decideGate, emailNameHint, isUnreadableName, triage } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
@@ -37,6 +37,7 @@ export const handle: Handler = async (deps, event) => {
   const cfg = deps.config;
   const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);
+  const unreadable = isUnreadableName([lead.firstName, lead.lastName].filter(Boolean).join(" "));
   const p = buildResearchPrompt({
     company: {
       ...(lead.company ? { name: lead.company } : {}),
@@ -46,7 +47,8 @@ export const handle: Handler = async (deps, event) => {
       ...(lead.employeeCount !== undefined ? { employeeCount: lead.employeeCount } : {}),
     },
     poc: {
-      name: [lead.firstName, lead.lastName].filter(Boolean).join(" "),
+      name: unreadable ? "(unreadable in CRM)" : [lead.firstName, lead.lastName].filter(Boolean).join(" "),
+      ...(unreadable ? { nameUnreadable: true, ...(emailNameHint(lead.email) ? { emailNameHint: emailNameHint(lead.email)! } : {}) } : {}),
       ...(lead.title ? { title: lead.title } : {}),
       ...(lead.linkedinUrl ? { linkedinUrl: lead.linkedinUrl } : {}),
     },
@@ -73,7 +75,7 @@ export const handle: Handler = async (deps, event) => {
     return;
   }
 
-  const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+  const pocName = unreadable ? (emailNameHint(lead.email) ?? "") : [lead.firstName, lead.lastName].filter(Boolean).join(" ");
   let data: ResearchData = {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],

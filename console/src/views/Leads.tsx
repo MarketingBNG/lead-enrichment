@@ -27,8 +27,21 @@ export function usePollWhile(active: boolean, reload: () => void, ms = 4000) {
 
 export const PROVIDER_LABEL: Record<string, string> = { apollo: "Apollo", clay: "Clay" };
 
-export function leadName(l: Pick<LeadRow, "firstName" | "lastName">): string {
-  return [l.firstName, l.lastName].filter(Boolean).join(" ") || "(no name)";
+/** Same rule as the service: lead forms turn Hindi/decorative letters into "?" before Zoho stores them. */
+export function isUnreadableName(name: string): boolean {
+  const t = name.trim();
+  if (!t) return false;
+  if ((t.match(/\?/g) ?? []).length >= 2) return true;
+  return (t.match(/\p{L}/gu) ?? []).length / t.replace(/\s/g, "").length < 0.5;
+}
+
+export function leadName(l: Pick<LeadRow, "firstName" | "lastName"> & { email?: string }): string {
+  const n = [l.firstName, l.lastName].filter(Boolean).join(" ");
+  if (n && isUnreadableName(n)) {
+    const hint = l.email?.split("@")[0];
+    return hint ? `Name unreadable (${hint})` : "Name unreadable in Zoho";
+  }
+  return n || "(no name)";
 }
 
 function usedFor(u: EnrichmentUsage, provider: string, bucket?: string): number {
@@ -167,6 +180,7 @@ export const REASON_LABEL: Record<string, string> = {
   company_inactive: "company closed per registry (struck off / dissolved)",
   fact_check_failed: "fact check found the company facts wrong",
   needs_review: "needs human check (facts not verified by 2 sources)",
+  name_unreadable: "name unreadable in Zoho: check who this person is",
   "gate:not_job_seeker": "job seeker or student",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");

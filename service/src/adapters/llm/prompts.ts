@@ -133,11 +133,11 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-14.2";
+export const RESEARCH_PROMPT_VERSION = "2026-11-17.1";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
-  poc: { name: string; title?: string; linkedinUrl?: string; emailDomain?: string };
+  poc: { name: string; title?: string; linkedinUrl?: string; emailDomain?: string; nameUnreadable?: boolean; emailNameHint?: string };
   industryOptions: string[];
   maxSearches: number;
 }
@@ -154,6 +154,9 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "usPresence / indiaPresence: yes (clear evidence), likely (indirect evidence), no (evidence against), unknown.",
     "poc.decisionMaker: yes = owner, founder, C-level, MD/director or head of finance who can buy finance services; " +
       "likely = senior finance or operations leader; unlikely = junior, individual contributor or unrelated function; unknown = cannot verify.",
+    "If poc.nameUnreadable is true the CRM lost the person's name (shown as ?). Identify them only from poc.emailNameHint " +
+      "(the part of their email before @, e.g. \"mrgauravchouhan\" = Gaurav Chouhan) and other given facts. NEVER assume the POC is the company's " +
+      "founder or CEO just because they are named in sources. If you cannot confirm who the POC is, decisionMaker = unknown and say so in reasoning.",
     "poc.reasoning: one or two sentences on why. confirmedTitle only if a source shows it.",
     "poc.linkedinUrl: the POC's personal LinkedIn profile URL (linkedin.com/in/...) if a search result shows it for this person at this company, else null. " +
       "If no earlier search surfaced it and you have a search left, spend ONE search on: \"<POC name>\" \"<company>\" linkedin. " +

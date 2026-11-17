@@ -135,6 +135,23 @@ export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmCl
   return { dm: titleDm, source: "title" };
 }
 
+/**
+ * Names Zoho stored unreadably: lead forms (Instagram/Facebook/WhatsApp) turn Hindi and decorative letters into "?",
+ * e.g. "?????? ????? ???????". True when there are 2+ "?" or under half the characters are letters.
+ */
+export function isUnreadableName(name: string | undefined): boolean {
+  const s = (name ?? "").trim();
+  if (!s) return false;
+  if ((s.match(/\?/g) ?? []).length >= 2) return true;
+  const letters = (s.match(/\p{L}/gu) ?? []).length;
+  return letters / s.replace(/\s/g, "").length < 0.5;
+}
+/** "mrgauravchouhan01@gmail.com" -> "mrgauravchouhan": a hint to who the person is when the name is unreadable. */
+export function emailNameHint(email: string | undefined): string | undefined {
+  const local = email?.split("@")[0]?.toLowerCase().replace(/[^a-z._-]/g, "").replace(/[._-]+/g, " ").trim();
+  return local && local.length >= 3 ? local : undefined;
+}
+
 /** P1/P2/P3 -> sales tier A/B/C. */
 export const tierOfPriority = (p?: string | null): "A" | "B" | "C" | null => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : null);
 
@@ -176,6 +193,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
   if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");
+  // Unreadable name and the contact's role is not backed by 2 independent sources: a person must check who this is.
+  if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
+    && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   if (!reasons.length && g.reviewLowConfidence && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];
