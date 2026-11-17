@@ -44,6 +44,7 @@ export function normalizeApolloPerson(person: unknown): EnrichmentData {
   const firstPhone = obj(phones[0]);
   return compact({
     email: realEmail(str(p.email)),
+    personalEmail: realEmail(Array.isArray(p.personal_emails) ? str(p.personal_emails[0]) : undefined),
     title: str(p.title),
     seniority: str(p.seniority),
     linkedinUrl: str(p.linkedin_url),
@@ -65,6 +66,7 @@ export function normalizeClayPayload(body: unknown): EnrichmentData {
   delete raw.request_id;
   return compact({
     email: realEmail(str(b.work_email) ?? str(b.email)),
+    personalEmail: realEmail(str(b.personal_email)),
     title: str(b.title) ?? str(b.job_title),
     seniority: str(b.seniority),
     linkedinUrl: str(b.linkedin_url),

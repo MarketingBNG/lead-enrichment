@@ -108,7 +108,7 @@ function DetailsCard({ data }: { data: ResearchData }) {
       <CardContent className="space-y-3 text-sm">
         {have.length > 0 && (
           <Table><TableBody>
-            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{k}</TableHead><TableCell className="[overflow-wrap:anywhere]">{v}</TableCell></TableRow>)}
+            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead><TableCell className="[overflow-wrap:anywhere]">{v}</TableCell></TableRow>)}
           </TableBody></Table>
         )}
         {news.length > 0 && (
@@ -301,6 +301,9 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
+const FIELD_NAME: Record<string, string> = { personalEmail: "Personal email", email: "Work email", phone: "Phone", linkedinUrl: "LinkedIn", title: "Title" };
+const FIELD_RANK: Record<string, number> = { personalEmail: 0, email: 1, phone: 2 };
+
 export const linksOf = (d?: LeadDetail) => ({
   manual: d?.manualLinkedin?.url ?? null,
   apollo: typeof d?.profile.fields.linkedinUrl?.value === "string" ? d.profile.fields.linkedinUrl.value : null,
@@ -453,7 +456,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   if (d.loading && !d.data) return <Loading rows={8} />;
   if (!d.data) return <>{back}<ErrorBox error={d.error} /></>;
   const { lead, profile, history, research } = d.data;
-  const fields = Object.entries(profile.fields);
+  // Personal email first (outreach priority), then work email, then the rest.
+  const fields = Object.entries(profile.fields).sort(([a], [b]) => (FIELD_RANK[a] ?? 9) - (FIELD_RANK[b] ?? 9));
   const capped = onDemandCapped(usage.data);
   const latest = research?.latest ?? null;
   const gate = latest?.gate;

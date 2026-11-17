@@ -337,6 +337,8 @@ export type CreditProvider = EnrichmentProvider | "research";
 export interface EnrichmentData {
   /** Work email found by the provider (locked/placeholder values dropped). */
   email?: string;
+  /** Personal email (Gmail etc.) found by the provider: first priority for outreach. */
+  personalEmail?: string;
   title?: string;
   seniority?: string;
   linkedinUrl?: string;

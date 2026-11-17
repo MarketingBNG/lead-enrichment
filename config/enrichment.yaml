@@ -9,7 +9,7 @@ forceMinHours: 72         # manager force still needs this many hours since the 
 refreshDays: 90           # skip leads enriched within this many days (manager/ops may force)
 excludedStatuses: ["Dead Lead", "Lead Lost", "Looking For Job", "Junk Lead"]   # raw Zoho Lead_Status values
 apollo:
-  revealPersonalEmails: false   # costs credits
+  revealPersonalEmails: true    # personal email is the first priority; same 1 credit as the match
   revealPhone: false            # mobile costs ~8 credits and needs a webhook_url; keep off
   searchPullEnabled: false      # legacy People Search pull job (apolloPoll); off by default
 clay:
@@ -17,8 +17,8 @@ clay:
 
 # Apollo first; Clay only when Apollo found nothing or one of clayIfMissing is still empty. "all" = both at once (old behaviour).
 providerStrategy: waterfall
-skipWhenWorkEmail: true   # lead already gave a work email (and its mobile on the form): don't spend Apollo/Clay credits
-clayIfMissing: [email, phone]   # "required things": Clay runs when Apollo found no email or no phone
+skipWhenWorkEmail: false  # personal email comes first, so leads with only a work email still go to Apollo (1 credit)
+clayIfMissing: [personalEmail, email]   # Clay runs when Apollo found no personal or no work email (phones come from the form)
 
 # Research-first gate: nothing is sent to Apollo/Clay until a lead passes, or a person clicks "Enrich anyway" (logged).
 # Rollback: set gate.enabled to false. Deploy needs migration 006 first: npm run migrate -w service (GET /api/leads reads lead_research).

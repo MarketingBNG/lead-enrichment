@@ -32,3 +32,11 @@ describe("company website reader", () => {
     expect(await readCompanySite(undefined, "mygolftours.com")).toEqual([]);
   });
 });
+
+import { normalizeApolloPerson } from "../../src/enrichment/normalize.js";
+describe("Apollo emails", () => {
+  it("keeps personal and work email, drops locked placeholders", () => {
+    expect(normalizeApolloPerson({ email: "dhiraj@linkzie.in", personal_emails: ["dhiraj.s@gmail.com"] })).toMatchObject({ email: "dhiraj@linkzie.in", personalEmail: "dhiraj.s@gmail.com" });
+    expect(normalizeApolloPerson({ email: "email_not_unlocked@domain.com" }).email).toBeUndefined();
+  });
+});

@@ -147,9 +147,9 @@ export const EnrichmentConfig = z.object({
    */
   providerStrategy: z.enum(["waterfall", "all"]).default("waterfall"),
   /** Skip paid enrichment after a research pass when the lead already gave a work email on its company's domain. */
-  skipWhenWorkEmail: z.boolean().default(true),
-  clayIfMissing: z.array(z.enum(["email", "title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry", "companyDomain", "companyCountry", "companyRevenue", "technologies"]))
-    .default(["email", "phone"]),
+  skipWhenWorkEmail: z.boolean().default(false),
+  clayIfMissing: z.array(z.enum(["personalEmail", "email", "title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry", "companyDomain", "companyCountry", "companyRevenue", "technologies"]))
+    .default(["personalEmail", "email"]),
   /** Research-first gate: nothing is sent to Apollo/Clay until a lead passes (or a human clicks "Enrich anyway"). */
   gate: z.object({
     enabled: z.boolean().default(true),
