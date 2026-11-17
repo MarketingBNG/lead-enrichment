@@ -17,6 +17,7 @@ clay:
 
 # Apollo first; Clay only when Apollo found nothing or one of clayIfMissing is still empty. "all" = both at once (old behaviour).
 providerStrategy: waterfall
+skipWhenWorkEmail: true   # lead already gave a work email (and its mobile on the form): don't spend Apollo/Clay credits
 clayIfMissing: [email, phone]   # "required things": Clay runs when Apollo found no email or no phone
 
 # Research-first gate: nothing is sent to Apollo/Clay until a lead passes, or a person clicks "Enrich anyway" (logged).

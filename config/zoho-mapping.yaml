@@ -18,6 +18,7 @@ leadFields:
   title: Designation
   email: Email
   phone: Phone
+  mobile: Mobile                     # lead forms usually fill Mobile, not Phone; used when Phone is empty
   linkedinUrl: LinkedIn_Profile_Url  # existing custom
   industry: Industry
   employeeCount: No_of_Employees

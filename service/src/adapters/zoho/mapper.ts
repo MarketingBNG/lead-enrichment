@@ -185,8 +185,11 @@ function stripUndef<T extends Record<string, unknown>>(o: T): T {
 export function fromZohoLead(m: ZohoMapping, rec: ZohoRecord): Lead {
   const o = fromZoho(m, "lead", rec);
   const consent = (o.consent ?? {}) as { emailOptOut?: boolean; whatsappConsent?: boolean };
+  const { mobile, ...rest } = o as Record<string, unknown>;
   return stripUndef({
-    ...o,
+    ...rest,
+    // Lead forms fill Mobile; Phone is often empty.
+    phone: (typeof o.phone === "string" && o.phone.trim()) ? o.phone : (typeof mobile === "string" && mobile.trim() ? mobile : undefined),
     id: String(rec.id),
     source: (o.source as Lead["source"] | undefined) ?? "legacy",
     company: (o.company as string | undefined) ?? "",

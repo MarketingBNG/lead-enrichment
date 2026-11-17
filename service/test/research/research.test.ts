@@ -8,7 +8,7 @@ import { TransientError } from "../../src/ports/index.js";
 
 const NOW = "2026-03-02T05:30:00.000Z";
 const DAY = "2026-03-02";
-const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never;
+const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall", skipWhenWorkEmail: false } } as never;
 
 function setup(config: Record<string, unknown> = {}) {
   const t = setupEnrichment({ config: { ...(GATED as object), ...config } as never });
@@ -155,6 +155,18 @@ describe("evaluateLead: research", () => {
     await t.drain();
     expect((await t.deps.stores.enrichment.forLead("L1")).length).toBeGreaterThan(0);
     expect((await regateHeld(t.deps)).checked).toBe(0); // once per rules version
+  });
+
+  it("saves credits: a passed lead that gave a work email on its company domain is not sent to Apollo", async () => {
+    const t = setupEnrichment({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall", skipWhenWorkEmail: true } } as never });
+    t.crm.addLead({ id: "W", lastName: "Rao", firstName: "Asha", company: "Acme", title: "CFO", email: "asha@acme.com", domain: "acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    t.crm.addLead({ id: "G", lastName: "Rao", firstName: "Ravi", company: "Acme", title: "CFO", email: "ravi.rao@gmail.com", domain: "acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    await evaluateLead(t.deps, "W", { reason: "new" });
+    await evaluateLead(t.deps, "G", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("W"))[0]!.gate!.outcome).toBe("pass");
+    expect(await t.deps.stores.enrichment.forLead("W")).toHaveLength(0);
+    expect((await t.deps.stores.enrichment.forLead("G")).length).toBeGreaterThan(0);
   });
 
   it("a 429 is retried and the LLM succeeds once", async () => {

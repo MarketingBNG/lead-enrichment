@@ -7,7 +7,7 @@
  */
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { decideGate, emailNameHint, isUnreadableName, triage } from "../core/gate.js";
+import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage } from "../core/gate.js";
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
@@ -105,7 +105,12 @@ export const handle: Handler = async (deps, event) => {
   });
   if (!done) return;
   await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // the brief uses research context
-  if (gate.outcome === "pass" && event.data.noEnrich !== true) {
+  // Save credits: a lead that gave a work email on the company's own domain (and its own phone) needs nothing Apollo sells.
+  const hasWorkEmail = !!tier0.companyDomain && !!lead.email && !isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains)
+    && lead.email.toLowerCase().endsWith(`@${tier0.companyDomain}`);
+  if (gate.outcome === "pass" && hasWorkEmail && cfg.enrichment.skipWhenWorkEmail && event.data.force !== true) {
+    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "research passed; work email already known, enrichment skipped to save credits");
+  } else if (gate.outcome === "pass" && event.data.noEnrich !== true) {
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
       reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,
       ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
