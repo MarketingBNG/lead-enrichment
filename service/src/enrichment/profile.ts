@@ -4,7 +4,7 @@ import type { EnrichmentData, EnrichmentProvider, EnrichmentRecord } from "../po
 
 export type ProfileField = Exclude<keyof EnrichmentData, "raw">;
 export const PROFILE_FIELDS: ProfileField[] = [
-  "title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry",
+  "email", "title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry",
   "companyDomain", "companyCountry", "companyRevenue", "technologies",
 ];
 const PROVIDER_ORDER: EnrichmentProvider[] = ["apollo", "clay"];
@@ -17,6 +17,9 @@ export type EnrichedProfile = {
 };
 
 const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+
+/** A provider result only counts as "enriched" when it gave a way to reach the person (email or phone). */
+export const hasContact = (r: EnrichmentRecord): boolean => r.status === "done" && !!r.data && (!empty(r.data.email) || !empty(r.data.phone));
 
 export function mergeProfile(zohoLeadId: string, history: EnrichmentRecord[]): EnrichedProfile {
   const done = history.filter((r) => r.status === "done" && r.data)
@@ -31,7 +34,8 @@ export function mergeProfile(zohoLeadId: string, history: EnrichmentRecord[]): E
       }
     }
   }
-  return { zohoLeadId, fields, lastEnrichedAt: done[0] ? (done[0].completedAt ?? done[0].requestedAt) : null };
+  const withContact = done.find(hasContact);
+  return { zohoLeadId, fields, lastEnrichedAt: withContact ? (withContact.completedAt ?? withContact.requestedAt) : null };
 }
 
 export async function getEnrichedProfile(deps: Pick<Deps, "stores">, zohoLeadId: string): Promise<EnrichedProfile> {

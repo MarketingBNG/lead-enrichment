@@ -11,7 +11,7 @@ There are two Clay flows. Zoho is **read-only**: neither flow writes to Zoho.
 1. In Clay, create a table (for example "Sales OS enrichment") and add a source: **Webhook** ("Import data from Webhook"). Copy its URL into `CLAY_TABLE_WEBHOOK_URL`. If you enable the webhook's auth token, put it in `CLAY_TABLE_WEBHOOK_TOKEN` (sent as header `x-clay-webhook-auth`; // VERIFY the header name in the webhook source settings).
 2. Sales OS posts one row per request with exactly these columns:
    `zoho_lead_id`, `request_id`, `email`, `first_name`, `last_name`, `company`, `domain`, `linkedin_url`.
-3. Add your enrichment columns (person: job title, seniority, phone, LinkedIn; company: employee count, industry, domain, country, revenue, technologies). Use "Only run if" so empty inputs do not burn credits.
+3. Add your enrichment columns (person: work email, phone (mobile), job title, seniority, phone, LinkedIn; company: employee count, industry, domain, country, revenue, technologies). Use "Only run if" so empty inputs do not burn credits.
 4. Add an **HTTP API** column, run after the enrichments:
    - Method `POST`, URL `https://<sales-os-host>/webhooks/clay/enrichment`
    - Headers: `Content-Type: application/json`, `x-clay-secret: <CLAY_WEBHOOK_SECRET>`
@@ -24,6 +24,7 @@ There are two Clay flows. Zoho is **read-only**: neither flow writes to Zoho.
   "title": "{{Job Title}}",
   "seniority": "{{Seniority}}",
   "linkedin_url": "{{LinkedIn URL}}",
+  "work_email": "{{Work Email}}",
   "phone": "{{Phone}}",
   "employee_count": "{{Employee Count}}",
   "industry": "{{Industry}}",

@@ -17,7 +17,7 @@ clay:
 
 # Apollo first; Clay only when Apollo found nothing or one of clayIfMissing is still empty. "all" = both at once (old behaviour).
 providerStrategy: waterfall
-clayIfMissing: [phone, linkedinUrl, title]
+clayIfMissing: [email, phone]   # "required things": Clay runs when Apollo found no email or no phone
 
 # Research-first gate: nothing is sent to Apollo/Clay until a lead passes, or a person clicks "Enrich anyway" (logged).
 # Rollback: set gate.enabled to false. Deploy needs migration 006 first: npm run migrate -w service (GET /api/leads reads lead_research).

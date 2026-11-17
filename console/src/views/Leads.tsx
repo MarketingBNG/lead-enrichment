@@ -141,6 +141,7 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
 export function EnrichmentBadge({ status, lastEnrichedAt }: { status?: string; lastEnrichedAt?: string | null }) {
   if (status === "requested") return <Badge tone="info">Pending</Badge>;
   if (lastEnrichedAt) return <Badge tone="ok">Enriched {fmtDate(lastEnrichedAt)}</Badge>;
+  if (status === "done" || status === "not_found") return <Badge>No contact found</Badge>;
   return <Badge>Not enriched</Badge>;
 }
 
@@ -362,6 +363,7 @@ function ContactCell({ lead }: { lead: LeadRow }) {
       <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
       <Phone className={`h-4 w-4 ${lead.phone ? "text-foreground" : "opacity-30"}`} aria-label={lead.phone ? "Has phone" : "No phone"} />
       {found && <Badge tone="ok">Enriched</Badge>}
+      {!found && (lead.enrichment?.status === "done" || lead.enrichment?.status === "not_found") && <span className="text-xs">No contact found</span>}
     </span>
   );
 }

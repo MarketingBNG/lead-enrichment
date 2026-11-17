@@ -216,11 +216,22 @@ describe("waterfall", () => {
   it("Apollo with every key field => no Clay", async () => {
     const t = setupEnrichment({ config: GATED });
     t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com" });
-    t.apollo.next = { status: "done", data: { title: "CFO", phone: "+1", linkedinUrl: "https://www.linkedin.com/in/x" } };
+    t.apollo.next = { status: "done", data: { email: "ravi@acme.com", title: "CFO", phone: "+1", linkedinUrl: "https://www.linkedin.com/in/x" } };
     const r = await enqueueEnrichment(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
     expect(r.providers.map((p) => p.provider)).toEqual(["apollo"]);
     await t.drain();
     expect(t.clay.calls).toHaveLength(0);
+  });
+
+  it("Apollo found a phone but no email => Clay; a result with no email/phone does not count as enriched", async () => {
+    const t = setupEnrichment({ config: GATED });
+    t.crm.addLead({ id: "L1", lastName: "Rao", company: "Acme", email: "a@acme.com" });
+    t.apollo.next = { status: "done", data: { title: "CFO", linkedinUrl: "https://www.linkedin.com/in/x" } };
+    await enqueueEnrichment(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
+    await t.drain();
+    expect(t.clay.calls).toHaveLength(1);
+    const { mergeProfile } = await import("../../src/enrichment/profile.js");
+    expect(mergeProfile("L1", await t.deps.stores.enrichment.forLead("L1")).lastEnrichedAt).toBeNull();
   });
 
   it("Apollo not_found => Clay with the same reason and requester", async () => {

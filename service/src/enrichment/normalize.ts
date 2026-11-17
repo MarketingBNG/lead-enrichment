@@ -33,12 +33,17 @@ export function hasFields(d: EnrichmentData): boolean {
  * Apollo People Enrichment (`POST /api/v1/people/match`) `person` object.
  * Docs: https://docs.apollo.io/reference/people-enrichment  // VERIFY against a live sample
  */
+/** Apollo returns "email_not_unlocked@domain.com" when the plan/credits do not reveal it. */
+const realEmail = (e: string | undefined): string | undefined =>
+  e && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) && !/not_unlocked|@domain\.com$/i.test(e) ? e.toLowerCase() : undefined;
+
 export function normalizeApolloPerson(person: unknown): EnrichmentData {
   const p = obj(person);
   const org = obj(p.organization);
   const phones = Array.isArray(p.phone_numbers) ? p.phone_numbers : Array.isArray(obj(p.contact).phone_numbers) ? (obj(p.contact).phone_numbers as unknown[]) : [];
   const firstPhone = obj(phones[0]);
   return compact({
+    email: realEmail(str(p.email)),
     title: str(p.title),
     seniority: str(p.seniority),
     linkedinUrl: str(p.linkedin_url),
@@ -59,6 +64,7 @@ export function normalizeClayPayload(body: unknown): EnrichmentData {
   const raw = { ...b };
   delete raw.request_id;
   return compact({
+    email: realEmail(str(b.work_email) ?? str(b.email)),
     title: str(b.title) ?? str(b.job_title),
     seniority: str(b.seniority),
     linkedinUrl: str(b.linkedin_url),

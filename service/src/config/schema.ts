@@ -146,8 +146,8 @@ export const EnrichmentConfig = z.object({
    * it returned not_found or the merged profile still lacks a clayIfMissing field. all: every provider at once (legacy).
    */
   providerStrategy: z.enum(["waterfall", "all"]).default("waterfall"),
-  clayIfMissing: z.array(z.enum(["title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry", "companyDomain", "companyCountry", "companyRevenue", "technologies"]))
-    .default(["phone", "linkedinUrl", "title"]),
+  clayIfMissing: z.array(z.enum(["email", "title", "seniority", "linkedinUrl", "phone", "employeeCount", "industry", "companyDomain", "companyCountry", "companyRevenue", "technologies"]))
+    .default(["email", "phone"]),
   /** Research-first gate: nothing is sent to Apollo/Clay until a lead passes (or a human clicks "Enrich anyway"). */
   gate: z.object({
     enabled: z.boolean().default(true),

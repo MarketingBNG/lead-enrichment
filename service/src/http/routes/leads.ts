@@ -17,14 +17,14 @@ import type { RouteCtx } from "../types.js";
 import { HttpError } from "../types.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
-import { getEnrichedProfile } from "../../enrichment/profile.js";
+import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { companyDomainOf } from "../../core/gate.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
-const lastDone = (h: EnrichmentRecord[]) => h.find((r) => r.status === "done");
+const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
   const d = done?.data;
   return {

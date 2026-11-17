@@ -335,6 +335,8 @@ export type EnrichmentReason = "new" | "backfill" | "on_demand";
 /** Credit counters are shared: research credits use provider "research" in the same table. */
 export type CreditProvider = EnrichmentProvider | "research";
 export interface EnrichmentData {
+  /** Work email found by the provider (locked/placeholder values dropped). */
+  email?: string;
   title?: string;
   seniority?: string;
   linkedinUrl?: string;
