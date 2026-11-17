@@ -79,8 +79,8 @@ export const ResearchLlmOutput = z.object({
       found: z.enum(["yes", "no", "unknown"]),
       /** Legal entity name as registered, e.g. "Acme Technologies Private Limited". */
       legalName: z.string().max(160).nullable(),
-      jurisdiction: z.string().max(60).nullable(),
-      status: z.string().max(40).nullable(),
+      jurisdiction: z.string().max(300).nullable(),
+      status: z.string().max(300).nullable(),
       url: z.string().max(300).nullable(),
     }),
     /** URLs (from your searches) backing each fact; 2+ independent sites = verified. */

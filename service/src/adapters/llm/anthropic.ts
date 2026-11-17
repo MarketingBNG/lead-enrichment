@@ -140,7 +140,10 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           messages.push({ role: "user", content: `You must call the \`${TOOL_NAME}\` tool with the complete result.` });
           continue;
         }
-        const parsed = args.schema.safeParse(unquoteStrings(call.input));
+        const input = unquoteStrings(call.input);
+        let parsed = args.schema.safeParse(input);
+        // Only "too long" text/lists: trim them instead of failing or paying for a retry.
+        if (!parsed.success && parsed.error.issues.every(isTooBig)) parsed = args.schema.safeParse(trimTooBig(input, parsed.error.issues));
         if (parsed.success) { args.onUsage?.(usage); return parsed.data; }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         opts.log.warn({ task: args.task, attempt, issues: lastIssues }, "llm: structured output failed validation");
@@ -158,6 +161,22 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
       throw new LlmValidationError(`LLM output for ${args.task} failed validation after retry`, args.task, lastIssues);
     },
   };
+}
+
+type Issue = { code: string; path: (string | number)[]; type?: string; maximum?: number | bigint };
+const isTooBig = (i: Issue) => i.code === "too_big" && (i.type === "string" || i.type === "array") && typeof i.maximum === "number";
+/** Copy of v with each too-long string/array at an issue's path cut to the allowed maximum. */
+export function trimTooBig(v: unknown, issues: Issue[]): unknown {
+  const out = structuredClone(v) as Record<string | number, unknown>;
+  for (const i of issues) {
+    if (!isTooBig(i) || !i.path.length) continue;
+    let parent: Record<string | number, unknown> | undefined = out;
+    for (const k of i.path.slice(0, -1)) parent = (parent?.[k] ?? undefined) as Record<string | number, unknown> | undefined;
+    const key = i.path[i.path.length - 1]!;
+    const cur = parent?.[key];
+    if (parent && (typeof cur === "string" || Array.isArray(cur))) parent[key] = cur.slice(0, Number(i.maximum));
+  }
+  return out;
 }
 
 /**
