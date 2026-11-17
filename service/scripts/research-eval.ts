@@ -22,6 +22,9 @@ import type { Lead } from "../src/schemas/canonical.js";
 import { systemClock } from "../src/util/clock.js";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1]! : d; };
+/** --deep: thorough-search instruction; --searches N: override the per-lead search limit (test runs only). */
+const DEEP = process.argv.includes("--deep");
+const SEARCHES = Number(arg("searches", "0")) || 0;
 const log: Logger = { info: () => {}, warn: (o, m) => console.error("warn:", m ?? "", JSON.stringify(o).slice(0, 1500)), error: (o, m) => console.error("error:", m ?? "", JSON.stringify(o)) };
 const csv = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
 
@@ -73,8 +76,9 @@ async function main(): Promise<void> {
       let usage: LlmUsage | undefined;
       try {
         const [raw, hits] = await Promise.all([
-          llm.structured({ task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
-            webSearch: { maxUses: r.maxWebSearches, toolType, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
+          llm.structured({ task: "lead_research", system: p.system + (DEEP ? "\nDEEP RESEARCH: an earlier quick pass could not confirm key facts. Search thoroughly: the contact's LinkedIn and other profiles, company team/about pages, registries, news, and the US-India link. Use every search you need." : ""),
+            prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
+            webSearch: { maxUses: SEARCHES || r.maxWebSearches, toolType, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
           tier0.companyDomain ? apollo.searchPeople!({ domain: tier0.companyDomain, seniorities: r.findDecisionMakers.apolloSeniorities, perPage: 10 }).catch(() => []) : Promise.resolve([]),
         ]);
         const o = applyTwoSourceRule(raw);
