@@ -340,7 +340,8 @@ export class FakeCrm implements CrmPort {
       && (!opts.excludeStatuses?.length || rawStatus(l) === undefined || !opts.excludeStatuses.includes(rawStatus(l)!))
       && (!opts.excludeConverted || !l.converted)
       && (!opts.ownerId || l.ownerId === opts.ownerId)
-      && (!opts.createdAfter || created(l) > opts.createdAfter));
+      && (!opts.createdAfter || Date.parse(created(l)) > Date.parse(opts.createdAfter))
+      && (!opts.createdBefore || Date.parse(created(l)) < Date.parse(opts.createdBefore)));
     const asc = opts.order === "created_asc";
     rows = rows.sort((a, b) => (asc ? 1 : -1) * (created(a).localeCompare(created(b)) || a.id.localeCompare(b.id)));
     const offset = Math.max(parseInt(opts.cursor ?? "0", 10) || 0, 0);

@@ -18,7 +18,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 const ZOHO_FIELDS: [string, string][] = [
   ["company", "Company"], ["title", "Title"], ["email", "Email"], ["phone", "Phone"], ["linkedinUrl", "LinkedIn"],
   ["domain", "Domain"], ["industry", "Industry"], ["employeeCount", "Employees"], ["country", "Country"],
-  ["rawStatus", "Lead Status"], ["ownerId", "Owner"],
+  ["rawStatus", "Lead Status"], ["ownerName", "Owner"],
 ];
 
 function show(v: unknown): string {

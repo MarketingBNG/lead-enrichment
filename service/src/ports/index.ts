@@ -76,6 +76,8 @@ export interface ListLeadsOptions {
   ownerId?: string;
   /** ISO datetime: only leads created strictly after this. */
   createdAfter?: string;
+  /** ISO datetime: only leads created strictly before this. */
+  createdBefore?: string;
   /** Default "created_desc" (newest first). */
   order?: "created_desc" | "created_asc";
   cursor?: string | null;

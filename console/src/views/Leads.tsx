@@ -369,6 +369,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
       <div className="border-b p-6 pr-12">
         <Title className="text-xl font-bold">{leadName(lead)}</Title>
         <Desc className="text-sm text-muted-foreground">{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</Desc>
+        <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
           <Verdict research={lead.research} /><Why research={lead.research} />
         </div>
@@ -387,13 +388,41 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
 }
 
 type GateFilter = "pass" | "hold" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; from?: string; to?: string; owner?: string };
+
+/** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
+const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+const addDays = (day: string, n: number) => istDay(new Date(Date.parse(`${day}T12:00:00+05:30`) + n * 86_400_000));
+type Range = "all" | "today" | "yesterday" | "7d" | "30d" | "month" | "lastmonth" | "custom";
+const RANGE_LABEL: Record<Range, string> = {
+  all: "Any date", today: "Today", yesterday: "Yesterday", "7d": "Last 7 days", "30d": "Last 30 days", month: "This month", lastmonth: "Last month", custom: "Pick dates…",
+};
+function rangeDates(r: Range): { from?: string; to?: string } {
+  const today = istDay(new Date());
+  const m0 = `${today.slice(0, 7)}-01`;
+  switch (r) {
+    case "today": return { from: today, to: today };
+    case "yesterday": { const y = addDays(today, -1); return { from: y, to: y }; }
+    case "7d": return { from: addDays(today, -6), to: today };
+    case "30d": return { from: addDays(today, -29), to: today };
+    case "month": return { from: m0, to: today };
+    case "lastmonth": { const end = addDays(m0, -1); return { from: `${end.slice(0, 7)}-01`, to: end }; }
+    default: return {};
+  }
+}
+const fmtDay = (iso?: string) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+};
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
   { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
-export function LeadsPage(_props: { me: Me }) {
+export function LeadsPage({ me }: { me: Me }) {
+  const [range, setRange] = useState<Range>("all");
+  const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
   const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "pass";
@@ -447,12 +476,38 @@ export function LeadsPage(_props: { me: Me }) {
           onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>
           <Mail /> Has contact details
         </Button>
-        {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Counts are for this month.</span>}
+        <Label className="sr-only" htmlFor="l-range">Date added to Zoho</Label>
+        <Select value={range} onValueChange={(v) => { const r = v as Range; setRange(r); if (r !== "custom") { const { from, to } = rangeDates(r); set({ ...applied, from, to }); } }}>
+          <SelectTrigger id="l-range" className="h-9 w-40" aria-label="Date added to Zoho"><SelectValue /></SelectTrigger>
+          <SelectContent>{(Object.keys(RANGE_LABEL) as Range[]).map((r) => <SelectItem key={r} value={r}>{RANGE_LABEL[r]}</SelectItem>)}</SelectContent>
+        </Select>
+        {range === "custom" && (
+          <span className="flex items-center gap-1 text-sm">
+            <Label className="sr-only" htmlFor="l-from">From</Label>
+            <Input id="l-from" type="date" className="h-9 w-36" value={applied.from ?? ""} max={applied.to} onChange={(e) => set({ ...applied, from: e.target.value || undefined })} />
+            <span className="text-muted-foreground">to</span>
+            <Label className="sr-only" htmlFor="l-to">To</Label>
+            <Input id="l-to" type="date" className="h-9 w-36" value={applied.to ?? ""} min={applied.from} onChange={(e) => set({ ...applied, to: e.target.value || undefined })} />
+          </span>
+        )}
+        {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
+          <>
+            <Label className="sr-only" htmlFor="l-owner">Lead owner</Label>
+            <Select value={applied.owner ?? "any"} onValueChange={(v) => set({ ...applied, owner: v === "any" ? undefined : v })}>
+              <SelectTrigger id="l-owner" className="h-9 w-44" aria-label="Lead owner"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="any">Any owner</SelectItem>
+                {owners.data!.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </>
+        )}
+        {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Tab counts are for this month.</span>}
       </form>
 
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
-        <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}.</Empty>
+        <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.</Empty>
       ) : (
         <div className="overflow-x-auto">
           <Table>
@@ -460,6 +515,7 @@ export function LeadsPage(_props: { me: Me }) {
               <TableRow>
                 <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead className="w-36">Status</TableHead>
                 <TableHead className="hidden md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
+                <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="w-28 whitespace-nowrap">Added</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -482,6 +538,8 @@ export function LeadsPage(_props: { me: Me }) {
                   <TableCell><Verdict research={l.research} /></TableCell>
                   <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
+                  <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell className="whitespace-nowrap text-sm tabular-nums" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

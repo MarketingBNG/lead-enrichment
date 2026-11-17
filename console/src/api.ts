@@ -77,7 +77,8 @@ export const api = {
   replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "hold" | "pending" | "none"; cursor?: string } = {}) => {
+  leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "hold" | "pending" | "none"; cursor?: string; from?: string; to?: string; owner?: string } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();

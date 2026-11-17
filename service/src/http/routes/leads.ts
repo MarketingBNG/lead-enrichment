@@ -46,14 +46,32 @@ const slimResearch = ({ data: _d, ...r }: ResearchRecord) => r;
 export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; cursor?: string } }>("/leads", async (req) => {
+  // Zoho user id -> name for the Owner column (Zoho users list, cached 10 minutes).
+  let owners: { at: number; map: Map<string, string> } | null = null;
+  const ownerNames = async () => {
+    if (!owners || Date.now() - owners.at > 600_000) {
+      const users = await deps.crm.listUsers().catch(() => []);
+      owners = { at: Date.now(), map: new Map(users.map((u) => [u.id, u.name || u.email])) };
+    }
+    return owners.map;
+  };
+  api.get("/leads/owners", async () => [...(await ownerNames()).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
+
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; cursor?: string; from?: string; to?: string; owner?: string } }>("/leads", async (req) => {
     const q = req.query;
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    // Dates are Zoho's Created_Time, as calendar days in India time (IST).
+    const from = q.from && day.test(q.from) ? new Date(Date.parse(`${q.from}T00:00:00+05:30`) - 1000).toISOString() : undefined;
+    const to = q.to && day.test(q.to) ? new Date(Date.parse(`${q.to}T00:00:00+05:30`) + 86_400_000).toISOString() : undefined;
     const r = await deps.crm.listLeads({
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
       ...(q.status ? { status: String(q.status) } : {}),
-      ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : {}),
+      ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
+      ...(from ? { createdAfter: from } : {}),
+      ...(to ? { createdBefore: to } : {}),
       cursor: q.cursor ?? null, limit: PAGE, order: "created_desc",
     });
+    const names = await ownerNames();
     const ids = r.items.map((l) => l.id);
     const [hist, rhist] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids)]);
     let items = r.items.map((l) => {
@@ -61,6 +79,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const done = lastDone(h);
       return {
         ...l,
+        ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
         research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
         enrichment: {
           status: h[0]?.status ?? "none",
@@ -89,7 +108,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     ]);
     // raw provider payloads stay server-side
     return {
-      lead, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
+      lead: { ...lead, ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,

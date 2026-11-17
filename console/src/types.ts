@@ -208,6 +208,7 @@ export interface LeadRow {
   country?: string;
   employeeCount?: number;
   ownerId?: string;
+  ownerName?: string | null;
   status: string | null;
   rawStatus?: string;
   legacyStatus?: string;
