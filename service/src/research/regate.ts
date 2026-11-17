@@ -6,6 +6,11 @@
 import type { Deps } from "../deps.js";
 import { decideGate, GATE_RULES_VERSION, triage } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
+import { evaluateLead } from "./orchestrator.js";
+import { readCompanySite, siteWorthOpening } from "./website.js";
+
+/** First prompt version that opens the company's website before searching. */
+export const SITE_PROMPT_VERSION = "2026-11-17.2";
 
 export const regateKey = (v: string): string => `research:regate:${v}`;
 
@@ -35,5 +40,36 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }
   await deps.stores.kv.set(key, new Date().toISOString());
+  return out;
+}
+
+/**
+ * Held as "company not found" by research that never opened the company's site: if the site loads now,
+ * research again (uses today's backfill research budget; at most `limit` per run, newest prompt versions skipped).
+ */
+export async function retryNotFoundWithSite(deps: Deps, limit: number): Promise<{ checked: number; queued: number }> {
+  const out = { checked: 0, queued: 0 };
+  if (!deps.webFetch || limit <= 0) return out;
+  const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
+  const latest = new Map<string, Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]>();
+  for (const r of await deps.stores.research.sampleDone(since, 20_000)) {
+    const cur = latest.get(r.zohoLeadId);
+    if (!cur || r.requestedAt > cur.requestedAt) latest.set(r.zohoLeadId, r);
+  }
+  for (const rec of latest.values()) {
+    if (out.queued >= limit || out.checked >= limit * 4) break;
+    if (rec.gate?.outcome !== "hold" || rec.data?.company.found !== false || (rec.promptVersion ?? "") >= SITE_PROMPT_VERSION) continue;
+    const hist = await deps.stores.research.forLead(rec.zohoLeadId, 1);
+    if (hist[0] && hist[0].id !== rec.id) continue;
+    const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
+    if (!lead) continue;
+    const domain = triage(lead, deps.config).companyDomain;
+    if (!siteWorthOpening(domain)) continue;
+    out.checked++;
+    if (!(await readCompanySite(deps.webFetch, domain)).length) continue;
+    const r = await evaluateLead(deps, rec.zohoLeadId, { reason: "backfill", lead, force: true });
+    if (r.status === "research_capped") break;
+    if (r.status === "queued") out.queued++;
+  }
   return out;
 }

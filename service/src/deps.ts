@@ -17,6 +17,8 @@ export interface Deps {
   bus: EventBus;
   /** Enrichment providers (Apollo People Match, Clay table). Optional: absent => none enabled. */
   enrichers?: import("./ports/index.js").Enrichers;
+  /** Plain HTTP for opening a lead's own website before research. Absent (tests) => sites are not opened. */
+  webFetch?: typeof fetch;
 }
 
 /** Handler signature: one per §7 event (see handlers/). Must be idempotent. */

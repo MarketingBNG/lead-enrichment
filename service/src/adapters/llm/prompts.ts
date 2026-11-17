@@ -133,13 +133,15 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-17.1";
+export const RESEARCH_PROMPT_VERSION = "2026-11-17.2";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
   poc: { name: string; title?: string; linkedinUrl?: string; emailDomain?: string; nameUnreadable?: boolean; emailNameHint?: string };
   industryOptions: string[];
   maxSearches: number;
+  /** Text of the company's own website, opened directly (search often misses small sites). */
+  website?: Array<{ url: string; title: string; text: string }>;
 }
 
 export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
@@ -148,6 +150,9 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "(US incorporation, tax and compliance, investor-ready reporting, month-end close).",
     `Use the web_search tool (at most ${ctx.maxSearches} searches) to identify the company and the point of contact (POC). ` +
       "Prefer the company website, public LinkedIn company/person pages, company registries, Crunchbase and news. Never try to open login-gated pages. Stop searching as soon as you have enough.",
+    "company_website (when given) is text we downloaded from the lead's own website. Use it to identify the company, its offices, " +
+      "its people and the POC's role; you may cite its URLs as sources. A real business site there means the company exists, so company.found is true " +
+      "unless the site is a parked/for-sale page or clearly a different business.",
     "company.found: false when you cannot identify the company confidently; then keep the other company fields unknown/null.",
     "company.industry: exactly one of the provided industry options (use \"Other\" when none fits), or null.",
     "company.publiclyListed: true only if its shares trade on a stock exchange (it or its parent). Large or listed companies usually have in-house finance teams.",
@@ -193,6 +198,7 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     block("company", ctx.company),
     block("poc", ctx.poc),
     block("industry_options", ctx.industryOptions),
+    ctx.website?.length ? block("company_website", ctx.website) : "",
     "Research the company, the point of contact, the company's other decision makers and buying triggers, then submit the result.",
   ].join("\n\n");
   return { system, prompt };

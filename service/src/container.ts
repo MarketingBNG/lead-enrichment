@@ -132,7 +132,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (!has(env.CLAY_TABLE_WEBHOOK_URL)) log.warn("[sales-os] CLAY_TABLE_WEBHOOK_URL missing: Clay enrichment disabled.");
 
   return {
-    env, config, clock, ids, log, crm, apollo, fireflies, llm, notifier, stores, enrichers,
+    env, config, clock, ids, log, crm, apollo, fireflies, llm, notifier, stores, enrichers, webFetch: f,
     bus: overrides.bus ?? unboundBus,
   };
 }

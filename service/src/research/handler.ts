@@ -8,6 +8,7 @@
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { decideGate, emailNameHint, isUnreadableName, triage } from "../core/gate.js";
+import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
@@ -38,6 +39,7 @@ export const handle: Handler = async (deps, event) => {
   const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);
   const unreadable = isUnreadableName([lead.firstName, lead.lastName].filter(Boolean).join(" "));
+  const site = await readCompanySite(deps.webFetch, tier0.companyDomain);
   const p = buildResearchPrompt({
     company: {
       ...(lead.company ? { name: lead.company } : {}),
@@ -54,6 +56,7 @@ export const handle: Handler = async (deps, event) => {
     },
     industryOptions: r.industryOptions,
     maxSearches: r.maxWebSearches,
+    ...(site.length ? { website: site } : {}),
   });
 
   let usage: LlmUsage | undefined;
