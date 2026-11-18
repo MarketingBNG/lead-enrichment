@@ -169,6 +169,20 @@ describe("evaluateLead: research", () => {
     expect((await t.deps.stores.enrichment.forLead("G")).length).toBeGreaterThan(0);
   });
 
+  it("enrich ready leads: only passed leads with no email found yet are sent to Apollo", async () => {
+    const { t, add } = setup();
+    add("A"); add("B"); add("H", { title: "Intern" });
+    for (const id of ["A", "B", "H"]) await evaluateLead(t.deps, id, { reason: "new", noEnrich: true });
+    await t.drain();
+    t.apollo.next = { status: "done", data: { email: "asha@acme-a.com" } };
+    const { enrichReady, readyWithoutEmail } = await import("../../src/enrichment/ready.js");
+    expect((await readyWithoutEmail(t.deps)).sort()).toEqual(["A", "B"]);
+    const r = await enrichReady(t.deps, "mgr", 1);
+    expect(r).toMatchObject({ waiting: 2, queued: 1 });
+    await t.drain();
+    expect(await readyWithoutEmail(t.deps)).toHaveLength(1);
+  });
+
   it("a 429 is retried and the LLM succeeds once", async () => {
     const { t, add } = setup();
     add("L1");

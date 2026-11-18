@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type React from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight, Mail, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
 import type { Overview } from "../types";
@@ -56,6 +56,24 @@ function RefreshPassed({ count, onDone }: { count: number; onDone: () => void })
   );
 }
 
+function EnrichReady({ count, onDone }: { count: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = await api.enrichReady();
+      toastOk(`Getting emails for ${r.queued} lead${r.queued === 1 ? "" : "s"}`,
+        r.capped ? "Today's Apollo limit was reached. Click again tomorrow for the rest." : "Personal and work emails appear on each lead within a few minutes.");
+      onDone();
+    } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
+  };
+  return (
+    <Button size="sm" onClick={() => void run()} disabled={busy} title="1 Apollo credit per person found; free if not found.">
+      <Mail className={busy ? "animate-pulse" : undefined} /> Get emails for {count} ready lead{count === 1 ? "" : "s"}
+    </Button>
+  );
+}
+
 export function OverviewPage() {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
@@ -65,6 +83,7 @@ export function OverviewPage() {
   return (
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
+        {(d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>

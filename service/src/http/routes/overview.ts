@@ -8,6 +8,7 @@ import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.j
 import { latestAudit } from "../../research/audit.js";
 import { tierOfPriority } from "../../core/gate.js";
 import { outdatedPassed, researchGaps } from "../../research/gaps.js";
+import { enrichReady, readyWithoutEmail } from "../../enrichment/ready.js";
 import { evaluateLead } from "../../research/orchestrator.js";
 import { isSalesperson, user } from "./access.js";
 import { HttpError } from "../types.js";
@@ -46,6 +47,10 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     return out;
+  });
+  api.post<{ Body: { limit?: number } | undefined }>("/enrichment/enrich-ready", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    return enrichReady(deps, user(req).id, Math.max(1, Math.min(200, Number(req.body?.limit ?? 200))));
   });
   api.post("/research/recheck-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
@@ -98,6 +103,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       accuracy: audit && audit.pct !== null ? { pct: audit.pct, at: audit.at, sampled: audit.sampled, wrong: audit.contradicted, checked: audit.confirmed + audit.contradicted } : null,
       model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
       gaps: researchGaps(sample),
+      readyWithoutEmail: (await readyWithoutEmail(deps)).length,
       outdatedPassed: outdatedPassed(await deps.stores.research.sampleDone(new Date(now.getTime() - 120 * 86_400_000).toISOString(), 5000)).length,
       ready,
     };
