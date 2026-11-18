@@ -92,7 +92,7 @@ describe("decideGate", () => {
     const t = (type: "funding" | "finance_hiring" | "us_expansion" | "acquisition") => ({ type, detail: "d", date: null, sourceUrl: null });
     const r = { ...research(), triggers: [t("funding"), t("finance_hiring"), t("us_expansion"), t("acquisition")], financeTeam: { hasFinanceHead: "no" as const, financeHeadName: null, note: "" } };
     const g = decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now });
-    expect(g.preScore).toBe(Math.min(100, base + 15 + 5));
+    expect(g.preScore).toBe(Math.min(100, base + 15 + 5 + 15)); // triggers (capped) + no finance head + US expansion
     expect(g.matchedSignals).toEqual(expect.arrayContaining(["trigger:funding", "trigger:finance_hiring", "no_finance_head"]));
   });
   it("unknown size at a found company gets partial size credit; known size does not", () => {
@@ -103,6 +103,12 @@ describe("decideGate", () => {
     expect(unknown.preScore).toBe(off.preScore! + 15);
     const known = lead({ title: "CFO", email: "a@acme.com", country: "US", employeeCount: 50 });
     expect(decideGate({ lead: known, tier0: triage(known, cfg), research: research(), cfg, now }).matchedSignals).not.toContain("size_unknown");
+  });
+  it("family-office / investor lead with no company goes to review, not a silent no-data hold", () => {
+    const x = lead({ title: "Family Office Principal", email: "a@gmail.com", company: "" });
+    expect(triage(x, cfg).holdReasons).toEqual(["needs_review"]);
+    const y = lead({ title: "Manager", email: "a@gmail.com", company: "" });
+    expect(triage(y, cfg).holdReasons).toContain("insufficient_data");
   });
   it("holds an unknown role by default", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });

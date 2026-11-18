@@ -169,6 +169,8 @@ export const EnrichmentConfig = z.object({
     maxTriggerBonus: z.number().int().min(0).max(50).default(15),
     /** Pre-score bonus when research finds no finance head (CFO/VP Finance/Controller): they need us. */
     noFinanceHeadBonus: z.number().int().min(0).max(50).default(5),
+    /** Extra pre-score when research finds the company is expanding into the US (our core client). */
+    usExpansionBonus: z.number().int().min(0).max(50).default(15),
     /** Company found but its size is unknown (common for small Indian firms): give this partial size credit instead of 0. */
     unknownSizeCredit: z.number().int().min(0).max(30).default(15),
     /** Hold companies research finds are publicly listed. */
@@ -216,7 +218,8 @@ export const EnrichmentConfig = z.object({
     blockedDomains: z.array(z.string()).default([]),
     industryOptions: z.array(z.string()).default([
       "Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services",
-      "Healthcare", "Financial Services", "Logistics", "Other",
+      "Healthcare", "Financial Services", "Logistics", "Gaming", "Media", "EdTech", "Artificial Intelligence",
+      "Investment / Venture Capital", "Other",
     ]),
   }).default({}),
 });

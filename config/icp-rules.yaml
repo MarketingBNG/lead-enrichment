@@ -15,7 +15,7 @@ signals:
   - { name: smb_midmarket_size, field: company.employeeCount, op: gte, value: 10, weight: 20 }
   - { name: not_too_large, field: company.employeeCount, op: lte, value: 2000, weight: 10 }
   - { name: finance_leader, field: person.title, op: matches, value: "(cfo|finance|founder|ceo|owner|controller|director)", weight: 25 }
-  - { name: target_industry, field: company.industry, op: in, value: ["Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services"], weight: 15 }
+  - { name: target_industry, field: company.industry, op: in, value: ["Software", "Information Technology", "IT Services", "SaaS", "E-commerce", "Manufacturing", "Professional Services", "Gaming", "Media", "EdTech", "Artificial Intelligence", "Investment / Venture Capital", "Financial Services", "Healthcare"], weight: 15 }
 qualifyThreshold: 40
 priority: { P1: 70, P2: 50 }
 # Decision-maker check on the Zoho title (research gate, Tier 0). Case-insensitive regexes, tested in this order.

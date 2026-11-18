@@ -75,6 +75,8 @@ export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastNa
   return !!sq && (sq === first + last || sq === last + first || (!!first && sq === first) || (!!last && last.length > 2 && sq === last));
 }
 
+const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
+
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const g = cfg.enrichment.gate;
   const holdReasons: string[] = [];
@@ -82,7 +84,8 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   if (lead.title && JOB_SEEKER.test(lead.title)) holdReasons.push("job_seeker");
   else if (dm === "not_decision_maker" && g.requireDecisionMaker) holdReasons.push("not_decision_maker");
   const companyDomain = companyDomainOf(lead, g.freeMailDomains);
-  if (!lead.company?.trim() && !companyDomain) holdReasons.push("insufficient_data");
+  // Family-office / HNI leads often have no company: a person checks them instead of a silent "no data" hold.
+  if (!lead.company?.trim() && !companyDomain) holdReasons.push(FAMILY_OFFICE.test(`${lead.title ?? ""} ${lead.company ?? ""}`) ? "needs_review" : "insufficient_data");
   else if (!companyDomain && isJunkCompany(lead)) holdReasons.push("no_real_company");
   return { dm, holdReasons, ...(companyDomain ? { companyDomain } : {}) };
 }
@@ -176,7 +179,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-18.unknown-size-retier";
+export const GATE_RULES_VERSION = "2026-11-18.icp-usaindiacfo";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -202,7 +205,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
   const knownSize = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   const sizeUnknown = knownSize === undefined && a.research?.company.found === true && g.unknownSizeCredit > 0;
-  const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0);
+  const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0)
+    + (triggers.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0);
   const score = Math.min(100, base.score + bonus);
   const icp = {
     ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
