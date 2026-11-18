@@ -92,6 +92,25 @@ function RefreshRoleUnknown({ count, onDone }: { count: number; onDone: () => vo
   );
 }
 
+function RerunHeld({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (!window.confirm("Research every held lead again with the latest checks (website + Apollo title)? About $0.05 per lead.")) return;
+    setBusy(true);
+    try {
+      const r = await api.rerunHeld();
+      toastOk(`Re-researching ${r.queued} held lead${r.queued === 1 ? "" : "s"}`,
+        r.capped ? "This month's research limit was reached." : "Results appear on the dashboard over the next 30-60 minutes.");
+      onDone();
+    } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
+  };
+  return (
+    <Button size="sm" variant="outline" onClick={() => void run()} disabled={busy} title="Managers and ops only. About $0.05 per lead.">
+      <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research all held leads
+    </Button>
+  );
+}
+
 export function OverviewPage() {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
@@ -101,6 +120,7 @@ export function OverviewPage() {
   return (
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
+        <RerunHeld onDone={o.reload} />
         {(d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
         {(d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
