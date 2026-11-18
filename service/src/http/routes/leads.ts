@@ -93,6 +93,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if (q.enriched === "no") items = items.filter((i) => i.enrichment.lastEnrichedAt === null);
     if (q.gate === "pass" || q.gate === "hold") items = items.filter((i) => i.research.gate === q.gate);
     if (q.gate === "pending") items = items.filter((i) => i.research.status === "requested");
+    if (q.gate === "review") items = items.filter((i) => i.research.gate === "hold" && i.research.reasons.includes("needs_review"));
     if (q.gate === "none") items = items.filter((i) => i.research.status === "none");
     return { items, nextCursor: r.nextCursor };
   });

@@ -404,7 +404,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
   );
 }
 
-type GateFilter = "pass" | "hold" | "pending" | "none";
+type GateFilter = "pass" | "hold" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; from?: string; to?: string; owner?: string };
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
@@ -434,7 +434,7 @@ const fmtDay = (iso?: string) => {
 };
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
-  { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
+  { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
 export function LeadsPage({ me }: { me: Me }) {
@@ -442,7 +442,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
   const [open, setOpen] = useState<string | null>(query.get("lead"));

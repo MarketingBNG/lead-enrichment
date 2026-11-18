@@ -176,7 +176,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-17.apollo-title";
+export const GATE_RULES_VERSION = "2026-11-18.unknown-size";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -200,11 +200,13 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Buying triggers and a missing finance head raise the pre-score (and so the tier).
   const triggers = a.research?.triggers ?? [];
   const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
-  const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0);
+  const knownSize = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
+  const sizeUnknown = knownSize === undefined && a.research?.company.found === true && g.unknownSizeCredit > 0;
+  const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0);
   const score = Math.min(100, base.score + bonus);
   const icp = {
     ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : [])],
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : [])],
   };
   if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.

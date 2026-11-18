@@ -95,6 +95,15 @@ describe("decideGate", () => {
     expect(g.preScore).toBe(Math.min(100, base + 15 + 5));
     expect(g.matchedSignals).toEqual(expect.arrayContaining(["trigger:funding", "trigger:finance_hiring", "no_finance_head"]));
   });
+  it("unknown size at a found company gets partial size credit; known size does not", () => {
+    const x = lead({ title: "CFO", email: "a@acme.com", country: "US" });
+    const unknown = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ range: "unknown" }), cfg, now });
+    expect(unknown.matchedSignals).toContain("size_unknown");
+    const off = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ range: "unknown" }), cfg: { ...cfg, enrichment: { ...cfg.enrichment, gate: { ...cfg.enrichment.gate, unknownSizeCredit: 0 } } }, now });
+    expect(unknown.preScore).toBe(off.preScore! + 15);
+    const known = lead({ title: "CFO", email: "a@acme.com", country: "US", employeeCount: 50 });
+    expect(decideGate({ lead: known, tier0: triage(known, cfg), research: research(), cfg, now }).matchedSignals).not.toContain("size_unknown");
+  });
   it("holds an unknown role by default", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");

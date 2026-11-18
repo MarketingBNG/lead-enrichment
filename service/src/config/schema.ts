@@ -169,6 +169,8 @@ export const EnrichmentConfig = z.object({
     maxTriggerBonus: z.number().int().min(0).max(50).default(15),
     /** Pre-score bonus when research finds no finance head (CFO/VP Finance/Controller): they need us. */
     noFinanceHeadBonus: z.number().int().min(0).max(50).default(5),
+    /** Company found but its size is unknown (common for small Indian firms): give this partial size credit instead of 0. */
+    unknownSizeCredit: z.number().int().min(0).max(30).default(15),
     /** Hold companies research finds are publicly listed. */
     holdPublicCompanies: z.boolean().default(true),
     /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */
