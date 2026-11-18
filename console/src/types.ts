@@ -243,6 +243,7 @@ export interface Overview {
   model: string;
   outdatedPassed?: number;
   readyWithoutEmail?: number;
+  roleUnknownOutdated?: number;
   gaps?: { checked: number; passed: number; gaps: Array<{ key: string; label: string; missing: number; ofPassed: number; examples: string[] }> };
   ready: Array<{
     leadId: string; name: string | null; title: string | null; company: string | null; tier: "A" | "B" | "C" | null; preScore: number | null;

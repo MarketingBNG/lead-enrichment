@@ -34,3 +34,17 @@ describe("fact check of the LinkedIn link", () => {
     expect(out.failed).toBe(false);
   });
 });
+
+import { outdatedRoleUnknown } from "../../src/research/gaps.js";
+describe("outdatedRoleUnknown", () => {
+  it("picks held leads whose only problem is an unknown role, researched with an older prompt", () => {
+    const rec = (id: string, over: Record<string, unknown>) => ({ id, zohoLeadId: id, status: "done", completedAt: "2026-11-10T00:00:00Z", requestedAt: "2026-11-10T00:00:00Z",
+      promptVersion: "old", data: { company: { found: true } }, gate: { outcome: "hold", reasons: ["dm_unknown"] }, ...over }) as never;
+    expect(outdatedRoleUnknown([
+      rec("A", {}),
+      rec("B", { data: { company: { found: false } } }),
+      rec("C", { gate: { outcome: "hold", reasons: ["not_decision_maker"] } }),
+      rec("D", { gate: { outcome: "pass", reasons: [] } }),
+    ])).toEqual(["A"]);
+  });
+});

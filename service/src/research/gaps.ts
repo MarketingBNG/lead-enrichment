@@ -48,6 +48,20 @@ export function researchGaps(records: ResearchRecord[]): GapReport {
 }
 
 /** Leads whose latest completed research passed but predates the current research checks. Newest first. */
+/** Held only because the role is unknown (company found), researched before the current checks (website, Apollo title). */
+export function outdatedRoleUnknown(records: ResearchRecord[]): string[] {
+  const latest = new Map<string, ResearchRecord>();
+  for (const r of records) {
+    if (r.status !== "done" || !r.data) continue;
+    const cur = latest.get(r.zohoLeadId);
+    if (!cur || (r.completedAt ?? "") > (cur.completedAt ?? "")) latest.set(r.zohoLeadId, r);
+  }
+  return [...latest.values()]
+    .filter((r) => r.gate?.outcome === "hold" && r.data!.company.found && (r.gate.reasons ?? []).includes("dm_unknown") && r.promptVersion !== RESEARCH_PROMPT_VERSION)
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
+    .map((r) => r.zohoLeadId);
+}
+
 export function outdatedPassed(records: ResearchRecord[]): string[] {
   const latest = new Map<string, ResearchRecord>();
   for (const r of records) {

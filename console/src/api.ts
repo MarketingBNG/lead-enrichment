@@ -119,5 +119,6 @@ export const api = {
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
   overview: () => request<Overview>("GET", "/sapi/overview"),
   enrichReady: () => request<{ waiting: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/enrichment/enrich-ready", {}),
+  refreshRoleUnknown: () => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-role-unknown", {}),
   refreshPassed: (limit = 100) => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-passed", { limit }),
 };

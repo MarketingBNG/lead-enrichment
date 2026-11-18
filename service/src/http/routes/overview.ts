@@ -7,7 +7,7 @@ import type { LlmUsage } from "../../ports/index.js";
 import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.js";
 import { latestAudit } from "../../research/audit.js";
 import { tierOfPriority } from "../../core/gate.js";
-import { outdatedPassed, researchGaps } from "../../research/gaps.js";
+import { outdatedPassed, outdatedRoleUnknown, researchGaps } from "../../research/gaps.js";
 import { enrichReady, readyWithoutEmail } from "../../enrichment/ready.js";
 import { evaluateLead } from "../../research/orchestrator.js";
 import { isSalesperson, user } from "./access.js";
@@ -51,6 +51,18 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Body: { limit?: number } | undefined }>("/enrichment/enrich-ready", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
     return enrichReady(deps, user(req).id, Math.max(1, Math.min(200, Number(req.body?.limit ?? 200))));
+  });
+  api.post("/research/refresh-role-unknown", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
+    const ids = outdatedRoleUnknown(await deps.stores.research.sampleDone(since, 20_000));
+    const out = { outdated: ids.length, queued: 0, skipped: 0, capped: false };
+    for (const id of ids) {
+      const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true });
+      if (r.status === "research_capped") { out.capped = true; break; }
+      if (r.status === "queued") out.queued++; else out.skipped++;
+    }
+    return out;
   });
   api.post("/research/recheck-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
@@ -104,6 +116,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
       gaps: researchGaps(sample),
       readyWithoutEmail: (await readyWithoutEmail(deps)).length,
+      roleUnknownOutdated: outdatedRoleUnknown(await deps.stores.research.sampleDone(new Date(now.getTime() - 365 * 86_400_000).toISOString(), 20_000)).length,
       outdatedPassed: outdatedPassed(await deps.stores.research.sampleDone(new Date(now.getTime() - 120 * 86_400_000).toISOString(), 5000)).length,
       ready,
     };
