@@ -181,6 +181,8 @@ export const EnrichmentConfig = z.object({
     twoSourceRule: z.boolean().default(true),
     /** A lead that would pass but whose research is low-confidence is held as "needs_review" for a person to check. */
     reviewLowConfidence: z.boolean().default(true),
+    /** Role unknown but the company scores at least this: send to a person ("needs_review") instead of a plain hold. 0 = off. */
+    reviewUnknownRoleAtScore: z.number().int().min(0).max(100).default(70),
     freeMailDomains: z.array(z.string()).default([
       "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "hotmail.com", "outlook.com",
       "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me", "rediffmail.com", "rediff.com",

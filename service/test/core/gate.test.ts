@@ -110,6 +110,12 @@ describe("decideGate", () => {
     const y = lead({ title: "Manager", email: "a@gmail.com", company: "" });
     expect(triage(y, cfg).holdReasons).toContain("insufficient_data");
   });
+  it("strong company with only an unknown role goes to review", () => {
+    const x = lead({ title: "", email: "info@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now });
+    expect(g.preScore).toBeGreaterThanOrEqual(70);
+    expect(g.reasons).toEqual(["dm_unknown", "needs_review"]);
+  });
   it("holds an unknown role by default", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");
