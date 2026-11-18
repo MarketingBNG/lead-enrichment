@@ -13,6 +13,7 @@ import { evaluateLead } from "../../research/orchestrator.js";
 import { isSalesperson, user } from "./access.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
+import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
 import { regateHeld } from "../../research/regate.js";
 
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
@@ -62,6 +63,26 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       if (r.status === "research_capped") { out.capped = true; break; }
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
+    return out;
+  });
+  /** One-off: research again every held lead whose research predates the current prompt (site reading + Apollo title). */
+  api.post<{ Body: { limit?: number } | undefined }>("/research/rerun-held", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const limit = Math.min(Math.max(Number(req.body?.limit ?? 500), 1), 1000);
+    const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
+    const latest = new Map<string, { id: string; at: string; hold: boolean; v: string }>();
+    for (const r of await deps.stores.research.sampleDone(since, 20_000)) {
+      const cur = latest.get(r.zohoLeadId);
+      if (!cur || r.requestedAt > cur.at) latest.set(r.zohoLeadId, { id: r.id, at: r.requestedAt, hold: r.gate?.outcome === "hold", v: r.promptVersion ?? "" });
+    }
+    const ids = [...latest].filter(([, r]) => r.hold && r.v < RESEARCH_PROMPT_VERSION).map(([id]) => id).slice(0, limit);
+    const out = { eligible: ids.length, queued: 0, skipped: 0, capped: false };
+    for (const id of ids) {
+      const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: false, dailyCapOverride: 10_000 });
+      if (r.status === "research_capped") { out.capped = true; break; }
+      if (r.status === "queued") out.queued++; else out.skipped++;
+    }
+    deps.log.info(out, "re-research of held leads queued");
     return out;
   });
   api.post("/research/recheck-held", async (req) => {

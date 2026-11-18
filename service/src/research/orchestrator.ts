@@ -28,6 +28,8 @@ export interface EvaluateOptions {
   lead?: Lead | ListedLead;
   /** Refresh only: update the research but never spend Apollo/Clay credits again. */
   noEnrich?: boolean;
+  /** One-off bulk runs (manager/ops): use this daily cap instead of the reason's cap. The monthly cap still applies. */
+  dailyCapOverride?: number;
 }
 export type ResearchDeps = EnrichDeps & Pick<Deps, "llm">;
 
@@ -115,7 +117,7 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   }
 
   if (await researchUsedThisMonth(deps) >= cfg.research.monthlyCap) return { status: "research_capped" };
-  if (!(await deps.stores.enrichment.reserveCredit("research", day, opts.reason, researchCapFor(deps, opts.reason)))) {
+  if (!(await deps.stores.enrichment.reserveCredit("research", day, opts.reason, opts.dailyCapOverride ?? researchCapFor(deps, opts.reason)))) {
     return { status: "research_capped" };
   }
   const { record, created } = await deps.stores.research.create({ ...base, status: "requested" });
