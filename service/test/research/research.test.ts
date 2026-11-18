@@ -157,6 +157,21 @@ describe("evaluateLead: research", () => {
     expect((await regateHeld(t.deps)).checked).toBe(0); // once per rules version
   });
 
+  it("re-check refreshes the tier of an already-passed lead without re-queueing it", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new", noEnrich: true });
+    await t.drain();
+    const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
+    await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, preScore: 1, priority: "P3" }); // scored by older rules
+    const r = await regateHeld(t.deps);
+    expect(r.retiered).toBe(1);
+    expect(r.nowPass).toEqual([]);
+    expect((await t.deps.stores.research.get(rec.id))!.gate!.preScore).toBe(rec.gate!.preScore);
+    await t.drain();
+    expect(await t.deps.stores.enrichment.forLead("L1")).toEqual([]);
+  });
+
   it("saves credits: a passed lead that gave a work email on its company domain is not sent to Apollo", async () => {
     const t = setupEnrichment({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall", skipWhenWorkEmail: true } } as never });
     t.crm.addLead({ id: "W", lastName: "Rao", firstName: "Asha", company: "Acme", title: "CFO", email: "asha@acme.com", domain: "acme.com", country: "US", employeeCount: 50, industry: "Software" });
