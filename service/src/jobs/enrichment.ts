@@ -9,6 +9,7 @@
  */
 import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
+import { decideGate, triage } from "../core/gate.js";
 import { regateHeld, retryNotFoundWithSite } from "../research/regate.js";
 import { evaluateLead, recentlyResearched, researchCapFor } from "../research/orchestrator.js";
 
@@ -76,8 +77,27 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
   return { scanned, queued, remaining };
 }
 
+/**
+ * Research stuck in "requested" for over an hour (the service restarted mid-call): mark it failed so the lead
+ * leaves "Researching" and is retried automatically (the usual failed-research retry).
+ */
+export async function failStuckResearch(deps: Deps): Promise<number> {
+  const stuck = await deps.stores.research.stuckRequested(new Date(deps.clock.now().getTime() - 3_600_000).toISOString());
+  let n = 0;
+  for (const rec of stuck) {
+    const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
+    const tier0 = lead ? triage(lead, deps.config) : { dm: "unknown" as const, holdReasons: [] };
+    const base = lead ? decideGate({ lead, tier0, cfg: deps.config, now: deps.clock.now() }) : undefined;
+    const gate = base ? { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] } : undefined;
+    if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: "timed out (no result within an hour); retried automatically" })) n++;
+  }
+  if (n) deps.log.warn({ count: n }, "stuck research marked failed");
+  return n;
+}
+
 /** Backfill with the research gate: spends what is left of today's research backfill cap. */
 async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: number; remaining: number }> {
+  await failStuckResearch(deps).catch((err) => deps.log.warn({ err: String(err) }, "stuck research sweep failed"));
   // Free: after a gate-rule change, re-check held leads against their stored research (once per rules version).
   await regateHeld(deps).catch((err) => deps.log.warn({ err: String(err) }, "re-check of held leads failed"));
   // Up to half of today's backfill research: "company not found" holds whose website actually loads.

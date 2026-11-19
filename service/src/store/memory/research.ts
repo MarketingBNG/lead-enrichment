@@ -56,6 +56,9 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
       return true;
     },
     async clearDispatched(id) { const cur = rows.get(id); if (cur) delete cur.dispatchedAt; },
+    async stuckRequested(beforeIso) {
+      return [...rows.values()].filter((r) => r.status === "requested" && r.requestedAt < beforeIso).map(clone);
+    },
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       for (const r of rows.values()) out[r.status]++;

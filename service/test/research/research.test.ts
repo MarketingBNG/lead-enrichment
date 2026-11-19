@@ -1,3 +1,4 @@
+import { failStuckResearch } from "../../src/jobs/enrichment.js";
 import { regateHeld } from "../../src/research/regate.js";
 import { describe, expect, it } from "vitest";
 import { setupEnrichment, ZOHO_WRITE_METHODS } from "../enrichment/helpers.js";
@@ -123,6 +124,17 @@ describe("evaluateLead: research", () => {
     await t.drain();
     expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "failed", gate: { outcome: "hold", reasons: expect.arrayContaining(["research_failed"]) } });
     expect(t.apollo.calls).toHaveLength(0);
+  });
+
+  it("research stuck in 'requested' for over an hour is marked failed (leaves Researching, retried later)", async () => {
+    const { t, add } = setup();
+    add("L1");
+    const advance = (ms: number) => (t as unknown as { clock: { advance(ms: number): void } }).clock.advance(ms);
+    await t.deps.stores.research.create({ zohoLeadId: "L1", requestKey: "research:L1:x", reason: "backfill", day: "2026-01-01", status: "requested" });
+    expect(await failStuckResearch(t.deps)).toBe(0);
+    advance(3_600_001);
+    expect(await failStuckResearch(t.deps)).toBe(1);
+    expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "failed", gate: { reasons: expect.arrayContaining(["research_failed"]) } });
   });
 
   it("a failed research is retried after an hour (same day), not shown with guessed hold reasons, and stops after 3 failures", async () => {

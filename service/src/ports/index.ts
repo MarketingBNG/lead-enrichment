@@ -452,6 +452,8 @@ export interface ResearchStore {
   markDispatched(id: string): Promise<boolean>;
   clearDispatched(id: string): Promise<void>;
   countByStatus(): Promise<Record<ResearchStatus, number>>;
+  /** Research still "requested" that was requested before this time (stuck: e.g. the service restarted mid-call). */
+  stuckRequested(beforeIso: string): Promise<ResearchRecord[]>;
   /** Replaces a completed record's gate (re-check of held leads under new rules). */
   setGate(id: string, gate: import("../core/gate.js").GateResult): Promise<void>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */

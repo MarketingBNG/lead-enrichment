@@ -68,6 +68,10 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       return r.rowCount === 1;
     },
     async clearDispatched(id) { await q("UPDATE lead_research SET dispatched_at=NULL WHERE id=$1", [id]); },
+    async stuckRequested(beforeIso) {
+      const r = await q("SELECT * FROM lead_research WHERE status='requested' AND requested_at < $1 ORDER BY requested_at LIMIT 200", [beforeIso]);
+      return r.rows.map(toRecord);
+    },
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       const r = await q("SELECT status, count(*)::int AS n FROM lead_research GROUP BY status");

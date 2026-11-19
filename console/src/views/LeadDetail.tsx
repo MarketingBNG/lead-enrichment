@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
 import { href, useRoute } from "../router";
-import type { DecisionMakerContact, LeadDetail, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
+import type { Confidence, DecisionMakerContact, LeadDetail, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -269,6 +269,19 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
 }
 
 const FACT_LABEL: Record<VerifiedFact, string> = { company: "Company", usPresence: "US presence", indiaPresence: "India presence", pocRole: "Contact's role" };
+/**
+ * Confidence in the COMPANY facts only. The overall research confidence also needs the contact's role confirmed twice,
+ * so an unverified contact used to pull every company card down to "medium"/"low".
+ */
+function companyConfidence(d: ResearchData): Confidence {
+  if (!d.company.found) return "low";
+  const reg = d.verification?.registry;
+  const regOk = reg?.found === "yes" && !/struck|strike|dissolv|inactive|liquidat|closed|defunct/i.test(reg.status ?? "");
+  const twoSources = d.check?.verified.includes("company") ?? new Set(d.verification?.companySources ?? []).size >= 2;
+  if (twoSources && (regOk || d.check?.verified.some((f) => f === "usPresence" || f === "indiaPresence"))) return "high";
+  if (twoSources || regOk) return "medium";
+  return d.confidence === "high" ? "medium" : d.confidence;
+}
 const httpUrl = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u : null);
 
 /** Registry record + which facts have 2+ independent sources (older research has neither). */
@@ -365,7 +378,7 @@ export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, l
     <div className={narrow ? "flex flex-col gap-4" : "grid gap-4 lg:grid-cols-2"}>
       <Card>
         <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={rec.data.confidence} />{fb("company")}</CardTitle>
+          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={companyConfidence(rec.data)} />{fb("company")}</CardTitle>
           <CardDescription>AI research from public web sources. Verify before you rely on it.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
