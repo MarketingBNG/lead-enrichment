@@ -14,6 +14,7 @@
 import { latestAudit } from "../../research/audit.js";
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
+import type { ListedLead } from "../../ports/index.js";
 import { HttpError } from "../types.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
@@ -24,6 +25,8 @@ import { companyDomainOf } from "../../core/gate.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
+/** With a Sales-OS-side filter on, read at most this many Zoho pages (200 leads each) per request. */
+const MAX_SCAN = 10;
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
   const d = done?.data;
@@ -63,41 +66,57 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
     const from = q.from && day.test(q.from) ? new Date(Date.parse(`${q.from}T00:00:00+05:30`) - 1000).toISOString() : undefined;
     const to = q.to && day.test(q.to) ? new Date(Date.parse(`${q.to}T00:00:00+05:30`) + 86_400_000).toISOString() : undefined;
-    const r = await deps.crm.listLeads({
+    const base = {
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
       ...(q.status ? { status: String(q.status) } : {}),
       ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
       ...(from ? { createdAfter: from } : {}),
       ...(to ? { createdBefore: to } : {}),
-      cursor: q.cursor ?? null, limit: PAGE, order: "created_desc",
-    });
+      order: "created_desc" as const,
+    };
     const names = await ownerNames();
-    const ids = r.items.map((l) => l.id);
-    const [hist, rhist] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids)]);
-    let items = r.items.map((l) => {
-      const h = hist[l.id] ?? [];
-      const done = lastDone(h);
-      return {
-        ...l,
-        ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
-        research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
-        enrichment: {
-          status: h[0]?.status ?? "none",
-          lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,
-          providers: [...new Set(h.filter((x) => x.status === "done").map((x) => x.provider))],
-        },
-      };
-    });
-    // Applied to the current page only (enrichment lives in Sales OS, not in Zoho).
-    if (q.enriched === "yes") items = items.filter((i) => i.enrichment.lastEnrichedAt !== null);
-    if (q.enriched === "no") items = items.filter((i) => i.enrichment.lastEnrichedAt === null);
-    if (q.gate === "pass" || q.gate === "hold") items = items.filter((i) => i.research.gate === q.gate);
-    if (q.gate === "pending") items = items.filter((i) => i.research.status === "requested");
-    if (q.gate === "review") items = items.filter((i) => i.research.gate === "hold" && i.research.reasons.includes("needs_review"));
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
-    if (tierP) items = items.filter((i) => i.research.priority === tierP);
-    if (q.gate === "none") items = items.filter((i) => i.research.status === "none");
-    return { items, nextCursor: r.nextCursor };
+    // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
+    // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
+    const filtering = !!(q.enriched || q.gate || tierP);
+    const keep = (i: Row): boolean => {
+      if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
+      if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
+      if ((q.gate === "pass" || q.gate === "hold") && i.research.gate !== q.gate) return false;
+      if (q.gate === "pending" && i.research.status !== "requested") return false;
+      if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review"))) return false;
+      if (q.gate === "none" && i.research.status !== "none") return false;
+      if (tierP && i.research.priority !== tierP) return false;
+      return true;
+    };
+    type Row = Awaited<ReturnType<typeof decorate>>[number];
+    async function decorate(leads: ListedLead[]) {
+      const ids = leads.map((l) => l.id);
+      const [hist, rhist] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids)]);
+      return leads.map((l) => {
+        const h = hist[l.id] ?? [];
+        const done = lastDone(h);
+        return {
+          ...l,
+          ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
+          research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
+          enrichment: {
+            status: h[0]?.status ?? "none",
+            lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,
+            providers: [...new Set(h.filter((x) => x.status === "done").map((x) => x.provider))],
+          },
+        };
+      });
+    }
+    let cursor: string | null = q.cursor ?? null;
+    const items: Row[] = [];
+    for (let scan = 0; scan < (filtering ? MAX_SCAN : 1); scan++) {
+      const r = await deps.crm.listLeads({ ...base, cursor, limit: filtering ? 200 : PAGE });
+      items.push(...(await decorate(r.items)).filter(keep));
+      cursor = r.nextCursor;
+      if (!cursor || items.length >= PAGE) break;
+    }
+    return { items, nextCursor: cursor };
   });
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
