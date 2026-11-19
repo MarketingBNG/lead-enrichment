@@ -166,8 +166,13 @@ describe("decideGate", () => {
     expect(g.reasons).not.toContain("gate:not_job_seeker");
     expect(g.outcome).toBe("pass");
   });
-  it("holds an India-only company with no US presence", () => {
+  it("shipped config: an India-only company with no US presence is a prospect (US incorporation)", () => {
     const x = lead({ title: "Founder", email: "a@acme.in", country: "India", employeeCount: 20, industry: "Software" });
+    expect(decideGate({ lead: x, tier0: triage(x, shipped), research: research({ us: "no" }), cfg: shipped, now }).reasons).not.toContain("no_us_presence");
+  });
+  it("holds an India-only company with no US presence when the rule is on", () => {
+    const x = lead({ title: "Founder", email: "a@acme.in", country: "India", employeeCount: 20, industry: "Software" });
+    const cfg = { ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, requireUsPresence: true } } };
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "no" }), cfg, now }).reasons).toContain("no_us_presence");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "unknown" }), cfg, now }).reasons).not.toContain("no_us_presence");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "likely" }), cfg, now }).reasons).not.toContain("no_us_presence");
@@ -216,7 +221,8 @@ describe("US link", () => {
     const x = lead({ title: "CEO", email: "info@acme.com", country: "India" });
     const r = research({ dm: "yes", us: "unknown" });
     r.company.crossBorderEvidence = [];
-    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now }).reasons).toContain("no_us_link");
+    const on = { ...cfg, enrichment: { ...cfg.enrichment, gate: { ...cfg.enrichment.gate, requireUsLink: true } } };
+    expect(decideGate({ lead: x, tier0: triage(x, on), research: r, cfg: on, now }).reasons).toContain("no_us_link");
   });
   it("a US lead needs no extra link", () => {
     const x = lead({ title: "CEO", email: "info@acme.com", country: "US" });

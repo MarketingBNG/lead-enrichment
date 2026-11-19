@@ -31,8 +31,8 @@ gate:
   holdOnFailedGates: [not_job_seeker]
   maxEmployees: 1000           # hold bigger companies (in-house finance team); 0 = off
   holdPublicCompanies: true    # hold listed companies found by research
-  requireUsLink: true          # hold when US presence is unknown and there is no cross-border evidence (non-US leads)
-  requireUsPresence: true      # hold only when research finds clear evidence of NO US presence ("unknown" passes); false = off
+  requireUsLink: false         # off: India-only businesses are prospects (we also incorporate Indian businesses in the US)
+  requireUsPresence: false     # off: US incorporation for India-only businesses is our main service; true = hold when research finds NO US presence
   twoSourceRule: true          # a fact needs 2+ independent sites (or an official registry record); one source = "likely"
   reviewLowConfidence: true    # would pass but research is low-confidence -> held as "needs human check"
 
