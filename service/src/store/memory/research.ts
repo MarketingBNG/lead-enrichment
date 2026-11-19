@@ -56,6 +56,15 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
       return true;
     },
     async clearDispatched(id) { const cur = rows.get(id); if (cur) delete cur.dispatchedAt; },
+    async leadIdsByGate(f) {
+      const latest = new Map<string, ResearchRecord>();
+      for (const r of rows.values()) { const p = latest.get(r.zohoLeadId); if (!p || r.requestedAt >= p.requestedAt) latest.set(r.zohoLeadId, r); }
+      return [...latest.values()].filter((r) =>
+        (f.gate === "pending" ? r.status === "requested"
+          : f.gate === "review" ? r.gate?.outcome === "hold" && r.gate.reasons.includes("needs_review")
+          : !f.gate || r.gate?.outcome === f.gate) && (!f.priority || r.gate?.priority === f.priority))
+        .sort((a, b) => (b.gate?.preScore ?? -1) - (a.gate?.preScore ?? -1) || b.requestedAt.localeCompare(a.requestedAt)).map((r) => r.zohoLeadId);
+    },
     async stuckRequested(beforeIso) {
       return [...rows.values()].filter((r) => r.status === "requested" && r.requestedAt < beforeIso).map(clone);
     },

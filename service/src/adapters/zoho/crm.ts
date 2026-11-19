@@ -546,6 +546,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (o.excludeStatuses?.length) where.push(`(${statusF} not in (${o.excludeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.excludeConverted && lf.converted) where.push(`${lf.converted} = false`);
       if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
+      if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");
       if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);
       if (o.createdBefore) where.push(`Created_Time < ${coqlStr(toZohoDateTime(o.createdBefore))}`);
       // COQL has no documented LIKE escape: strip the % and _ wildcards so the term matches literally.

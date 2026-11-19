@@ -108,6 +108,23 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         };
       });
     }
+    // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
+    // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
+    const dbGate = q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" ? q.gate : undefined;
+    if ((dbGate || tierP) && (!q.cursor || q.cursor.startsWith("db:"))) {
+      const all = await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) });
+      let pos = q.cursor ? parseInt(q.cursor.slice(3), 10) || 0 : 0;
+      const found: Row[] = [];
+      while (pos < all.length && found.length < PAGE) {
+        const ids = all.slice(pos, pos + 50);
+        pos += ids.length;
+        const r = await deps.crm.listLeads({ ...base, ids, limit: 200 });
+        const order = new Map(ids.map((id, i) => [id, i]));
+        r.items.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+        found.push(...(await decorate(r.items)).filter(keep));
+      }
+      return { items: found, nextCursor: pos < all.length ? `db:${pos}` : null };
+    }
     let cursor: string | null = q.cursor ?? null;
     const items: Row[] = [];
     for (let scan = 0; scan < (filtering ? MAX_SCAN : 1); scan++) {

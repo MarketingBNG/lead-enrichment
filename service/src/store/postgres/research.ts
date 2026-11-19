@@ -68,6 +68,17 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       return r.rowCount === 1;
     },
     async clearDispatched(id) { await q("UPDATE lead_research SET dispatched_at=NULL WHERE id=$1", [id]); },
+    async leadIdsByGate(f) {
+      const where: string[] = []; const args: unknown[] = [];
+      if (f.gate === "pending") where.push("status = 'requested'");
+      else if (f.gate === "review") where.push("gate->>'outcome' = 'hold' AND gate->'reasons' ? 'needs_review'");
+      else if (f.gate) { args.push(f.gate); where.push(`gate->>'outcome' = $${args.length}`); }
+      if (f.priority) { args.push(f.priority); where.push(`gate->>'priority' = $${args.length}`); }
+      const r = await q(
+        `SELECT zoho_lead_id FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research ORDER BY zoho_lead_id, requested_at DESC) l
+          ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY (gate->>'preScore')::int DESC NULLS LAST, requested_at DESC`, args);
+      return (r.rows as Row[]).map((x) => String(x.zoho_lead_id));
+    },
     async stuckRequested(beforeIso) {
       const r = await q("SELECT * FROM lead_research WHERE status='requested' AND requested_at < $1 ORDER BY requested_at LIMIT 200", [beforeIso]);
       return r.rows.map(toRecord);

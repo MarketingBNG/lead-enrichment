@@ -74,6 +74,8 @@ export interface ListLeadsOptions {
   excludeStatuses?: string[];
   excludeConverted?: boolean;
   ownerId?: string;
+  /** Only these lead ids (at most 50). */
+  ids?: string[];
   /** ISO datetime: only leads created strictly after this. */
   createdAfter?: string;
   /** ISO datetime: only leads created strictly before this. */
@@ -454,6 +456,8 @@ export interface ResearchStore {
   countByStatus(): Promise<Record<ResearchStatus, number>>;
   /** Research still "requested" that was requested before this time (stuck: e.g. the service restarted mid-call). */
   stuckRequested(beforeIso: string): Promise<ResearchRecord[]>;
+  /** Lead ids whose latest research matches (gate outcome / review / researching, optional priority), best score first. */
+  leadIdsByGate(f: { gate?: "pass" | "hold" | "review" | "pending"; priority?: string }): Promise<string[]>;
   /** Replaces a completed record's gate (re-check of held leads under new rules). */
   setGate(id: string, gate: import("../core/gate.js").GateResult): Promise<void>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */
