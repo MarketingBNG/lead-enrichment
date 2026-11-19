@@ -102,6 +102,7 @@ export function applyFactCheck(data: ResearchData, r: Omit<FactCheckResult, "cor
 
 export async function factCheck(
   llm: LlmPort, cfg: AppConfig, data: ResearchData, ctx: { company: string; domain?: string; pocName: string }, now: Date,
+  task: "lead_factcheck" | "lead_factcheck_strong" = "lead_factcheck",
 ): Promise<{ data: ResearchData; result: FactCheckResult }> {
   const claims = claimsOf(data, ctx.pocName);
   const base = { checkedAt: now.toISOString(), promptVersion: FACTCHECK_PROMPT_VERSION };
@@ -112,7 +113,7 @@ export async function factCheck(
   const p = buildFactCheckPrompt(ctx.company, ctx.domain, claims, f.maxWebSearches);
   let usage: LlmUsage | undefined;
   const out = await llm.structured({
-    task: "lead_factcheck", system: p.system, prompt: p.prompt, schema: FactCheckLlmOutput, maxTokens: 4000,
+    task, system: p.system, prompt: p.prompt, schema: FactCheckLlmOutput, maxTokens: 4000,
     webSearch: { maxUses: f.maxWebSearches, toolType: cfg.enrichment.research.webSearchTool, blockedDomains: cfg.enrichment.research.blockedDomains },
     onUsage: (u) => { usage = u; },
   });

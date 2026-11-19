@@ -91,7 +91,8 @@ export const handle: Handler = async (deps, event) => {
   // Fact check before any credit is spent: only leads that would pass.
   if (gate.outcome === "pass" && r.factCheck.enabled) {
     try {
-      const fc = await factCheck(deps.llm, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now());
+      const fc = await factCheck(deps.llm, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now(),
+        gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck"); // Tier A: checked by a stronger model
       data = { ...fc.data, factCheck: fc.result };
       if (fc.result.usage && usage) usage = sumUsage(usage, fc.result.usage);
       gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });

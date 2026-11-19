@@ -210,3 +210,18 @@ describe("junk leads", () => {
     expect(j({ firstName: "Asha", lastName: "Rao" })).not.toContain("junk_lead");
   });
 });
+
+describe("US link", () => {
+  it("holds a non-US lead when US presence is unknown and there is no cross-border evidence", () => {
+    const x = lead({ title: "CEO", email: "info@acme.com", country: "India" });
+    const r = research({ dm: "yes", us: "unknown" });
+    r.company.crossBorderEvidence = [];
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now }).reasons).toContain("no_us_link");
+  });
+  it("a US lead needs no extra link", () => {
+    const x = lead({ title: "CEO", email: "info@acme.com", country: "US" });
+    const r = research({ dm: "yes", us: "unknown" });
+    r.company.crossBorderEvidence = [];
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now }).reasons).not.toContain("no_us_link");
+  });
+});

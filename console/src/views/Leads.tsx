@@ -179,6 +179,7 @@ export const REASON_LABEL: Record<string, string> = {
   public_company: "publicly listed company",
   no_us_presence: "no US presence found",
   no_real_company: "no real company (e.g. self-employed)",
+  no_us_link: "no US link found (US presence unknown, no cross-border signs)",
   junk_lead: "junk lead (test record, fake email, city or placeholder as company, or a business name as the person)",
   company_inactive: "company closed per registry (struck off / dissolved)",
   fact_check_failed: "fact check found the company facts wrong",

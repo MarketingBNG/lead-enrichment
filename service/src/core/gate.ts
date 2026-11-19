@@ -193,7 +193,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-19.junk-leads";
+export const GATE_RULES_VERSION = "2026-11-20.us-link";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -234,12 +234,16 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (rule && getPath(pre, rule.field) === undefined) continue;
     if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
   }
-  if (a.research && !a.research.company.found && !a.tier0.companyDomain) reasons.push("company_not_found");
+  // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
+  if (a.research && !a.research.company.found) reasons.push("company_not_found");
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
   if (g.requireUsPresence && a.research && normalizeCountry(a.lead.country) !== "US"
     && a.research.company.usPresence === "no") reasons.push("no_us_presence");
+  // We sell US-India cross-border finance: a pass needs some US link (US lead, US presence yes/likely, or US-expansion signs).
+  if (g.requireUsLink && a.research && normalizeCountry(a.lead.country) !== "US" && a.research.company.usPresence === "unknown"
+    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion") && !(a.research.company.crossBorderEvidence ?? []).length) reasons.push("no_us_link");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
   if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");

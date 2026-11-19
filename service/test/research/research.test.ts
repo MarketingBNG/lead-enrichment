@@ -70,7 +70,7 @@ describe("evaluateLead: research", () => {
     const res = (await t.deps.stores.research.forLead("L1"))[0]!;
     expect(res).toMatchObject({ status: "done", gate: { outcome: "pass", basis: "research", dm: "decision_maker" } });
     expect(res.usage?.requests).toBe(2); // research + fact check
-    expect(t.llm.callsFor("lead_factcheck")).toHaveLength(1);
+    expect(t.llm.callsFor("lead_factcheck_strong")).toHaveLength(1);
     expect(res.data?.factCheck).toMatchObject({ contradicted: 0, failed: false });
     expect(t.apollo.calls).toHaveLength(1);
     // Apollo's fake result has title but no phone / LinkedIn => Clay follows.
@@ -82,7 +82,7 @@ describe("evaluateLead: research", () => {
   it("fact check: wrong company facts hold the lead before any Apollo credit", async () => {
     const { t, add } = setup();
     add("L1");
-    t.llm.setResponder("lead_factcheck", () => ({ results: [{ id: "company", verdict: "contradicted", note: "different company", sourceUrl: null }] }));
+    t.llm.setResponder("lead_factcheck_strong", () => ({ results: [{ id: "company", verdict: "contradicted", note: "different company", sourceUrl: null }] }));
     await evaluateLead(t.deps, "L1", { reason: "new" });
     await t.drain();
     const res = (await t.deps.stores.research.forLead("L1"))[0]!;
@@ -93,7 +93,7 @@ describe("evaluateLead: research", () => {
   it("fact check: an error holds the lead for a human instead of spending credits", async () => {
     const { t, add } = setup();
     add("L1");
-    t.llm.setResponder("lead_factcheck", () => { throw new Error("boom"); });
+    t.llm.setResponder("lead_factcheck_strong", () => { throw new Error("boom"); });
     await evaluateLead(t.deps, "L1", { reason: "new" });
     await t.drain();
     expect((await t.deps.stores.research.forLead("L1"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["needs_review"]) });

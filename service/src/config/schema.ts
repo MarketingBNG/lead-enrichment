@@ -177,6 +177,8 @@ export const EnrichmentConfig = z.object({
     holdPublicCompanies: z.boolean().default(true),
     /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */
     requireUsPresence: z.boolean().default(true),
+    /** Hold when US presence is unknown and research found no cross-border evidence or US-expansion sign. */
+    requireUsLink: z.boolean().default(true),
     /** Facts need 2+ independent sites (or a registry record); a "yes" with one source becomes "likely". */
     twoSourceRule: z.boolean().default(true),
     /** A lead that would pass but whose research is low-confidence is held as "needs_review" for a person to check. */
@@ -288,6 +290,8 @@ export const EnvConfig = z.object({
   LLM_MODEL: z.string().default("claude-sonnet-5-5"),
   /** Model for the per-lead research task (web search). Defaults to LLM_MODEL. */
   RESEARCH_LLM_MODEL: z.string().optional(),
+  /** Model for the Tier A fact check (default claude-sonnet-5-5). */
+  VERIFY_LLM_MODEL: z.string().optional(),
   // Alerts
   ALERT_WEBHOOK_URL: z.string().optional(),
 }).superRefine((e, ctx) => {

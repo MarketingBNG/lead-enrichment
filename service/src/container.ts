@@ -84,7 +84,10 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (overrides.llm) llm = overrides.llm;
   else if (llmOk) llm = createAnthropicLlm({
     apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log,
-    ...(has(env.RESEARCH_LLM_MODEL) ? { taskModels: { lead_research: env.RESEARCH_LLM_MODEL!, lead_factcheck: env.RESEARCH_LLM_MODEL! } } : {}),
+    taskModels: {
+      ...(has(env.RESEARCH_LLM_MODEL) ? { lead_research: env.RESEARCH_LLM_MODEL!, lead_factcheck: env.RESEARCH_LLM_MODEL! } : {}),
+      lead_factcheck_strong: has(env.VERIFY_LLM_MODEL) ? env.VERIFY_LLM_MODEL! : "claude-sonnet-5-5",
+    },
   });
   else if (prod) {
     // Optional in production: AI drafts, briefs and extraction are off; everything else runs.
