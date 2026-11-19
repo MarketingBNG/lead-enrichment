@@ -57,7 +57,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   };
   api.get("/leads/owners", async () => [...(await ownerNames()).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; cursor?: string; from?: string; to?: string; owner?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -94,6 +94,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if (q.gate === "pass" || q.gate === "hold") items = items.filter((i) => i.research.gate === q.gate);
     if (q.gate === "pending") items = items.filter((i) => i.research.status === "requested");
     if (q.gate === "review") items = items.filter((i) => i.research.gate === "hold" && i.research.reasons.includes("needs_review"));
+    const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
+    if (tierP) items = items.filter((i) => i.research.priority === tierP);
     if (q.gate === "none") items = items.filter((i) => i.research.status === "none");
     return { items, nextCursor: r.nextCursor };
   });

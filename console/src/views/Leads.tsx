@@ -405,7 +405,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
 }
 
 type GateFilter = "pass" | "hold" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; from?: string; to?: string; owner?: string };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string };
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
@@ -436,6 +436,27 @@ const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
+
+/** Type to search owners (native datalist); clearing the box shows all owners. */
+function OwnerPicker({ owners, value, onChange }: { owners: { id: string; name: string }[]; value?: string; onChange: (id?: string) => void }) {
+  const nameOf = (id?: string) => owners.find((o) => o.id === id)?.name ?? "";
+  const [text, setText] = useState(nameOf(value));
+  useEffect(() => { setText(nameOf(value)); }, [value, owners.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (t: string) => {
+    setText(t);
+    if (!t.trim()) return onChange(undefined);
+    const hit = owners.find((o) => o.name.toLowerCase() === t.trim().toLowerCase());
+    if (hit) onChange(hit.id);
+  };
+  return (
+    <>
+      <Label className="sr-only" htmlFor="l-owner">Lead owner</Label>
+      <Input id="l-owner" list="l-owner-list" className="h-9 w-48" placeholder="Any owner (type to search)" value={text}
+        onChange={(e) => pick(e.target.value)} aria-label="Lead owner" />
+      <datalist id="l-owner-list">{owners.map((o) => <option key={o.id} value={o.name} />)}</datalist>
+    </>
+  );
+}
 
 export function LeadsPage({ me }: { me: Me }) {
   const [range, setRange] = useState<Range>("all");
@@ -507,17 +528,18 @@ export function LeadsPage({ me }: { me: Me }) {
             <Input id="l-to" type="date" className="h-9 w-36" value={applied.to ?? ""} min={applied.from} onChange={(e) => set({ ...applied, to: e.target.value || undefined })} />
           </span>
         )}
+        <Label className="sr-only" htmlFor="l-tier">Tier</Label>
+        <Select value={applied.tier ?? "any"} onValueChange={(v) => set({ ...applied, tier: v === "any" ? undefined : (v as "A" | "B" | "C") })}>
+          <SelectTrigger id="l-tier" className="h-9 w-32" aria-label="Tier"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Any tier</SelectItem>
+            <SelectItem value="A">Tier A</SelectItem>
+            <SelectItem value="B">Tier B</SelectItem>
+            <SelectItem value="C">Tier C</SelectItem>
+          </SelectContent>
+        </Select>
         {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
-          <>
-            <Label className="sr-only" htmlFor="l-owner">Lead owner</Label>
-            <Select value={applied.owner ?? "any"} onValueChange={(v) => set({ ...applied, owner: v === "any" ? undefined : v })}>
-              <SelectTrigger id="l-owner" className="h-9 w-44" aria-label="Lead owner"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="any">Any owner</SelectItem>
-                {owners.data!.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </>
+          <OwnerPicker owners={owners.data!} value={applied.owner} onChange={(id) => set({ ...applied, owner: id })} />
         )}
         {(tab === "pass" || tab === "hold" || tab === "pending") && <span className="text-xs text-muted-foreground">Tab counts are for this month.</span>}
       </form>
