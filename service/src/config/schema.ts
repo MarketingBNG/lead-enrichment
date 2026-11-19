@@ -173,6 +173,27 @@ export const EnrichmentConfig = z.object({
     usExpansionBonus: z.number().int().min(0).max(50).default(15),
     /** Company found but its size is unknown (common for small Indian firms): give this partial size credit instead of 0. */
     unknownSizeCredit: z.number().int().min(0).max(30).default(15),
+    /** Bundled / multi-service ask ("All of the above", "Complete Setup", 2+ services): strongest convert sign. */
+    bundledAskBonus: z.number().int().min(0).max(50).default(20),
+    /** Research shows an investor or funding requirement driving the structure. */
+    investorBonus: z.number().int().min(0).max(50).default(15),
+    /** Only the form reason says "Easier access to funding". */
+    fundingReasonBonus: z.number().int().min(0).max(50).default(5),
+    /** Form timeline "Immediately" / "within 30 days". */
+    timelineSoonBonus: z.number().int().min(0).max(50).default(15),
+    /** Zoho Lead Source is a referral ("Ref by AA"). */
+    referralBonus: z.number().int().min(0).max(50).default(20),
+    /** Research finds a US/India filing gap (ODI/FEMA, 5472/1120, overdue returns, nexus, BE-13). */
+    complianceGapBonus: z.number().int().min(0).max(50).default(5),
+    /** Research states annual revenue above revenueBonusMinUsd. */
+    revenueBonus: z.number().int().min(0).max(50).default(5),
+    revenueBonusMinUsd: z.number().min(0).default(150_000),
+    /** Research finds the company hiring for US roles. */
+    usHiringBonus: z.number().int().min(0).max(50).default(10),
+    /** Form timeline "Exploring only" (subtracted). */
+    exploringPenalty: z.number().int().min(0).max(50).default(15),
+    /** Idea / pre-revenue stage or no website, and no company domain (subtracted). */
+    ideaStagePenalty: z.number().int().min(0).max(50).default(10),
     /** Hold companies research finds are publicly listed. */
     holdPublicCompanies: z.boolean().default(true),
     /** Hold when research finds clear evidence of no US presence ("no"; "unknown" passes) and Zoho does not say the lead is in the US. */

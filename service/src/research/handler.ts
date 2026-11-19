@@ -5,6 +5,7 @@
  *   - any other error => failed, gate held with "research_failed" (a human can still click "Enrich anyway").
  * On success the gate is decided in code; a pass enqueues enrichment (Apollo first). Nothing is written to Zoho.
  */
+import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage } from "../core/gate.js";
@@ -57,6 +58,7 @@ export const handle: Handler = async (deps, event) => {
     industryOptions: r.industryOptions,
     maxSearches: r.maxWebSearches,
     ...(site.length ? { website: site } : {}),
+    form: (({ services, reason, timeline }) => ({ services, ...(reason ? { reason } : {}), ...(timeline ? { timeline } : {}) }))(parseLeadForm(lead)),
   });
 
   let usage: LlmUsage | undefined;

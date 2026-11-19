@@ -156,6 +156,10 @@ export class OverlayCrm implements CrmPort {
     return [...remote, ...local].sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
   }
 
+  async callTimesForLeads(leadIds: string[]): Promise<Record<string, string[]>> {
+    return this.inner.callTimesForLeads ? this.inner.callTimesForLeads(leadIds.filter((id) => !isLocalId(id))) : {};
+  }
+
   async listActiveLeads(): Promise<Lead[]> {
     const remote = await this.overlayLeads(await this.inner.listActiveLeads());
     const seen = new Set(remote.map((l) => l.id));

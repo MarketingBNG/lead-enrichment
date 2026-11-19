@@ -177,7 +177,10 @@ describe("decideGate", () => {
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "unknown" }), cfg, now }).reasons).not.toContain("no_us_presence");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ us: "likely" }), cfg, now }).reasons).not.toContain("no_us_presence");
   });
-  it("holds large and listed companies", () => {
+  it("holds large and listed companies (when switched on; shipped config has both off)", () => {
+    expect(shipped.enrichment.gate.maxEmployees).toBe(0);
+    expect(shipped.enrichment.gate.holdPublicCompanies).toBe(false);
+    const cfg = { ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, maxEmployees: 1000, holdPublicCompanies: true } } };
     const big = lead({ title: "CFO", email: "a@big.com", country: "US", industry: "Software" });
     const g = decideGate({ lead: big, tier0: triage(big, cfg), research: research({ range: "1001-5000", listed: true }), cfg, now });
     expect(g.reasons).toEqual(expect.arrayContaining(["too_large", "public_company"]));

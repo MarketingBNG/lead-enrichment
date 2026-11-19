@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const DmVerdict = z.enum(["yes", "likely", "unlikely", "unknown"]);
 export const Presence = z.enum(["yes", "likely", "no", "unknown"]);
-export const TriggerType = z.enum(["funding", "finance_hiring", "us_expansion", "india_expansion", "leadership_change", "compliance_issue", "acquisition", "other"]);
+export const TriggerType = z.enum(["funding", "finance_hiring", "us_expansion", "india_expansion", "leadership_change", "compliance_issue", "compliance_gap", "us_hiring", "acquisition", "other"]);
 export const EmployeeRange = z.enum(["1-10", "11-50", "51-200", "201-500", "501-1000", "1001-5000", "5000+", "unknown"]);
 
 export const ResearchLlmOutput = z.object({
@@ -50,6 +50,10 @@ export const ResearchLlmOutput = z.object({
     publicPhone: z.string().max(1000).nullable().optional(),
     publicEmail: z.string().max(1000).nullable().optional(),
     revenueRange: z.string().max(1000).nullable().optional(),
+    /** Annual revenue in USD when a source states it (a number, e.g. 2000000), else null. */
+    annualRevenueUsd: z.number().nullable().optional(),
+    /** idea = no product/customers yet; pre_revenue = building, no revenue; operating = selling. */
+    businessStage: z.enum(["idea", "pre_revenue", "operating", "unknown"]).nullable().optional(),
     funding: z.string().max(1000).nullable().optional(),
     openFinanceRoles: z.array(z.string().max(1000)).max(10).nullable().optional(),
     recentNews: z.array(z.object({ headline: z.string().max(1000), date: z.string().max(40).nullable(), url: z.string().max(1000).nullable() })).max(10).nullable().optional(),

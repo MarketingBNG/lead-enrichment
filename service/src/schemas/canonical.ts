@@ -127,6 +127,11 @@ export const Lead = z.object({
   converted: z.boolean().default(false),
   consent: ConsentFlags.default({}),
   modifiedAt: IsoDateTime.optional(),
+  /** Zoho form answers, read only (never written back). */
+  servicesRequired: z.string().optional(),
+  description: z.string().optional(),
+  leadSource: z.string().optional(),
+  clientCategory: z.string().optional(),
 });
 export type Lead = z.infer<typeof Lead>;
 

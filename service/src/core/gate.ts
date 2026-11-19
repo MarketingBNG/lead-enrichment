@@ -12,6 +12,7 @@ import type { ListedLead } from "../ports/index.js";
 import { priorityFor, scoreIcp } from "./icp.js";
 import { getPath } from "./rules.js";
 import { normalizeCountry, normalizeDomain } from "./normalize.js";
+import { parseLeadForm, type LeadForm } from "./lead-form.js";
 
 export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
 export type GateOutcome = "pass" | "hold";
@@ -29,7 +30,13 @@ export interface GateResult {
   evaluatedAt: string;
   gateVersion: string;
 }
-export interface Tier0Result { dm: DmClass; holdReasons: string[]; companyDomain?: string }
+export interface Tier0Result {
+  dm: DmClass; holdReasons: string[]; companyDomain?: string;
+  /** Individual track: the form names a service but there is no real company (a person forming their own company / own tax need). */
+  individual?: boolean;
+  /** CA/CPA/accountant or lawyer: refers clients to us; never held for role reasons. */
+  referralPartner?: boolean;
+}
 
 const JOB_SEEKER = /\b(student|intern|job ?seeker|looking for)\b/i;
 
@@ -88,20 +95,65 @@ export function isJunkLead(lead: Pick<Lead, "company" | "firstName" | "lastName"
   return BUSINESS_WORDS.test(name);
 }
 
+// Professional title (not in-house junior staff) or an accounting/law firm name. CA/CPA only as a credential in the
+// title, never in the company (", CA" is a US state code).
+const PARTNER_TITLE = /\b(chartered accountant|certified public accountant|lawyer|advocate|attorney|solicitor)s?\b/i;
+const PARTNER_TITLE_ABBR = /^\s*(CA|CPA)\b|\b(CA|CPA)\s*$|[,|(]\s*(CA|CPA)\s*[,|)]/;
+const PARTNER_FIRM = /\b(chartered accountants|accounting firm|law (firm|office|offices|chambers)|legal (services|associates|consultants)|advocates|solicitors)\b|(&|\band) associates\b/i;
+const JUNIOR_TITLE = /\b(junior|jr\.?|assistant|associate|executive|clerk|intern|trainee|articled?)\b/i;
+/** The contact is a CA/CPA or lawyer (by title) or at an accounting/law firm: a referral partner, not a buyer to qualify by role. */
+export function isReferralPartner(lead: Pick<Lead, "title" | "company">): boolean {
+  const title = lead.title ?? "";
+  if (JUNIOR_TITLE.test(title)) return false;
+  return PARTNER_TITLE.test(title) || PARTNER_TITLE_ABBR.test(title) || PARTNER_FIRM.test(lead.company ?? "");
+}
+
+/** Only bank-account help and no India link (not India, no .in domain): we cannot help. */
+function bankAccountOnly(lead: Lead | ListedLead, form: LeadForm, companyDomain?: string): boolean {
+  if (form.services.length !== 1 || form.services[0] !== "bank_account") return false;
+  if (normalizeCountry(lead.country) === "India") return false;
+  const doms = [companyDomain, lead.email?.split("@")[1], normalizeDomain(lead.domain)].filter(Boolean) as string[];
+  return !doms.some((d) => /\.in$/i.test(d.trim()));
+}
+/** Only a visa / immigration ask, or only wealth management, and no company service tagged: not something we sell. */
+const VISA_ASK = /\b(visa|immigration|green ?card|h-?1b|eb-?5|l-?1|citizenship|work permit|pr application)\b/i;
+const WEALTH_ASK = /\b(wealth management|portfolio management|mutual funds?|investment advi[cs]\w*|stock (market|trading)|pms)\b/i;
+function onlyAsk(lead: Lead | ListedLead, form: LeadForm, re: RegExp): boolean {
+  return form.services.length === 0 && re.test(`${lead.servicesRequired ?? ""}\n${lead.description ?? ""}`);
+}
+/** NGOs, charities and coaching/course sellers (academy/institute/university/trust are deliberately NOT here). */
+const NON_PROFIT_OR_COURSE = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|foundation|charitable|charity|coaching)\b|(?<!\bof )\bcourses?\b/i;
+
 const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
 
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const g = cfg.enrichment.gate;
   const holdReasons: string[] = [];
   const dm = classifyTitle(lead.title, cfg.icp.decisionMaker);
+  const referralPartner = isReferralPartner(lead);
+  const form = parseLeadForm(lead);
   if (lead.title && JOB_SEEKER.test(lead.title)) holdReasons.push("job_seeker");
-  else if (dm === "not_decision_maker" && g.requireDecisionMaker) holdReasons.push("not_decision_maker");
+  else if (dm === "not_decision_maker" && g.requireDecisionMaker && !referralPartner) holdReasons.push("not_decision_maker");
   const companyDomain = companyDomainOf(lead, g.freeMailDomains);
+  // Individual track: the form states a service (incorporation, tax...) but there is no real company. The person is
+  // forming their own company or has their own tax need: they are the buyer, so no company/role hold.
+  let individual = false;
+  const noCompany = !lead.company?.trim() && !companyDomain;
+  const junkCompany = !noCompany && !companyDomain && isJunkCompany(lead);
+  if ((noCompany || junkCompany) && form.services.length > 0) individual = true;
   // Family-office / HNI leads often have no company: a person checks them instead of a silent "no data" hold.
-  if (!lead.company?.trim() && !companyDomain) holdReasons.push(FAMILY_OFFICE.test(`${lead.title ?? ""} ${lead.company ?? ""}`) ? "needs_review" : "insufficient_data");
-  else if (!companyDomain && isJunkCompany(lead)) holdReasons.push("no_real_company");
-  if (isJunkLead(lead)) holdReasons.push("junk_lead");
-  return { dm, holdReasons, ...(companyDomain ? { companyDomain } : {}) };
+  else if (noCompany) holdReasons.push(FAMILY_OFFICE.test(`${lead.title ?? ""} ${lead.company ?? ""}`) ? "needs_review" : "insufficient_data");
+  else if (junkCompany) holdReasons.push("no_real_company");
+  if (isJunkLead(lead) || form.spam) holdReasons.push("junk_lead");
+  if (bankAccountOnly(lead, form, companyDomain)) holdReasons.push("bank_account_only");
+  if (onlyAsk(lead, form, VISA_ASK)) holdReasons.push("visa_only");
+  if (onlyAsk(lead, form, WEALTH_ASK)) holdReasons.push("wealth_management_only");
+  if (NON_PROFIT_OR_COURSE.test(`${lead.company ?? ""}\n${lead.description ?? ""}`)) holdReasons.push("non_profit_or_course");
+  if (individual) { const i = holdReasons.indexOf("not_decision_maker"); if (i >= 0) holdReasons.splice(i, 1); }
+  return {
+    dm: individual ? "decision_maker" : dm, holdReasons, ...(companyDomain ? { companyDomain } : {}),
+    ...(individual ? { individual: true } : {}), ...(referralPartner ? { referralPartner: true } : {}),
+  };
 }
 
 const RANGE_MID: Record<string, number> = {
@@ -120,7 +172,8 @@ export function buildPreScoreInput(lead: Lead | ListedLead, now: Date, research?
     normalizeCountry(lead.country), normalizeCountry(c?.hqCountry ?? undefined),
     present(c?.usPresence) ? "US" : undefined, present(c?.indiaPresence) ? "India" : undefined,
   ].filter((x): x is string => !!x))];
-  const title = research?.poc.confirmedTitle ?? lead.title;
+  // Apollo's free people-search title fills a blank role.
+  const title = research?.poc.confirmedTitle ?? lead.title ?? research?.apolloPoc?.title ?? undefined;
   const company: EnrichedLeadInput["company"] = {
     name: lead.company?.trim() || c?.website || "unknown",
     countries,
@@ -172,6 +225,11 @@ export function emailNameHint(email: string | undefined): string | undefined {
 /** P1/P2/P3 -> sales tier A/B/C. */
 export const tierOfPriority = (p?: string | null): "A" | "B" | "C" | null => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : null);
 
+/** A US/India filing gap named in research: ODI/FEMA, Form 5472/1120, overdue or unfiled returns, nexus, BE-13. */
+const COMPLIANCE_GAP = /\b(ODI|FEMA|5472|1120|BE-?13|nexus|compliance gap)\b|\b(overdue|unfiled|not filed|late)\b.{0,30}\b(return|filing|filings|tax)/i;
+
+const INVESTOR = /\b(investors?|funding|venture|vc|raise|raising|seed round|series [a-d])\b/i;
+
 export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|wound|winding|closed|defunct|revoked|cancel)/i;
 
 const GENERIC_MAILBOX = /^(info|contact|contactus|hello|hi|hr|careers?|jobs|sales|support|admin|office|enquir(y|ies)|inquir(y|ies)|reservations?|bookings?|accounts?|billing|team|mail|marketing|pr|media|help|service|services|noreply|no-reply|webmaster|director|ceo|founder)$/i;
@@ -193,11 +251,14 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-20.us-rules-off";
+export const GATE_RULES_VERSION = "2026-11-20.form-signals";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
+  const form = parseLeadForm(a.lead);
+  const individual = !!a.tier0.individual;
+  const partner = a.tier0.referralPartner ?? isReferralPartner(a.lead);
   let combined = combineDm(a.tier0.dm, a.research);
   // Apollo's free search title for this person is an independent second source: it settles "unknown",
   // and a junior Apollo title against a guessed ("likely") web verdict sends the lead to a person.
@@ -207,8 +268,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
   const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
-  const { dm, source } = ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
-  if (g.requireDecisionMaker) {
+  const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
+    : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
+  if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
+  if (g.requireDecisionMaker && !partner) {
     if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
     if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
@@ -219,14 +282,42 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
   const knownSize = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   const sizeUnknown = knownSize === undefined && a.research?.company.found === true && g.unknownSizeCredit > 0;
+  // Form answers and research facts that predict conversion (docs/lead-conversion-signals.md).
+  const soon = form.timeline === "now" || form.timeline === "30d";
+  const exploring = form.timeline === "exploring";
+  const referral = form.source === "referral";
+  const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
+    || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
+  const revenue = a.research?.details?.annualRevenueUsd;
+  const bigRevenue = typeof revenue === "number" && revenue > g.revenueBonusMinUsd;
+  const usHiring = triggers.some((t) => t.type === "us_hiring");
+  const stage = a.research?.details?.businessStage;
+  const ideaStage = !!a.research && !a.tier0.companyDomain && (stage === "idea" || stage === "pre_revenue" || !a.research.company.website);
+  // Bundled / multi-service ask is the strongest convert sign (Canada is a geography, not a second service).
+  const svc = form.services.filter((x) => x !== "canada");
+  const bundled = svc.includes("all") || svc.length >= 2;
+  // Investor or funding requirement driving the structure (research), weaker when only the form reason says funding.
+  const investorResearch = triggers.some((t) => t.type === "funding") || !!a.research?.details?.funding
+    || (a.research?.company.signals ?? []).some((x) => INVESTOR.test(x));
+  const investorForm = !investorResearch && form.reason === "funding";
+  const formBonus = (bundled ? g.bundledAskBonus : 0) + (investorResearch ? g.investorBonus : 0) + (investorForm ? g.fundingReasonBonus : 0)
+    + (soon ? g.timelineSoonBonus : 0) + (referral ? g.referralBonus : 0) + (complianceGap ? g.complianceGapBonus : 0)
+    + (bigRevenue ? g.revenueBonus : 0) + (usHiring ? g.usHiringBonus : 0) - (exploring ? g.exploringPenalty : 0) - (ideaStage ? g.ideaStagePenalty : 0);
   const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0)
-    + (triggers.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0);
-  const score = Math.min(100, base.score + bonus);
+    + (triggers.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0) + formBonus;
+  const score = Math.max(0, Math.min(100, base.score + bonus));
+  // Individual track: tier from the form, not the company score (there is no company to score).
+  // Personal cross-border tax converts better than incorporation-only: tax_accounting is P2 at minimum.
+  const priority: Priority = individual ? (soon || referral ? "P1" : exploring && !form.services.includes("tax_accounting") ? "P3" : "P2") : bonus ? priorityFor(score, a.cfg.icp) : base.priority;
   const icp = {
-    ...base, score, priority: bonus ? priorityFor(score, a.cfg.icp) : base.priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : [])],
+    ...base, score, priority,
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []),
+      ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
+      ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
+      ...(bigRevenue ? ["revenue_over_min"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
+      ...(individual ? ["individual_track"] : []), ...(partner ? ["referral_partner"] : [])],
   };
-  if (icp.score < g.minPreScore) reasons.push("pre_score_below_min");
+  if (icp.score < g.minPreScore && !individual) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
   const pre = buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain);
   for (const f of icp.failedGates) {
@@ -235,7 +326,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
   }
   // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
-  if (a.research && !a.research.company.found) reasons.push("company_not_found");
+  if (a.research && !a.research.company.found && !individual) reasons.push("company_not_found");
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
@@ -250,7 +341,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Unreadable name and the contact's role is not backed by 2 independent sources: a person must check who this is.
   if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
     && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
-  if (apolloConflict) reasons.push("apollo_title_conflict");
+  if (apolloConflict && !partner) reasons.push("apollo_title_conflict");
   // Strong company, only the contact's role is unknown: a person decides (seconds) instead of losing the lead.
   if (g.reviewUnknownRoleAtScore > 0 && icp.score >= g.reviewUnknownRoleAtScore && reasons.length === 1 && reasons[0] === "dm_unknown") reasons.push("needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.

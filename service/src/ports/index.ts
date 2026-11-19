@@ -112,6 +112,8 @@ export interface CrmPort {
   listUsers(): Promise<CrmUser[]>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
+  /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
+  callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;
   /** true when this CRM never writes upstream (OverlayCrm in ZOHO_READ_ONLY mode): email cannot be system-sent. */
   readonly readOnly?: boolean;

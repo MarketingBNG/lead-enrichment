@@ -215,6 +215,10 @@ export interface LeadRow {
   createdAt?: string;
   enrichment?: { status: EnrichmentStatus; lastEnrichedAt: string | null; providers: EnrichmentProvider[] };
   research?: ResearchSummary;
+  servicesRequired?: string; description?: string; leadSource?: string; clientCategory?: string;
+  form?: LeadForm;
+  referralPartner?: boolean;
+  followUp?: { calls: number; lastCallAt: string | null; due: boolean };
   [k: string]: unknown;
 }
 
@@ -232,7 +236,11 @@ export interface ResearchSummary {
   dm: DmClass | null; reasons: string[]; researchedAt: string | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }
-export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "acquisition" | "other";
+export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "compliance_gap" | "us_hiring" | "acquisition" | "other";
+/** Mirrors service core/lead-form.ts LeadForm. */
+export interface LeadForm {
+  services: string[]; reason?: string; timeline?: string; source: string; referrer?: string; spam: boolean; individual: boolean;
+}
 export type Presence = "yes" | "likely" | "no" | "unknown";
 export interface Overview {
   month: string;

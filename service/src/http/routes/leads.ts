@@ -1,6 +1,7 @@
 /**
  * Zoho leads (read-only) with Sales OS enrichment.
- *   GET  /api/leads?search=&status=&enriched=yes|no&cursor=   salesperson: own leads only
+ *   GET  /api/leads?search=&status=&enriched=yes|no&gate=&tier=&service=&source=&followup=due&cursor=   salesperson: own leads only
+ *        rows carry `form` (parsed Zoho form answers), `referralPartner` and `followUp` ({calls, lastCallAt, due})
  *   GET  /api/leads/:id                                         lead + merged profile (provenance) + history
  *   POST /api/leads/:id/research {force?, includeExcluded?}     research first (Claude + web search), then the gate; force: manager/ops only
  *   POST /api/leads/:id/enrich {force?, includeExcluded?, override?}
@@ -21,7 +22,8 @@ import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orc
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
-import { companyDomainOf } from "../../core/gate.js";
+import { companyDomainOf, isReferralPartner } from "../../core/gate.js";
+import { followUpDue, parseLeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
@@ -60,7 +62,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   };
   api.get("/leads/owners", async () => [...(await ownerNames()).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -78,7 +80,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
     // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
-    const filtering = !!(q.enriched || q.gate || tierP);
+    const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup);
     const keep = (i: Row): boolean => {
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
@@ -87,19 +89,43 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review"))) return false;
       if (q.gate === "none" && i.research.status !== "none") return false;
       if (tierP && i.research.priority !== tierP) return false;
+      if (q.service && !(i.form.services as string[]).includes(q.service)) return false;
+      if (q.source && i.form.source !== q.source) return false;
+      if (q.followup === "due" && !i.followUp.due) return false;
       return true;
     };
     type Row = Awaited<ReturnType<typeof decorate>>[number];
+    // Zoho Calls per lead (one batched read per 50 leads). Any failure just means "no call data" for the page.
+    async function callTimes(ids: string[]): Promise<Record<string, string[]>> {
+      if (!deps.crm.callTimesForLeads) return {};
+      const out: Record<string, string[]> = {};
+      try {
+        for (let i = 0; i < ids.length; i += 50) Object.assign(out, await deps.crm.callTimesForLeads(ids.slice(i, i + 50)));
+      } catch (err) {
+        // With the follow-up filter on, an empty list would read as "nothing due": fail loudly instead.
+        if (q.followup) throw new HttpError(502, "calls_unavailable", { message: "Zoho call history is unavailable right now; try again shortly." });
+        deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead call times unavailable");
+      }
+      return out;
+    }
     async function decorate(leads: ListedLead[]) {
       const ids = leads.map((l) => l.id);
-      const [hist, rhist] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids)]);
+      const [hist, rhist, calls] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids), callTimes(ids)]);
+      const now = deps.clock.now();
       return leads.map((l) => {
+        // Only calls that already happened (Zoho also stores future scheduled calls); a booked call means nothing is overdue.
+        const allCalls = calls[l.id] ?? [];
+        const ct = allCalls.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
+        const booked = allCalls.some((t) => Date.parse(t) > now.getTime());
         const h = hist[l.id] ?? [];
         const done = lastDone(h);
         return {
           ...l,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
           research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
+          form: parseLeadForm(l),
+          referralPartner: isReferralPartner(l),
+          followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
           enrichment: {
             status: h[0]?.status ?? "none",
             lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,

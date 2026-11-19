@@ -97,3 +97,17 @@ All secrets live in Coolify secrets or `.env`, never in git. To rotate one:
 - `GET /api/ops/summary` returns `{eventsByStatus, deadLetterCount, backlog, duplicateRate, errorRate}`.
 - **Migrations:**
   - Run `node dist/store/postgres/migrate.js`.
+
+## Research gate: form signals (GATE_RULES_VERSION 2026-11-20.form-signals)
+
+Zoho form fields are read only: `Services_Required`, `Description`, `Lead_Source`, `Client_Category` (parsed by `service/src/core/lead-form.ts`).
+Score changes (config `enrichment.gate`, defaults): bundled / multi-service ask +20, referral source +20, timeline now/30 days +15,
+investor or funding requirement (research) +15 or form reason "funding" +5, compliance filing gap +5, revenue over $150k +5,
+US hiring +10, "Exploring only" -15, idea stage with no website and no domain -10.
+Holds (Tier 0, free): website spam -> `junk_lead`; `bank_account_only`, `visa_only`, `wealth_management_only`, `non_profit_or_course`.
+Canada, UAE and Singapore setups are never held for geography.
+Individual track: the form names a service but there is no real company -> passes at Tier 0 as decision maker, no research and no
+automatic enrichment; tier P1 (now/30 days or referral), P3 (exploring, unless tax), else P2.
+Referral partners (CA/CPA/accountant/lawyer by title or firm) are never held for role reasons.
+`maxEmployees: 0` and `holdPublicCompanies: false`: large and listed companies are no longer held.
+Follow-up due (Leads page): exactly one Zoho call, older than 7 days, none since (read via COQL on Calls; VERIFY the What_Id filter in production).

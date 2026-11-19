@@ -6,7 +6,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, FeedbackPart, GateRe
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  reasonLabel, tierOf, toastEnqueue, toastEvaluate, UsageWidget, usageTooltip, WithTip,
+  reasonLabel, SIGNAL_LABEL, tierOf, toastEnqueue, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ const ZOHO_FIELDS: [string, string][] = [
   ["company", "Company"], ["title", "Title"], ["email", "Email"], ["phone", "Phone"], ["linkedinUrl", "LinkedIn"],
   ["domain", "Domain"], ["industry", "Industry"], ["employeeCount", "Employees"], ["country", "Country"],
   ["rawStatus", "Lead Status"], ["ownerName", "Owner"],
+  ["servicesRequired", "Service asked for"], ["description", "Form answers"], ["leadSource", "Lead source"], ["clientCategory", "Client category"],
 ];
 
 function show(v: unknown): string {
@@ -68,7 +69,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             {gate.matchedSignals.length > 0 && (
               <TableRow>
                 <TableHead scope="row" className={rowHead}>Matched signals</TableHead>
-                <TableCell><div className="flex flex-wrap gap-1">{gate.matchedSignals.map((m) => <Badge key={m}>{m.replace(/_/g, " ")}</Badge>)}</div></TableCell>
+                <TableCell><div className="flex flex-wrap gap-1">{gate.matchedSignals.map((m) => <Badge key={m}>{SIGNAL_LABEL[m] ?? m.replace(/_/g, " ")}</Badge>)}</div></TableCell>
               </TableRow>
             )}
             {gate.reasons.length > 0 && (

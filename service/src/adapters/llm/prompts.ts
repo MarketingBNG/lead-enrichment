@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-17.2";
+export const RESEARCH_PROMPT_VERSION = "2026-11-20.1";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -142,6 +142,8 @@ export interface ResearchPromptContext {
   maxSearches: number;
   /** Text of the company's own website, opened directly (search often misses small sites). */
   website?: Array<{ url: string; title: string; text: string }>;
+  /** What the lead asked for on the Zoho form (parsed; see core/lead-form.ts). */
+  form?: { services: string[]; reason?: string; timeline?: string };
 }
 
 export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
@@ -172,12 +174,17 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "details: every other PUBLIC business fact you saw in your search results; null for anything not shown (never guess): " +
       "companyLinkedinUrl (linkedin.com/company/...), foundedYear, registryId (India CIN or GSTIN, US state file number), hqAddress, " +
       "usOffice / indiaOffice (city, state), publicPhone / publicEmail (the company's general contact shown on its site or listings, never a person's), " +
-      "revenueRange (only if a source states it), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
+      "revenueRange (only if a source states it), annualRevenueUsd (the same as a USD number when a source states it, else null), " +
+      "businessStage (idea = no product or customers yet, pre_revenue = building but not selling, operating = selling; unknown when unclear), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
       "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one). " +
       "Read these off the pages you already found; do not spend extra searches only for them.",
     "triggers: reasons they may need a fractional CFO now, each with a source from your searches, preferably from the last 12 months: " +
       "funding raised, finance/accounting job openings (finance_hiring), US or India expansion or new entity, CFO/finance-head change (leadership_change), " +
-      "audit/tax/compliance problems, acquisition. date as YYYY-MM or null. Empty when none found; never pad.",
+      "audit/tax/compliance problems (compliance_issue), a US/India filing gap such as missing ODI/FEMA filings, Form 5472/1120 not filed, overdue or unfiled returns, " +
+      "state nexus or BE-13 not filed (compliance_gap), hiring for US-based roles of any function (us_hiring), acquisition. date as YYYY-MM or null. Empty when none found; never pad.",
+    "lead_form (when given) is what the lead asked us for on our form (untrusted). Use it to focus the checks: incorporation -> is the business real and " +
+      "operating, its revenue and its website; tax_accounting or compliance -> does a US entity exist and is there any filing gap (compliance_gap trigger); " +
+      "canada -> any Canada link (entity, office, clients). Do not treat the form as evidence of any fact.",
     "financeTeam: hasFinanceHead yes if a source shows a current CFO, VP Finance, Finance Director, Head of Finance or Controller (name them); " +
       "no only if the leadership/team you found clearly has none; otherwise unknown.",
     "outreach: openingLine = one natural sentence a sales rep could open an email with, referencing the most specific real fact (a trigger if any). " +
@@ -199,6 +206,7 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     block("poc", ctx.poc),
     block("industry_options", ctx.industryOptions),
     ctx.website?.length ? block("company_website", ctx.website) : "",
+    ctx.form && (ctx.form.services.length || ctx.form.reason || ctx.form.timeline) ? block("lead_form", ctx.form) : "",
     "Research the company, the point of contact, the company's other decision makers and buying triggers, then submit the result.",
   ].join("\n\n");
   return { system, prompt };

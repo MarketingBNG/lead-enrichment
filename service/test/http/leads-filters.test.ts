@@ -39,3 +39,19 @@ describe("leads list: Zoho created date, owner", () => {
     expect(owners.map((o: { name: string }) => o.name)).toContain("Riya Rep");
   });
 });
+
+describe("leads list: form, source and follow-up", () => {
+  it("returns the parsed form and filters by service, source and follow-up due", async () => {
+    const t = setup();
+    t.crm.addLead({ id: "F1", lastName: "Form", company: "F", servicesRequired: "Taxation and accounting", leadSource: "Ref by AA", createdAt: "2026-11-10T04:30:00.000Z" } as never);
+    await t.crm.logActivity({ type: "call", channel: "call", timestamp: "2020-01-01T10:00:00Z", linked: { type: "lead", id: "F1" } } as never);
+    const mgr = await t.login("mgr_1");
+    const svc = await t.app.inject({ method: "GET", url: "/api/leads?service=tax_accounting", cookies: mgr });
+    expect(ids(svc)).toEqual(["F1"]);
+    expect(svc.json().items[0].form).toMatchObject({ services: ["tax_accounting"], source: "referral", referrer: "AA" });
+    expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?source=referral", cookies: mgr }))).toEqual(["F1"]);
+    const due = await t.app.inject({ method: "GET", url: "/api/leads?followup=due", cookies: mgr });
+    expect(ids(due)).toEqual(["F1"]);
+    expect(due.json().items[0].followUp).toMatchObject({ calls: 1, due: true });
+  });
+});

@@ -186,6 +186,24 @@ export const REASON_LABEL: Record<string, string> = {
   needs_review: "needs human check (facts not verified by 2 sources)",
   name_unreadable: "name unreadable in Zoho: check who this person is",
   "gate:not_job_seeker": "job seeker or student",
+  bank_account_only: "not a fit: only wants a US bank account, no India link",
+  visa_only: "not a fit: visa / immigration ask only",
+  wealth_management_only: "not a fit: wealth management ask only",
+  non_profit_or_course: "not a fit: NGO, charity, coaching or course seller",
+};
+export const SIGNAL_LABEL: Record<string, string> = {
+  bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
+  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", revenue_over_min: "Revenue over $150k",
+  us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",
+  referral_partner: "Referral partner (CA / lawyer)",
+};
+export const SERVICE_LABEL: Record<string, string> = {
+  incorporation: "Incorporation", tax_accounting: "Tax & accounting", virtual_office: "Virtual office", compliance: "Compliance",
+  bank_account: "Bank account", canada: "Canada", cfo: "CFO", all: "All services",
+};
+export const SOURCE_LABEL: Record<string, string> = {
+  meta: "Meta", linkedin: "LinkedIn", google: "Google", website: "Website", landing_page: "Landing page", referral: "Referral",
+  calendly: "Calendly", event: "Event", call: "Call", other: "Other", unknown: "Unknown",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
 /** Same, starting with a capital letter (table cells and lists). */
@@ -198,7 +216,7 @@ export const tierOf = (p?: string | null) => (p === "P1" ? "A" : p === "P2" ? "B
 
 export const TRIGGER_LABEL: Record<string, string> = {
   funding: "Raised funding", finance_hiring: "Hiring in finance", us_expansion: "US expansion", india_expansion: "India expansion",
-  leadership_change: "Finance leadership change", compliance_issue: "Compliance issue", acquisition: "Acquisition", other: "Other trigger",
+  leadership_change: "Finance leadership change", compliance_issue: "Compliance issue", compliance_gap: "Compliance filing gap", us_hiring: "Hiring in the US", acquisition: "Acquisition", other: "Other trigger",
 };
 
 /** Buying-trigger, no-finance-head and decision-maker count chips next to the gate badge. */
@@ -407,7 +425,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
 }
 
 type GateFilter = "pass" | "hold" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" };
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
@@ -540,6 +558,26 @@ export function LeadsPage({ me }: { me: Me }) {
             <SelectItem value="C">Tier C</SelectItem>
           </SelectContent>
         </Select>
+        <Label className="sr-only" htmlFor="l-service">Service</Label>
+        <Select value={applied.service ?? "any"} onValueChange={(v) => set({ ...applied, service: v === "any" ? undefined : v })}>
+          <SelectTrigger id="l-service" className="h-9 w-40" aria-label="Service"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Any service</SelectItem>
+            {Object.entries(SERVICE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Label className="sr-only" htmlFor="l-source">Source</Label>
+        <Select value={applied.source ?? "any"} onValueChange={(v) => set({ ...applied, source: v === "any" ? undefined : v })}>
+          <SelectTrigger id="l-source" className="h-9 w-36" aria-label="Source"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">Any source</SelectItem>
+            {Object.entries(SOURCE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Button type="button" size="sm" variant={applied.followup === "due" ? "default" : "outline"}
+          onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>
+          Follow-up due
+        </Button>
         {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
           <OwnerPicker owners={owners.data!} value={applied.owner} onChange={(id) => set({ ...applied, owner: id })} />
         )}
@@ -554,7 +592,9 @@ export function LeadsPage({ me }: { me: Me }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead><TableHead>Company</TableHead><TableHead className="w-36">Status</TableHead>
+                <TableHead>Name</TableHead><TableHead>Company</TableHead>
+                <TableHead className="hidden xl:table-cell">Service</TableHead><TableHead className="hidden xl:table-cell">Source</TableHead>
+                <TableHead className="w-36">Status</TableHead>
                 <TableHead className="hidden md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
                 <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="w-28 whitespace-nowrap">Added</TableHead>
               </TableRow>
@@ -576,7 +616,19 @@ export function LeadsPage({ me }: { me: Me }) {
                     <div className="truncate">{l.company || "—"}</div>
                     {l.domain && <div className="truncate text-xs text-muted-foreground">{l.domain}</div>}
                   </TableCell>
-                  <TableCell><Verdict research={l.research} /></TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    <div className="flex flex-wrap gap-1">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    {l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Verdict research={l.research} />
+                      {l.referralPartner && <Badge tone="info">Referral partner</Badge>}
+                      {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
+                    </div>
+                  </TableCell>
                   <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}</TableCell>

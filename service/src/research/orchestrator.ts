@@ -109,10 +109,13 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);
   // no company/domain and job seekers stay held.
   const holds = opts.reason === "on_demand" ? tier0.holdReasons.filter((r) => r !== "not_decision_maker") : tier0.holdReasons;
-  if (holds.length > 0 || !researchAvailable(deps)) {
+  // Individual track (form names a service, no real company): decided here from the form, no paid research and no
+  // automatic Apollo/Clay lookup (the person is the buyer; reps call them from the form details).
+  if (tier0.individual || holds.length > 0 || !researchAvailable(deps)) {
     const gate = decideGate({ lead, tier0, cfg: deps.config, now });
     const { record } = await deps.stores.research.create({ ...base, status: "skipped", gate });
     if (gate.outcome === "hold") return { status: "held", researchId: record.id, gate };
+    if (tier0.individual) return { status: "passed", researchId: record.id, gate };
     return { status: "passed", researchId: record.id, gate, enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
   }
 

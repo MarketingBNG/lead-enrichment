@@ -375,3 +375,15 @@ describe("refreshing research on passed leads", () => {
     expect(t.clay.calls.length).toBe(clayBefore);
   });
 });
+
+describe("individual track", () => {
+  it("decides at tier 0 without research or enrichment", async () => {
+    const { t, add } = setup();
+    add("I1", { company: "", email: "p@gmail.com", title: undefined, servicesRequired: "Company registration in U.S." });
+    const r = await evaluateLead(t.deps, "I1", { reason: "new" });
+    expect(r.status).toBe("passed");
+    expect(r.enrichment).toBeUndefined();
+    expect(r.gate?.matchedSignals).toContain("individual_track");
+    expect(await enrichRows(t, "I1")).toEqual([]);
+  });
+});

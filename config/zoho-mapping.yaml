@@ -29,6 +29,10 @@ leadFields:
   converted: Converted__s
   modifiedAt: Modified_Time
   domain: Website
+  servicesRequired: Services_Required  # "Selling in USA/Service" form answer (read only)
+  description: Description           # form answers / website message (read only)
+  leadSource: Lead_Source            # Zoho Lead Source picklist (read only; NOT Enrichment_Source)
+  clientCategory: Client_Category    # Individual | Business (read only)
   salesOsManaged: Sales_OS_Managed   # NEW boolean
   source: Enrichment_Source          # NEW picklist Apollo/Clay/Manual
   sourceRecordId: Source_Record_Id   # NEW text (unique)

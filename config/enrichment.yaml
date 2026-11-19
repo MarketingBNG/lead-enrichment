@@ -29,8 +29,8 @@ gate:
   treatUnknownDmAs: pass       # hold | pass: title missing or unclear and research could not verify the role
   treatInfluencerAs: pass      # hold | pass: finance managers / accountants often run the evaluation
   holdOnFailedGates: [not_job_seeker]
-  maxEmployees: 1000           # hold bigger companies (in-house finance team); 0 = off
-  holdPublicCompanies: true    # hold listed companies found by research
+  maxEmployees: 0              # off; >0 holds bigger companies (in-house finance team)
+  holdPublicCompanies: false   # off; true holds listed companies found by research
   requireUsLink: false         # off: India-only businesses are prospects (we also incorporate Indian businesses in the US)
   requireUsPresence: false     # off: US incorporation for India-only businesses is our main service; true = hold when research finds NO US presence
   twoSourceRule: true          # a fact needs 2+ independent sites (or an official registry record); one source = "likely"

@@ -14,7 +14,7 @@ const LOOKUP_KEYS = new Set(["accountId", "contactId", "ownerId", "handoverOwner
 /** canonical keys stored under `consent.*` on Lead/Contact */
 const CONSENT_KEYS = new Set(["emailOptOut", "whatsappConsent"]);
 /** system-maintained fields: read, never written */
-const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted"]);
+const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted", "servicesRequired", "description", "leadSource", "clientCategory"]);
 const DATETIME_KEYS = new Set(["enrichedAt", "lastContactedAt", "nextActionAt", "meetingTime", "discovery.nextActionAt", "stageEnteredAt", "modifiedAt", "lastActivityAt"]);
 /** canonical key -> enumValues group name when it differs from the key's last segment */
 const ENUM_ALIASES: Record<string, string> = { discoveryConfidence: "confidence" };
@@ -129,6 +129,7 @@ function valueFromZoho(m: ZohoMapping, key: string, raw: unknown): unknown {
   if (key === "discovery.objections") {
     return Array.isArray(raw) ? raw.map(String) : String(raw).split(";").map((s) => s.trim()).filter(Boolean);
   }
+  if (key === "servicesRequired" && Array.isArray(raw)) return raw.map(String).join("; ") || undefined;
   if (key === "employeeCount" || key === "amount" || key === "icpFit") {
     const n = Number(raw);
     return Number.isFinite(n) ? n : undefined;

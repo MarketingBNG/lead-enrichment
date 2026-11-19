@@ -35,7 +35,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     out.checked++;
     const gate = decideGate({ lead, tier0: triage(lead, deps.config), research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
-    if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found"].includes(x))) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
+    if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found", "bank_account_only", "visa_only", "wealth_management_only", "non_profit_or_course"].includes(x))) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
     if (gate.outcome !== "pass") continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
@@ -45,7 +45,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     await deps.stores.research.setGate(rec.id, gate);
     out.nowPass.push(rec.zohoLeadId);
     // Role still unknown: ready to call, but no paid Apollo/Clay lookup until someone clicks Enrich.
-    if (gate.dm === "unknown") { deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "held lead passes (role unknown), not enriched"); continue; }
+    if (gate.dm === "unknown" || gate.matchedSignals.includes("individual_track")) { deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "held lead passes (role unknown), not enriched"); continue; }
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, { reason: "backfill", lead });
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }

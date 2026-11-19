@@ -492,6 +492,21 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return acts.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
     },
 
+    async callTimesForLeads(leadIds: string[]): Promise<Record<string, string[]>> {
+      // One COQL read on Calls for up to 50 leads. VERIFY: COQL filter on the What_Id lookup with $se_module = Leads.
+      const out: Record<string, string[]> = {};
+      const ids = leadIds.filter((x) => /^\d+$/.test(x)).slice(0, 50);
+      if (!ids.length) return out;
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")})`, 1000);
+      for (const r of rows) {
+        const w = r[F.call.whatId] as { id?: string } | string | undefined;
+        const id = typeof w === "object" ? w?.id : w;
+        const t = r[F.call.startTime];
+        if (id && t) (out[String(id)] ??= []).push(String(t));
+      }
+      return out;
+    },
+
     async sendEmail(r: SendEmailRequest): Promise<SendEmailResult> {
       // https://www.zoho.com/crm/developer/docs/api/v8/send-mail.html  POST /{module}/{id}/actions/send_mail
       // Never retried here: a timeout / 5xx after sending -> OutcomeUnknownError (SendLedger marks "unknown").
@@ -531,15 +546,16 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     listUsers,
 
     /**
-     * Read-only paged lead listing via COQL (POST /coql is a read). Selects ONLY standard/existing fields, never
-     * the "# NEW" Sales OS custom fields (Zoho is not modified, so those do not exist). Offset cursor.
+     * Read-only paged lead listing via COQL (POST /coql is a read). Selects only the READ_KEYS fields that exist in
+     * the org (fields ensureFields found absent are dropped, so a missing field never breaks the query). Offset cursor.
      * // VERIFY: COQL datetime literal format for Created_Time, `not in` handling of null Lead_Status, and the
      *    2000-offset limit (beyond it, switch to Created_Time keyset paging).
      */
     async listLeads(o: ListLeadsOptions): Promise<ListLeadsResult> {
       const READ_KEYS = ["company", "firstName", "lastName", "title", "email", "phone", "mobile", "linkedinUrl", "industry",
-        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "domain"];
-      const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v)])];
+        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "domain",
+        "servicesRequired", "description", "leadSource", "clientCategory"];
+      const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v && present(M.lead, v))])];
       const statusF = req(lf, "status");
       const where: string[] = [];
       if (o.status) where.push(`${statusF} = ${coqlStr(o.status)}`);
@@ -593,7 +609,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     crm.listActiveOpportunities = async () => [];
     crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
     // Every read first drops mapped fields that do not exist in this org (see ensureFields).
-    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads"] as const) {
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads"] as const) {
       const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
       (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
     }

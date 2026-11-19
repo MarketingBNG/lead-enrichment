@@ -103,6 +103,9 @@ describe("zoho adapter read-only on an org without the planned custom fields", (
     expect((await crm.getLead("L1"))!.lastName).toBe("Doe");
     await crm.findByEmails(["a@b.c"]);
     await crm.findMatches({ email: "a@b.c", linkedinUrl: "https://linkedin.com/in/x", lastName: "Doe", domain: "acme.io" });
+    await crm.listLeads({ limit: 10 });
+    const coql = mf.calls.find((c) => c.url.includes("/coql"));
+    expect(JSON.stringify(coql?.body ?? {})).not.toMatch(/Services_Required|Client_Category|Lead_Source/);
     const reads = mf.calls.filter((c) => !c.url.includes("/settings/fields"));
     expect(reads.length).toBeGreaterThan(0);
     for (const c of reads) {

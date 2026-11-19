@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+import { loadAppConfig } from "../../src/config/load.js";
+import { decideGate, isReferralPartner, triage } from "../../src/core/gate.js";
+import { followUpDue, parseLeadForm } from "../../src/core/lead-form.js";
+import { fromZohoLead } from "../../src/adapters/zoho/mapper.js";
+import type { ResearchData } from "../../src/schemas/research.js";
+import { CONFIG_DIR } from "../helpers/deps.js";
+import { lead } from "./fixtures.js";
+import { mapping } from "../adapters/zoho/helpers.js";
+
+const cfg = loadAppConfig(CONFIG_DIR);
+const now = new Date("2026-11-20T10:00:00Z");
+
+function research(over: Partial<ResearchData> = {}, website: string | null = "acme.com"): ResearchData {
+  return {
+    company: { found: true, summary: "s", industry: "Software", employeeRange: "11-50", hqCountry: "India", usPresence: "unknown", indiaPresence: "yes",
+      crossBorderEvidence: [], website, signals: [], publiclyListed: false },
+    poc: { decisionMaker: "yes", confirmedTitle: null, reasoning: "r", linkedinFound: false },
+    sources: [], confidence: "medium", ...over,
+  };
+}
+const gate = (l: ReturnType<typeof lead>, r?: ResearchData) => decideGate({ lead: l, tier0: triage(l, cfg), ...(r ? { research: r } : {}), cfg, now });
+
+describe("parseLeadForm", () => {
+  it("reads concatenated meta answers", () => {
+    expect(parseLeadForm({ servicesRequired: "Company registration in U.S.", description: "Company registration in U.S.Access to the US market" }))
+      .toMatchObject({ services: ["incorporation"], reason: "us_market", source: "unknown", spam: false });
+    expect(parseLeadForm({ description: "Indian founder planning Canada expansionNew company incorporationWithin 3 months", leadSource: "Canada Meta Ads" }))
+      .toMatchObject({ services: ["incorporation", "canada"], reason: "expansion", timeline: "3m", source: "meta" });
+    expect(parseLeadForm({ description: "Consultant / freelancer serving Canada clientsBusiness expansionImmediately" }).timeline).toBe("now");
+    expect(parseLeadForm({ description: "Already moved / moving to CanadaBusiness expansionExploring only" }).timeline).toBe("exploring");
+    expect(parseLeadForm({ servicesRequired: "All of the above", description: "All of the aboveEasier access to funding" })).toMatchObject({ services: ["all"], reason: "funding" });
+    expect(parseLeadForm({ servicesRequired: "Complete Setup (LLC + EIN + Banking + Compliance)" }).services).toEqual(["incorporation", "compliance", "bank_account"]);
+    expect(parseLeadForm({ description: "Service: India CFO Services\r\nMessage: need help\r\nPage: /contact/" }).services).toEqual(["cfo"]);
+    expect(parseLeadForm({ clientCategory: "Individual" }).individual).toBe(true);
+  });
+  it("maps lead sources and referrers", () => {
+    const src = (s?: string) => parseLeadForm({ leadSource: s });
+    expect(src("Ref by AA")).toMatchObject({ source: "referral", referrer: "AA" });
+    expect(src("fb").source).toBe("meta");
+    expect(src("Incorporation LinkdIn").source).toBe("linkedin");
+    expect(src("IRS Google Ads").source).toBe("google");
+    expect(src("USAIndiaCFO Site").source).toBe("website");
+    expect(src("Landing Page").source).toBe("landing_page");
+    expect(src("Calendly").source).toBe("calendly");
+    expect(src("NG Podcast").source).toBe("event");
+    expect(src("Call").source).toBe("call");
+    expect(src(undefined).source).toBe("unknown");
+  });
+  it("flags website vendor spam", () => {
+    expect(parseLeadForm({ description: "Message: We offer a contextual link placement on our blog" }).spam).toBe(true);
+    expect(parseLeadForm({ description: "Claim your listing on bookkeepersranked.com" }).spam).toBe(true);
+    expect(parseLeadForm({ description: "Company registration in U.S." }).spam).toBe(false);
+  });
+});
+
+describe("zoho read", () => {
+  it("maps the form fields onto Lead", () => {
+    const m = mapping;
+    const l = fromZohoLead(m, { id: "1", Last_Name: "R", Company: "X", Services_Required: ["Taxation and accounting", "Legal compliance"], Lead_Source: "Ref by AA", Description: "d", Client_Category: "Individual" });
+    expect(l).toMatchObject({ servicesRequired: "Taxation and accounting; Legal compliance", leadSource: "Ref by AA", description: "d", clientCategory: "Individual" });
+  });
+});
+
+describe("gate: form signals", () => {
+  const base = { title: "Founder", email: "a@acme.com", country: "India", industry: "Software" };
+  it("scores timeline, referral, bundled ask and investor up; exploring down", () => {
+    const plain = gate(lead(base), research()).preScore!;
+    expect(gate(lead({ ...base, description: "Immediately" }), research()).matchedSignals).toContain("timeline_soon");
+    expect(gate(lead({ ...base, leadSource: "Ref by AA" }), research()).preScore).toBe(Math.min(100, plain + 20));
+    const b = gate(lead({ ...base, servicesRequired: "All of the above" }), research());
+    expect(b.matchedSignals).toContain("bundled_ask");
+    expect(gate(lead({ ...base, description: "Exploring only" }), research()).preScore).toBe(Math.max(0, plain - 15));
+    const inv = gate(lead(base), research({ triggers: [{ type: "funding", detail: "Raised seed", date: null, sourceUrl: null }] }));
+    expect(inv.matchedSignals).toContain("investor_driven");
+  });
+  it("compliance gap, revenue and US hiring", () => {
+    const r = research({ triggers: [{ type: "compliance_issue", detail: "Form 5472 not filed for 2024", date: null, sourceUrl: null },
+      { type: "us_hiring", detail: "Hiring SDRs in Austin", date: null, sourceUrl: null }],
+      details: { annualRevenueUsd: 400_000 } });
+    expect(gate(lead(base), r).matchedSignals).toEqual(expect.arrayContaining(["compliance_gap", "revenue_over_min", "us_hiring"]));
+  });
+  it("idea stage with no website and no domain scores down", () => {
+    const l = lead({ ...base, email: "a@gmail.com" });
+    expect(gate(l, research({}, null)).matchedSignals).toContain("idea_stage_no_site");
+    expect(gate(lead(base), research({}, null)).matchedSignals).not.toContain("idea_stage_no_site");
+  });
+});
+
+describe("gate: individual track", () => {
+  it("passes a no-company lead that names a service, tiered from the form", () => {
+    const l = lead({ company: "", email: "a@gmail.com", servicesRequired: "Company registration in U.S.", description: "Immediately" });
+    const t = triage(l, cfg);
+    expect(t.individual).toBe(true);
+    expect(t.holdReasons).not.toContain("insufficient_data");
+    const g = gate(l);
+    expect(g).toMatchObject({ outcome: "pass", dm: "decision_maker", priority: "P1" });
+    expect(g.matchedSignals).toContain("individual_track");
+    expect(gate(lead({ company: "Self employed", firstName: "A", email: "a@gmail.com", servicesRequired: "Taxation and accounting", description: "Exploring only" })).priority).toBe("P2");
+    expect(gate(lead({ company: "", email: "a@gmail.com", servicesRequired: "Company registration", description: "Exploring only" })).priority).toBe("P3");
+    // Stored research that did not find a company never holds an individual.
+    expect(gate(l, research({ company: { ...research().company, found: false } })).reasons).not.toContain("company_not_found");
+  });
+  it("without a stated service, no company still holds", () => {
+    expect(triage(lead({ company: "", email: "a@gmail.com" }), cfg).holdReasons).toContain("insufficient_data");
+  });
+});
+
+describe("gate: referral partner", () => {
+  it("detects CA/CPA/lawyers and never holds them for role", () => {
+    expect(isReferralPartner({ title: "CA", company: "X" })).toBe(true);
+    expect(isReferralPartner({ title: "Partner", company: "Mehta & Associates" })).toBe(true);
+    expect(isReferralPartner({ title: "Advocate", company: "X" })).toBe(true);
+    expect(isReferralPartner({ title: "Founder", company: "Castle Foods" })).toBe(false);
+    const strict = { ...cfg, enrichment: { ...cfg.enrichment, gate: { ...cfg.enrichment.gate, treatUnknownDmAs: "hold" as const } } };
+    const l = lead({ title: "Attorney", company: "Rao Law", email: "a@raolaw.com", country: "India" });
+    const g = decideGate({ lead: l, tier0: triage(l, strict), research: research({ poc: { ...research().poc, decisionMaker: "unlikely" } }), cfg: strict, now });
+    expect(g.reasons).not.toEqual(expect.arrayContaining(["not_decision_maker"]));
+    expect(g.reasons).not.toContain("dm_unknown");
+    expect(g.matchedSignals).toContain("referral_partner");
+  });
+});
+
+describe("gate: not a fit", () => {
+  const r = (l: ReturnType<typeof lead>) => triage(l, cfg).holdReasons;
+  it("spam, bank-only, visa-only, wealth-only, NGO/course", () => {
+    expect(r(lead({ email: "a@x.com", description: "We offer guest post and contextual link placement" }))).toContain("junk_lead");
+    expect(r(lead({ email: "a@x.com", country: "UK", servicesRequired: "US Business Bank Account" }))).toContain("bank_account_only");
+    expect(r(lead({ email: "a@x.in", servicesRequired: "US Business Bank Account" }))).not.toContain("bank_account_only");
+    expect(r(lead({ email: "a@x.com", description: "Need H1B visa help" }))).toContain("visa_only");
+    expect(r(lead({ email: "a@x.com", description: "Looking for wealth management" }))).toContain("wealth_management_only");
+    expect(r(lead({ email: "a@x.com", company: "Hope Foundation" }))).toContain("non_profit_or_course");
+    expect(r(lead({ email: "a@x.com", description: "We sell an online course" }))).toContain("non_profit_or_course");
+    expect(r(lead({ email: "a@x.com", company: "Sunrise Academy" }))).not.toContain("non_profit_or_course");
+    expect(r(lead({ email: "a@x.com", description: "Yes of course, call me" }))).not.toContain("non_profit_or_course");
+  });
+  it("never junks Canada, UAE or Singapore setups", () => {
+    for (const d of ["Indian company selling to CanadaBusiness expansionExploring only", "Company setup in Dubai UAE", "Singapore company registration"]) {
+      expect(r(lead({ email: "a@x.com", country: "UAE", description: d }))).toEqual([]);
+    }
+  });
+});
+
+describe("gate: Apollo fills a blank role", () => {
+  it("uses the Apollo title and upgrades to decision maker", () => {
+    const strict = { ...cfg, enrichment: { ...cfg.enrichment, gate: { ...cfg.enrichment.gate, treatUnknownDmAs: "hold" as const } } };
+    const l = lead({ email: "a@acme.com", country: "India" });
+    const g = decideGate({ lead: l, tier0: triage(l, strict), research: { ...research({ poc: { ...research().poc, decisionMaker: "unknown" } }), apolloPoc: { apolloId: "p1", title: "Co-Founder" } }, cfg: strict, now });
+    expect(g.dm).toBe("decision_maker");
+    expect(g.dmSource).toBe("research");
+    expect(g.reasons).not.toContain("dm_unknown");
+  });
+});
+
+describe("followUpDue", () => {
+  it("one call older than 7 days, nothing since", () => {
+    expect(followUpDue(["2026-11-01T10:00:00Z"], now)).toBe(true);
+    expect(followUpDue(["2026-11-18T10:00:00Z"], now)).toBe(false);
+    expect(followUpDue(["2026-11-01T10:00:00Z", "2026-11-05T10:00:00Z"], now)).toBe(false);
+    expect(followUpDue([], now)).toBe(false);
+  });
+});
+
+describe("referral partner (review fixes)", () => {
+  it("does not treat a US state code, junior staff or in-house legal as a partner", async () => {
+    const { isReferralPartner } = await import("../../src/core/gate.js");
+    expect(isReferralPartner({ title: "Founder", company: "Acme Inc, CA" })).toBe(false);
+    expect(isReferralPartner({ title: "Junior Accountant", company: "Acme Pvt Ltd" })).toBe(false);
+    expect(isReferralPartner({ title: "Legal Assistant", company: "Acme" })).toBe(false);
+    expect(isReferralPartner({ title: "CA", company: "Shah & Co" })).toBe(true);
+    expect(isReferralPartner({ title: "Partner", company: "Mehta Chartered Accountants" })).toBe(true);
+    expect(isReferralPartner({ title: "Attorney", company: "Acme" })).toBe(true);
+  });
+});

@@ -291,6 +291,15 @@ export class FakeCrm implements CrmPort {
     return clone(act);
   }
 
+  async callTimesForLeads(leadIds: string[]): Promise<Record<string, string[]>> {
+    this.enter("callTimesForLeads", [leadIds]);
+    const out: Record<string, string[]> = {};
+    for (const a of this.activities.values()) {
+      if (a.type === "call" && a.linked.type === "lead" && leadIds.includes(a.linked.id)) (out[a.linked.id] ??= []).push(a.timestamp);
+    }
+    return out;
+  }
+
   async recentActivities(linked: RecordRef, limit: number): Promise<Activity[]> {
     this.enter("recentActivities", [linked, limit]);
     return clone([...this.activities.values()]
