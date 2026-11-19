@@ -26,7 +26,7 @@ gate:
   enabled: true
   minPreScore: 40              # icp-rules.yaml score from Zoho + research facts, before any credit is spent
   requireDecisionMaker: true
-  treatUnknownDmAs: hold       # hold | pass: title missing or unclear and research could not verify the role
+  treatUnknownDmAs: pass       # hold | pass: title missing or unclear and research could not verify the role
   treatInfluencerAs: pass      # hold | pass: finance managers / accountants often run the evaluation
   holdOnFailedGates: [not_job_seeker]
   maxEmployees: 1000           # hold bigger companies (in-house finance team); 0 = off

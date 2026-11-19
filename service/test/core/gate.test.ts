@@ -5,7 +5,9 @@ import type { ResearchData } from "../../src/schemas/research.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
 
-const cfg = loadAppConfig(CONFIG_DIR);
+const shipped = loadAppConfig(CONFIG_DIR);
+// Most rules below are written against "hold" for an unknown role; the shipped setting is tested separately.
+const cfg = { ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, treatUnknownDmAs: "hold" as const } } };
 const dmCfg = cfg.icp.decisionMaker;
 const now = new Date("2026-11-07T10:00:00Z");
 
@@ -116,7 +118,13 @@ describe("decideGate", () => {
     expect(g.preScore).toBeGreaterThanOrEqual(70);
     expect(g.reasons).toEqual(["dm_unknown", "needs_review"]);
   });
-  it("holds an unknown role by default", () => {
+  it("shipped config: an unknown role alone does not hold the lead", () => {
+    const x = lead({ title: "", email: "info@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    const g = decideGate({ lead: x, tier0: triage(x, shipped), research: research({ dm: "unknown" }), cfg: shipped, now });
+    expect(g.outcome).toBe("pass");
+    expect(g.dm).toBe("unknown");
+  });
+  it("holds an unknown role when set to hold", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");
   });

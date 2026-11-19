@@ -42,6 +42,8 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     }
     await deps.stores.research.setGate(rec.id, gate);
     out.nowPass.push(rec.zohoLeadId);
+    // Role still unknown: ready to call, but no paid Apollo/Clay lookup until someone clicks Enrich.
+    if (gate.dm === "unknown") { deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "held lead passes (role unknown), not enriched"); continue; }
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, { reason: "backfill", lead });
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }
