@@ -38,6 +38,41 @@ export const handle: Handler = async (deps, event) => {
 
   const cfg = deps.config;
   const r = cfg.enrichment.research;
+  const { tier0, unreadable, p } = await researchPromptFor(deps, lead);
+  const imported = event.data.importedOutput;
+
+  let usage: LlmUsage | undefined;
+  let llmOut;
+  if (imported !== undefined) {
+    // Research done outside the app (same prompt, run on a Claude subscription): validate it like an LLM answer, no API call.
+    const parsed = ResearchLlmOutput.safeParse(imported);
+    if (!parsed.success) {
+      await deps.stores.research.complete(rec.id, { status: "failed", error: `imported research invalid: ${parsed.error.message.slice(0, 400)}` });
+      return;
+    }
+    llmOut = parsed.data;
+  } else try {
+    llmOut = await deps.llm.structured({
+      task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
+      webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
+      onUsage: (u) => { usage = u; },
+    });
+  } catch (err) {
+    if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
+    // Only real title/company holds plus research_failed: no-research guesses (dm_unknown, low score) would hide the failure.
+    const base = decideGate({ lead, tier0, cfg, now: deps.clock.now() });
+    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] };
+    await deps.stores.research.complete(rec.id, { status: "failed", gate, error: String((err as Error)?.message ?? err).slice(0, 500) });
+    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (retried automatically within the hour)");
+    return;
+  }
+  await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined);
+};
+
+/** The research prompt the app sends for a lead (also served to outside research runs so they match exactly). */
+export async function researchPromptFor(deps: Parameters<Handler>[0], lead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>) {
+  const cfg = deps.config;
+  const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);
   const unreadable = isUnreadableName([lead.firstName, lead.lastName].filter(Boolean).join(" "));
   const site = await readCompanySite(deps.webFetch, tier0.companyDomain);
@@ -60,27 +95,18 @@ export const handle: Handler = async (deps, event) => {
     ...(site.length ? { website: site } : {}),
     form: (({ services, reason, timeline }) => ({ services, ...(reason ? { reason } : {}), ...(timeline ? { timeline } : {}) }))(parseLeadForm(lead)),
   });
+  return { tier0, unreadable, p };
+}
 
-  let usage: LlmUsage | undefined;
-  let llmOut;
-  // Apollo People Search is free and independent of the LLM: run both at once.
+async function finish(
+  deps: Parameters<Handler>[0], event: Parameters<Handler>[1], rec: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["stores"]["research"]["get"]>>>,
+  lead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>, tier0: ReturnType<typeof triage>, unreadable: boolean,
+  llmOut: import("../schemas/research.js").ResearchLlmData, usageIn: LlmUsage | undefined, importedModel: string | undefined,
+): Promise<void> {
+  const cfg = deps.config;
+  const r = cfg.enrichment.research;
+  let usage = usageIn;
   const apolloHits = apolloDecisionMakers(deps, tier0.companyDomain);
-  try {
-    llmOut = await deps.llm.structured({
-      task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
-      webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
-      onUsage: (u) => { usage = u; },
-    });
-  } catch (err) {
-    if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
-    // Only real title/company holds plus research_failed: no-research guesses (dm_unknown, low score) would hide the failure.
-    const base = decideGate({ lead, tier0, cfg, now: deps.clock.now() });
-    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] };
-    await deps.stores.research.complete(rec.id, { status: "failed", gate, error: String((err as Error)?.message ?? err).slice(0, 500) });
-    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (retried automatically within the hour)");
-    return;
-  }
-
   const pocName = unreadable ? (emailNameHint(lead.email) ?? "") : [lead.firstName, lead.lastName].filter(Boolean).join(" ");
   let data: ResearchData = {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
@@ -91,7 +117,8 @@ export const handle: Handler = async (deps, event) => {
     ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
   // Fact check before any credit is spent: only leads that would pass.
-  if (gate.outcome === "pass" && r.factCheck.enabled) {
+  // Imported research: no fact check (that would be a paid API call).
+  if (gate.outcome === "pass" && r.factCheck.enabled && !importedModel) {
     try {
       const fc = await factCheck(deps.llm, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now(),
         gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck"); // Tier A: checked by a stronger model
@@ -108,6 +135,7 @@ export const handle: Handler = async (deps, event) => {
   const done = await deps.stores.research.complete(rec.id, {
     status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,
     ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}),
+    ...(importedModel ? { model: importedModel } : {}),
   });
   if (!done) return;
   await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // the brief uses research context

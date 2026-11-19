@@ -15,6 +15,11 @@ import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
 import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
 import { regateHeld } from "../../research/regate.js";
+import { handle as handleResearch, researchPromptFor } from "../../research/handler.js";
+import { ResearchLlmOutput } from "../../schemas/research.js";
+import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
+import { utcDay } from "../../enrichment/orchestrator.js";
+import { makeEvent } from "../../util/envelope.js";
 
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
 const PRICES: Array<[RegExp, { in: number; out: number }]> = [
@@ -84,6 +89,39 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     }
     deps.log.info(out, "re-research of held leads queued");
     return out;
+  });
+  // ---- Research run outside the app (on a Claude subscription), imported through the normal gate. Managers/ops only. ----
+  /** Held leads (latest research is a hold, incl. Tier 0), best score first. */
+  api.get("/research/held-ids", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    return { ids: await deps.stores.research.leadIdsByGate({ gate: "hold" }) };
+  });
+  /** The exact prompt the app would send for each lead, plus the answer schema. Reads Zoho and the lead's site; no AI call. */
+  api.post<{ Body: { ids?: string[] } }>("/research/import-prep", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const ids = (req.body?.ids ?? []).map(String).slice(0, 100);
+    const leads = await Promise.all(ids.map(async (id) => {
+      const lead = await deps.crm.getLead(id).catch(() => null);
+      if (!lead) return { id, missing: true };
+      const { p } = await researchPromptFor(deps, lead);
+      return { id, system: p.system, prompt: p.prompt };
+    }));
+    return { schema: zodToJsonSchema(ResearchLlmOutput), leads };
+  });
+  /** Store one externally researched lead: same validation, free Apollo search and gate as app research; no fact check, no enrichment. */
+  api.post<{ Body: { zohoLeadId?: string; output?: unknown; model?: string } }>("/research/import", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const zohoLeadId = String(req.body?.zohoLeadId ?? "");
+    if (!zohoLeadId || req.body?.output === undefined) throw new HttpError(400, "invalid", { message: "zohoLeadId and output are required" });
+    const now = deps.clock.now();
+    const { record } = await deps.stores.research.create({
+      zohoLeadId, requestKey: `import:${zohoLeadId}:${now.toISOString()}`, reason: "backfill", day: utcDay(now),
+      requestedBy: user(req).id, status: "requested",
+    });
+    await handleResearch(deps, makeEvent(deps, { type: "research.requested", source: "console", object: { type: "lead", id: zohoLeadId }, key: `import:${record.id}`,
+      data: { researchId: record.id, importedOutput: req.body.output, importedModel: String(req.body.model ?? "subscription").slice(0, 60), noEnrich: true } }));
+    const done = await deps.stores.research.get(record.id);
+    return { researchId: record.id, status: done?.status, gate: done?.gate ?? null, error: done?.error ?? null };
   });
   api.post("/research/recheck-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
