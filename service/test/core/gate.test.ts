@@ -196,3 +196,17 @@ describe("company domain ignores platform sites", () => {
     expect(companyDomainOf({ domain: "facebook.com/acme", email: "a@gmail.com" } as never, ["gmail.com"])).toBeUndefined();
   });
 });
+
+describe("junk leads", () => {
+  const j = (over: Record<string, string>) => triage(lead({ company: "Acme", email: "info@acme.com", ...over }), cfg).holdReasons;
+  it("holds test records, city/placeholder companies, fake emails and business names in the person field", () => {
+    expect(j({ firstName: "CNR", lastName: "Test Lead" })).toContain("junk_lead");
+    expect(j({ company: "Moradabad" })).toContain("junk_lead");
+    expect(j({ company: "Need to create" })).toContain("junk_lead");
+    expect(j({ email: "x@noways.com" })).toContain("junk_lead");
+    expect(j({ firstName: "Swadeshi", lastName: "Mart" })).toContain("junk_lead");
+  });
+  it("keeps a normal lead", () => {
+    expect(j({ firstName: "Asha", lastName: "Rao" })).not.toContain("junk_lead");
+  });
+});

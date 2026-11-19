@@ -75,6 +75,19 @@ export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastNa
   return !!sq && (sq === first + last || sq === last + first || (!!first && sq === first) || (!!last && last.length > 2 && sq === last));
 }
 
+const JUNK_LEAD_COMPANY = /^(need to create|will disclose later|to be (decided|updated)|tbd|not disclosed|moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
+const BUSINESS_WORDS = /\b(pvt|private limited|ltd|limited|llp|llc|inc|solutions|technologies|enterprises|services|mart|traders|industries|consultancy|infotech|hire|kart)\b/i;
+const FAKE_EMAIL_DOMAIN = /^(noways?|example|test|abc|xyz|none|na|asdf|fake)\.[a-z.]+$/i;
+/** Test records, a city or placeholder as the company, a fake email, or a business name where the person's name should be. */
+export function isJunkLead(lead: Pick<Lead, "company" | "firstName" | "lastName" | "email">): boolean {
+  const name = `${lead.firstName ?? ""} ${lead.lastName ?? ""}`.trim();
+  if (/\btest\b/i.test(name)) return true;
+  if (JUNK_LEAD_COMPANY.test(lead.company?.trim() ?? "")) return true;
+  const dom = lead.email?.split("@")[1]?.trim().toLowerCase();
+  if (dom && FAKE_EMAIL_DOMAIN.test(dom)) return true;
+  return BUSINESS_WORDS.test(name);
+}
+
 const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
 
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
@@ -87,6 +100,7 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   // Family-office / HNI leads often have no company: a person checks them instead of a silent "no data" hold.
   if (!lead.company?.trim() && !companyDomain) holdReasons.push(FAMILY_OFFICE.test(`${lead.title ?? ""} ${lead.company ?? ""}`) ? "needs_review" : "insufficient_data");
   else if (!companyDomain && isJunkCompany(lead)) holdReasons.push("no_real_company");
+  if (isJunkLead(lead)) holdReasons.push("junk_lead");
   return { dm, holdReasons, ...(companyDomain ? { companyDomain } : {}) };
 }
 
@@ -179,7 +193,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-19.unknown-role-passes";
+export const GATE_RULES_VERSION = "2026-11-19.junk-leads";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;

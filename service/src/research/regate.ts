@@ -34,6 +34,8 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     if (!lead) continue;
     out.checked++;
     const gate = decideGate({ lead, tier0: triage(lead, deps.config), research: rec.data, cfg: deps.config, now: deps.clock.now() });
+    // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
+    if (wasPass && gate.outcome === "hold" && gate.reasons.includes("junk_lead")) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
     if (gate.outcome !== "pass") continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
