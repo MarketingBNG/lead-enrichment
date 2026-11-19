@@ -15,7 +15,9 @@ import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
 import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
 import { regateHeld } from "../../research/regate.js";
-import { handle as handleResearch, researchPromptFor } from "../../research/handler.js";
+import { researchPromptFor } from "../../research/handler.js";
+import { importResearch } from "../../research/import.js";
+import { batchStatus, collectBatch, submitHeldBatch } from "../../research/batch.js";
 import { ResearchLlmOutput } from "../../schemas/research.js";
 import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
 import { utcDay } from "../../enrichment/orchestrator.js";
@@ -113,15 +115,21 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
     const zohoLeadId = String(req.body?.zohoLeadId ?? "");
     if (!zohoLeadId || req.body?.output === undefined) throw new HttpError(400, "invalid", { message: "zohoLeadId and output are required" });
-    const now = deps.clock.now();
-    const { record } = await deps.stores.research.create({
-      zohoLeadId, requestKey: `import:${zohoLeadId}:${now.toISOString()}`, reason: "backfill", day: utcDay(now),
-      requestedBy: user(req).id, status: "requested",
-    });
-    await handleResearch(deps, makeEvent(deps, { type: "research.requested", source: "console", object: { type: "lead", id: zohoLeadId }, key: `import:${record.id}`,
-      data: { researchId: record.id, importedOutput: req.body.output, importedModel: String(req.body.model ?? "subscription").slice(0, 60), noEnrich: true } }));
-    const done = await deps.stores.research.get(record.id);
-    return { researchId: record.id, status: done?.status, gate: done?.gate ?? null, error: done?.error ?? null };
+    return importResearch(deps, zohoLeadId, req.body.output, String(req.body.model ?? "subscription"), user(req).id);
+  });
+  /** Batch API research (half price, results within 24h; imported by the hourly job or the collect call). */
+  api.post<{ Body: { limit?: number } | undefined }>("/research/batch-held", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    return submitHeldBatch(deps, Number(req.body?.limit ?? 1000));
+  });
+  api.post("/research/batch-collect", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    return collectBatch(deps);
+  });
+  api.get("/research/batch", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const s = await batchStatus(deps);
+    return s ? { batchId: s.batchId, model: s.model, leads: s.ids.length, submittedAt: s.submittedAt } : null;
   });
   api.post("/research/recheck-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });

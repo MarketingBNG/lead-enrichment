@@ -19,6 +19,8 @@ export interface Deps {
   enrichers?: import("./ports/index.js").Enrichers;
   /** Plain HTTP for opening a lead's own website before research. Absent (tests) => sites are not opened. */
   webFetch?: typeof fetch;
+  /** Anthropic Message Batches client (tests inject a fake; production builds one from ANTHROPIC_API_KEY). */
+  batches?: import("./research/batch.js").BatchesClient;
 }
 
 /** Handler signature: one per §7 event (see handlers/). Must be idempotent. */

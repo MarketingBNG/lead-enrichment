@@ -7,6 +7,7 @@
  *    leads, skipping those attempted within refreshDays, until today's backfill budget is used up.
  *    Safe to run hourly: it only spends what is left of the daily cap.
  */
+import { collectBatch } from "../research/batch.js";
 import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
 import { decideGate, triage } from "../core/gate.js";
@@ -98,6 +99,8 @@ export async function failStuckResearch(deps: Deps): Promise<number> {
 /** Backfill with the research gate: spends what is left of today's research backfill cap. */
 async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: number; remaining: number }> {
   await failStuckResearch(deps).catch((err) => deps.log.warn({ err: String(err) }, "stuck research sweep failed"));
+  // A finished Batch API research run (half price) is imported here.
+  await collectBatch(deps).catch((err) => deps.log.warn({ err: String(err) }, "research batch collect failed"));
   // Free: after a gate-rule change, re-check held leads against their stored research (once per rules version).
   await regateHeld(deps).catch((err) => deps.log.warn({ err: String(err) }, "re-check of held leads failed"));
   // Up to half of today's backfill research: "company not found" holds whose website actually loads.
