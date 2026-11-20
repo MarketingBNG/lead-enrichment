@@ -16,5 +16,8 @@
   },
   "dependencies": {
     "effect": "3.22.5"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }
