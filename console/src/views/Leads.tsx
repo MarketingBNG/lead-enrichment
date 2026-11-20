@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X } from "lucide-react";
-import { Checkbox } from "@/components/ui/checkbox";
+import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
 import type { DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
@@ -569,26 +569,16 @@ export function LeadsPage({ me }: { me: Me }) {
           <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
-        <PillSelect label="Date" value={range === "all" ? undefined : range} options={(Object.keys(RANGE_LABEL) as Range[]).filter((r) => r !== "all").map((r) => [r, RANGE_LABEL[r]])}
-          onChange={(v) => { const r = (v ?? "all") as Range; setRange(r); if (r !== "custom") { const { from, to } = rangeDates(r); set({ ...applied, from, to }); } }} />
-        {range === "custom" && (
-          <span className="flex items-center gap-1 text-sm">
-            <Input aria-label="From" type="date" className="h-8 w-36 rounded-full text-sm" value={applied.from ?? ""} max={applied.to} onChange={(e) => set({ ...applied, from: e.target.value || undefined })} />
-            <span className="text-muted-foreground">to</span>
-            <Input aria-label="To" type="date" className="h-8 w-36 rounded-full text-sm" value={applied.to ?? ""} min={applied.from} onChange={(e) => set({ ...applied, to: e.target.value || undefined })} />
-          </span>
-        )}
+        <DateFilter from={applied.from} to={applied.to} onChange={(from, to) => set({ ...applied, from, to })}
+          presets={(["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }))} />
         <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
         <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
         <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
-        {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
-          <PillSelect label="Owner" value={applied.owner} options={owners.data!.map((o) => [o.id, o.name])} onChange={(v) => set({ ...applied, owner: v })} />
-        )}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
           <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-            onClick={() => { setRange("all"); setSearch(""); set(applied.gate ? { gate: applied.gate } : {}); }}>Clear all</button>
+            onClick={() => { setSearch(""); set(applied.gate ? { gate: applied.gate } : {}); }}>Clear all</button>
         )}
       </form>
 
