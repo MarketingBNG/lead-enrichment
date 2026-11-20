@@ -4,7 +4,7 @@ import { api } from "../api";
 import { href } from "../router";
 import type { LeadRow } from "../types";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
-import { leadName, reasonTitle, tierOf } from "./Leads";
+import { leadName, reasonTitle, tierOf, uniqReasons } from "./Leads";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -17,7 +17,7 @@ export function HeldPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const items = (page.data?.items ?? []).filter((l) => !done[l.id]);
   const counts = new Map<string, number>();
-  for (const l of items) for (const r of l.research?.reasons ?? []) counts.set(r, (counts.get(r) ?? 0) + 1);
+  for (const l of items) for (const r of uniqReasons(l.research?.reasons)) counts.set(r, (counts.get(r) ?? 0) + 1);
   const shown = reason ? items.filter((l) => l.research?.reasons.includes(reason)) : items;
 
   const decide = async (l: LeadRow, d: "approve" | "reject") => {
@@ -59,7 +59,7 @@ export function HeldPage() {
                 <span className="text-muted-foreground"> · {l.company || "no company"}{l.title ? ` · ${l.title}` : ""}</span>
                 {tierOf(l.research?.priority) && <Badge className="ml-2">Tier {tierOf(l.research?.priority)}</Badge>}
                 <div className="mt-1 flex flex-wrap gap-1">
-                  {(l.research?.reasons ?? []).map((r) => <Badge key={r} tone="warn">{reasonTitle(r)}</Badge>)}
+                  {uniqReasons(l.research?.reasons).map((r) => <Badge key={r} tone="warn">{reasonTitle(r)}</Badge>)}
                 </div>
               </div>
               <div className="flex shrink-0 gap-2">

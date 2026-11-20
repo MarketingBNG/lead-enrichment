@@ -8,7 +8,7 @@ import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { reasonTitle, TRIGGER_LABEL } from "./Leads";
+import { reasonLabel, reasonTitle, TRIGGER_LABEL } from "./Leads";
 
 const n = (v: number) => v.toLocaleString();
 const money = (v: number) => `$${v.toFixed(v < 10 ? 2 : 0)}`;
@@ -115,7 +115,11 @@ export function OverviewPage() {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
   const funnelMax = Math.max(1, d?.researched ?? 0);
-  const reasonMax = Math.max(1, ...(d?.reasons ?? []).map((r) => r.count));
+  // Codes with the same label (job_seeker, gate:not_job_seeker) are the same leads: show once.
+  const reasons = (() => { const m = new Map<string, { reason: string; count: number }>();
+    for (const r of d?.reasons ?? []) { const k = reasonLabel(r.reason); const c = m.get(k); if (!c || r.count > c.count) m.set(k, r); }
+    return [...m.values()].sort((a, b) => b.count - a.count); })();
+  const reasonMax = Math.max(1, ...reasons.map((r) => r.count));
   const spendPct = d && d.spend.budgetUsd ? d.spend.aiUsd / d.spend.budgetUsd : 0;
   return (
     <section aria-labelledby="ov-h">
@@ -197,9 +201,9 @@ export function OverviewPage() {
                 <CardDescription>Held leads cost no Apollo credits. Open any lead and click "Enrich anyway" to override.</CardDescription>
               </CardHeader>
               <CardContent>
-                {d.reasons.length === 0 ? <Empty>Nothing held this month.</Empty> : (
+                {reasons.length === 0 ? <Empty>Nothing held this month.</Empty> : (
                   <Table><TableBody>
-                    {d.reasons.slice(0, 8).map((r) => (
+                    {reasons.slice(0, 8).map((r) => (
                       <TableRow key={r.reason}>
                         <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{reasonTitle(r.reason)}</TableHead>
                         <TableCell className="w-16 text-right tabular-nums">{n(r.count)}</TableCell>
@@ -236,7 +240,7 @@ export function OverviewPage() {
                   <CardTitle className="flex flex-wrap items-center justify-between gap-2">What the research couldn't find
                     {(d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
                   </CardTitle>
-                  <CardDescription>Across {n(d.gaps.checked)} leads researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
+                  <CardDescription>Across {n(d.gaps.checked)} {d.gaps.checked === 1 ? "lead" : "leads"} researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
                 </CardHeader>
                 <CardContent>
                   {d.gaps.gaps.length === 0 ? <Empty>Nothing missing. Every fact was found for every lead.</Empty> : (

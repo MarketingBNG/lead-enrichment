@@ -160,7 +160,7 @@ export function enqueueMessage(r: EnqueueResult): string {
     case "no_providers": return "No enrichment provider is configured.";
     case "not_found": return "Lead not found in Zoho.";
     case "research_required": return "Research this lead first. Credits are only spent on leads that pass.";
-    case "gate_hold": return `Held: ${(r.gate?.reasons ?? []).map(reasonLabel).join(", ") || "did not pass the gate"}. Use "Enrich anyway" to override.`;
+    case "gate_hold": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ") || "did not pass the gate"}. Use "Enrich anyway" to override.`;
     default: return String(r.status);
   }
 }
@@ -206,6 +206,8 @@ export const SOURCE_LABEL: Record<string, string> = {
   calendly: "Calendly", event: "Event", call: "Call", other: "Other", unknown: "Unknown",
 };
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
+/** Reason codes with the same label shown once (e.g. job_seeker and gate:not_job_seeker). */
+export const uniqReasons = (rs: string[] = []) => { const seen = new Set<string>(); return rs.filter((r) => { const k = reasonLabel(r); if (seen.has(k)) return false; seen.add(k); return true; }); };
 /** Same, starting with a capital letter (table cells and lists). */
 export const reasonTitle = (r: string) => { const s = reasonLabel(r); return s.charAt(0).toUpperCase() + s.slice(1); };
 export const DM_LABEL: Record<DmClass, string> = {
@@ -242,7 +244,7 @@ export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (research.gate === "hold") {
     const first = research.reasons[0];
     return (
-      <WithTip tip={`Held before spending credits:\n${research.reasons.map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
+      <WithTip tip={`Held before spending credits:\n${uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
         <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held: {first ? reasonLabel(first) : "gate"}</Badge>
       </WithTip>
     );
@@ -280,7 +282,7 @@ export function GateRules({ usage }: { usage?: EnrichmentUsage }) {
 export function evaluateMessage(r: EvaluateResult): string {
   switch (r.status) {
     case "queued": return "Researching the company and contact. Credits are spent only if the lead passes.";
-    case "held": return `Held: ${(r.gate?.reasons ?? []).map(reasonLabel).join(", ")}. No credits spent.`;
+    case "held": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ")}. No credits spent.`;
     case "passed": return r.enrichment ? `Passed the gate. ${enqueueMessage(r.enrichment)}` : "Passed the gate.";
     case "research_capped": return "Research limit reached for now (daily or monthly). Try again later.";
     case "skipped_recent": return "Researched recently; skipped to save cost.";
@@ -367,10 +369,10 @@ export function Why({ research }: { research?: ResearchSummary }) {
     if (research.noFinanceHead) return <span>No CFO or finance head</span>;
     return <span>{research.dm === "decision_maker" ? "Decision maker confirmed" : "Good fit"}</span>;
   }
-  const [first, ...rest] = research.reasons ?? [];
+  const [first, ...rest] = uniqReasons(research.reasons);
   if (!first) return <span className="text-muted-foreground">—</span>;
   return (
-    <WithTip tip={rest.length ? research.reasons.map((r) => `• ${reasonLabel(r)}`).join("\n") : undefined}>
+    <WithTip tip={rest.length ? uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n") : undefined}>
       <span>{reasonTitle(first)}{rest.length > 0 && <span className="text-muted-foreground"> +{rest.length} more</span>}</span>
     </WithTip>
   );
@@ -471,7 +473,7 @@ function OwnerPicker({ owners, value, onChange }: { owners: { id: string; name: 
   return (
     <>
       <Label className="sr-only" htmlFor="l-owner">Lead owner</Label>
-      <Input id="l-owner" list="l-owner-list" className="h-9 w-48" placeholder="Any owner (type to search)" value={text}
+      <Input id="l-owner" list="l-owner-list" className="h-9 w-48" placeholder="Any owner" title="Type to search owners" value={text}
         onChange={(e) => pick(e.target.value)} aria-label="Lead owner" />
       <datalist id="l-owner-list">{owners.map((o) => <option key={o.id} value={o.name} />)}</datalist>
     </>

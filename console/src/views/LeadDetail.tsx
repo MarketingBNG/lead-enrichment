@@ -6,7 +6,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, FeedbackPart, GateRe
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  reasonLabel, SIGNAL_LABEL, tierOf, toastEnqueue, toastEvaluate, UsageWidget, usageTooltip, WithTip,
+  reasonLabel, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -49,7 +49,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
         <CardDescription>Decided before any Apollo or Clay credit is spent. Only US-India cross-border companies pass.</CardDescription>
       </CardHeader>
       <CardContent>
-        {!gate ? <Empty>Not researched yet. Click "Research" to check the company and the contact.</Empty> : (
+        {!gate ? <Empty>Not researched yet. Click "Research now" to check the company and the contact.</Empty> : (
           <Table><TableBody>
             <TableRow>
               <TableHead scope="row" className={rowHead}>Contact</TableHead>
@@ -75,7 +75,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             {gate.reasons.length > 0 && (
               <TableRow>
                 <TableHead scope="row" className={rowHead}>Why held</TableHead>
-                <TableCell><ul className="list-disc pl-4 text-sm">{gate.reasons.map((r) => <li key={r}>{reasonLabel(r)}</li>)}</ul></TableCell>
+                <TableCell><ul className="list-disc pl-4 text-sm">{uniqReasons(gate.reasons).map((r) => <li key={r}>{reasonLabel(r)}</li>)}</ul></TableCell>
               </TableRow>
             )}
             <TableRow>
@@ -516,7 +516,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">
-        <TabsList className="mb-3 flex-wrap">
+        <TabsList className="mb-3 h-auto max-w-full justify-start overflow-x-auto">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="research">Research</TabsTrigger>
           <TabsTrigger value="enriched">Enriched profile{fields.length ? ` (${fields.length})` : ""}</TabsTrigger>
@@ -597,7 +597,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                         </TableCell>
                         <TableCell>
-                          {h.gate ? <Badge tone={h.gate.outcome === "pass" ? "ok" : "warn"}>{h.gate.outcome === "pass" ? "passed" : `held: ${h.gate.reasons.map(reasonLabel).join(", ")}`}</Badge> : "—"}
+                          {h.gate ? <Badge tone={h.gate.outcome === "pass" ? "ok" : "warn"}>{h.gate.outcome === "pass" ? "passed" : `held: ${uniqReasons(h.gate.reasons).map(reasonLabel).join(", ")}`}</Badge> : "—"}
                         </TableCell>
                         <TableCell>{h.usage?.webSearches ?? "—"}</TableCell>
                         <TableCell className="text-xs">{h.requestedBy ?? "system"}</TableCell>

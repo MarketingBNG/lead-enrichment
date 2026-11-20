@@ -85,7 +85,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                             <div className="text-xs text-muted-foreground">{recordLabel(i.record)} · {fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
-                            <Badge tone="danger"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
+                            <Badge tone="danger" className="shrink-0 whitespace-nowrap"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
                           )}
                         </Card>
                       </li>
