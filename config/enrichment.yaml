@@ -47,7 +47,7 @@ research:
   monthlyCap: 2800             # hard stop: ~$150/month on Haiku incl. fact checks (budget $200/month)
   monthlyBudgetUsd: 150        # dashboard shows estimated AI spend against this
   refreshDays: 90
-  maxWebSearches: 6             # includes 1 registry lookup; more searches = deeper research (~$0.01 each + tokens)
+  maxWebSearches: 3             # includes 1 registry lookup; tested Nov 2026: 2 vs 4 searches gave the same verdicts, lower confidence on 20%
   # Leads that would pass get a second AI pass that re-checks company, registry, contact role, finance head and
   # triggers with fresh searches before any Apollo credit. Wrong claims are removed; a wrong company/registry holds the lead.
   factCheck:
