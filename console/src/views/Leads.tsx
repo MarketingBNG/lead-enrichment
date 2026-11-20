@@ -480,6 +480,31 @@ function OwnerPicker({ owners, value, onChange }: { owners: { id: string; name: 
   );
 }
 
+/** Compact filter: a dashed pill when unset, a filled pill showing the value when set (picking "Any" clears it). */
+function PillSelect({ label, value, options, onChange }: { label: string; value?: string; options: Array<[string, string]>; onChange: (v?: string) => void }) {
+  const on = value !== undefined && value !== "";
+  return (
+    <Select value={on ? value : "__any"} onValueChange={(v) => onChange(v === "__any" ? undefined : v)}>
+      <SelectTrigger aria-label={label}
+        className={`h-8 w-auto gap-1 rounded-full px-3 text-sm [&>svg]:h-3.5 [&>svg]:w-3.5 ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground"}`}>
+        <span>{on ? options.find(([k]) => k === value)?.[1] ?? value : label}</span>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="__any">Any {label.toLowerCase()}</SelectItem>
+        {options.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+function PillToggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`h-8 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground hover:text-foreground"}`}>
+      {children}
+    </button>
+  );
+}
+
 export function LeadsPage({ me }: { me: Me }) {
   const [range, setRange] = useState<Range>("all");
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
@@ -501,7 +526,6 @@ export function LeadsPage({ me }: { me: Me }) {
   const tab = applied.gate ?? "";
   const count = (k: "" | GateFilter) => (k === "pass" ? ov.data?.passed : k === "hold" ? ov.data?.held : k === "pending" ? ov.data?.researching : undefined);
 
-  const [showFilters, setShowFilters] = useState(false);
   const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? "Owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
   const active: Array<{ key: string; label: string; clear: () => void }> = [
@@ -537,93 +561,36 @@ export function LeadsPage({ me }: { me: Me }) {
         })}
       </div>
 
-      <form className="mb-3 flex items-center gap-2" role="search"
+      <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
-        <div className="relative min-w-0 flex-1 sm:max-w-md">
+        <div className="relative w-full sm:w-64">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-          <Input id="l-search" type="search" className="pl-8" placeholder="Search leads" title="Name, company or email" value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
+            value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
-        <Button type="button" variant={showFilters ? "secondary" : "outline"} className="h-9 shrink-0" aria-expanded={showFilters} aria-controls="l-filters" onClick={() => setShowFilters((v) => !v)}>
-          <SlidersHorizontal /> Filters{active.length > 0 && <span className="ml-1 rounded-full bg-primary px-1.5 text-xs text-primary-foreground tabular-nums">{active.length}</span>}
-        </Button>
-      </form>
-
-      {showFilters && (
-        <div id="l-filters" className="mb-3 grid gap-3 rounded-lg border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="space-y-1">
-            <Label htmlFor="l-range" className="text-xs text-muted-foreground">Added to Zoho</Label>
-            <Select value={range} onValueChange={(v) => { const r = v as Range; setRange(r); if (r !== "custom") { const { from, to } = rangeDates(r); set({ ...applied, from, to }); } }}>
-              <SelectTrigger id="l-range" className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>{(Object.keys(RANGE_LABEL) as Range[]).map((r) => <SelectItem key={r} value={r}>{RANGE_LABEL[r]}</SelectItem>)}</SelectContent>
-            </Select>
-            {range === "custom" && (
-              <div className="flex items-center gap-1 pt-1 text-sm">
-                <Input aria-label="From" type="date" className="h-9 min-w-0 flex-1" value={applied.from ?? ""} max={applied.to} onChange={(e) => set({ ...applied, from: e.target.value || undefined })} />
-                <span className="text-muted-foreground">to</span>
-                <Input aria-label="To" type="date" className="h-9 min-w-0 flex-1" value={applied.to ?? ""} min={applied.from} onChange={(e) => set({ ...applied, to: e.target.value || undefined })} />
-              </div>
-            )}
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="l-tier" className="text-xs text-muted-foreground">Tier</Label>
-            <Select value={applied.tier ?? "any"} onValueChange={(v) => set({ ...applied, tier: v === "any" ? undefined : (v as "A" | "B" | "C") })}>
-              <SelectTrigger id="l-tier" className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="any">Any tier</SelectItem>
-                <SelectItem value="A">Tier A</SelectItem><SelectItem value="B">Tier B</SelectItem><SelectItem value="C">Tier C</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="l-service" className="text-xs text-muted-foreground">Service asked for</Label>
-            <Select value={applied.service ?? "any"} onValueChange={(v) => set({ ...applied, service: v === "any" ? undefined : v })}>
-              <SelectTrigger id="l-service" className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="any">Any service</SelectItem>
-                {Object.entries(SERVICE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="l-source" className="text-xs text-muted-foreground">Source</Label>
-            <Select value={applied.source ?? "any"} onValueChange={(v) => set({ ...applied, source: v === "any" ? undefined : v })}>
-              <SelectTrigger id="l-source" className="h-9 w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="any">Any source</SelectItem>
-                {Object.entries(SOURCE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
-            <div className="space-y-1">
-              <Label htmlFor="l-owner" className="text-xs text-muted-foreground">Owner</Label>
-              <OwnerPicker owners={owners.data!} value={applied.owner} onChange={(id) => set({ ...applied, owner: id })} />
-            </div>
-          )}
-          <div className="space-y-2 self-end pb-1">
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <Checkbox checked={applied.enriched === "yes"} onCheckedChange={(c) => set({ ...applied, enriched: c === true ? "yes" : undefined })} /> Has contact details
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <Checkbox checked={applied.followup === "due"} onCheckedChange={(c) => set({ ...applied, followup: c === true ? "due" : undefined })} /> Follow-up due
-            </label>
-          </div>
-        </div>
-      )}
-
-      {active.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          {active.map((f) => (
-            <button key={f.key} type="button" onClick={f.clear} aria-label={`Remove filter ${f.label}`}
-              className="inline-flex items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs font-medium hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              {f.label} <X className="h-3 w-3" aria-hidden="true" />
-            </button>
-          ))}
+        <PillSelect label="Date" value={range === "all" ? undefined : range} options={(Object.keys(RANGE_LABEL) as Range[]).filter((r) => r !== "all").map((r) => [r, RANGE_LABEL[r]])}
+          onChange={(v) => { const r = (v ?? "all") as Range; setRange(r); if (r !== "custom") { const { from, to } = rangeDates(r); set({ ...applied, from, to }); } }} />
+        {range === "custom" && (
+          <span className="flex items-center gap-1 text-sm">
+            <Input aria-label="From" type="date" className="h-8 w-36 rounded-full text-sm" value={applied.from ?? ""} max={applied.to} onChange={(e) => set({ ...applied, from: e.target.value || undefined })} />
+            <span className="text-muted-foreground">to</span>
+            <Input aria-label="To" type="date" className="h-8 w-36 rounded-full text-sm" value={applied.to ?? ""} min={applied.from} onChange={(e) => set({ ...applied, to: e.target.value || undefined })} />
+          </span>
+        )}
+        <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
+        <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
+        <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
+        {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
+          <PillSelect label="Owner" value={applied.owner} options={owners.data!.map((o) => [o.id, o.name])} onChange={(v) => set({ ...applied, owner: v })} />
+        )}
+        <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
+        <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
+        {active.length > 0 && (
           <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => { setRange("all"); setSearch(""); set(applied.gate ? { gate: applied.gate } : {}); }}>Clear all</button>
-        </div>
-      )}
+        )}
+      </form>
 
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
