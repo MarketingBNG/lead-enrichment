@@ -75,19 +75,19 @@ export function UsersPage() {
       {users.loading && !users.data ? <Loading label="Loading users" /> : !users.data?.length ? <Empty>No users yet.</Empty> : (
         <Card className="overflow-hidden">
           <Table>
-            <TableHeader><TableRow><TableHead scope="col">Email</TableHead><TableHead scope="col">Name</TableHead><TableHead scope="col" className="hidden sm:table-cell">Last seen</TableHead><TableHead scope="col">Role</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead scope="col">User</TableHead><TableHead scope="col" className="hidden md:table-cell">Name</TableHead><TableHead scope="col" className="hidden sm:table-cell">Last seen</TableHead><TableHead scope="col">Role</TableHead></TableRow></TableHeader>
             <TableBody>
               {users.data.map((u) => (
                 <TableRow key={u.email}>
-                  <TableCell className="[overflow-wrap:anywhere]">{u.email}</TableCell>
-                  <TableCell>{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
+                  <TableCell className="[overflow-wrap:anywhere]">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
+                  <TableCell className="hidden md:table-cell">{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap sm:table-cell">{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</TableCell>
-                  <TableCell className="min-w-[10rem]">
+                  <TableCell className="w-40 sm:min-w-[10rem]">
                     {u.locked ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span tabIndex={0} className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                            <Badge tone="neutral"><Lock className="mr-1 h-3 w-3" aria-hidden="true" />Admin (locked)</Badge>
+                            <Badge tone="neutral" className="whitespace-nowrap"><Lock className="mr-1 h-3 w-3" aria-hidden="true" />Admin (locked)</Badge>
                           </span>
                         </TooltipTrigger>
                         <TooltipContent>Set by OPS_ADMIN_EMAILS</TooltipContent>

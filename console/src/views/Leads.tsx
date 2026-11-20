@@ -594,11 +594,11 @@ export function LeadsPage({ me }: { me: Me }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead><TableHead>Company</TableHead>
+                <TableHead>Name</TableHead><TableHead className="hidden sm:table-cell">Company</TableHead>
                 <TableHead className="hidden xl:table-cell">Service</TableHead><TableHead className="hidden xl:table-cell">Source</TableHead>
                 <TableHead className="w-36">Status</TableHead>
                 <TableHead className="hidden md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
-                <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="w-28 whitespace-nowrap">Added</TableHead>
+                <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="hidden w-28 whitespace-nowrap sm:table-cell">Added</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -611,10 +611,11 @@ export function LeadsPage({ me }: { me: Me }) {
                         <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
+                        <div className="truncate text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className="max-w-[18rem]">
+                  <TableCell className="hidden max-w-[18rem] sm:table-cell">
                     <div className="truncate">{l.company || "—"}</div>
                     {l.domain && <div className="truncate text-xs text-muted-foreground">{l.domain}</div>}
                   </TableCell>
@@ -634,7 +635,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
-                  <TableCell className="whitespace-nowrap text-sm tabular-nums" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

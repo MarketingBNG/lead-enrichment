@@ -6,7 +6,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, FeedbackPart, GateRe
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  reasonLabel, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
+  reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -75,7 +75,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             {gate.reasons.length > 0 && (
               <TableRow>
                 <TableHead scope="row" className={rowHead}>Why held</TableHead>
-                <TableCell><ul className="list-disc pl-4 text-sm">{uniqReasons(gate.reasons).map((r) => <li key={r}>{reasonLabel(r)}</li>)}</ul></TableCell>
+                <TableCell><ul className="list-disc pl-4 text-sm">{uniqReasons(gate.reasons).map((r) => <li key={r}>{reasonTitle(r)}</li>)}</ul></TableCell>
               </TableRow>
             )}
             <TableRow>

@@ -30,9 +30,9 @@ function BigNumber({ value, label, hint, tone }: { value: React.ReactNode; label
 function FunnelRow({ label, value, max, note }: { label: string; value: number; max: number; note?: string }) {
   return (
     <TableRow>
-      <TableHead scope="row" className="w-40 text-sm font-medium normal-case tracking-normal text-foreground">{label}</TableHead>
+      <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground sm:w-40">{label}</TableHead>
       <TableCell className="w-20 text-right tabular-nums">{n(value)}</TableCell>
-      <TableCell className="align-middle"><Bar value={value} max={max} label={`${label}: ${value}`} /></TableCell>
+      <TableCell className="hidden align-middle sm:table-cell"><Bar value={value} max={max} label={`${label}: ${value}`} /></TableCell>
       <TableCell className="hidden w-48 text-xs text-muted-foreground md:table-cell">{note}</TableCell>
     </TableRow>
   );
@@ -206,8 +206,8 @@ export function OverviewPage() {
                     {reasons.slice(0, 8).map((r) => (
                       <TableRow key={r.reason}>
                         <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{reasonTitle(r.reason)}</TableHead>
-                        <TableCell className="w-16 text-right tabular-nums">{n(r.count)}</TableCell>
-                        <TableCell className="w-[40%] align-middle"><Bar value={r.count} max={reasonMax} label={`${reasonTitle(r.reason)}: ${r.count}`} /></TableCell>
+                        <TableCell className="w-16 text-right align-middle tabular-nums">{n(r.count)}</TableCell>
+                        <TableCell className="hidden w-[40%] align-middle sm:table-cell"><Bar value={r.count} max={reasonMax} label={`${reasonTitle(r.reason)}: ${r.count}`} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody></Table>
@@ -248,8 +248,8 @@ export function OverviewPage() {
                       {d.gaps.gaps.map((g) => (
                         <TableRow key={g.key}>
                           <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{g.label}</TableHead>
-                          <TableCell className="w-28 text-right tabular-nums">{n(g.missing)} <span className="text-muted-foreground">({Math.round((100 * g.missing) / d.gaps!.checked)}%)</span></TableCell>
-                          <TableCell className="w-[30%] align-middle"><Bar value={g.missing} max={d.gaps!.checked} label={`${g.label}: ${g.missing} of ${d.gaps!.checked}`} /></TableCell>
+                          <TableCell className="w-24 whitespace-nowrap text-right align-middle tabular-nums">{n(g.missing)} <span className="text-muted-foreground">({Math.round((100 * g.missing) / d.gaps!.checked)}%)</span></TableCell>
+                          <TableCell className="hidden w-[30%] align-middle sm:table-cell"><Bar value={g.missing} max={d.gaps!.checked} label={`${g.label}: ${g.missing} of ${d.gaps!.checked}`} /></TableCell>
                           <TableCell className="hidden text-xs md:table-cell">
                             {g.examples.slice(0, 3).map((id, i) => (
                               <a key={id} className="mr-2 text-primary hover:underline" href={href("/leads", { gate: "all", lead: id })}

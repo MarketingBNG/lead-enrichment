@@ -33,6 +33,16 @@ function RowsTable({ rows, caption }: { rows: Array<Record<string, unknown>>; ca
   if (!rows.length) return <Empty>None.</Empty>;
   const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).slice(0, 6);
   return (
+    <>
+    {/* Phones: one card per row instead of a wide table. */}
+    <ul className="space-y-2 sm:hidden" aria-label={caption}>
+      {rows.map((r, i) => (
+        <li key={i} className="rounded-lg border p-3 text-sm">
+          {cols.map((c) => <div key={c} className="flex justify-between gap-3"><span className="text-muted-foreground">{heading(c)}</span><span className="min-w-0 text-right">{cell(r[c])}</span></div>)}
+        </li>
+      ))}
+    </ul>
+    <div className="hidden sm:block">
     <Table>
       <TableCaption className="sr-only">{caption}</TableCaption>
       <TableHeader><TableRow>{cols.map((c) => <TableHead key={c} scope="col">{heading(c)}</TableHead>)}</TableRow></TableHeader>
@@ -40,6 +50,8 @@ function RowsTable({ rows, caption }: { rows: Array<Record<string, unknown>>; ca
         {rows.map((r, i) => <TableRow key={i}>{cols.map((c) => <TableCell key={c} className="whitespace-nowrap">{cell(r[c])}</TableCell>)}</TableRow>)}
       </TableBody>
     </Table>
+    </div>
+    </>
   );
 }
 
@@ -71,7 +83,7 @@ export function ManagerPage() {
             <Stat label="Stale" value={d.stale.length} />
             <Stat label="Overdue" value={d.overdue.length} />
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             <Card aria-labelledby="cov-h" role="region">
               <CardHeader>
                 <CardTitle id="cov-h">Next-action coverage</CardTitle>
@@ -85,7 +97,7 @@ export function ManagerPage() {
                       <TableRow key={k}>
                         <TableHead scope="row" className={rowHead}>{k === "leads" ? "Leads" : "Opportunities"}</TableHead>
                         <TableCell className={num}>{pct(d.nextActionCoverage[k])}</TableCell>
-                        <TableCell className="w-[40%] align-middle"><Bar value={d.nextActionCoverage[k]} max={1} label={`${pct(d.nextActionCoverage[k])} coverage`} /></TableCell>
+                        <TableCell className="hidden sm:table-cell w-[40%] align-middle"><Bar value={d.nextActionCoverage[k]} max={1} label={`${pct(d.nextActionCoverage[k])} coverage`} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -107,7 +119,7 @@ export function ManagerPage() {
                           <TableRow key={k}>
                             <TableHead scope="row" className={rowHead}>{k}</TableHead>
                             <TableCell className={num}>{d.funnel[k]}</TableCell>
-                            <TableCell className="w-[40%] align-middle"><Bar value={d.funnel[k] ?? 0} max={max} label={`${k}: ${d.funnel[k]}`} /></TableCell>
+                            <TableCell className="hidden sm:table-cell w-[40%] align-middle"><Bar value={d.funnel[k] ?? 0} max={max} label={`${k}: ${d.funnel[k]}`} /></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -125,14 +137,14 @@ export function ManagerPage() {
                   return (
                     <Table>
                       <TableCaption className="sr-only">Average days in stage</TableCaption>
-                      <TableHeader><TableRow><TableHead scope="col">Stage</TableHead><TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Avg days</TableHead><TableHead scope="col"><span className="sr-only">Chart</span></TableHead></TableRow></TableHeader>
+                      <TableHeader><TableRow><TableHead scope="col">Stage</TableHead><TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Avg days</TableHead><TableHead scope="col" className="hidden sm:table-cell"><span className="sr-only">Chart</span></TableHead></TableRow></TableHeader>
                       <TableBody>
                         {d.stageAging.map((s) => (
                           <TableRow key={s.stage}>
                             <TableHead scope="row" className={rowHead}>{STAGE_LABELS[s.stage as OpportunityStage] ?? s.stage}</TableHead>
                             <TableCell className={num}>{s.count}</TableCell>
                             <TableCell className={num}>{s.avgDays.toFixed(1)}</TableCell>
-                            <TableCell className="w-[35%] align-middle md:w-[45%]"><Bar value={s.avgDays} max={max} label={`${s.avgDays.toFixed(1)} days`} /></TableCell>
+                            <TableCell className="hidden sm:table-cell w-[35%] align-middle md:w-[45%]"><Bar value={s.avgDays} max={max} label={`${s.avgDays.toFixed(1)} days`} /></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
