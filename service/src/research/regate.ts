@@ -25,7 +25,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
   }
   const out = { checked: 0, nowPass: [] as string[], retiered: 0 };
   for (const rec of latest.values()) {
-    if (!rec.gate || !rec.data) continue;
+    if (!rec.gate || !rec.data || rec.gate.review) continue; // a person decided: keep it
     const wasPass = rec.gate.outcome === "pass";
     // Newer research on this lead (requested/failed/skipped) wins over this record.
     const hist = await deps.stores.research.forLead(rec.zohoLeadId, 1);

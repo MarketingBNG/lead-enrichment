@@ -459,7 +459,7 @@ export interface ResearchStore {
   /** Research still "requested" that was requested before this time (stuck: e.g. the service restarted mid-call). */
   stuckRequested(beforeIso: string): Promise<ResearchRecord[]>;
   /** Lead ids whose latest research matches (gate outcome / review / researching, optional priority), best score first. */
-  leadIdsByGate(f: { gate?: "pass" | "hold" | "review" | "pending"; priority?: string }): Promise<string[]>;
+  leadIdsByGate(f: { gate?: "pass" | "hold" | "review" | "pending" | "todo"; priority?: string }): Promise<string[]>;
   /** Replaces a completed record's gate (re-check of held leads under new rules). */
   setGate(id: string, gate: import("../core/gate.js").GateResult): Promise<void>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */

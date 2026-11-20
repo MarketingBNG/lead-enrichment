@@ -233,7 +233,7 @@ export interface GateResult {
 }
 export interface ResearchSummary {
   status: ResearchStatus; gate: GateOutcome | null; preScore: number | null; priority: "P1" | "P2" | "P3" | null;
-  dm: DmClass | null; reasons: string[]; researchedAt: string | null;
+  dm: DmClass | null; reasons: string[]; researchedAt: string | null; reviewed?: "approve" | "reject" | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }
 export type TriggerType = "funding" | "finance_hiring" | "us_expansion" | "india_expansion" | "leadership_change" | "compliance_issue" | "compliance_gap" | "us_hiring" | "acquisition" | "other";

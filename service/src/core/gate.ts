@@ -18,6 +18,8 @@ export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "
 export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
+  /** Set when a person approved or rejected a held lead in the Held queue; regate never overrides it. */
+  review?: { decision: "approve" | "reject"; by: string; at: string; note?: string };
   /** Machine codes, e.g. not_decision_maker, dm_unknown, insufficient_data, pre_score_below_min. Empty when pass. */
   reasons: string[];
   dm: DmClass;

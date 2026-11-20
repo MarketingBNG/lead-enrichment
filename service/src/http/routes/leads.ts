@@ -42,6 +42,7 @@ function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
     priority: r?.gate?.priority ?? null,
     dm: r?.gate?.dm ?? null,
     reasons: r?.gate?.reasons ?? [],
+    reviewed: r?.gate?.review?.decision ?? null,
     researchedAt: r?.completedAt ?? null,
   };
 }
@@ -88,6 +89,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (q.gate === "pending" && i.research.status !== "requested") return false;
       if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review"))) return false;
       if (q.gate === "none" && i.research.status !== "none") return false;
+      if (q.gate === "todo" && !(i.research.gate === "hold" && !i.research.reviewed)) return false;
       if (tierP && i.research.priority !== tierP) return false;
       if (q.service && !(i.form.services as string[]).includes(q.service)) return false;
       if (q.source && i.form.source !== q.source) return false;
@@ -136,7 +138,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
-    const dbGate = q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" ? q.gate : undefined;
+    const dbGate = q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
     if ((dbGate || tierP) && (!q.cursor || q.cursor.startsWith("db:"))) {
       const all = await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) });
       let pos = q.cursor ? parseInt(q.cursor.slice(3), 10) || 0 : 0;
@@ -255,6 +257,28 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     });
     const code = res.status === "queued" ? 202 : res.status === "capped" || res.status === "user_capped" || res.status === "too_soon" ? 429 : 200;
     return reply.code(code).send(res);
+  });
+
+  // Held queue: a person approves (lead passes, ready to call; no paid lookup until Enrich) or rejects (stays held, leaves the queue).
+  api.post<{ Params: { id: string }; Body: { decision?: string; note?: string } | undefined }>("/leads/:id/review", async (req, reply) => {
+    const decision = req.body?.decision;
+    if (decision !== "approve" && decision !== "reject") throw new HttpError(400, "invalid", { message: "decision must be approve or reject" });
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const rec = (await deps.stores.research.forLead(req.params.id, 1))[0];
+    if (!rec?.gate || rec.gate.outcome !== "hold") return reply.code(409).send({ status: "not_held" });
+    const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 300) : undefined;
+    const review = { decision, by: user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}) } as const;
+    const gate = decision === "approve"
+      ? { ...rec.gate, outcome: "pass" as const, reasons: [], matchedSignals: [...new Set([...rec.gate.matchedSignals, "approved_in_review"])], review }
+      : { ...rec.gate, review };
+    await deps.stores.research.setGate(rec.id, gate);
+    await deps.stores.audit.append({
+      record: { type: "lead", id: req.params.id }, action: `gate.review.${decision}`,
+      fields: { gate: { before: "hold", after: gate.outcome } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+      actorType: "human", actorId: user(req).id, reason: (decision === "approve" ? "Approved held lead" : "Rejected held lead") + " (held: " + rec.gate.reasons.join(", ") + ")" + (note ? ": " + note : ""),
+    });
+    await deps.stores.kv.set(`brief:lead:${req.params.id}`, "");
+    return reply.send({ status: decision === "approve" ? "approved" : "rejected", gate });
   });
 
   api.get("/enrichment/usage", async () => {

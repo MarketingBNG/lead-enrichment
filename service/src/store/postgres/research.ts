@@ -71,6 +71,7 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
     async leadIdsByGate(f) {
       const where: string[] = []; const args: unknown[] = [];
       if (f.gate === "pending") where.push("status = 'requested'");
+      else if (f.gate === "todo") where.push("gate->>'outcome' = 'hold' AND gate->'review' IS NULL");
       else if (f.gate === "review") where.push("gate->>'outcome' = 'hold' AND gate->'reasons' ? 'needs_review'");
       else if (f.gate) { args.push(f.gate); where.push(`gate->>'outcome' = $${args.length}`); }
       if (f.priority) { args.push(f.priority); where.push(`gate->>'priority' = $${args.length}`); }

@@ -20,6 +20,10 @@ export function seedDemo(crm: FakeCrm, clock: Clock): void {
   crm.addLead({ id: "lead_demo_3", source: "apollo", sourceRecordId: "ap_2", company: "Cedar Health", domain: "cedar.example", firstName: "Chen", lastName: "Wei", title: "Controller", email: "chen@cedar.example", industry: "Healthcare", employeeCount: 900, country: "US", icpFit: 74, priority: "P2", ownerId: "rep_2", status: "contacted", salesOsManaged: true, enrichedAt: iso(-10), lastContactedAt: iso(-8), nextAction: "Follow up", nextActionAt: iso(-1) });
   // Legacy leads (not managed, non-canonical status)
   crm.addLead({ id: "lead_legacy_1", source: "legacy", company: "Delta Retail", domain: "delta.example", lastName: "Dsouza", email: "d@delta.example", status: null, legacyStatus: "Attempted to Contact", ownerId: "rep_1" });
+  // Leads the gate holds (Held leads page)
+  crm.addLead({ id: "lead_held_1", source: "legacy", company: "Fig Foods", domain: "fig.example", firstName: "Farah", lastName: "Khan", title: "Intern", email: "farah@fig.example", country: "IN", status: null, ownerId: "rep_1" });
+  crm.addLead({ id: "lead_held_2", source: "legacy", company: "Grove Labs", domain: "grove.example", firstName: "Gita", lastName: "Rao", title: "Accounts Executive", email: "gita@grove.example", country: "IN", status: null, ownerId: "rep_1" });
+  crm.addLead({ id: "lead_held_3", source: "legacy", company: "", firstName: "Hari", lastName: "Shah", title: "Student", email: "hari@gmail.com", status: null });
   crm.addLead({ id: "lead_legacy_2", source: "legacy", company: "Echo Media", lastName: "Evans", status: null, legacyStatus: "Contact in Future" });
 
   // Accounts, contacts and opportunities across stages

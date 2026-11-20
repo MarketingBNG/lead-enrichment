@@ -78,12 +78,14 @@ export const api = {
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "hold" | "review" | "pending" | "none"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "hold" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
     return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
   },
+  reviewHeld: (id: string, decision: "approve" | "reject", note?: string) =>
+    request<{ status: string }>("POST", `/sapi/leads/${enc(id)}/review`, { decision, ...(note ? { note } : {}) }),
   getLead: (id: string) => request<LeadDetail>("GET", `/sapi/leads/${enc(id)}`),
   /** 429 (capped) and 409 (research_required / gate_hold) are returned as results, not thrown. */
   enrichLead: async (id: string, opts: { force?: boolean; override?: boolean } = {}): Promise<EnqueueResult> => {
