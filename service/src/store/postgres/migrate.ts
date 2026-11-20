@@ -1,54 +1,48 @@
-/** Applies migrations/*.sql in filename order, once each, tracked in schema_migrations. Idempotent. */
-import { readdir, readFile } from "node:fs/promises";
+/**
+ * Applies prisma/migrations with Prisma Migrate (`prisma migrate deploy`). Idempotent; safe to run on every start.
+ * A database set up by the old SQL runner (table schema_migrations, no _prisma_migrations) already has the baseline schema:
+ * the baseline is marked applied first, so nothing is recreated.
+ */
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type pg from "pg";
-import { createPool } from "./pool.js";
+import { promisify } from "node:util";
+import { createDb } from "./pool.js";
 
-const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "migrations");
+const run = promisify(execFile);
+const SERVICE_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+export const BASELINE = "0_baseline";
 
-export async function migrate(pool: pg.Pool, dir: string = MIGRATIONS_DIR): Promise<string[]> {
-  const client = await pool.connect();
-  const applied: string[] = [];
+async function prisma(url: string, args: string[]): Promise<string> {
+  const cli = createRequire(import.meta.url).resolve("prisma/build/index.js");
+  const { stdout } = await run(process.execPath, [cli, ...args], { cwd: SERVICE_DIR, env: { ...process.env, DATABASE_URL: url } });
+  return stdout;
+}
+
+export async function migrate(url: string): Promise<string[]> {
+  const db = createDb(url);
   try {
-    // serialize concurrent migrators
-    await client.query("SELECT pg_advisory_lock(727274)");
-    await client.query(
-      "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-    );
-    const files = (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort();
-    const done = new Set((await client.query<{ name: string }>("SELECT name FROM schema_migrations")).rows.map((r) => r.name));
-    for (const f of files) {
-      if (done.has(f)) continue;
-      const sql = await readFile(path.join(dir, f), "utf8");
-      await client.query("BEGIN");
-      try {
-        await client.query(sql);
-        await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [f]);
-        await client.query("COMMIT");
-        applied.push(f);
-      } catch (err) {
-        await client.query("ROLLBACK");
-        throw new Error(`migration ${f} failed: ${(err as Error).message}`);
-      }
+    const [t] = await db.$queryRawUnsafe<Array<{ legacy: boolean; prisma: boolean }>>(
+      "SELECT to_regclass('public.schema_migrations') IS NOT NULL AS legacy, to_regclass('public._prisma_migrations') IS NOT NULL AS prisma");
+    let baselined = false;
+    if (t!.prisma) {
+      baselined = (await db.$queryRawUnsafe<unknown[]>("SELECT 1 FROM _prisma_migrations WHERE migration_name=$1", BASELINE)).length > 0;
     }
+    if (t!.legacy && !baselined) await prisma(url, ["migrate", "resolve", "--applied", BASELINE]);
   } finally {
-    await client.query("SELECT pg_advisory_unlock(727274)").catch(() => undefined);
-    client.release();
+    await db.$disconnect();
   }
-  return applied;
+  const out = await prisma(url, ["migrate", "deploy"]);
+  // "The following migration(s) have been applied: ... └─ 1_x/ └─ migration.sql"
+  return [...out.matchAll(/└─ ([^/\s]+)\//g)].map((m) => m[1]!);
 }
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;
   if (!url) { console.error("DATABASE_URL is not set"); process.exit(1); }
-  const pool = createPool(url);
-  try {
-    const applied = await migrate(pool);
-    console.log(applied.length ? `applied: ${applied.join(", ")}` : "up to date");
-  } finally {
-    await pool.end();
-  }
+  const applied = await migrate(url);
+  console.log(applied.length ? `applied: ${applied.join(", ")}` : "up to date");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

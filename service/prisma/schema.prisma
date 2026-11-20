@@ -1,0 +1,242 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model audit_log {
+  seq              BigInt   @unique @default(autoincrement())
+  id               String   @id
+  at               DateTime @db.Timestamptz(6)
+  record_type      String
+  record_id        String
+  action           String
+  fields           Json
+  source           String
+  workflow_version String
+  actor_type       String
+  actor_id         String
+  reason           String
+
+  @@index([record_type, record_id, seq], map: "audit_log_record_idx")
+}
+
+model conversations {
+  id             String   @id
+  provider_ref   String   @unique
+  meeting_time   DateTime @db.Timestamptz(6)
+  linked_type    String?
+  linked_id      String?
+  transcript_url String?
+  summary        String
+  extraction     Json?
+  created_at     DateTime @db.Timestamptz(6)
+}
+
+model dead_letters {
+  seq         BigInt    @unique @default(autoincrement())
+  id          String    @id
+  event_id    String
+  event       Json
+  reason      String
+  created_at  DateTime  @db.Timestamptz(6)
+  replayed_at DateTime? @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model enrichment_credits {
+  provider String
+  day      String
+  bucket   String
+  used     Int    @default(0)
+
+  @@id([provider, day, bucket])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model enrichments {
+  id            String    @id
+  zoho_lead_id  String
+  provider      String
+  status        String
+  request_key   String    @unique
+  reason        String
+  day           String
+  requested_by  String?
+  data          Json?
+  requested_at  DateTime  @db.Timestamptz(6)
+  completed_at  DateTime? @db.Timestamptz(6)
+  error         String?
+  dispatched_at DateTime? @db.Timestamptz(6)
+
+  @@index([zoho_lead_id, requested_at(sort: Desc)], map: "enrichments_lead_idx")
+  @@index([requested_by, day, reason], map: "enrichments_requested_by_idx")
+  @@index([status])
+}
+
+model events {
+  seq             BigInt   @unique @default(autoincrement())
+  event_id        String   @id
+  event_type      String
+  occurred_at     DateTime @db.Timestamptz(6)
+  source          String
+  object_type     String
+  object_id       String
+  idempotency_key String
+  payload_version String
+  data            Json
+  status          String
+  attempts        Int      @default(0)
+  last_error      String?
+  updated_at      DateTime @db.Timestamptz(6)
+
+  @@index([status, event_type], map: "events_status_type_idx")
+}
+
+model idempotency_keys {
+  key        String   @id
+  event_id   String
+  claimed_at DateTime @db.Timestamptz(6)
+}
+
+model kv {
+  key        String   @id
+  value      String
+  updated_at DateTime @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model lead_research {
+  id             String    @id
+  zoho_lead_id   String
+  status         String
+  request_key    String    @unique
+  reason         String
+  day            String
+  requested_by   String?
+  model          String?
+  prompt_version String?
+  data           Json?
+  gate           Json?
+  usage          Json?
+  error          String?
+  requested_at   DateTime  @db.Timestamptz(6)
+  dispatched_at  DateTime? @db.Timestamptz(6)
+  completed_at   DateTime? @db.Timestamptz(6)
+  feedback       Json?
+
+  @@index([zoho_lead_id, requested_at(sort: Desc)], map: "lead_research_lead_idx")
+  @@index([status])
+}
+
+model overlay_activities {
+  seq         BigInt   @unique @default(autoincrement())
+  id          String   @id
+  linked_type String
+  linked_id   String
+  at          DateTime @db.Timestamptz(6)
+  data        Json
+
+  @@index([linked_type, linked_id, at(sort: Desc)], map: "overlay_activities_linked_idx")
+}
+
+model overlay_conversations {
+  id           String   @id
+  provider_ref String   @unique
+  data         Json
+  updated_at   DateTime @db.Timestamptz(6)
+}
+
+model overlay_notes {
+  seq         BigInt   @unique @default(autoincrement())
+  id          String   @id
+  linked_type String
+  linked_id   String
+  title       String
+  body        String
+  created_at  DateTime @db.Timestamptz(6)
+
+  @@index([linked_type, linked_id], map: "overlay_notes_linked_idx")
+}
+
+model overlay_records {
+  seq         BigInt   @unique @default(autoincrement())
+  record_type String
+  record_id   String
+  local       Boolean  @default(false)
+  data        Json     @default("{}")
+  patch       Json     @default("{}")
+  updated_at  DateTime @db.Timestamptz(6)
+
+  @@id([record_type, record_id])
+}
+
+model overlay_tasks {
+  seq          BigInt    @unique @default(autoincrement())
+  id           String    @id
+  linked_type  String
+  linked_id    String
+  local        Boolean
+  data         Json
+  status       String
+  created_at   DateTime  @db.Timestamptz(6)
+  completed_at DateTime? @db.Timestamptz(6)
+
+  @@index([linked_type, linked_id], map: "overlay_tasks_linked_idx")
+}
+
+model review_items {
+  seq             BigInt    @unique @default(autoincrement())
+  id              String    @id
+  kind            String
+  status          String
+  record_type     String
+  record_id       String
+  assignee_id     String?
+  title           String
+  payload         Json
+  created_at      DateTime  @db.Timestamptz(6)
+  decided_at      DateTime? @db.Timestamptz(6)
+  decided_by      String?
+  decision_note   String?
+  edits           Json?
+  idempotency_key String    @unique
+
+  @@index([status, kind, assignee_id], map: "review_items_queue_idx")
+}
+
+model schema_migrations {
+  name       String   @id
+  applied_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model send_attempts {
+  id          String   @id
+  approval_id String   @unique
+  state       String
+  message_id  String?
+  error       String?
+  created_at  DateTime @db.Timestamptz(6)
+  updated_at  DateTime @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model user_roles {
+  email      String   @id
+  role       String
+  updated_by String
+  updated_at DateTime @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model users_seen {
+  email        String   @id
+  name         String
+  last_seen_at DateTime @db.Timestamptz(6)
+}

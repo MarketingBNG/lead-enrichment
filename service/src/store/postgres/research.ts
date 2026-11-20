@@ -1,10 +1,8 @@
-/** Postgres ResearchStore (migration 006_lead_research.sql). Semantics match store/memory/research.ts. */
-import type pg from "pg";
+/** Postgres ResearchStore on Prisma. Semantics match store/memory/research.ts. DISTINCT ON and jsonb queries stay in SQL. */
 import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type LlmUsage, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
 import { ID_PREFIX, iso } from "../shared.js";
+import { j, raw, type Db, type Row } from "./pool.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Row = Record<string, any>;
 const json = (v: unknown): string | null => (v === undefined ? null : JSON.stringify(v));
 
 function toRecord(r: Row): ResearchRecord {
@@ -25,49 +23,57 @@ function toRecord(r: Row): ResearchRecord {
   return e;
 }
 
-export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): ResearchStore {
-  const q = (sql: string, params: unknown[] = []) => pool.query(sql, params);
+export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): ResearchStore {
+  const { rows } = raw(db);
+  // Raw query helper with the same shape the SQL below was written for ({ rows }).
+  const q = async (sql: string, params: unknown[] = []) => ({ rows: await rows(sql, ...params) });
   const now = () => clock.now().toISOString();
+  const order = [{ requested_at: "desc" as const }, { id: "desc" as const }];
   return {
     async create(r) {
       const t = now();
       const ins = await q(
         `INSERT INTO lead_research (id, zoho_lead_id, status, request_key, reason, day, requested_by, gate, requested_at, completed_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10) ON CONFLICT (request_key) DO NOTHING RETURNING *`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::timestamptz,$10::timestamptz) ON CONFLICT (request_key) DO NOTHING RETURNING *`,
         [ids.next(ID_PREFIX.research), r.zohoLeadId, r.status, r.requestKey, r.reason, r.day, r.requestedBy ?? null,
           json(r.gate), t, r.status === "skipped" ? t : null]);
       if (ins.rows[0]) return { record: toRecord(ins.rows[0]), created: true };
-      const ex = await q("SELECT * FROM lead_research WHERE request_key=$1", [r.requestKey]);
-      return { record: toRecord(ex.rows[0]), created: false };
+      return { record: toRecord((await db.lead_research.findUnique({ where: { request_key: r.requestKey } }))!), created: false };
     },
-    async get(id) { const r = await q("SELECT * FROM lead_research WHERE id=$1", [id]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
-    async byRequestKey(key) { const r = await q("SELECT * FROM lead_research WHERE request_key=$1", [key]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
+    async get(id) { const r = await db.lead_research.findUnique({ where: { id } }); return r ? toRecord(r) : null; },
+    async byRequestKey(key) { const r = await db.lead_research.findUnique({ where: { request_key: key } }); return r ? toRecord(r) : null; },
     async complete(id, c) {
-      const r = await q(
-        `UPDATE lead_research SET status=$2, data=COALESCE($3::jsonb, data), gate=COALESCE($4::jsonb, gate),
-           usage=COALESCE($5::jsonb, usage), model=COALESCE($6, model), prompt_version=COALESCE($7, prompt_version),
-           error=COALESCE($8, error), completed_at=$9
-         WHERE id=$1 AND status='requested' RETURNING *`,
-        [id, c.status, json(c.data), json(c.gate), json(c.usage), c.model ?? null, c.promptVersion ?? null, c.error ?? null, now()]);
-      return r.rows[0] ? toRecord(r.rows[0]) : null;
+      // Compare-and-set: only a still-requested record completes.
+      const u = await db.lead_research.updateMany({
+        where: { id, status: "requested" },
+        data: {
+          status: c.status, completed_at: new Date(now()),
+          ...(c.data !== undefined ? { data: j(c.data) } : {}), ...(c.gate !== undefined ? { gate: j(c.gate) } : {}),
+          ...(c.usage !== undefined ? { usage: j(c.usage) } : {}), ...(c.model != null ? { model: c.model } : {}),
+          ...(c.promptVersion != null ? { prompt_version: c.promptVersion } : {}), ...(c.error != null ? { error: c.error } : {}),
+        },
+      });
+      if (u.count !== 1) return null;
+      const r = await db.lead_research.findUnique({ where: { id } });
+      return r ? toRecord(r) : null;
     },
-    async setGate(id, gate) { await q("UPDATE lead_research SET gate=$2::jsonb WHERE id=$1", [id, json(gate)]); },
+    async setGate(id, gate) { await db.lead_research.updateMany({ where: { id }, data: { gate: j(gate) } }); },
     async forLead(leadId, limit = 50) {
-      const r = await q("SELECT * FROM lead_research WHERE zoho_lead_id=$1 ORDER BY requested_at DESC, id DESC LIMIT $2", [leadId, limit]);
-      return r.rows.map(toRecord);
+      return (await db.lead_research.findMany({ where: { zoho_lead_id: leadId }, orderBy: order, take: limit })).map(toRecord);
     },
     async forLeads(leadIds) {
       const out: Record<string, ResearchRecord[]> = {};
       if (leadIds.length === 0) return out;
-      const r = await q("SELECT * FROM lead_research WHERE zoho_lead_id = ANY($1) ORDER BY requested_at DESC, id DESC", [leadIds]);
-      for (const row of r.rows) { const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e); }
+      for (const row of await db.lead_research.findMany({ where: { zoho_lead_id: { in: leadIds } }, orderBy: order })) {
+        const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e);
+      }
       return out;
     },
     async markDispatched(id) {
-      const r = await q("UPDATE lead_research SET dispatched_at=$2 WHERE id=$1 AND status='requested' AND dispatched_at IS NULL", [id, now()]);
-      return r.rowCount === 1;
+      // Compare-and-set: the guard that stops the LLM being paid twice.
+      return (await db.lead_research.updateMany({ where: { id, status: "requested", dispatched_at: null }, data: { dispatched_at: new Date(now()) } })).count === 1;
     },
-    async clearDispatched(id) { await q("UPDATE lead_research SET dispatched_at=NULL WHERE id=$1", [id]); },
+    async clearDispatched(id) { await db.lead_research.updateMany({ where: { id }, data: { dispatched_at: null } }); },
     async leadIdsByGate(f) {
       const where: string[] = []; const args: unknown[] = [];
       if (f.gate === "pending") where.push("status = 'requested'");
@@ -81,13 +87,11 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       return (r.rows as Row[]).map((x) => String(x.zoho_lead_id));
     },
     async stuckRequested(beforeIso) {
-      const r = await q("SELECT * FROM lead_research WHERE status='requested' AND requested_at < $1 ORDER BY requested_at LIMIT 200", [beforeIso]);
-      return r.rows.map(toRecord);
+      return (await db.lead_research.findMany({ where: { status: "requested", requested_at: { lt: new Date(beforeIso) } }, orderBy: { requested_at: "asc" }, take: 200 })).map(toRecord);
     },
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
-      const r = await q("SELECT status, count(*)::int AS n FROM lead_research GROUP BY status");
-      for (const x of r.rows as Row[]) out[x.status as ResearchStatus] = Number(x.n);
+      for (const x of await db.lead_research.groupBy({ by: ["status"], _count: { _all: true } })) out[x.status as ResearchStatus] = x._count._all;
       return out;
     },
     async setFeedback(id, part, entry) {
@@ -97,7 +101,7 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       return r.rows[0] ? toRecord(r.rows[0]) : null;
     },
     async sampleDone(sinceIso, limit) {
-      const r = await q("SELECT * FROM lead_research WHERE status='done' AND data IS NOT NULL AND completed_at >= $1 ORDER BY random() LIMIT $2", [sinceIso, limit]);
+      const r = await q("SELECT * FROM lead_research WHERE status='done' AND data IS NOT NULL AND completed_at >= $1::timestamptz ORDER BY random() LIMIT $2", [sinceIso, limit]);
       return r.rows.map(toRecord);
     },
     async overview(fromIso, toIso, topLimit) {
@@ -107,10 +111,10 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
       const counts = await q(
         `SELECT CASE WHEN status='requested' THEN 'researching' WHEN gate->>'outcome'='pass' THEN 'passed'
                      WHEN gate->>'outcome'='hold' THEN 'held' WHEN status='failed' THEN 'failed' ELSE 'other' END AS k, count(*)::int AS n
-           FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 ORDER BY zoho_lead_id, requested_at DESC) AS lead_research GROUP BY 1`, range);
+           FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1::timestamptz AND requested_at < $2::timestamptz ORDER BY zoho_lead_id, requested_at DESC) AS lead_research GROUP BY 1`, range);
       for (const x of counts.rows as Row[]) if (x.k in out && x.k !== "reasons") (out as unknown as Record<string, number>)[x.k] = Number(x.n);
       const reasons = await q(
-        `SELECT r AS reason, count(*)::int AS n FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 ORDER BY zoho_lead_id, requested_at DESC) AS lead_research, jsonb_array_elements_text(gate->'reasons') AS r
+        `SELECT r AS reason, count(*)::int AS n FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1::timestamptz AND requested_at < $2::timestamptz ORDER BY zoho_lead_id, requested_at DESC) AS lead_research, jsonb_array_elements_text(gate->'reasons') AS r
           WHERE status <> 'requested' AND gate->>'outcome'='hold' GROUP BY r`, range);
       for (const x of reasons.rows as Row[]) out.reasons[x.reason] = Number(x.n);
       const usage = await q(
@@ -118,11 +122,11 @@ export function createPgResearchStore(pool: pg.Pool, clock: Clock, ids: IdGen): 
                 sum((usage->>'inputTokens')::bigint)::float8 AS i, sum((usage->>'cacheReadTokens')::bigint)::float8 AS cr,
                 sum((usage->>'cacheWriteTokens')::bigint)::float8 AS cw, sum((usage->>'outputTokens')::bigint)::float8 AS o,
                 sum((usage->>'webSearches')::bigint)::float8 AS ws, sum((usage->>'requests')::bigint)::float8 AS rq
-           FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 AND usage IS NOT NULL GROUP BY 1`, range);
+           FROM lead_research WHERE requested_at >= $1::timestamptz AND requested_at < $2::timestamptz AND usage IS NOT NULL GROUP BY 1`, range);
       out.usage = (usage.rows as Row[]).map((x) => ({ model: x.m, inputTokens: Number(x.i ?? 0), cacheReadTokens: Number(x.cr ?? 0),
         cacheWriteTokens: Number(x.cw ?? 0), outputTokens: Number(x.o ?? 0), webSearches: Number(x.ws ?? 0), requests: Number(x.rq ?? 0) }));
       const top = await q(
-        `SELECT * FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1 AND requested_at < $2 ORDER BY zoho_lead_id, requested_at DESC) AS lead_research WHERE status='done' AND gate->>'outcome'='pass'
+        `SELECT * FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1::timestamptz AND requested_at < $2::timestamptz ORDER BY zoho_lead_id, requested_at DESC) AS lead_research WHERE status='done' AND gate->>'outcome'='pass'
           ORDER BY (gate->>'preScore')::int DESC NULLS LAST, completed_at DESC LIMIT $3`, [fromIso, toIso, topLimit]);
       out.topPassed = top.rows.map(toRecord);
       return out;

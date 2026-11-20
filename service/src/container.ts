@@ -9,7 +9,7 @@ import type { ApolloPort, CrmPort, LlmPort, Logger, MeetingIntelPort, Notifier, 
 import { systemClock } from "./util/clock.js";
 import { randomIds } from "./util/ids.js";
 import { createMemoryStores } from "./store/memory/index.js";
-import { createPgStores, createPool } from "./store/postgres/index.js";
+import { createDb, createPgStores } from "./store/postgres/index.js";
 import { createZohoCrm } from "./adapters/zoho/index.js";
 import { createApollo, createApolloEnricher } from "./adapters/apollo/index.js";
 import { createClayEnricher } from "./adapters/clay/index.js";
@@ -102,7 +102,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (overrides.stores) stores = overrides.stores;
   else if (env.STORE === "postgres") {
     if (!has(env.DATABASE_URL)) throw new Error("STORE=postgres requires DATABASE_URL");
-    stores = createPgStores(createPool(env.DATABASE_URL!), clock, ids);
+    stores = createPgStores(createDb(env.DATABASE_URL!), clock, ids);
   } else {
     stores = createMemoryStores(clock, ids);
     // Dev only (never production): pending review items of every kind so each console pane has data.

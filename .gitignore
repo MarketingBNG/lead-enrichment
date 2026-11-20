@@ -15,3 +15,4 @@ Nov-*.md
 research-eval*.csv
 cost-*.csv
 cost-*.log
+service/src/generated/

@@ -1,11 +1,20 @@
 {
   "name": "sales-os",
   "private": true,
-  "workspaces": ["service", "console"],
+  "workspaces": [
+    "service",
+    "console"
+  ],
   "scripts": {
     "build": "npm run build -w service && npm run build -w console",
     "typecheck": "npm run typecheck -w service && npm run typecheck -w console",
     "test": "npm test -w service",
     "dev": "npm run dev -w service"
+  },
+  "overrides": {
+    "effect": "$effect"
+  },
+  "dependencies": {
+    "effect": "3.22.5"
   }
 }

@@ -1,12 +1,9 @@
-/** Postgres EnrichmentStore (migrations 004_enrichment.sql, 005_enrichment_dispatch.sql). Semantics match store/memory/enrichment.ts. */
-import type pg from "pg";
+/** Postgres EnrichmentStore on Prisma. Semantics match store/memory/enrichment.ts. */
 import type {
   Clock, CreditProvider, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
 } from "../../ports/index.js";
 import { iso } from "../shared.js";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Row = Record<string, any>;
+import { j, raw, type Db, type Row } from "./pool.js";
 
 function toRecord(r: Row): EnrichmentRecord {
   const e: EnrichmentRecord = {
@@ -21,79 +18,82 @@ function toRecord(r: Row): EnrichmentRecord {
   return e;
 }
 
-export function createPgEnrichmentStore(pool: pg.Pool, clock: Clock, ids: IdGen): EnrichmentStore {
-  const q = (sql: string, params: unknown[] = []) => pool.query(sql, params);
-  const now = () => clock.now().toISOString();
+export function createPgEnrichmentStore(db: Db, clock: Clock, ids: IdGen): EnrichmentStore {
+  const { rows, exec } = raw(db);
+  const now = () => clock.now();
+  const order = [{ requested_at: "desc" as const }, { id: "desc" as const }];
   return {
     async createRequest(r) {
-      const ins = await q(
+      // Idempotent on request_key: never updates an existing request.
+      const ins = await rows(
         `INSERT INTO enrichments (id, zoho_lead_id, provider, status, request_key, reason, day, requested_by, requested_at)
-         VALUES ($1,$2,$3,'requested',$4,$5,$6,$7,$8) ON CONFLICT (request_key) DO NOTHING RETURNING *`,
-        [ids.next("enr"), r.zohoLeadId, r.provider, r.requestKey, r.reason, r.day, r.requestedBy ?? null, now()]);
-      if (ins.rows[0]) return { record: toRecord(ins.rows[0]), created: true };
-      const ex = await q("SELECT * FROM enrichments WHERE request_key=$1", [r.requestKey]);
-      return { record: toRecord(ex.rows[0]), created: false };
+         VALUES ($1,$2,$3,'requested',$4,$5,$6,$7,$8::timestamptz) ON CONFLICT (request_key) DO NOTHING RETURNING *`,
+        ids.next("enr"), r.zohoLeadId, r.provider, r.requestKey, r.reason, r.day, r.requestedBy ?? null, now().toISOString());
+      if (ins[0]) return { record: toRecord(ins[0]), created: true };
+      return { record: toRecord((await db.enrichments.findUnique({ where: { request_key: r.requestKey } }))!), created: false };
     },
-    async get(id) { const r = await q("SELECT * FROM enrichments WHERE id=$1", [id]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
-    async byRequestKey(key) { const r = await q("SELECT * FROM enrichments WHERE request_key=$1", [key]); return r.rows[0] ? toRecord(r.rows[0]) : null; },
+    async get(id) { const r = await db.enrichments.findUnique({ where: { id } }); return r ? toRecord(r) : null; },
+    async byRequestKey(key) { const r = await db.enrichments.findUnique({ where: { request_key: key } }); return r ? toRecord(r) : null; },
     async complete(id, c) {
-      const r = await q(
-        `UPDATE enrichments SET status=$2, data=COALESCE($3::jsonb, data), error=COALESCE($4, error), completed_at=$5
-         WHERE id=$1 AND status='requested' RETURNING *`,
-        [id, c.status, c.data === undefined ? null : JSON.stringify(c.data), c.error ?? null, now()]);
-      return r.rows[0] ? toRecord(r.rows[0]) : null;
+      // Compare-and-set: only a still-requested record completes.
+      const u = await db.enrichments.updateMany({
+        where: { id, status: "requested" },
+        data: { status: c.status, completed_at: now(), ...(c.data !== undefined ? { data: j(c.data) } : {}), ...(c.error != null ? { error: c.error } : {}) },
+      });
+      if (u.count !== 1) return null;
+      const r = await db.enrichments.findUnique({ where: { id } });
+      return r ? toRecord(r) : null;
     },
     async forLead(leadId, limit = 50) {
-      const r = await q("SELECT * FROM enrichments WHERE zoho_lead_id=$1 ORDER BY requested_at DESC, id DESC LIMIT $2", [leadId, limit]);
-      return r.rows.map(toRecord);
+      return (await db.enrichments.findMany({ where: { zoho_lead_id: leadId }, orderBy: order, take: limit })).map(toRecord);
     },
     async forLeads(leadIds) {
       const out: Record<string, EnrichmentRecord[]> = {};
       if (leadIds.length === 0) return out;
-      const r = await q("SELECT * FROM enrichments WHERE zoho_lead_id = ANY($1) ORDER BY requested_at DESC, id DESC", [leadIds]);
-      for (const row of r.rows) { const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e); }
+      for (const row of await db.enrichments.findMany({ where: { zoho_lead_id: { in: leadIds } }, orderBy: order })) {
+        const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e);
+      }
       return out;
     },
     async reserveCredit(provider, day, bucket, cap) {
       if (cap <= 0) return false;
       // Atomic check-and-increment: the conditional upsert never lets `used` exceed cap, even under concurrency.
-      const r = await q(
+      return (await exec(
         `INSERT INTO enrichment_credits (provider, day, bucket, used) VALUES ($1,$2,$3,1)
          ON CONFLICT (provider, day, bucket) DO UPDATE SET used = enrichment_credits.used + 1
-         WHERE enrichment_credits.used < $4 RETURNING used`,
-        [provider, day, bucket, cap]);
-      return r.rowCount === 1;
+         WHERE enrichment_credits.used < $4`, provider, day, bucket, cap)) === 1;
     },
     async releaseCredit(provider, day, bucket) {
-      await q("UPDATE enrichment_credits SET used = GREATEST(used - 1, 0) WHERE provider=$1 AND day=$2 AND bucket=$3", [provider, day, bucket]);
+      await db.enrichment_credits.updateMany({ where: { provider, day, bucket, used: { gt: 0 } }, data: { used: { decrement: 1 } } });
     },
     async creditsUsed(day) {
-      const r = await q("SELECT provider, bucket, used FROM enrichment_credits WHERE day=$1", [day]);
-      return r.rows.map((x: Row) => ({ provider: x.provider as CreditProvider, bucket: x.bucket as EnrichmentReason, used: Number(x.used) }));
+      const r = await db.enrichment_credits.findMany({ where: { day }, select: { provider: true, bucket: true, used: true } });
+      return r.map((x) => ({ provider: x.provider as CreditProvider, bucket: x.bucket as EnrichmentReason, used: x.used }));
     },
     async creditsUsedInRange(from, to) {
-      const r = await q("SELECT provider, SUM(used)::int AS used FROM enrichment_credits WHERE day >= $1 AND day < $2 GROUP BY provider", [from, to]);
-      return r.rows.map((x: Row) => ({ provider: x.provider as CreditProvider, used: Number(x.used) }));
+      const r = await db.enrichment_credits.groupBy({ by: ["provider"], where: { day: { gte: from, lt: to } }, _sum: { used: true } });
+      return r.map((x) => ({ provider: x.provider as CreditProvider, used: x._sum.used ?? 0 }));
     },
     async markDispatched(id) {
-      const r = await q("UPDATE enrichments SET dispatched_at=$2 WHERE id=$1 AND status='requested' AND dispatched_at IS NULL", [id, now()]);
-      return r.rowCount === 1;
+      // Compare-and-set: the guard that stops a paid call being made twice.
+      return (await db.enrichments.updateMany({ where: { id, status: "requested", dispatched_at: null }, data: { dispatched_at: now() } })).count === 1;
     },
-    async clearDispatched(id) { await q("UPDATE enrichments SET dispatched_at=NULL WHERE id=$1", [id]); },
+    async clearDispatched(id) { await db.enrichments.updateMany({ where: { id }, data: { dispatched_at: null } }); },
     async countRequestedBy(by, day, reason) {
-      const r = await q("SELECT provider, count(*)::int AS n FROM enrichments WHERE requested_by=$1 AND day=$2 AND reason=$3 GROUP BY provider", [by, day, reason]);
+      const r = await db.enrichments.groupBy({ by: ["provider"], where: { requested_by: by, day, reason }, _count: { _all: true } });
       const out: Partial<Record<EnrichmentProvider, number>> = {};
-      for (const x of r.rows as Row[]) out[x.provider as EnrichmentProvider] = Number(x.n);
+      for (const x of r) out[x.provider as EnrichmentProvider] = x._count._all;
       return out;
     },
     async leadsEnrichedInRange(fromIso, toIso) {
-      const r = await q("SELECT count(DISTINCT zoho_lead_id)::int AS n FROM enrichments WHERE status='done' AND completed_at >= $1 AND completed_at < $2", [fromIso, toIso]);
-      return Number((r.rows[0] as Row | undefined)?.n ?? 0);
+      const r = await db.enrichments.findMany({
+        where: { status: "done", completed_at: { gte: new Date(fromIso), lt: new Date(toIso) } }, distinct: ["zoho_lead_id"], select: { zoho_lead_id: true },
+      });
+      return r.length;
     },
     async countByStatus() {
       const out: Record<EnrichmentStatus, number> = { requested: 0, done: 0, not_found: 0, failed: 0 };
-      const r = await q("SELECT status, count(*)::int AS n FROM enrichments GROUP BY status");
-      for (const x of r.rows as Row[]) out[x.status as EnrichmentStatus] = Number(x.n);
+      for (const x of await db.enrichments.groupBy({ by: ["status"], _count: { _all: true } })) out[x.status as EnrichmentStatus] = x._count._all;
       return out;
     },
   };

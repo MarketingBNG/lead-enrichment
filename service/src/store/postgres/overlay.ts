@@ -1,13 +1,11 @@
-/** Postgres OverlayStore (migration 003_overlay.sql). Semantics match store/memory/overlay.ts. */
-import type pg from "pg";
+/** Postgres OverlayStore on Prisma. Semantics match store/memory/overlay.ts. */
 import type { Activity, NextAction, RecordRef } from "../../schemas/canonical.js";
 import type {
   Clock, OverlayConversation, OverlayRecord, OverlayRecordType, OverlayStore, OverlayTask,
 } from "../../ports/index.js";
 import { iso } from "../shared.js";
+import { j, raw, type Db, type Row } from "./pool.js";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Row = Record<string, any>;
 const ts = (v: unknown): string => iso(v as Date);
 
 function toRecord(r: Row): OverlayRecord {
@@ -19,99 +17,105 @@ function toTask(r: Row): OverlayTask {
   return t;
 }
 
-export function createPgOverlayStore(pool: pg.Pool, clock: Clock): OverlayStore {
-  const now = () => clock.now().toISOString();
-  const q = (sql: string, params: unknown[] = []) => pool.query(sql, params);
+export function createPgOverlayStore(db: Db, clock: Clock): OverlayStore {
+  const now = () => clock.now();
+  const { rows, exec } = raw(db);
   const defined = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
   return {
     async getRecord(type, id) {
-      const r = await q("SELECT * FROM overlay_records WHERE record_type=$1 AND record_id=$2", [type, id]);
-      return r.rows[0] ? toRecord(r.rows[0]) : null;
+      const r = await db.overlay_records.findUnique({ where: { record_type_record_id: { record_type: type, record_id: id } } });
+      return r ? toRecord(r) : null;
     },
     async putLocal(type, id, data) {
-      const r = await q(
-        `INSERT INTO overlay_records (record_type, record_id, local, data, patch, updated_at) VALUES ($1,$2,true,$3,'{}'::jsonb,$4)
-         ON CONFLICT (record_type, record_id) DO UPDATE SET local=true, data=EXCLUDED.data, patch='{}'::jsonb, updated_at=EXCLUDED.updated_at
-         RETURNING *`, [type, id, JSON.stringify(data), now()]);
-      return toRecord(r.rows[0]);
+      const t = now();
+      const r = await db.overlay_records.upsert({
+        where: { record_type_record_id: { record_type: type, record_id: id } },
+        create: { record_type: type, record_id: id, local: true, data: j(data), patch: {}, updated_at: t },
+        update: { local: true, data: j(data), patch: {}, updated_at: t },
+      });
+      return toRecord(r);
     },
     async patch(type, id, patch) {
-      const r = await q(
-        `INSERT INTO overlay_records (record_type, record_id, local, data, patch, updated_at) VALUES ($1,$2,false,'{}'::jsonb,$3,$4)
+      // jsonb merge (patch || new) must happen in one statement.
+      const r = await rows(
+        `INSERT INTO overlay_records (record_type, record_id, local, data, patch, updated_at) VALUES ($1,$2,false,'{}'::jsonb,$3::jsonb,$4::timestamptz)
          ON CONFLICT (record_type, record_id) DO UPDATE SET patch=overlay_records.patch || EXCLUDED.patch, updated_at=EXCLUDED.updated_at
-         RETURNING *`, [type, id, JSON.stringify(defined(patch)), now()]);
-      return toRecord(r.rows[0]);
+         RETURNING *`, type, id, JSON.stringify(defined(patch)), now().toISOString());
+      return toRecord(r[0]!);
     },
     async listRecords(type: OverlayRecordType) {
-      const r = await q("SELECT * FROM overlay_records WHERE record_type=$1 ORDER BY seq ASC", [type]);
-      return r.rows.map(toRecord);
+      return (await db.overlay_records.findMany({ where: { record_type: type }, orderBy: { seq: "asc" } })).map(toRecord);
     },
 
     async addTask(t: NextAction) {
-      const r = await q(
-        `INSERT INTO overlay_tasks (id, linked_type, linked_id, local, data, status, created_at) VALUES ($1,$2,$3,true,$4,$5,$6)
-         ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data, status=EXCLUDED.status RETURNING *`,
-        [t.id, t.linked.type, t.linked.id, JSON.stringify(t), t.status, now()]);
-      return toTask(r.rows[0]);
+      const r = await db.overlay_tasks.upsert({
+        where: { id: t.id },
+        create: { id: t.id, linked_type: t.linked.type, linked_id: t.linked.id, local: true, data: j(t), status: t.status, created_at: now() },
+        update: { data: j(t), status: t.status },
+      });
+      return toTask(r);
     },
     async getTask(id) {
-      const r = await q("SELECT * FROM overlay_tasks WHERE id=$1 AND local=true", [id]);
-      return r.rows[0] ? toTask(r.rows[0]) : null;
+      const r = await db.overlay_tasks.findFirst({ where: { id, local: true } });
+      return r ? toTask(r) : null;
     },
     async completeTask(id, linked: RecordRef) {
       const t = now();
-      const u = await q("UPDATE overlay_tasks SET status='done', completed_at=$2 WHERE id=$1 AND local=true AND status='open'", [id, t]);
-      if (u.rowCount) return;
-      await q(
-        `INSERT INTO overlay_tasks (id, linked_type, linked_id, local, data, status, created_at, completed_at) VALUES ($1,$2,$3,false,'{}'::jsonb,'done',$4,$4)
-         ON CONFLICT (id) DO NOTHING`, [id, linked.type, linked.id, t]);
+      const u = await db.overlay_tasks.updateMany({ where: { id, local: true, status: "open" }, data: { status: "done", completed_at: t } });
+      if (u.count) return;
+      await exec(
+        `INSERT INTO overlay_tasks (id, linked_type, linked_id, local, data, status, created_at, completed_at) VALUES ($1,$2,$3,false,'{}'::jsonb,'done',$4::timestamptz,$4::timestamptz)
+         ON CONFLICT (id) DO NOTHING`, id, linked.type, linked.id, t.toISOString());
     },
     async tasksFor(linked) {
-      const r = await q("SELECT * FROM overlay_tasks WHERE linked_type=$1 AND linked_id=$2 AND local=true ORDER BY seq ASC", [linked.type, linked.id]);
-      return r.rows.map(toTask);
+      return (await db.overlay_tasks.findMany({ where: { linked_type: linked.type, linked_id: linked.id, local: true }, orderBy: { seq: "asc" } })).map(toTask);
     },
     async completedTaskIds(ids) {
       if (!ids.length) return [];
-      const r = await q("SELECT id FROM overlay_tasks WHERE id = ANY($1) AND status='done'", [ids]);
-      const done = new Set(r.rows.map((x) => x.id as string));
+      const r = await db.overlay_tasks.findMany({ where: { id: { in: ids }, status: "done" }, select: { id: true } });
+      const done = new Set(r.map((x) => x.id));
       return ids.filter((id) => done.has(id));
     },
 
     async addNote(n) {
       const t = now();
-      await q("INSERT INTO overlay_notes (id, linked_type, linked_id, title, body, created_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING",
-        [n.id, n.linked.type, n.linked.id, n.title, n.body, t]);
-      return { ...n, createdAt: t };
+      await db.overlay_notes.createMany({
+        data: [{ id: n.id, linked_type: n.linked.type, linked_id: n.linked.id, title: n.title, body: n.body, created_at: t }], skipDuplicates: true,
+      });
+      return { ...n, createdAt: t.toISOString() };
     },
     async notesFor(linked) {
-      const r = await q("SELECT * FROM overlay_notes WHERE linked_type=$1 AND linked_id=$2 ORDER BY seq ASC", [linked.type, linked.id]);
-      return r.rows.map((x) => ({ id: x.id, linked: { type: x.linked_type, id: x.linked_id } as RecordRef, title: x.title, body: x.body, createdAt: ts(x.created_at) }));
+      const r = await db.overlay_notes.findMany({ where: { linked_type: linked.type, linked_id: linked.id }, orderBy: { seq: "asc" } });
+      return r.map((x) => ({ id: x.id, linked: { type: x.linked_type, id: x.linked_id } as RecordRef, title: x.title, body: x.body, createdAt: ts(x.created_at) }));
     },
 
     async addActivity(a: Activity) {
       const act: Activity = { ...a, timestamp: iso(a.timestamp) };
-      await q("INSERT INTO overlay_activities (id, linked_type, linked_id, at, data) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING",
-        [act.id, act.linked.type, act.linked.id, act.timestamp, JSON.stringify(act)]);
+      await db.overlay_activities.createMany({
+        data: [{ id: act.id, linked_type: act.linked.type, linked_id: act.linked.id, at: new Date(act.timestamp), data: j(act) }], skipDuplicates: true,
+      });
       return act;
     },
     async activitiesFor(linked, limit) {
-      const r = await q("SELECT data FROM overlay_activities WHERE linked_type=$1 AND linked_id=$2 ORDER BY at DESC, seq DESC LIMIT $3",
-        [linked.type, linked.id, limit]);
-      return r.rows.map((x) => x.data as Activity);
+      const r = await db.overlay_activities.findMany({
+        where: { linked_type: linked.type, linked_id: linked.id }, orderBy: [{ at: "desc" }, { seq: "desc" }], take: limit, select: { data: true },
+      });
+      return r.map((x) => x.data as unknown as Activity);
     },
 
     async upsertConversation(c) {
-      const rec: OverlayConversation = { ...c, meetingTime: iso(c.meetingTime), updatedAt: now() };
-      const r = await q(
-        `INSERT INTO overlay_conversations (id, provider_ref, data, updated_at) VALUES ($1,$2,$3,$4)
+      const rec: OverlayConversation = { ...c, meetingTime: iso(c.meetingTime), updatedAt: now().toISOString() };
+      // Keeps the first id for a provider ref (jsonb merge in one statement).
+      const r = await rows<{ data: OverlayConversation }>(
+        `INSERT INTO overlay_conversations (id, provider_ref, data, updated_at) VALUES ($1,$2,$3::jsonb,$4::timestamptz)
          ON CONFLICT (provider_ref) DO UPDATE SET data = EXCLUDED.data || jsonb_build_object('id', overlay_conversations.id), updated_at=EXCLUDED.updated_at
-         RETURNING data`, [c.id, c.providerRef, JSON.stringify(rec), rec.updatedAt]);
-      return r.rows[0].data as OverlayConversation;
+         RETURNING data`, c.id, c.providerRef, JSON.stringify(rec), rec.updatedAt);
+      return r[0]!.data;
     },
     async conversationByProviderRef(ref) {
-      const r = await q("SELECT data FROM overlay_conversations WHERE provider_ref=$1", [ref]);
-      return r.rows[0] ? (r.rows[0].data as OverlayConversation) : null;
+      const r = await db.overlay_conversations.findUnique({ where: { provider_ref: ref }, select: { data: true } });
+      return r ? (r.data as unknown as OverlayConversation) : null;
     },
   };
 }
