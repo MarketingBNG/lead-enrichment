@@ -35,13 +35,14 @@ function client(deps: Deps): BatchesClient | null {
 export const batchModel = (deps: Deps) => deps.env.RESEARCH_LLM_MODEL || deps.env.LLM_MODEL;
 
 /** Submit one batch: held leads whose latest research is older than the current prompt (or Tier 0 only), up to `limit`. */
-export async function submitHeldBatch(deps: Deps, limit: number): Promise<{ submitted: number; batchId?: string; reason?: string }> {
+export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
   const c = client(deps);
   if (!c) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
-  const held = await deps.stores.research.leadIdsByGate({ gate: "hold" });
+  const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
   const latest = await deps.stores.research.forLeads(held);
   const ids = held.filter((id) => {
+    if (onlyIds?.length) return true; // explicit retry list
     const r = latest[id]?.[0];
     return !r || r.status === "skipped" || (r.promptVersion ?? "") < RESEARCH_PROMPT_VERSION;
   }).slice(0, Math.max(1, Math.min(limit, 1000)));

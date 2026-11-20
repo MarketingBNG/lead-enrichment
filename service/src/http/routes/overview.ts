@@ -118,9 +118,9 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     return importResearch(deps, zohoLeadId, req.body.output, String(req.body.model ?? "subscription"), user(req).id);
   });
   /** Batch API research (half price, results within 24h; imported by the hourly job or the collect call). */
-  api.post<{ Body: { limit?: number } | undefined }>("/research/batch-held", async (req) => {
+  api.post<{ Body: { limit?: number; ids?: string[] } | undefined }>("/research/batch-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
-    return submitHeldBatch(deps, Number(req.body?.limit ?? 1000));
+    return submitHeldBatch(deps, Number(req.body?.limit ?? 1000), (req.body?.ids ?? []).map(String));
   });
   api.post("/research/batch-collect", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
