@@ -12,10 +12,12 @@
     "dev": "npm run dev -w service"
   },
   "overrides": {
-    "effect": "$effect"
+    "effect": "$effect",
+    "postcss": "$postcss"
   },
   "dependencies": {
-    "effect": "3.22.5"
+    "effect": "3.22.5",
+    "postcss": "8.5.33"
   },
   "engines": {
     "node": "24.x"

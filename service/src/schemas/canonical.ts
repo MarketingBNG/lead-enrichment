@@ -92,7 +92,7 @@ export const EnrichedLeadInput = z.object({
     countries: z.array(z.string()).default([]),
     annualRevenueUsd: z.number().nonnegative().optional(),
   }),
-  signals: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).default({}),
+  signals: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).prefault({}),
 });
 export type EnrichedLeadInput = z.infer<typeof EnrichedLeadInput>;
 
@@ -125,7 +125,7 @@ export const Lead = z.object({
   disqualificationReason: z.string().optional(),
   nurtureReason: z.string().optional(),
   converted: z.boolean().default(false),
-  consent: ConsentFlags.default({}),
+  consent: ConsentFlags.prefault({}),
   modifiedAt: IsoDateTime.optional(),
   /** Zoho form answers, read only (never written back). */
   servicesRequired: z.string().optional(),
@@ -145,7 +145,7 @@ export const Contact = z.object({
   phone: z.string().optional(),
   linkedinUrl: z.string().optional(),
   ownerId: z.string().optional(),
-  consent: ConsentFlags.default({}),
+  consent: ConsentFlags.prefault({}),
 });
 export type Contact = z.infer<typeof Contact>;
 
@@ -193,7 +193,7 @@ export const Opportunity = z.object({
   lossReason: z.string().optional(),
   handoverStatus: z.enum(["pending", "in_progress", "confirmed"]).optional(),
   handoverOwnerId: z.string().optional(),
-  discovery: DiscoveryFacts.default({}),
+  discovery: DiscoveryFacts.prefault({}),
   discoveryConfidence: z.enum(["high", "medium", "low"]).optional(),
   stageEnteredAt: IsoDateTime.optional(),
   modifiedAt: IsoDateTime.optional(),

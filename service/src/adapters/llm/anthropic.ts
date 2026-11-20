@@ -163,15 +163,16 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
   };
 }
 
-type Issue = { code: string; path: (string | number)[]; type?: string; maximum?: number | bigint };
-const isTooBig = (i: Issue) => i.code === "too_big" && (i.type === "string" || i.type === "array") && typeof i.maximum === "number";
+/** zod 4 issue fields we use ("origin" is the zod 4 name; "type" kept for older callers). */
+type Issue = { code: string; path: PropertyKey[]; origin?: string; type?: string; maximum?: unknown };
+const isTooBig = (i: Issue) => i.code === "too_big" && ((i.origin ?? i.type) === "string" || (i.origin ?? i.type) === "array") && typeof i.maximum === "number";
 /** Copy of v with each too-long string/array at an issue's path cut to the allowed maximum. */
 export function trimTooBig(v: unknown, issues: Issue[]): unknown {
-  const out = structuredClone(v) as Record<string | number, unknown>;
+  const out = structuredClone(v) as Record<PropertyKey, unknown>;
   for (const i of issues) {
     if (!isTooBig(i) || !i.path.length) continue;
-    let parent: Record<string | number, unknown> | undefined = out;
-    for (const k of i.path.slice(0, -1)) parent = (parent?.[k] ?? undefined) as Record<string | number, unknown> | undefined;
+    let parent: Record<PropertyKey, unknown> | undefined = out;
+    for (const k of i.path.slice(0, -1)) parent = (parent?.[k] ?? undefined) as Record<PropertyKey, unknown> | undefined;
     const key = i.path[i.path.length - 1]!;
     const cur = parent?.[key];
     if (parent && (typeof cur === "string" || Array.isArray(cur))) parent[key] = cur.slice(0, Number(i.maximum));

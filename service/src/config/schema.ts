@@ -36,7 +36,7 @@ export const IcpConfig = z.object({
   qualifyThreshold: z.number().min(0).max(100),
   priority: z.object({ P1: z.number(), P2: z.number() }), // score >= P1 -> P1, >= P2 -> P2, else P3
   requiredFields: z.array(z.string()),
-  decisionMaker: DecisionMakerConfig.default({}),
+  decisionMaker: DecisionMakerConfig.prefault({}),
 });
 export type IcpConfig = z.infer<typeof IcpConfig>;
 
@@ -139,8 +139,8 @@ export const EnrichmentConfig = z.object({
     revealPhone: z.boolean().default(false),
     /** Legacy People Search pull (apolloPoll job). Off by default. */
     searchPullEnabled: z.boolean().default(false),
-  }).default({}),
-  clay: z.object({ enabled: z.boolean().default(true) }).default({}),
+  }).prefault({}),
+  clay: z.object({ enabled: z.boolean().default(true) }).prefault({}),
   /**
    * waterfall: only the first active provider (config order, i.e. Apollo) is called; the next one (Clay) runs only when
    * it returned not_found or the merged profile still lacks a clayIfMissing field. all: every provider at once (legacy).
@@ -211,7 +211,7 @@ export const EnrichmentConfig = z.object({
       "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me", "rediffmail.com", "rediff.com",
       "zohomail.com", "zoho.com", "yandex.com", "mail.com", "gmx.com",
     ]),
-  }).default({}),
+  }).prefault({}),
   /** Claude + web search per lead, before enrichment. Caps are per UTC day per reason (credits provider "research"). */
   research: z.object({
     enabled: z.boolean().default(true),
@@ -231,13 +231,13 @@ export const EnrichmentConfig = z.object({
       maxWebSearches: z.number().int().min(1).max(6).default(3),
       /** Weekly audit: fact check this many random researched leads from the last 7 days (0 = off). */
       weeklyAuditSample: z.number().int().min(0).max(100).default(20),
-    }).default({}),
+    }).prefault({}),
     /** Find other decision makers at the company: Claude (web) + Apollo People Search (FREE, no credits). */
     findDecisionMakers: z.object({
       enabled: z.boolean().default(true),
       apolloSeniorities: z.array(z.string()).default(["owner", "founder", "c_suite", "partner", "vp", "head", "director"]),
       maxApolloResults: z.number().int().min(0).max(25).default(10),
-    }).default({}),
+    }).prefault({}),
     /** Anthropic server tool type. web_search_20260209 needs a newer SDK (see adapters/llm/anthropic.ts). */
     webSearchTool: z.string().default("web_search_20250305"),
     blockedDomains: z.array(z.string()).default([]),
@@ -246,7 +246,7 @@ export const EnrichmentConfig = z.object({
       "Healthcare", "Financial Services", "Logistics", "Gaming", "Media", "EdTech", "Artificial Intelligence",
       "Investment / Venture Capital", "Other",
     ]),
-  }).default({}),
+  }).prefault({}),
 });
 export type EnrichmentConfig = z.infer<typeof EnrichmentConfig>;
 
@@ -257,8 +257,8 @@ export const AppConfig = z.object({
   policy: PolicyConfig,
   zoho: ZohoMapping,
   playbook: PlaybookConfig,
-  users: UsersConfig.default({}),
-  enrichment: EnrichmentConfig.default({}),
+  users: UsersConfig.prefault({}),
+  enrichment: EnrichmentConfig.prefault({}),
 });
 export type AppConfig = z.infer<typeof AppConfig>;
 
