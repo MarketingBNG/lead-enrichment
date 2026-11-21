@@ -93,7 +93,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
 /** Other public business facts the research found. Only rows with a value are shown; the rest are listed as not found. */
 function DetailsCard({ data }: { data: ResearchData }) {
   const d = data.details ?? {};
-  const link = (u?: string | null) => { const x = u ? safeUrl(u) : undefined; return x ? <a className="text-primary hover:underline [overflow-wrap:anywhere]" href={x} target="_blank" rel="noopener noreferrer">{u}</a> : u; };
+  const link = (u?: string | null) => { const x = u ? safeUrl(u) : undefined; return x ? <a className="text-primary hover:underline break-words" href={x} target="_blank" rel="noopener noreferrer">{u}</a> : u; };
   const rows: Array<[string, React.ReactNode]> = [
     ["Company LinkedIn", link(d.companyLinkedinUrl)], ["Founded", d.foundedYear], ["Registration no.", d.registryId],
     ["Head office", d.hqAddress], ["US office", d.usOffice], ["India office", d.indiaOffice],
@@ -109,7 +109,7 @@ function DetailsCard({ data }: { data: ResearchData }) {
       <CardContent className="space-y-3 text-sm">
         {have.length > 0 && (
           <Table><TableBody>
-            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead><TableCell className="[overflow-wrap:anywhere]">{v}</TableCell></TableRow>)}
+            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead><TableCell className="break-words">{v}</TableCell></TableRow>)}
           </TableBody></Table>
         )}
         {news.length > 0 && (
@@ -249,7 +249,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                     <TableCell>{r?.title ?? c.title ?? "—"}</TableCell>
                     <TableCell><Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge></TableCell>
                     <TableCell>{SOURCE_LABEL[c.source]}{c.hasEmail ? <div className="text-xs text-muted-foreground">email in Apollo</div> : null}</TableCell>
-                    <TableCell className="[overflow-wrap:anywhere]">
+                    <TableCell className="break-words">
                       {r ? (
                         <div className="text-sm">{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
                       ) : canReveal ? (
@@ -395,7 +395,7 @@ export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, l
             <TableRow><TableHead scope="row" className={rowHead}>Industry</TableHead><TableCell>{show(c.industry)}</TableCell></TableRow>
             <TableRow><TableHead scope="row" className={rowHead}>Employees</TableHead><TableCell>{c.employeeRange}</TableCell></TableRow>
             <TableRow><TableHead scope="row" className={rowHead}>HQ</TableHead><TableCell>{show(c.hqCountry)}</TableCell></TableRow>
-            <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="[overflow-wrap:anywhere]">{show(c.website)}</TableCell></TableRow>
+            <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="break-words">{show(c.website)}</TableCell></TableRow>
           </TableBody></Table>
           {c.crossBorderEvidence.length > 0 && (<div><div className="font-medium">US-India evidence</div><ul className="list-disc pl-4">{c.crossBorderEvidence.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
           {c.signals.length > 0 && (<div><div className="font-medium">Signals</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
@@ -418,7 +418,7 @@ export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, l
                 {sources.map((s) => {
                   const u = safeUrl(s.url);
                   return (
-                    <li key={s.url} className="[overflow-wrap:anywhere]">
+                    <li key={s.url} className="break-words">
                       {u ? <a className="inline-flex items-center gap-1 text-primary hover:underline" href={u} target="_blank" rel="noopener noreferrer">{s.url}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a> : s.url}
                       {s.note && <span className="text-muted-foreground"> — {s.note}</span>}
                     </li>
@@ -533,7 +533,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   {ZOHO_FIELDS.map(([k, label]) => (
                     <TableRow key={k}>
                       <TableHead scope="row" className={rowHead}>{label}</TableHead>
-                      <TableCell className="[overflow-wrap:anywhere]">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
+                      <TableCell className="break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
                     </TableRow>
                   ))}
                   <TableRow><TableHead scope="row" className={rowHead}>Created</TableHead><TableCell>{lead.createdAt ? fmtDate(lead.createdAt) : "—"}</TableCell></TableRow>
@@ -563,7 +563,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   {fields.map(([k, f]) => (
                     <TableRow key={k}>
                       <TableHead scope="row" className={rowHead}>{k}</TableHead>
-                      <TableCell className="[overflow-wrap:anywhere]">
+                      <TableCell className="break-words">
                         {show(f.value)}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                           <Badge tone="neutral">{PROVIDER_LABEL[f.source] ?? f.source}</Badge> {fmtDate(f.at)}
@@ -597,7 +597,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                         </TableCell>
                         <TableCell>
-                          {h.gate ? <Badge tone={h.gate.outcome === "pass" ? "ok" : "warn"}>{h.gate.outcome === "pass" ? "passed" : `held: ${uniqReasons(h.gate.reasons).map(reasonLabel).join(", ")}`}</Badge> : "—"}
+                          {h.gate ? <Badge tone={h.gate.outcome === "pass" ? "ok" : "warn"} className="whitespace-normal">{h.gate.outcome === "pass" ? "passed" : `held: ${uniqReasons(h.gate.reasons).map(reasonLabel).join(", ")}`}</Badge> : "—"}
                         </TableCell>
                         <TableCell>{h.usage?.webSearches ?? "—"}</TableCell>
                         <TableCell className="text-xs">{h.requestedBy ?? "system"}</TableCell>

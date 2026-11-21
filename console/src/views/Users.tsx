@@ -79,7 +79,7 @@ export function UsersPage() {
             <TableBody>
               {users.data.map((u) => (
                 <TableRow key={u.email}>
-                  <TableCell className="[overflow-wrap:anywhere]">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
+                  <TableCell className="break-words">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
                   <TableCell className="hidden md:table-cell">{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap sm:table-cell">{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</TableCell>
                   <TableCell className="w-40 sm:min-w-[10rem]">

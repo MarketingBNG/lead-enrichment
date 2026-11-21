@@ -78,7 +78,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                       <li key={i.id}>
                         <Card className={cn("flex items-start justify-between gap-2 border-l-4 p-3 transition-colors", sel ? "border-l-primary bg-accent" : "border-l-border")}>
                           <div className="min-w-0">
-                            <a className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]"
+                            <a className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring break-words"
                               href={href("/reviews", { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
                               {i.title}
                             </a>

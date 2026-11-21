@@ -97,6 +97,22 @@ export function WithTip({ tip, children }: { tip?: string; children: React.React
   );
 }
 
+/** Hover on desktop, tap on phones (hover doesn't exist on touch). Esc / tap outside closes. */
+export function TapTip({ tip, children }: { tip: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={tip} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+          className="cursor-help text-left underline decoration-dotted decoration-muted-foreground/50 underline-offset-4 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent onPointerDownOutside={() => setOpen(false)}>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
   if (!usage) return null;
   if (usage.providers.length === 0) return <Badge tone="warn">Enrichment off: no provider configured</Badge>;
@@ -206,6 +222,18 @@ export const SOURCE_LABEL: Record<string, string> = {
   meta: "Meta", linkedin: "LinkedIn", google: "Google", website: "Website", landing_page: "Landing page", referral: "Referral",
   calendly: "Calendly", event: "Event", call: "Call", other: "Other", unknown: "Unknown",
 };
+/** 1–3 word tag for table cells; the full REASON_LABEL shows on hover. */
+const REASON_SHORT: Record<string, string> = {
+  not_decision_maker: "Not decision maker", dm_unknown: "Role unknown", influencer: "Not the buyer",
+  insufficient_data: "Missing company", job_seeker: "Job seeker", "gate:not_job_seeker": "Job seeker",
+  pre_score_below_min: "Low fit", company_not_found: "Company not found", research_failed: "Retrying",
+  apollo_title_conflict: "Check role", too_large: "Too large", public_company: "Public company",
+  no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
+  junk_lead: "Junk lead", company_inactive: "Company closed", fact_check_failed: "Facts wrong",
+  needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
+  visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
+};
+export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
 /** Reason codes with the same label shown once (e.g. job_seeker and gate:not_job_seeker). */
 export const uniqReasons = (rs: string[] = []) => { const seen = new Set<string>(); return rs.filter((r) => { const k = reasonLabel(r); if (seen.has(k)) return false; seen.add(k); return true; }); };
@@ -373,9 +401,9 @@ export function Why({ research }: { research?: ResearchSummary }) {
   const [first, ...rest] = uniqReasons(research.reasons);
   if (!first) return <span className="text-muted-foreground">—</span>;
   return (
-    <WithTip tip={rest.length ? uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n") : undefined}>
-      <span>{reasonTitle(first)}{rest.length > 0 && <span className="text-muted-foreground"> +{rest.length} more</span>}</span>
-    </WithTip>
+    <TapTip tip={rest.length ? uniqReasons(research.reasons).map((r) => `• ${reasonTitle(r)}`).join("\n") : reasonTitle(first)}>
+      {reasonShort(first)}{rest.length > 0 && <span className="text-muted-foreground"> +{rest.length}</span>}
+    </TapTip>
   );
 }
 
@@ -593,7 +621,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 <TableHead>Name</TableHead><TableHead className="hidden sm:table-cell">Company</TableHead>
                 <TableHead className="hidden xl:table-cell">Service</TableHead><TableHead className="hidden xl:table-cell">Source</TableHead>
                 <TableHead className="w-36">Status</TableHead>
-                <TableHead className="hidden md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
+                <TableHead className="hidden min-w-[11rem] md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
                 <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="hidden w-28 whitespace-nowrap sm:table-cell">Added</TableHead>
               </TableRow>
             </TableHeader>
@@ -628,7 +656,7 @@ export function LeadsPage({ me }: { me: Me }) {
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
+                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>

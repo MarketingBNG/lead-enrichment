@@ -35,7 +35,7 @@ export function QueuePage() {
               <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", i.overdue ? "border-l-destructive" : "border-l-border")}>
                 <div className="min-w-0">
                   <a href={targetHref(i)} className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{i.subject}</a>
-                  <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  <div className="text-xs text-muted-foreground break-words">
                     {i.recordTitle} · {i.linked.type} · {i.type}
                     {i.rationale && <> · {i.rationale}</>}
                   </div>

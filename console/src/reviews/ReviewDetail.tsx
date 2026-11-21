@@ -45,7 +45,7 @@ export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDec
     <Card aria-labelledby="detail-h" role="article" className="min-w-0">
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 border-b pb-3">
         <div className="min-w-0">
-          <h2 id="detail-h" className="text-lg font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
+          <h2 id="detail-h" className="text-lg font-semibold break-words">{item.title}</h2>
           <p className="text-xs text-muted-foreground">
             {item.record.type} {item.record.id} · created {fmtDate(item.createdAt)}
             {(item.record.type === "lead" || item.record.type === "opportunity") && (

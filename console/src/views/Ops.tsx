@@ -81,9 +81,9 @@ export function OpsPage() {
               <TableBody>
                 {dl.data!.map((d) => (
                   <TableRow key={d.id}>
-                    <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{d.event.idempotency_key}</div></TableCell>
+                    <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground break-words">{d.event.idempotency_key}</div></TableCell>
                     <TableCell>{d.event.object_type} {d.event.object_id}</TableCell>
-                    <TableCell className="max-w-[28rem] [overflow-wrap:anywhere]">{d.reason}</TableCell>
+                    <TableCell className="max-w-[28rem] break-words">{d.reason}</TableCell>
                     <TableCell className="whitespace-nowrap"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></TableCell>
                     <TableCell>
                       {d.replayedAt ? <Badge tone="ok">Replayed {fmtDate(d.replayedAt)}</Badge> : (

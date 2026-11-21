@@ -241,7 +241,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
                     {ARRAY_FIELDS.has(f.field) && <div id={`${id}-hint`} className="text-xs text-muted-foreground">One per line</div>}
                   </TableCell>
                   <TableCell><ConfidenceBadge value={f.confidence} /></TableCell>
-                  <TableCell className="min-w-[14rem] max-w-[22rem] whitespace-normal [overflow-wrap:anywhere]">
+                  <TableCell className="min-w-[14rem] max-w-[22rem] whitespace-normal break-words">
                     {f.evidence?.length ? (
                       <ul className="flex min-w-[14rem] flex-col gap-2">
                         {f.evidence.map((ev, i) => (
@@ -435,9 +435,9 @@ function SendUnknownPane({ item, children }: PaneProps) {
         <AlertDescription>We could not confirm whether this message was sent. Check the mailbox before deciding, so the customer does not get it twice.</AlertDescription>
       </Alert>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1">
-        <dt className="text-muted-foreground">Draft review</dt><dd className="[overflow-wrap:anywhere]">{pl.draftReviewId}</dd>
-        <dt className="text-muted-foreground">Attempt</dt><dd className="[overflow-wrap:anywhere]">{pl.attemptId}</dd>
-        <dt className="text-muted-foreground">Error</dt><dd className="[overflow-wrap:anywhere]"><code className="font-mono text-xs">{pl.error}</code></dd>
+        <dt className="text-muted-foreground">Draft review</dt><dd className="break-words">{pl.draftReviewId}</dd>
+        <dt className="text-muted-foreground">Attempt</dt><dd className="break-words">{pl.attemptId}</dd>
+        <dt className="text-muted-foreground">Error</dt><dd className="break-words"><code className="font-mono text-xs">{pl.error}</code></dd>
       </dl>
       {children({
         approveLabel: "It was sent",
