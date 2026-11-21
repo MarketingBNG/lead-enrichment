@@ -185,7 +185,14 @@ export function trimTooBig(v: unknown, issues: Issue[]): unknown {
  * short single-token strings so validation does not fail on it. Longer text (summaries, quotes) is left untouched.
  */
 export function unquoteStrings(v: unknown): unknown {
-  if (typeof v === "string") { const m = /^\s*["']([\w\- +.&/]{1,40})["']\s*$/.exec(v); return m ? m[1] : v; }
+  if (typeof v === "string") {
+    // A whole section sent as JSON text ('{"found":true,...}' instead of an object): use the parsed object.
+    const t = v.trim();
+    if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+      try { const p: unknown = JSON.parse(t); if (p && typeof p === "object") return unquoteStrings(p); } catch { /* plain text */ }
+    }
+    const m = /^\s*["']([\w\- +.&/]{1,40})["']\s*$/.exec(v); return m ? m[1] : v;
+  }
   if (Array.isArray(v)) return v.map(unquoteStrings);
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unquoteStrings(x)]));
   return v;

@@ -21,6 +21,11 @@ describe("two-source rule", () => {
       .toEqual({ confidence: "low", summary: '"Acme" builds tools, says "CEO"', list: ["yes"] });
   });
 
+  it("turns a section sent as JSON text back into an object (no paid retry)", () => {
+    expect(unquoteStrings({ verification: '{"facts":[],"note":"\\"ok\\""}', sources: '[{"url":"https://a.com"}]', summary: "{not json}" }))
+      .toEqual({ verification: { facts: [], note: "ok" }, sources: [{ url: "https://a.com" }], summary: "{not json}" });
+  });
+
   it("groups subdomains and two-part suffixes into one site", () => {
     expect(siteOf("https://in.linkedin.com/in/x")).toBe("linkedin.com");
     expect(siteOf("www.acme.co.in/about")).toBe("acme.co.in");
