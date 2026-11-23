@@ -351,7 +351,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (g.holdLocalIndiaOnly && a.research && normalizeCountry(a.lead.country) !== "US"
     && (d?.legalForm === "proprietorship" || d?.legalForm === "partnership") && d?.revenueGeography === "india_only"
     && a.research.company.usPresence !== "yes" && a.research.company.usPresence !== "likely"
-    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")) reasons.push("local_india_only");
+    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")
+    // Asking us for a US company or US market access is the US link: that is what we sell.
+    && !form.services.includes("incorporation") && !form.services.includes("all") && form.reason !== "us_market") reasons.push("local_india_only");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
   if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");

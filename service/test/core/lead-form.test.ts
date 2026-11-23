@@ -205,6 +205,9 @@ describe("gate: legal form and customer geography", () => {
     expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }).reasons).toContain("local_india_only");
     expect(g({ legalForm: "partnership", revenueGeography: "india_only" }).reasons).toContain("local_india_only");
     expect(g({ legalForm: "private_limited", revenueGeography: "india_only" }).reasons).not.toContain("local_india_only");
+    const asked = gate(lead({ ...base, description: "Company registration in U.S.Access to the US market" }),
+      research({ details: { legalForm: "partnership", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never));
+    expect(asked.reasons).not.toContain("local_india_only");
     expect(g({ legalForm: "proprietorship", revenueGeography: "india_and_us" }).reasons).not.toContain("local_india_only");
     expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }, { usPresence: "likely" }).reasons).not.toContain("local_india_only");
   });
