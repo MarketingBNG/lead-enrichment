@@ -62,6 +62,11 @@ export function isReadOnlyAllowed(req: { method: string; path: string }): boolea
 interface DataResponse { data?: ZohoRecord[]; info?: { more_records?: boolean; count?: number } }
 interface WriteResponse { data?: { code?: string; status?: string; message?: string; action?: string; details?: Record<string, unknown> }[] }
 
+/** COQL needs brackets once more than two conditions are joined: ((a and b) and c) and d. */
+export function coqlAnd(conds: string[], op: "and" | "or" = "and"): string {
+  return conds.reduce((acc, c, i) => (i === 0 ? c : i === 1 ? `${acc} ${op} ${c}` : `(${acc}) ${op} ${c}`), "");
+}
+
 /** COQL string literal escaping. */
 export function coqlStr(v: string): string {
   return `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
@@ -569,7 +574,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const s = o.search?.replace(/[%_]/g, " ").trim();
       if (s) {
         const like = coqlStr(`%${s}%`);
-        where.push(`(${[lf.lastName, lf.firstName, lf.company, lf.email].filter(Boolean).map((f) => `${f} like ${like}`).join(" or ")})`);
+        where.push(`(${coqlAnd([lf.lastName, lf.firstName, lf.company, lf.email].filter(Boolean).map((f) => `${f} like ${like}`), "or")})`);
       }
       if (!where.length) where.push("id is not null");
       const limit = Math.min(Math.max(o.limit, 1), 200);
@@ -577,7 +582,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const dir = o.order === "created_asc" ? "asc" : "desc";
       const res = await http.request<DataResponse>({
         method: "POST", path: "/coql", idempotent: true,
-        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${where.join(" and ")} order by Created_Time ${dir} limit ${offset}, ${limit}` },
+        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${coqlAnd(where)} order by Created_Time ${dir} limit ${offset}, ${limit}` },
       });
       const rows = res?.data ?? [];
       const items: ListedLead[] = rows.map((r) => {

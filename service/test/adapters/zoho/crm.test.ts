@@ -149,3 +149,13 @@ describe("zoho crm writes", () => {
     expect(body.data[0]).toMatchObject({ Deal: { id: "D1" }, Confidence: "High", Meeting_Time: "2026-11-05T10:00:00+00:00" });
   });
 });
+
+describe("COQL condition grouping", () => {
+  it("brackets every join past the second condition (Zoho rejects a and b and c)", async () => {
+    const { coqlAnd } = await import("../../../src/adapters/zoho/crm.js");
+    expect(coqlAnd(["a = 1"])).toBe("a = 1");
+    expect(coqlAnd(["a = 1", "b = 2"])).toBe("a = 1 and b = 2");
+    expect(coqlAnd(["a = 1", "b = 2", "c = 3", "d = 4"])).toBe("((a = 1 and b = 2) and c = 3) and d = 4");
+    expect(coqlAnd(["x", "y", "z"], "or")).toBe("(x or y) or z");
+  });
+});
