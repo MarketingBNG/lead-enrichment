@@ -534,13 +534,14 @@ function PillToggle({ on, onClick, children }: { on: boolean; onClick: () => voi
 }
 
 export function LeadsPage({ me }: { me: Me }) {
-  const [range, setRange] = useState<Range>("all");
+  // Opens on this month (matches the tab counts); the date pill's x shows every month.
+  const [range, setRange] = useState<Range>("month");
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
   const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
-  const [applied, setApplied] = useState<Filters>(initialGate ? { gate: initialGate } : {});
+  const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
   const [open, setOpen] = useState<string | null>(query.get("lead"));
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
