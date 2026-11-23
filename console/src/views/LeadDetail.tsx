@@ -69,7 +69,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             {gate.matchedSignals.length > 0 && (
               <TableRow>
                 <TableHead scope="row" className={rowHead}>Matched signals</TableHead>
-                <TableCell><div className="flex flex-wrap gap-1">{gate.matchedSignals.map((m) => <Badge key={m}>{SIGNAL_LABEL[m] ?? m.replace(/_/g, " ")}</Badge>)}</div></TableCell>
+                <TableCell><div className="flex flex-wrap gap-1.5">{gate.matchedSignals.map((m) => <Badge key={m}>{SIGNAL_LABEL[m] ?? m.replace(/_/g, " ")}</Badge>)}</div></TableCell>
               </TableRow>
             )}
             {gate.reasons.length > 0 && (

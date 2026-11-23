@@ -58,7 +58,7 @@ export function HeldPage() {
                 <a className="font-medium hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
                 <span className="text-muted-foreground"> · {l.company || "no company"}{l.title ? ` · ${l.title}` : ""}</span>
                 {tierOf(l.research?.priority) && <Badge className="ml-2">Tier {tierOf(l.research?.priority)}</Badge>}
-                <div className="mt-1 flex flex-wrap gap-1">
+                <div className="mt-1 flex flex-wrap gap-1.5">
                   {uniqReasons(l.research?.reasons).map((r) => <Badge key={r} tone="warn" className="whitespace-normal">{reasonTitle(r)}</Badge>)}
                 </div>
               </div>

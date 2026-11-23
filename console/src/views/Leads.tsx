@@ -255,7 +255,7 @@ export function SignalChips({ research }: { research?: ResearchSummary }) {
   if (!research) return null;
   const t = research.triggers ?? [];
   return (
-    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+    <span className="ml-1 inline-flex flex-wrap gap-1.5 align-middle">
       {t.length > 0 && <WithTip tip={t.map((x) => `• ${TRIGGER_LABEL[x] ?? x}`).join("\n")}><Badge tone="info">{t.length} trigger{t.length > 1 ? "s" : ""}</Badge></WithTip>}
       {research.noFinanceHead && <Badge tone="info">No CFO</Badge>}
       {(research.decisionMakers ?? 0) > 0 && <Badge tone="neutral">{research.decisionMakers} DM{research.decisionMakers! > 1 ? "s" : ""} found</Badge>}
@@ -644,13 +644,13 @@ export function LeadsPage({ me }: { me: Me }) {
                     {l.domain && <div className="truncate text-xs text-muted-foreground">{l.domain}</div>}
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">
-                    <div className="flex flex-wrap gap-1">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
+                    <div className="flex flex-wrap gap-1.5">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">
                     {l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Verdict research={l.research} />
                       {l.referralPartner && <Badge tone="info">Referral partner</Badge>}
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
