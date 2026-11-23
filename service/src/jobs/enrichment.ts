@@ -18,6 +18,11 @@ export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
 const PAGE = 100;
 const MAX_PAGES = 50;
 
+/** Backfill scope: includedStatuses when set, else everything but excludedStatuses. */
+function statusFilter(e: { includedStatuses: string[]; excludedStatuses: string[] }) {
+  return e.includedStatuses.length ? { includeStatuses: e.includedStatuses } : { excludeStatuses: e.excludedStatuses };
+}
+
 export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: number; capped: number; cursor: string }> {
   const now = deps.clock.now().toISOString();
   const cursor = await deps.stores.kv.get(NEW_LEADS_CURSOR_KEY);
@@ -61,7 +66,7 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
   let remaining = await remainingBudget();
   let scanned = 0, queued = 0, page: string | null = null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
-    const r = await deps.crm.listLeads({ excludeStatuses: e.excludedStatuses, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
+    const r = await deps.crm.listLeads({ ...statusFilter(e), excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
     const hist = await deps.stores.enrichment.forLeads(r.items.map((l) => l.id));
     for (const lead of r.items) {
       if (remaining <= 0) break;
@@ -114,7 +119,7 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
   let remaining = await remainingBudget();
   let scanned = 0, queued = 0, page: string | null = null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
-    const r = await deps.crm.listLeads({ excludeStatuses: e.excludedStatuses, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
+    const r = await deps.crm.listLeads({ ...statusFilter(e), excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
     const ids = r.items.map((l) => l.id);
     const [rhist, ehist] = await Promise.all([deps.stores.research.forLeads(ids), deps.stores.enrichment.forLeads(ids)]);
     const now = deps.clock.now();

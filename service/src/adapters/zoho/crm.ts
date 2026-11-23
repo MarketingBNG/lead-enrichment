@@ -569,6 +569,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const where: string[] = [];
       if (o.status) where.push(`${statusF} = ${coqlStr(o.status)}`);
       if (o.excludeStatuses?.length) where.push(`(${statusF} not in (${o.excludeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
+      if (o.includeStatuses?.length) where.push(`(${statusF} in (${o.includeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.excludeConverted && lf.converted) where.push(`${lf.converted} = false`);
       if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
       if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");

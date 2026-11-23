@@ -103,13 +103,13 @@ describe("idempotency and skip rules", () => {
     expect((await enqueueEnrichment(t.deps, "L0", { reason: "backfill" })).status).toBe("queued");
   });
 
-  it("excludes dead/lost/junk statuses and converted leads", async () => {
+  it("only Untouched / Not Reachable / Dead leads; others and converted leads are excluded", async () => {
     const t = setupEnrichment();
-    t.crm.addLead({ id: "D", lastName: "x", company: "c", status: "disqualified", legacyStatus: "Dead Lead" });
+    t.crm.addLead({ id: "D", lastName: "x", company: "c", status: null, legacyStatus: "Follow-up" });
     t.crm.addLead({ id: "J", lastName: "x", company: "c", status: null, legacyStatus: "Junk Lead" });
     t.crm.addLead({ id: "C", lastName: "x", company: "c", converted: true });
     for (const id of ["D", "J", "C"]) expect((await enqueueEnrichment(t.deps, id, { reason: "backfill" })).status).toBe("excluded");
-    t.crm.addLead({ id: "OK", lastName: "x", company: "c", status: null, legacyStatus: "Follow-up" });
+    t.crm.addLead({ id: "OK", lastName: "x", company: "c", status: "disqualified", legacyStatus: "Dead Lead" });
     expect((await enqueueEnrichment(t.deps, "OK", { reason: "backfill" })).status).toBe("queued");
   });
 });

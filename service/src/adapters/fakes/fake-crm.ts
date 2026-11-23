@@ -347,6 +347,7 @@ export class FakeCrm implements CrmPort {
       (!s || [l.firstName, l.lastName, l.company, l.email].some((v) => v?.toLowerCase().includes(s)))
       && (!opts.status || rawStatus(l) === opts.status)
       && (!opts.excludeStatuses?.length || rawStatus(l) === undefined || !opts.excludeStatuses.includes(rawStatus(l)!))
+      && (!opts.includeStatuses?.length || rawStatus(l) === undefined || opts.includeStatuses.includes(rawStatus(l)!))
       && (!opts.excludeConverted || !l.converted)
       && (!opts.ownerId || l.ownerId === opts.ownerId)
       && (!opts.ids || opts.ids.includes(l.id))

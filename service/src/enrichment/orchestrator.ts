@@ -78,7 +78,10 @@ export function recentlyAttempted(history: EnrichmentRecord[], now: Date, refres
 export function isExcluded(deps: Pick<Deps, "config">, lead: Lead | ListedLead): boolean {
   if (lead.converted) return true;
   const raw = rawZohoStatus(lead, deps.config.zoho);
-  return raw !== undefined && deps.config.enrichment.excludedStatuses.includes(raw);
+  if (raw === undefined) return false;
+  const inc = deps.config.enrichment.includedStatuses;
+  if (inc.length) return !inc.includes(raw);
+  return deps.config.enrichment.excludedStatuses.includes(raw);
 }
 
 export async function enqueueEnrichment(deps: EnrichDeps, zohoLeadId: string, opts: EnqueueOptions): Promise<EnqueueResult> {

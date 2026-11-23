@@ -72,6 +72,8 @@ export interface ListLeadsOptions {
   status?: string;
   /** Raw Zoho Lead_Status values to exclude. */
   excludeStatuses?: string[];
+  /** Only these raw Zoho Lead_Status values (or no status). */
+  includeStatuses?: string[];
   excludeConverted?: boolean;
   ownerId?: string;
   /** Only these lead ids (at most 50). */

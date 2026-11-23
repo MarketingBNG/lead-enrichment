@@ -134,6 +134,8 @@ export const EnrichmentConfig = z.object({
   refreshDays: z.number().int().min(0).default(90),
   /** Raw Zoho Lead_Status values never enriched (converted leads are excluded too). */
   excludedStatuses: z.array(z.string()).default(["Dead Lead", "Lead Lost", "Looking For Job", "Junk Lead"]),
+  /** When non-empty, ONLY leads with one of these raw Zoho Lead_Status values (or no status yet) are researched/enriched. */
+  includedStatuses: z.array(z.string()).default([]),
   apollo: z.object({
     revealPersonalEmails: z.boolean().default(false),
     revealPhone: z.boolean().default(false),

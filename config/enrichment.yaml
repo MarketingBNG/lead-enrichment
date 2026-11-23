@@ -7,7 +7,8 @@ onDemandDailyCap: 25      # console "Enrich" requests per day
 onDemandPerUserDailyCap: 10  # console "Enrich" requests per user per provider per day
 forceMinHours: 72         # manager force still needs this many hours since the last attempt
 refreshDays: 90           # skip leads enriched within this many days (manager/ops may force)
-excludedStatuses: ["Dead Lead", "Lead Lost", "Looking For Job", "Junk Lead"]   # raw Zoho Lead_Status values
+excludedStatuses: ["Dead Lead", "Lead Lost", "Looking For Job", "Junk Lead"]   # raw Zoho Lead_Status values (used only when includedStatuses is empty)
+includedStatuses: ["Untouched Lead", "Not Reachable", "Dead Lead"]   # ONLY these are researched/enriched (Not Reachable = CNR); leads with no status yet count too
 apollo:
   revealPersonalEmails: true    # personal email is the first priority; same 1 credit as the match
   revealPhone: false            # mobile costs ~8 credits and needs a webhook_url; keep off
