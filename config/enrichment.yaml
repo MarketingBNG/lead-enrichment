@@ -43,10 +43,10 @@ gate:
 research:
   enabled: true
   newLeadDailyCap: 60           # new Zoho leads researched per day (~35/day arrive)
-  backfillDailyCap: 60         # existing Zoho leads; the main cost driver
+  backfillDailyCap: 85         # existing Zoho leads (Untouched, then CNR, then Dead); the main cost driver
   onDemandDailyCap: 10
-  monthlyCap: 2800             # hard stop: ~$150/month on Haiku incl. fact checks (budget $200/month)
-  monthlyBudgetUsd: 150        # dashboard shows estimated AI spend against this
+  monthlyCap: 3600             # hard stop: ~$190/month on Haiku incl. fact checks (budget $200/month)
+  monthlyBudgetUsd: 190        # dashboard shows estimated AI spend against this
   refreshDays: 90
   maxWebSearches: 3             # includes 1 registry lookup; tested Nov 2026: 2 vs 4 searches gave the same verdicts, lower confidence on 20%
   # Leads that would pass get a second AI pass that re-checks company, registry, contact role, finance head and
