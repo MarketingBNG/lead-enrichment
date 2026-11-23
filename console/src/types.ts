@@ -264,6 +264,8 @@ export interface ResearchDetails {
   usOffice?: string | null; indiaOffice?: string | null; publicPhone?: string | null; publicEmail?: string | null;
   revenueRange?: string | null; annualRevenueUsd?: number | null; revenueBasis?: "stated" | "estimated" | "unknown" | null; funding?: string | null; openFinanceRoles?: string[] | null;
   recentNews?: Array<{ headline: string; date: string | null; url: string | null }> | null; pocBackground?: string | null;
+  legalForm?: "private_limited" | "public_limited" | "llp" | "partnership" | "proprietorship" | "trust_or_society" | "us_corp" | "us_llc" | "other" | "unknown" | null;
+  revenueGeography?: "india_only" | "us" | "india_and_us" | "other_international" | "unknown" | null;
 }
 export interface ResearchData {
   details?: ResearchDetails | null;
@@ -277,7 +279,7 @@ export interface ResearchData {
   decisionMakers?: DecisionMakerContact[];
   triggers?: { type: TriggerType; detail: string; date: string | null; sourceUrl: string | null }[];
   financeTeam?: { hasFinanceHead: "yes" | "no" | "unknown"; financeHeadName: string | null; note: string };
-  outreach?: { openingLine: string; talkingPoints: string[] };
+  outreach?: { openingLine: string; talkingPoints: string[]; discoveryQuestions?: string[] };
   verification?: {
     registry: { found: "yes" | "no" | "unknown"; legalName: string | null; jurisdiction: string | null; status: string | null; url: string | null };
     companySources: string[]; usPresenceSources: string[]; indiaPresenceSources: string[]; pocRoleSources: string[];

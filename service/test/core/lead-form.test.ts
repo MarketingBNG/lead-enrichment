@@ -195,3 +195,17 @@ describe("referral partner (review fixes)", () => {
     expect(isReferralPartner({ title: "Attorney", company: "Acme" })).toBe(true);
   });
 });
+
+describe("gate: legal form and customer geography", () => {
+  const base = { title: "Founder", email: "a@acme.com", country: "India", industry: "Software" };
+  it("holds trusts/NGOs and small India-only proprietorships; keeps companies and US-linked ones", () => {
+    const g = (details: object, company: object = {}) => gate(lead(base), research({ details, company: { ...research().company, usPresence: "no", ...company } } as never));
+    expect(g({ legalForm: "trust_or_society" }).reasons).toContain("non_profit_or_course");
+    expect(gate(lead(base), research({ company: { ...research().company, summary: "ISKCON temple in Hubli, donation funded" } })).reasons).toContain("non_profit_or_course");
+    expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }).reasons).toContain("local_india_only");
+    expect(g({ legalForm: "partnership", revenueGeography: "india_only" }).reasons).toContain("local_india_only");
+    expect(g({ legalForm: "private_limited", revenueGeography: "india_only" }).reasons).not.toContain("local_india_only");
+    expect(g({ legalForm: "proprietorship", revenueGeography: "india_and_us" }).reasons).not.toContain("local_india_only");
+    expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }, { usPresence: "likely" }).reasons).not.toContain("local_india_only");
+  });
+});

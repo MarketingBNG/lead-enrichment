@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-23.revenue";
+export const RESEARCH_PROMPT_VERSION = "2026-11-24.legal-form-geo";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -179,7 +179,9 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "headcount x typical revenue per employee for that industry and country, funding raised, registry paid-up capital, pricing x customers; null only when there is no basis), " +
       "revenueBasis (stated when a source gives the figure, estimated when you inferred it, unknown when null), " +
       "businessStage (idea = no product or customers yet, pre_revenue = building but not selling, operating = selling; unknown when unclear), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
-      "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one). " +
+      "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one), " +
+      "legalForm (from the registry record or site footer: private_limited, public_limited, llp, partnership, proprietorship, trust_or_society for trusts/NGOs/societies/temples, us_corp, us_llc, other; unknown when unclear), " +
+      "revenueGeography (where their customers are: india_only, us, india_and_us, other_international; unknown when unclear). " +
       "Read these off the pages you already found; do not spend extra searches only for them.",
     "triggers: reasons they may need a fractional CFO now, each with a source from your searches, preferably from the last 12 months: " +
       "funding raised, finance/accounting job openings (finance_hiring), US or India expansion or new entity, CFO/finance-head change (leadership_change), " +
@@ -192,6 +194,8 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "no only if the leadership/team you found clearly has none; otherwise unknown.",
     "outreach: openingLine = one natural sentence a sales rep could open an email with, referencing the most specific real fact (a trigger if any). " +
       "talkingPoints = up to 3 short angles on how USA India CFO helps this company (US-India structure, compliance, reporting, fundraising readiness, finance capacity). " +
+      "discoveryQuestions = up to 4 short questions the rep should ask on the call for what you could NOT find: who does their books/tax now (CPA or accountant), " +
+      "whether they have a US entity (type, state), which accounting software they use, and who their investors are. Skip any you already found. " +
       "Use only facts found above; no flattery, no invented numbers.",
     "verification.registry: look the company up in an official registry with ONE search: India -> MCA records (zaubacorp.com, tofler.in, " +
       "thecompanycheck.com, mca.gov.in); US -> state Secretary of State filings or opencorporates.com; else opencorporates.com. " +

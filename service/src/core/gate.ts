@@ -253,7 +253,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-23.winloss-source-email";
+export const GATE_RULES_VERSION = "2026-11-24.local-india-only";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -343,6 +343,15 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // We sell US-India cross-border finance: a pass needs some US link (US lead, US presence yes/likely, or US-expansion signs).
   if (g.requireUsLink && a.research && normalizeCountry(a.lead.country) !== "US" && a.research.company.usPresence === "unknown"
     && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion") && !(a.research.company.crossBorderEvidence ?? []).length) reasons.push("no_us_link");
+  // Trust / NGO / society / temple by legal form (the Zoho name often does not say so).
+  const d = a.research?.details;
+  const charity = /\b(temple|religious|charitable|ngo|non[- ]?profit|not[- ]for[- ]profit|80g)\b/i.test(a.research?.company.summary ?? "");
+  if ((d?.legalForm === "trust_or_society" || charity) && !reasons.includes("non_profit_or_course")) reasons.push("non_profit_or_course");
+  // Small local India-only business: sole owner or partnership, customers only in India, no US presence, no US plans.
+  if (g.holdLocalIndiaOnly && a.research && normalizeCountry(a.lead.country) !== "US"
+    && (d?.legalForm === "proprietorship" || d?.legalForm === "partnership") && d?.revenueGeography === "india_only"
+    && a.research.company.usPresence !== "yes" && a.research.company.usPresence !== "likely"
+    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")) reasons.push("local_india_only");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
   if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");

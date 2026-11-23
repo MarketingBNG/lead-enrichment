@@ -195,6 +195,8 @@ export const EnrichmentConfig = z.object({
       { pattern: "trademark|bng us incorp", points: -10 }, // 0-0.2%
       { pattern: "incorporation linke?d ?in|^whatsapp - usaindiacfo$", points: -5 }, // ~1-1.4%
     ]),
+    /** Hold a proprietorship/partnership that sells only in India with no US link or US plans (local shop, clinic, travel agent). */
+    holdLocalIndiaOnly: z.boolean().default(true),
     /** Lead email on a company domain (not free mail): 8.4% converted vs 3.1% for free mail. */
     corporateEmailBonus: z.number().int().min(0).max(50).default(5),
     revenueBands: z.array(z.object({ minUsd: z.number().min(0), points: z.number().int().min(-50).max(50) })).default([

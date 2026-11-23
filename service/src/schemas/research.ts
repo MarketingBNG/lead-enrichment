@@ -60,6 +60,10 @@ export const ResearchLlmOutput = z.object({
     openFinanceRoles: z.array(z.string().max(1000)).max(10).nullable().optional(),
     recentNews: z.array(z.object({ headline: z.string().max(1000), date: z.string().max(40).nullable(), url: z.string().max(1000).nullable() })).max(10).nullable().optional(),
     pocBackground: z.string().max(1000).nullable().optional(),
+    /** Legal form from the registry / site: who we would actually contract with. */
+    legalForm: z.enum(["private_limited", "public_limited", "llp", "partnership", "proprietorship", "trust_or_society", "us_corp", "us_llc", "other", "unknown"]).nullable().optional(),
+    /** Where their customers / revenue are. */
+    revenueGeography: z.enum(["india_only", "us", "india_and_us", "other_international", "unknown"]).nullable().optional(),
   }).nullable().optional(),
   /** Reasons they may need a fractional CFO now. Only with a source; recent (last ~12 months) preferred. */
   triggers: z.array(z.object({
@@ -78,6 +82,8 @@ export const ResearchLlmOutput = z.object({
   outreach: z.object({
     openingLine: z.string().max(300),
     talkingPoints: z.array(z.string().max(200)).max(3),
+    /** Facts the web rarely shows; the rep asks them on the call (current CPA/accountant, US entity, accounting software, investors). */
+    discoveryQuestions: z.array(z.string().max(200)).max(4).optional(),
   }),
   /** Proof for the facts the gate relies on: official registry record + the source URLs behind each key fact. */
   verification: z.object({

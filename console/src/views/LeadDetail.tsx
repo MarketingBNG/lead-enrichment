@@ -98,6 +98,10 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
 }
 
 /** Buying triggers + finance-team check (why they may need a fractional CFO now). */
+const LEGAL_FORM: Record<string, string> = { private_limited: "Private limited", public_limited: "Public limited", llp: "LLP", partnership: "Partnership",
+  proprietorship: "Sole proprietorship", trust_or_society: "Trust / NGO / society", us_corp: "US corporation", us_llc: "US LLC", other: "Other" };
+const GEO: Record<string, string> = { india_only: "India only", us: "US", india_and_us: "India and US", other_international: "Outside India (not US)" };
+
 /** Other public business facts the research found. Only rows with a value are shown; the rest are listed as not found. */
 function DetailsCard({ data }: { data: ResearchData }) {
   const d = data.details ?? {};
@@ -108,6 +112,8 @@ function DetailsCard({ data }: { data: ResearchData }) {
     ["Company phone", d.publicPhone], ["Company email", d.publicEmail], ["Revenue", revenueText(d)], ["Funding", d.funding],
     ["Hiring in finance", d.openFinanceRoles?.length ? d.openFinanceRoles.join(", ") : null],
     ["Contact's background", d.pocBackground],
+    ["Legal form", d.legalForm && d.legalForm !== "unknown" ? LEGAL_FORM[d.legalForm] : null],
+    ["Customers in", d.revenueGeography && d.revenueGeography !== "unknown" ? GEO[d.revenueGeography] : null],
   ];
   const have = rows.filter(([, v]) => v), missing = rows.filter(([, v]) => !v).map(([k]) => k);
   const news = d.recentNews ?? [];
@@ -172,8 +178,9 @@ function TriggersCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
 /** Suggested opening line and talking points for the rep. */
 function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) => React.ReactNode }) {
   const o = data.outreach;
-  if (!o?.openingLine && !o?.talkingPoints?.length) return null;
-  const text = [o.openingLine, ...o.talkingPoints.map((p) => `- ${p}`)].filter(Boolean).join("\n");
+  if (!o?.openingLine && !o?.talkingPoints?.length && !o?.discoveryQuestions?.length) return null;
+  const qs = o.discoveryQuestions ?? [];
+  const text = [o.openingLine, ...o.talkingPoints.map((p) => `- ${p}`), ...(qs.length ? ["Ask on the call:", ...qs.map((q) => `- ${q}`)] : [])].filter(Boolean).join("\n");
   const copy = async () => { try { await navigator.clipboard.writeText(text); toastOk("Copied"); } catch (e) { toastError(e); } };
   return (
     <Card>
@@ -184,6 +191,7 @@ function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
       <CardContent className="space-y-3 text-sm">
         {o.openingLine && <p className="italic">"{o.openingLine}"</p>}
         {o.talkingPoints.length > 0 && <ul className="list-disc pl-4">{o.talkingPoints.map((p) => <li key={p}>{p}</li>)}</ul>}
+        {qs.length > 0 && <div><p className="font-medium">Ask on the call</p><ul className="list-disc pl-4 break-words">{qs.map((q) => <li key={q}>{q}</li>)}</ul></div>}
       </CardContent>
     </Card>
   );

@@ -207,6 +207,7 @@ export const REASON_LABEL: Record<string, string> = {
   visa_only: "not a fit: visa / immigration ask only",
   wealth_management_only: "not a fit: wealth management ask only",
   non_profit_or_course: "not a fit: NGO, charity, coaching or course seller",
+  local_india_only: "not a fit: small local business selling only in India, no US link",
 };
 export const SIGNAL_LABEL: Record<string, string> = {
   bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
@@ -231,7 +232,7 @@ const REASON_SHORT: Record<string, string> = {
   no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
   junk_lead: "Junk lead", company_inactive: "Company closed", fact_check_failed: "Facts wrong",
   needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
-  visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
+  visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course", local_india_only: "Local, India only",
 };
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
