@@ -50,8 +50,10 @@ export const ResearchLlmOutput = z.object({
     publicPhone: z.string().max(1000).nullable().optional(),
     publicEmail: z.string().max(1000).nullable().optional(),
     revenueRange: z.string().max(1000).nullable().optional(),
-    /** Annual revenue in USD when a source states it (a number, e.g. 2000000), else null. */
+    /** Annual revenue in USD (e.g. 2000000): stated by a source, or the model's best estimate (see revenueBasis); null when there is no basis. */
     annualRevenueUsd: z.number().nullable().optional(),
+    /** stated = a source gives the figure; estimated = inferred (headcount x typical revenue per employee, funding, registry capital, pricing); unknown = no basis. */
+    revenueBasis: z.enum(["stated", "estimated", "unknown"]).nullable().optional(),
     /** idea = no product/customers yet; pre_revenue = building, no revenue; operating = selling. */
     businessStage: z.enum(["idea", "pre_revenue", "operating", "unknown"]).nullable().optional(),
     funding: z.string().max(1000).nullable().optional(),

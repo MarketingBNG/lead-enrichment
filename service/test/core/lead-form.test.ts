@@ -80,6 +80,16 @@ describe("gate: form signals", () => {
       details: { annualRevenueUsd: 400_000 } });
     expect(gate(lead(base), r).matchedSignals).toEqual(expect.arrayContaining(["compliance_gap", "revenue_over_min", "us_hiring"]));
   });
+  it("revenue bands (stated or estimated): +5 from $150k, +10 from $1M, +15 from $5M", () => {
+    const at = (usd: number | null) => gate(lead(base), research({ details: { annualRevenueUsd: usd, revenueBasis: "estimated" } }));
+    const none = at(null).preScore!;
+    expect(at(100_000).preScore).toBe(none);
+    expect(at(400_000).preScore).toBe(Math.min(100, none + 5));
+    expect(at(2_000_000).preScore).toBe(Math.min(100, none + 10));
+    expect(at(2_000_000).matchedSignals).toContain("revenue_1m");
+    expect(at(20_000_000).preScore).toBe(Math.min(100, none + 15));
+    expect(at(20_000_000).matchedSignals).toContain("revenue_5m");
+  });
   it("idea stage with no website and no domain scores down", () => {
     const l = lead({ ...base, email: "a@gmail.com" });
     expect(gate(l, research({}, null)).matchedSignals).toContain("idea_stage_no_site");

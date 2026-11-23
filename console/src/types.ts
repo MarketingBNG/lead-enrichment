@@ -262,7 +262,7 @@ export type VerifiedFact = "company" | "usPresence" | "indiaPresence" | "pocRole
 export interface ResearchDetails {
   companyLinkedinUrl?: string | null; foundedYear?: string | null; registryId?: string | null; hqAddress?: string | null;
   usOffice?: string | null; indiaOffice?: string | null; publicPhone?: string | null; publicEmail?: string | null;
-  revenueRange?: string | null; funding?: string | null; openFinanceRoles?: string[] | null;
+  revenueRange?: string | null; annualRevenueUsd?: number | null; revenueBasis?: "stated" | "estimated" | "unknown" | null; funding?: string | null; openFinanceRoles?: string[] | null;
   recentNews?: Array<{ headline: string; date: string | null; url: string | null }> | null; pocBackground?: string | null;
 }
 export interface ResearchData {

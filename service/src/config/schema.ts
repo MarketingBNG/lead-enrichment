@@ -185,9 +185,10 @@ export const EnrichmentConfig = z.object({
     referralBonus: z.number().int().min(0).max(50).default(20),
     /** Research finds a US/India filing gap (ODI/FEMA, 5472/1120, overdue returns, nexus, BE-13). */
     complianceGapBonus: z.number().int().min(0).max(50).default(5),
-    /** Research states annual revenue above revenueBonusMinUsd. */
-    revenueBonus: z.number().int().min(0).max(50).default(5),
-    revenueBonusMinUsd: z.number().min(0).default(150_000),
+    /** Points by annual revenue (stated or estimated by research): the highest band reached counts. */
+    revenueBands: z.array(z.object({ minUsd: z.number().min(0), points: z.number().int().min(-50).max(50) })).default([
+      { minUsd: 150_000, points: 5 }, { minUsd: 1_000_000, points: 10 }, { minUsd: 5_000_000, points: 15 },
+    ]),
     /** Research finds the company hiring for US roles. */
     usHiringBonus: z.number().int().min(0).max(50).default(10),
     /** Form timeline "Exploring only" (subtracted). */

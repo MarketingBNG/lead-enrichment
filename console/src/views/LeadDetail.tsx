@@ -22,6 +22,14 @@ const ZOHO_FIELDS: [string, string][] = [
   ["servicesRequired", "Service asked for"], ["description", "Form answers"], ["leadSource", "Lead source"], ["clientCategory", "Client category"],
 ];
 
+/** "$1M-$5M (estimated)" from research details; the USD number when no range was given. */
+function revenueText(d: { revenueRange?: string | null; annualRevenueUsd?: number | null; revenueBasis?: string | null }): string | null {
+  const usd = d.annualRevenueUsd;
+  const text = d.revenueRange || (typeof usd === "number" ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(usd) : null);
+  if (!text) return null;
+  return d.revenueBasis === "estimated" ? `${text} (estimated)` : text;
+}
+
 function show(v: unknown): string {
   if (v === undefined || v === null || v === "") return "—";
   if (Array.isArray(v)) return v.map(show).join(", ");
@@ -97,7 +105,7 @@ function DetailsCard({ data }: { data: ResearchData }) {
   const rows: Array<[string, React.ReactNode]> = [
     ["Company LinkedIn", link(d.companyLinkedinUrl)], ["Founded", d.foundedYear], ["Registration no.", d.registryId],
     ["Head office", d.hqAddress], ["US office", d.usOffice], ["India office", d.indiaOffice],
-    ["Company phone", d.publicPhone], ["Company email", d.publicEmail], ["Revenue", d.revenueRange], ["Funding", d.funding],
+    ["Company phone", d.publicPhone], ["Company email", d.publicEmail], ["Revenue", revenueText(d)], ["Funding", d.funding],
     ["Hiring in finance", d.openFinanceRoles?.length ? d.openFinanceRoles.join(", ") : null],
     ["Contact's background", d.pocBackground],
   ];

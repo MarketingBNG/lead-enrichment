@@ -253,7 +253,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-20.form-signals";
+export const GATE_RULES_VERSION = "2026-11-23.revenue-bands";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -291,7 +291,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
     || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
   const revenue = a.research?.details?.annualRevenueUsd;
-  const bigRevenue = typeof revenue === "number" && revenue > g.revenueBonusMinUsd;
+  const band = typeof revenue === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => revenue >= b.minUsd) : undefined;
+  const revenuePoints = band?.points ?? 0;
+  const revenueSignal = band ? (band.minUsd >= 5_000_000 ? "revenue_5m" : band.minUsd >= 1_000_000 ? "revenue_1m" : "revenue_over_min") : undefined;
   const usHiring = triggers.some((t) => t.type === "us_hiring");
   const stage = a.research?.details?.businessStage;
   const ideaStage = !!a.research && !a.tier0.companyDomain && (stage === "idea" || stage === "pre_revenue" || !a.research.company.website);
@@ -304,7 +306,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const investorForm = !investorResearch && form.reason === "funding";
   const formBonus = (bundled ? g.bundledAskBonus : 0) + (investorResearch ? g.investorBonus : 0) + (investorForm ? g.fundingReasonBonus : 0)
     + (soon ? g.timelineSoonBonus : 0) + (referral ? g.referralBonus : 0) + (complianceGap ? g.complianceGapBonus : 0)
-    + (bigRevenue ? g.revenueBonus : 0) + (usHiring ? g.usHiringBonus : 0) - (exploring ? g.exploringPenalty : 0) - (ideaStage ? g.ideaStagePenalty : 0);
+    + revenuePoints + (usHiring ? g.usHiringBonus : 0) - (exploring ? g.exploringPenalty : 0) - (ideaStage ? g.ideaStagePenalty : 0);
   const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0)
     + (triggers.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0) + formBonus;
   const score = Math.max(0, Math.min(100, base.score + bonus));
@@ -316,7 +318,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
-      ...(bigRevenue ? ["revenue_over_min"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
+      ...(revenueSignal ? [revenueSignal] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
       ...(individual ? ["individual_track"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual) reasons.push("pre_score_below_min");

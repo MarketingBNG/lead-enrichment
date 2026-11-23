@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-20.1";
+export const RESEARCH_PROMPT_VERSION = "2026-11-23.revenue";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -174,7 +174,10 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "details: every other PUBLIC business fact you saw in your search results; null for anything not shown (never guess): " +
       "companyLinkedinUrl (linkedin.com/company/...), foundedYear, registryId (India CIN or GSTIN, US state file number), hqAddress, " +
       "usOffice / indiaOffice (city, state), publicPhone / publicEmail (the company's general contact shown on its site or listings, never a person's), " +
-      "revenueRange (only if a source states it), annualRevenueUsd (the same as a USD number when a source states it, else null), " +
+      "revenueRange (as a source states it, else your estimate as a range such as \"$1M-$5M\"), " +
+      "annualRevenueUsd (annual revenue in USD as one number: the stated figure, or your best ESTIMATE for an operating company from what you found: " +
+      "headcount x typical revenue per employee for that industry and country, funding raised, registry paid-up capital, pricing x customers; null only when there is no basis), " +
+      "revenueBasis (stated when a source gives the figure, estimated when you inferred it, unknown when null), " +
       "businessStage (idea = no product or customers yet, pre_revenue = building but not selling, operating = selling; unknown when unclear), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
       "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one). " +
       "Read these off the pages you already found; do not spend extra searches only for them.",
