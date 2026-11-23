@@ -328,6 +328,23 @@ describe("jobs with the gate on", () => {
     expect(r.queued).toBe(2);
   });
 
+  it("enrichmentBackfill order: Untouched (newest first), then Not Reachable, then Dead", async () => {
+    const { t, add } = setup({ enrichment: { ...(GATED as { enrichment: object }).enrichment,
+      includedStatuses: ["Untouched Lead", "Not Reachable", "Dead Lead"], research: { backfillDailyCap: 4 } } });
+    add("DEAD", { legacyStatus: "Dead Lead", createdAt: "2026-03-09T00:00:00.000Z" } as never);
+    add("CNR", { legacyStatus: "Not Reachable", createdAt: "2026-03-08T00:00:00.000Z" } as never);
+    add("U_OLD", { legacyStatus: "Untouched Lead", createdAt: "2026-03-01T00:00:00.000Z" } as never);
+    add("U_NEW", { legacyStatus: "Untouched Lead", createdAt: "2026-03-05T00:00:00.000Z" } as never);
+    add("FU", { legacyStatus: "Follow-up", createdAt: "2026-03-10T00:00:00.000Z" } as never);
+    const seen: string[] = [];
+    const list = t.deps.crm.listLeads.bind(t.deps.crm);
+    t.deps.crm.listLeads = async (o) => { const r = await list(o); seen.push(...r.items.map((l) => l.id)); return r; };
+    await enrichmentBackfill(t.deps);
+    expect(seen).toEqual(["U_NEW", "U_OLD", "CNR", "DEAD"]);
+    for (const id of ["U_NEW", "U_OLD", "CNR", "DEAD"]) expect(await t.deps.stores.research.forLead(id)).toHaveLength(1);
+    expect(await t.deps.stores.research.forLead("FU")).toHaveLength(0);
+  });
+
   it("monthRange", () => {
     expect(monthRange(new Date(NOW))).toEqual(["2026-03-01", "2026-04-01"]);
     expect(monthRange(new Date("2026-12-31T23:00:00Z"))).toEqual(["2026-12-01", "2027-01-01"]);

@@ -1,3 +1,4 @@
+import type { ListLeadsOptions } from "../ports/index.js";
 /**
  * Gradual enrichment jobs (read Zoho, never write it). With enrichment.gate.enabled (default) both jobs call
  * evaluateLead (research first; credits only on a pass) and the backfill budget is the research backfill cap.
@@ -18,9 +19,15 @@ export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
 const PAGE = 100;
 const MAX_PAGES = 50;
 
-/** Backfill scope: includedStatuses when set, else everything but excludedStatuses. */
-function statusFilter(e: { includedStatuses: string[]; excludedStatuses: string[] }) {
-  return e.includedStatuses.length ? { includeStatuses: e.includedStatuses } : { excludeStatuses: e.excludedStatuses };
+/**
+ * Backfill scope in priority order: one group per includedStatuses entry (e.g. Untouched, then Not Reachable,
+ * then Dead), each newest first; a later group is read only after the earlier ones have nothing left to do.
+ * No includedStatuses: one group of everything but excludedStatuses.
+ */
+function statusGroups(e: { includedStatuses: string[]; excludedStatuses: string[] }): Pick<ListLeadsOptions, "includeStatuses" | "excludeStatuses" | "status">[] {
+  if (!e.includedStatuses.length) return [{ excludeStatuses: e.excludedStatuses }];
+  // The first group also takes leads with no status yet.
+  return e.includedStatuses.map((s, i) => (i === 0 ? { includeStatuses: [s] } : { status: s }));
 }
 
 export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: number; capped: number; cursor: string }> {
@@ -64,9 +71,12 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
     return Math.max(0, ...providers.map((p) => cap - (used.find((u) => u.provider === p && u.bucket === "backfill")?.used ?? 0)));
   };
   let remaining = await remainingBudget();
-  let scanned = 0, queued = 0, page: string | null = null;
+  let scanned = 0, queued = 0;
+  for (const group of statusGroups(e)) {
+  if (remaining <= 0) break;
+  let page: string | null = null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
-    const r = await deps.crm.listLeads({ ...statusFilter(e), excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
+    const r = await deps.crm.listLeads({ ...group, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
     const hist = await deps.stores.enrichment.forLeads(r.items.map((l) => l.id));
     for (const lead of r.items) {
       if (remaining <= 0) break;
@@ -79,6 +89,7 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
     }
     page = r.nextCursor;
     if (!page) break;
+  }
   }
   return { scanned, queued, remaining };
 }
@@ -117,9 +128,12 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
   const remainingBudget = async () =>
     Math.max(0, cap - ((await deps.stores.enrichment.creditsUsed(day)).find((u) => u.provider === "research" && u.bucket === "backfill")?.used ?? 0));
   let remaining = await remainingBudget();
-  let scanned = 0, queued = 0, page: string | null = null;
+  let scanned = 0, queued = 0;
+  for (const group of statusGroups(e)) {
+  if (remaining <= 0) break;
+  let page: string | null = null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
-    const r = await deps.crm.listLeads({ ...statusFilter(e), excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
+    const r = await deps.crm.listLeads({ ...group, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
     const ids = r.items.map((l) => l.id);
     const [rhist, ehist] = await Promise.all([deps.stores.research.forLeads(ids), deps.stores.enrichment.forLeads(ids)]);
     const now = deps.clock.now();
@@ -135,6 +149,7 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
     }
     page = r.nextCursor;
     if (!page) break;
+  }
   }
   return { scanned, queued, remaining };
 }
