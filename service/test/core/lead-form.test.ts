@@ -222,5 +222,7 @@ describe("gate: incorporation track", () => {
     expect(asked.reasons).not.toContain("pre_score_below_min");
     expect(asked.matchedSignals).toContain("incorporation_track");
     expect(gate(lead(base), notFound).reasons).toContain("company_not_found");
+    const low = research({ confidence: "low", check: {} as never });
+    expect(gate(lead({ ...base, description: "Company registration in U.S." }), low).reasons).not.toContain("needs_review");
   });
 });
