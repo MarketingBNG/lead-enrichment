@@ -70,7 +70,8 @@ describe("gate: form signals", () => {
     expect(gate(lead({ ...base, leadSource: "Ref by AA" }), research()).preScore).toBe(Math.min(100, plain + 20));
     const b = gate(lead({ ...base, servicesRequired: "All of the above" }), research());
     expect(b.matchedSignals).toContain("bundled_ask");
-    expect(gate(lead({ ...base, description: "Exploring only" }), research()).preScore).toBe(Math.max(0, plain - 15));
+    const free = { ...base, email: "a@gmail.com" }; // below the 100 cap
+    expect(gate(lead({ ...free, description: "Exploring only" }), research()).preScore).toBe(Math.max(0, gate(lead(free), research()).preScore! - 15));
     const inv = gate(lead(base), research({ triggers: [{ type: "funding", detail: "Raised seed", date: null, sourceUrl: null }] }));
     expect(inv.matchedSignals).toContain("investor_driven");
   });
@@ -89,6 +90,18 @@ describe("gate: form signals", () => {
     expect(at(2_000_000).matchedSignals).toContain("revenue_1m");
     expect(at(20_000_000).preScore).toBe(Math.min(100, none + 15));
     expect(at(20_000_000).matchedSignals).toContain("revenue_5m");
+  });
+  it("win/loss learned points: lead source and company email", () => {
+    const free = { ...base, email: "a@gmail.com", description: "Exploring only" }; // keep the score off the 100 cap
+    const p = (x: object) => gate(lead({ ...free, ...x }), research()).preScore!;
+    const plain = p({});
+    expect(p({ leadSource: "Whatsapp" })).toBe(plain + 5);
+    expect(p({ leadSource: "Landing Page" })).toBe(plain + 5);
+    expect(p({ leadSource: "Trademark Google Ads" })).toBe(Math.max(0, plain - 10));
+    expect(p({ leadSource: "Incorporation LinkdIn" })).toBe(Math.max(0, plain - 5));
+    expect(p({ leadSource: "fb" })).toBe(plain);
+    expect(p({ email: "a@acme.com" })).toBe(plain + 5);
+    expect(gate(lead({ ...free, email: "a@acme.com" }), research()).matchedSignals).toContain("corporate_email");
   });
   it("idea stage with no website and no domain scores down", () => {
     const l = lead({ ...base, email: "a@gmail.com" });

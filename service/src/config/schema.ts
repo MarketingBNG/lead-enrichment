@@ -188,6 +188,15 @@ export const EnrichmentConfig = z.object({
     /** Research finds a US/India filing gap (ODI/FEMA, 5472/1120, overdue returns, nexus, BE-13). */
     complianceGapBonus: z.number().int().min(0).max(50).default(5),
     /** Points by annual revenue (stated or estimated by research): the highest band reached counts. */
+    /** Points by Zoho Lead_Source (regex, case-insensitive; first match wins). Learned from converted leads since Jan 2024 (base 3.6%). */
+    leadSourcePoints: z.array(z.object({ pattern: z.string(), points: z.number().int().min(-50).max(50) })).default([
+      { pattern: "^whatsapp$", points: 5 },            // 9% converted
+      { pattern: "^landing page$", points: 5 },        // 6.4%
+      { pattern: "trademark|bng us incorp", points: -10 }, // 0-0.2%
+      { pattern: "incorporation linke?d ?in|^whatsapp - usaindiacfo$", points: -5 }, // ~1-1.4%
+    ]),
+    /** Lead email on a company domain (not free mail): 8.4% converted vs 3.1% for free mail. */
+    corporateEmailBonus: z.number().int().min(0).max(50).default(5),
     revenueBands: z.array(z.object({ minUsd: z.number().min(0), points: z.number().int().min(-50).max(50) })).default([
       { minUsd: 150_000, points: 5 }, { minUsd: 1_000_000, points: 10 }, { minUsd: 5_000_000, points: 15 },
     ]),

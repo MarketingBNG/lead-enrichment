@@ -210,7 +210,7 @@ export const REASON_LABEL: Record<string, string> = {
 };
 export const SIGNAL_LABEL: Record<string, string> = {
   bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
-  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
+  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
   us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",
   referral_partner: "Referral partner (CA / lawyer)",
 };

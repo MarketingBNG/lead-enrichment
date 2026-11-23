@@ -253,7 +253,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-23.revenue-bands";
+export const GATE_RULES_VERSION = "2026-11-23.winloss-source-email";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -304,7 +304,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const investorResearch = triggers.some((t) => t.type === "funding") || !!a.research?.details?.funding
     || (a.research?.company.signals ?? []).some((x) => INVESTOR.test(x));
   const investorForm = !investorResearch && form.reason === "funding";
-  const formBonus = (bundled ? g.bundledAskBonus : 0) + (investorResearch ? g.investorBonus : 0) + (investorForm ? g.fundingReasonBonus : 0)
+  const src = (a.lead.leadSource ?? "").trim();
+  const srcRule = src ? g.leadSourcePoints.find((r) => new RegExp(r.pattern, "i").test(src)) : undefined;
+  const sourcePoints = referral ? 0 : srcRule?.points ?? 0; // referrals already get referralBonus
+  const corporateEmail = !!a.lead.email && a.lead.email.includes("@") && !isFreeMail(a.lead.email, g.freeMailDomains);
+  const formBonus = sourcePoints + (corporateEmail ? g.corporateEmailBonus : 0) + (bundled ? g.bundledAskBonus : 0) + (investorResearch ? g.investorBonus : 0) + (investorForm ? g.fundingReasonBonus : 0)
     + (soon ? g.timelineSoonBonus : 0) + (referral ? g.referralBonus : 0) + (complianceGap ? g.complianceGapBonus : 0)
     + revenuePoints + (usHiring ? g.usHiringBonus : 0) - (exploring ? g.exploringPenalty : 0) - (ideaStage ? g.ideaStagePenalty : 0);
   const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0)
@@ -318,7 +322,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
-      ...(revenueSignal ? [revenueSignal] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
+      ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
       ...(individual ? ["individual_track"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual) reasons.push("pre_score_below_min");
