@@ -41,7 +41,7 @@ gate:
 # Sonnet 5.5 ~$0.096, Opus 5.5 ~$0.27. Haiku matched Opus on 9/10 gate decisions. Model: RESEARCH_LLM_MODEL (defaults to LLM_MODEL).
 research:
   enabled: true
-  newLeadDailyCap: 25
+  newLeadDailyCap: 60           # new Zoho leads researched per day (~35/day arrive)
   backfillDailyCap: 60         # existing Zoho leads; the main cost driver
   onDemandDailyCap: 10
   monthlyCap: 2800             # hard stop: ~$150/month on Haiku incl. fact checks (budget $200/month)
