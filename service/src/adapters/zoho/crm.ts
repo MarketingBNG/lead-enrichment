@@ -391,9 +391,13 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     async findByEmails(emails: string[]): Promise<{ leads: Lead[]; contacts: Contact[] }> {
       const list = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))];
       if (!list.length) return { leads: [], contacts: [] };
-      const inList = list.map(coqlStr).join(", ");
-      const leads = await coqlAll(`select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "email")} in (${inList})`);
-      const contacts = await coqlAll(`select ${contactFields.join(", ")} from ${M.contact} where ${req(cf, "email")} in (${inList})`);
+      // COQL "in" takes at most 50 values: query in chunks.
+      const leads: ZohoRecord[] = [], contacts: ZohoRecord[] = [];
+      for (let i = 0; i < list.length; i += 50) {
+        const inList = list.slice(i, i + 50).map(coqlStr).join(", ");
+        leads.push(...await coqlAll(`select ${leadFields.join(", ")} from ${M.lead} where ${req(lf, "email")} in (${inList})`));
+        contacts.push(...await coqlAll(`select ${contactFields.join(", ")} from ${M.contact} where ${req(cf, "email")} in (${inList})`));
+      }
       return { leads: leads.map((r) => fromZohoLead(m, r)), contacts: contacts.map((r) => fromZohoContact(m, r)) };
     },
 
