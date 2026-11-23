@@ -146,6 +146,8 @@ async function finish(
   const nothingToBuy = !!lead.email && isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains) && data.apolloPoc?.hasEmail === false;
   if (gate.outcome === "pass" && event.data.force !== true && ((hasWorkEmail && cfg.enrichment.skipWhenWorkEmail) || nothingToBuy)) {
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, nothingToBuy }, "research passed; enrichment skipped to save credits (data already known)");
+  } else if (gate.outcome === "pass" && event.data.force !== true && gate.matchedSignals.includes("incorporation_track")) {
+    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "research passed (incorporation track); no automatic enrichment");
   } else if (gate.outcome === "pass" && event.data.noEnrich !== true) {
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
       reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,

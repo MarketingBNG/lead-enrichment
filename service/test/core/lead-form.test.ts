@@ -212,3 +212,15 @@ describe("gate: legal form and customer geography", () => {
     expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }, { usPresence: "likely" }).reasons).not.toContain("local_india_only");
   });
 });
+
+describe("gate: incorporation track", () => {
+  const base = { title: "Founder", email: "a@gmail.com", country: "India", industry: "Software" };
+  it("asked for a US company: no score / company-not-found hold, flagged; others still held", () => {
+    const notFound = research({ company: { ...research().company, found: false, summary: "nothing found" } }, null);
+    const asked = gate(lead({ ...base, description: "Company registration in U.S.Access to the US market" }), notFound);
+    expect(asked.reasons).not.toContain("company_not_found");
+    expect(asked.reasons).not.toContain("pre_score_below_min");
+    expect(asked.matchedSignals).toContain("incorporation_track");
+    expect(gate(lead(base), notFound).reasons).toContain("company_not_found");
+  });
+});

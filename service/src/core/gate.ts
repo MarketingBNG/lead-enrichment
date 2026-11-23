@@ -253,12 +253,17 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.local-india-only";
+export const GATE_RULES_VERSION = "2026-11-24.incorporation-track";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
   const form = parseLeadForm(a.lead);
+  // Incorporation track: the lead asked us for a US company or US market access (what we sell). A small or brand-new
+  // business, or one research cannot find yet, is still a buyer: no score or company-not-found hold, and no automatic
+  // Apollo/Clay lookup (reps call from the form details; Enrich stays available).
+  const usAsk = a.cfg.enrichment.gate.incorporationTrack
+    && (form.services.includes("incorporation") || form.services.includes("all") || form.reason === "us_market");
   const individual = !!a.tier0.individual;
   const partner = a.tier0.referralPartner ?? isReferralPartner(a.lead);
   let combined = combineDm(a.tier0.dm, a.research);
@@ -323,9 +328,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(partner ? ["referral_partner"] : [])],
   };
-  if (icp.score < g.minPreScore && !individual) reasons.push("pre_score_below_min");
+  if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
   const pre = buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain);
   for (const f of icp.failedGates) {
@@ -334,7 +339,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
   }
   // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
-  if (a.research && !a.research.company.found && !individual) reasons.push("company_not_found");
+  if (a.research && !a.research.company.found && !individual && !usAsk) reasons.push("company_not_found");
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
