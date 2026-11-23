@@ -102,7 +102,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (!deps.crm.callTimesForLeads) return {};
       const out: Record<string, string[]> = {};
       try {
-        for (let i = 0; i < ids.length; i += 50) Object.assign(out, await deps.crm.callTimesForLeads(ids.slice(i, i + 50)));
+        const chunks: string[][] = [];
+        for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
+        for (const r of await Promise.all(chunks.map((c) => deps.crm.callTimesForLeads!(c)))) Object.assign(out, r);
       } catch (err) {
         // With the follow-up filter on, an empty list would read as "nothing due": fail loudly instead.
         if (q.followup) throw new HttpError(502, "calls_unavailable", { message: "Zoho call history is unavailable right now; try again shortly." });
@@ -110,9 +112,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       }
       return out;
     }
-    async function decorate(leads: ListedLead[]) {
+    async function decorate(leads: ListedLead[], withCalls = !!q.followup) {
       const ids = leads.map((l) => l.id);
-      const [hist, rhist, calls] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids), callTimes(ids)]);
+      const [hist, rhist, calls] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids), withCalls ? callTimes(ids) : Promise.resolve({} as Record<string, string[]>)]);
       const now = deps.clock.now();
       return leads.map((l) => {
         // Only calls that already happened (Zoho also stores future scheduled calls); a booked call means nothing is overdue.
@@ -136,6 +138,18 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         };
       });
     }
+    /** Rows were decorated without call history (no follow-up filter): add it now for just the rows being returned. */
+    async function withFollowUp(rows: Row[]): Promise<Row[]> {
+      if (q.followup || !rows.length) return rows;
+      const calls = await callTimes(rows.map((r) => r.id));
+      const now = deps.clock.now();
+      return rows.map((r) => {
+        const all = calls[r.id] ?? [];
+        const ct = all.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
+        const booked = all.some((t) => Date.parse(t) > now.getTime());
+        return { ...r, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
+      });
+    }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
     const dbGate = q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
@@ -143,25 +157,41 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const all = await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) });
       let pos = q.cursor ? parseInt(q.cursor.slice(3), 10) || 0 : 0;
       const found: Row[] = [];
+      // Up to 4 Zoho reads at once; results are used in order and the cursor stops after the chunk that filled the page.
       while (pos < all.length && found.length < PAGE) {
-        const ids = all.slice(pos, pos + 50);
-        pos += ids.length;
-        const r = await deps.crm.listLeads({ ...base, ids, limit: 200 });
-        const order = new Map(ids.map((id, i) => [id, i]));
-        r.items.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
-        found.push(...(await decorate(r.items)).filter(keep));
+        const chunks: string[][] = [];
+        for (let p = pos; p < all.length && chunks.length < 4; p += 50) chunks.push(all.slice(p, p + 50));
+        const reads = await Promise.all(chunks.map(async (ids) => {
+          const r = await deps.crm.listLeads({ ...base, ids, limit: 200 });
+          const order = new Map(ids.map((id, i) => [id, i]));
+          r.items.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+          return (await decorate(r.items)).filter(keep);
+        }));
+        for (let i = 0; i < reads.length && found.length < PAGE; i++) { found.push(...reads[i]!); pos += chunks[i]!.length; }
       }
-      return { items: found, nextCursor: pos < all.length ? `db:${pos}` : null };
+      return { items: await withFollowUp(found), nextCursor: pos < all.length ? `db:${pos}` : null };
     }
     let cursor: string | null = q.cursor ?? null;
     const items: Row[] = [];
-    for (let scan = 0; scan < (filtering ? MAX_SCAN : 1); scan++) {
-      const r = await deps.crm.listLeads({ ...base, cursor, limit: filtering ? 200 : PAGE });
-      items.push(...(await decorate(r.items)).filter(keep));
-      cursor = r.nextCursor;
-      if (!cursor || items.length >= PAGE) break;
+    if (!filtering) {
+      const r = await deps.crm.listLeads({ ...base, cursor, limit: PAGE });
+      return { items: await withFollowUp(await decorate(r.items)), nextCursor: r.nextCursor };
     }
-    return { items, nextCursor: cursor };
+    // Filters applied here: read up to 4 Zoho pages of 200 at once (offset cursor), up to MAX_SCAN pages in all.
+    const start = parseInt(cursor ?? "0", 10) || 0;
+    for (let scan = 0; scan < MAX_SCAN && items.length < PAGE; scan += 4) {
+      const offsets = Array.from({ length: Math.min(4, MAX_SCAN - scan) }, (_, i) => start + (scan + i) * 200);
+      const pages = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...base, cursor: String(o), limit: 200 })));
+      let more = true;
+      for (const r of pages) {
+        items.push(...(await decorate(r.items)).filter(keep));
+        cursor = r.nextCursor;
+        if (!cursor) { more = false; break; }
+        if (items.length >= PAGE) break;
+      }
+      if (!more) break;
+    }
+    return { items: await withFollowUp(items), nextCursor: cursor };
   });
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
