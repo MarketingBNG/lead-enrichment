@@ -73,15 +73,22 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
 
   // Zoho user id -> name for the Owner column (Zoho users list, cached 10 minutes).
-  let owners: { at: number; map: Map<string, string> } | null = null;
-  const ownerNames = async () => {
+  let owners: { at: number; map: Map<string, string>; bd: Set<string> } | null = null;
+  const loadOwners = async () => {
     if (!owners || Date.now() - owners.at > 600_000) {
       const users = await deps.crm.listUsers().catch(() => []);
-      owners = { at: Date.now(), map: new Map(users.map((u) => [u.id, u.name || u.email])) };
+      const profiles = deps.config.enrichment.ownerFilterProfiles;
+      // Business development team only; users without a profile (non-Zoho CRM) are kept.
+      const bd = new Set(users.filter((u) => !profiles.length || !u.profile || profiles.includes(u.profile)).map((u) => u.id));
+      owners = { at: Date.now(), map: new Map(users.map((u) => [u.id, u.name || u.email])), bd };
     }
-    return owners.map;
+    return owners;
   };
-  api.get("/leads/owners", async () => [...(await ownerNames()).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
+  const ownerNames = async () => (await loadOwners()).map;
+  api.get("/leads/owners", async () => {
+    const { map, bd } = await loadOwners();
+    return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  });
 
   api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string } }>("/leads", async (req) => {
     const q = req.query;

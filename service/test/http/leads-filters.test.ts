@@ -38,6 +38,15 @@ describe("leads list: Zoho created date, owner", () => {
     const owners = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json();
     expect(owners.map((o: { name: string }) => o.name)).toContain("Riya Rep");
   });
+  it("owner filter lists only the business development team (Zoho sales profiles)", async () => {
+    const t = setup();
+    t.crm.addUser({ id: "bd_1", name: "Bina Sales", email: "b@x.com", role: "salesperson", profile: "Sales Team" });
+    t.crm.addUser({ id: "pm_1", name: "Pat Project", email: "p@x.com", role: "salesperson", profile: "Project Users" });
+    const mgr = await t.login("mgr_1");
+    const names = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json().map((o: { name: string }) => o.name);
+    expect(names).toContain("Bina Sales");
+    expect(names).not.toContain("Pat Project");
+  });
 });
 
 describe("leads list: form, source and follow-up", () => {

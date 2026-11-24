@@ -239,5 +239,7 @@ export const CrmUser = z.object({
   active: z.boolean().default(true),
   segments: z.array(z.string()).default([]),
   capacity: z.number().int().positive().default(50),
+  /** Zoho profile name (e.g. "Sales Team"); absent outside Zoho. */
+  profile: z.string().optional(),
 });
 export type CrmUser = z.infer<typeof CrmUser>;

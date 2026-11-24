@@ -242,7 +242,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
         { method: "GET", path: "/users", query: { type: "ActiveUsers", page, per_page: 200 } },
       );
       for (const u of res?.users ?? []) {
-        out.push({ id: String(u.id), name: u.full_name ?? "", email: u.email ?? "", role: mapUserRole(u), active: (u.status ?? "active") === "active", segments: [], capacity: 50 });
+        out.push({ id: String(u.id), name: u.full_name ?? "", email: u.email ?? "", role: mapUserRole(u), active: (u.status ?? "active") === "active", segments: [], capacity: 50, ...(u.profile?.name ? { profile: u.profile.name } : {}) });
       }
       if (!res?.info?.more_records) break;
     }

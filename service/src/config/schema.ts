@@ -120,6 +120,8 @@ export const UsersConfig = z.object({
 export type UsersConfig = z.infer<typeof UsersConfig>;
 
 export const EnrichmentConfig = z.object({
+  /** Leads page Owner filter lists only Zoho users with these profiles (the business development team). Empty = everyone. */
+  ownerFilterProfiles: z.array(z.string()).default(["Sales Team", "Sales Manager Access"]),
   providers: z.array(z.enum(["apollo", "clay"])).default(["apollo", "clay"]),
   /** Existing leads per provider per UTC day (backfill job). */
   backfillDailyCap: z.number().int().min(0).default(50),
