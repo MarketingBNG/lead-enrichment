@@ -141,7 +141,7 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
             const au = usage?.research?.audit;
             const auditBadge = au && au.pct !== null ? (
               <span title={`Weekly AI fact check (${new Date(au.at).toLocaleDateString()}): ${au.sampled} leads, ${au.confirmed} claims confirmed, ${au.contradicted} wrong, ${au.unverified} could not be checked.${au.wrong.length ? "\nWrong:\n" + au.wrong.slice(0, 5).map((w) => `• ${w.claim} (${w.note})`).join("\n") : ""}`}>
-                <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Fact-checked {au.pct}%</Badge>
+                <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Weekly AI check (all leads) {au.pct}%</Badge>
               </span>
             ) : null;
             const a = accuracyOf(usage);
@@ -277,7 +277,9 @@ export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
   if (research.gate === "pass") {
     const tier = tierOf(research.priority);
-    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
+    // Form-only leads (no company researched): nothing confirms the role, so no "DM" claim.
+    const formOnly = research.formOnly || research.individual;
+    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{formOnly ? " · Form only" : research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
   }
   if (research.gate === "hold") {
     const first = research.reasons[0];

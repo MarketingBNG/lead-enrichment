@@ -518,7 +518,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
     <section aria-labelledby="lead-h">
       <PageHeader id="lead-h" before={back} title={<>{leadName(lead)} <span className="font-normal text-muted-foreground">· {lead.company}</span></>}>
         <UsageWidget usage={usage.data} />
-        {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null } : undefined)} />}
+        {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped" } : undefined)} />}
         <EnrichmentBadge status={history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
         {gateOn && (
           <Button size="sm" variant={gate ? "outline" : "default"} disabled={busy !== null || researching} onClick={() => act("research")}>
