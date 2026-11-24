@@ -669,10 +669,10 @@ export function LeadsPage({ me }: { me: Me }) {
       </form>
 
       <ErrorBox error={leads.error ?? usage.error} />
-      {leads.loading && !leads.data ? <Loading rows={8} /> : items.length === 0 ? (
+      {leads.loading && (!leads.data || items.length === 0) ? <Loading rows={8} /> : items.length === 0 ? (
         <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.</Empty>
       ) : (
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading}>
           <Table>
             <TableHeader>
               <TableRow>
@@ -680,9 +680,9 @@ export function LeadsPage({ me }: { me: Me }) {
                 <SortHead k="company" label="Company" className="hidden sm:table-cell" sort={shownSort} onSort={onSort} title="Sort this page by company" />
                 <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="source" label="Source" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
-                <SortHead k="status" label="Status" className="w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
+                <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
                 <SortHead k="why" label="Why" className="hidden min-w-[11rem] md:table-cell" sort={shownSort} onSort={onSort} />
-                <SortHead k="contact" label="Contact" className="w-32" sort={shownSort} onSort={onSort} />
+                <SortHead k="contact" label="Contact" className="sm:w-32" sort={shownSort} onSort={onSort} />
                 <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />
                 <SortHead k="added" label="Added" className="hidden w-28 whitespace-nowrap sm:table-cell" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
               </TableRow>
@@ -692,8 +692,8 @@ export function LeadsPage({ me }: { me: Me }) {
                 <TableRow key={l.id} className={`cursor-pointer hover:bg-secondary/60 ${open === l.id ? "bg-accent/70" : ""}`} onClick={() => setOpen(l.id)}>
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
-                      <div className="min-w-0">
+                      <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center sm:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
+                      <div className="min-w-0 max-w-[7.5rem] sm:max-w-none">
                         <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
