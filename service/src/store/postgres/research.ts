@@ -76,13 +76,15 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
     async clearDispatched(id) { await db.lead_research.updateMany({ where: { id }, data: { dispatched_at: null } }); },
     async leadIdsByGate(f) {
       const where: string[] = []; const args: unknown[] = [];
+      // State comes from the newest finished row (a running or failed re-research does not hide it); "pending" = newest row running.
+      const pref = f.gate === "pending" ? "" : "(status IN ('requested','failed') OR gate IS NULL),";
       if (f.gate === "pending") where.push("status = 'requested'");
       else if (f.gate === "todo") where.push("gate->>'outcome' = 'hold' AND gate->'review' IS NULL");
-      else if (f.gate === "review") where.push("gate->>'outcome' = 'hold' AND gate->'reasons' ? 'needs_review'");
+      else if (f.gate === "review") where.push("gate->>'outcome' = 'hold' AND gate->'reasons' ? 'needs_review' AND gate->'review' IS NULL");
       else if (f.gate) { args.push(f.gate); where.push(`gate->>'outcome' = $${args.length}`); }
       if (f.priority) { args.push(f.priority); where.push(`gate->>'priority' = $${args.length}`); }
       const r = await q(
-        `SELECT zoho_lead_id FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research ORDER BY zoho_lead_id, requested_at DESC) l
+        `SELECT zoho_lead_id FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research ORDER BY zoho_lead_id, ${pref} requested_at DESC) l
           ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY (gate->>'preScore')::int DESC NULLS LAST, requested_at DESC`, args);
       return (r.rows as Row[]).map((x) => String(x.zoho_lead_id));
     },

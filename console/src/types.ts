@@ -212,6 +212,9 @@ export interface LeadRow {
   /** Days since the lead was added to Zoho; stale = Ready and older than 30 days. */
   ageDays?: number | null;
   stale?: boolean;
+  closedInZoho?: boolean;
+  /** Sales OS assignment: who has it, last call outcome. */
+  assignment?: { rep: string | null; outcome: "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number" | null; closed: boolean; called: boolean } | null;
   status: string | null;
   rawStatus?: string;
   legacyStatus?: string;
@@ -231,7 +234,7 @@ export type GateOutcome = "pass" | "hold";
 export type ResearchStatus = "none" | "requested" | "done" | "failed" | "skipped";
 export interface GateResult {
   outcome: GateOutcome; reasons: string[]; dm: DmClass; dmSource: "title" | "research" | "both";
-  preScore: number | null; priority?: "P1" | "P2" | "P3"; tierReason?: string; matchedSignals: string[]; failedGates: string[];
+  preScore: number | null; priority?: "P1" | "P2" | "P3"; tierReason?: string; review?: { decision: "approve" | "reject"; by: string; at: string; note?: string; heldFor?: string[] }; matchedSignals: string[]; failedGates: string[];
   basis: "tier0" | "research"; evaluatedAt: string; gateVersion: string;
 }
 export interface ResearchSummary {
@@ -240,6 +243,11 @@ export interface ResearchSummary {
   tierReason?: string | null;
   /** Passed/held from the form alone (no paid research ran); individual = no company. */
   formOnly?: boolean;
+  rerunning?: boolean;
+  lastRunFailed?: boolean;
+  reviewedBy?: string | null;
+  heldFor?: string[];
+  companyDoubt?: boolean;
   individual?: boolean;
   dm: DmClass | null; reasons: string[]; researchedAt: string | null; reviewed?: "approve" | "reject" | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;

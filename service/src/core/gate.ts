@@ -19,7 +19,7 @@ export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
   /** Set when a person approved or rejected a held lead in the Held queue; regate never overrides it. */
-  review?: { decision: "approve" | "reject"; by: string; at: string; note?: string };
+  review?: { decision: "approve" | "reject"; by: string; at: string; note?: string; /** Hold reasons at the time of the decision. */ heldFor?: string[] };
   /** Machine codes, e.g. not_decision_maker, dm_unknown, insufficient_data, pre_score_below_min. Empty when pass. */
   reasons: string[];
   dm: DmClass;
@@ -269,7 +269,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity.form-retier";
+export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity.form-retier.domain-live";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -359,7 +359,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const hasContact = !!a.lead.phone?.replace(/\D/g, "") || (!!a.lead.email && /@[^@\s]+\.[a-z]{2,}$/i.test(a.lead.email.trim()));
   const direct = /\b(call|phone|calendly|e-?mail|referr)/i.test(src);
   const strongTypes = ["us_expansion", "us_hiring", "compliance_gap", "compliance_issue", "leadership_change", "finance_hiring", "funding"];
-  const strong = direct || referral || complianceGap || usHiring || !!revenueSignal || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
+  const strong = direct || referral || soon || complianceGap || usHiring || !!revenueSignal || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
   let tier: Priority = rawPriority;
   let tierReason = rawPriority === "P1" ? "decision maker, contact and a strong reason" : rawPriority === "P2" ? "clear service need" : "low fit";
@@ -368,7 +368,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     tierReason = dm !== "decision_maker" ? "Tier B: decision maker not confirmed" : !hasContact ? "Tier B: no phone or email" : "Tier B: no strong reason (good fit only)";
   }
   if (noRealCompany && tier !== "P3") { tier = "P3"; tierReason = "Tier C: no real company"; }
-  if (tier === "P1") tierReason = `Tier A: ${direct || referral ? "direct enquiry" : "decision maker + strong trigger"}`;
+  if (tier === "P1") tierReason = `Tier A: ${direct || referral ? "direct enquiry" : soon && !triggers.length ? "decision maker, wants to start now" : "decision maker + strong trigger"}`;
   else if (tier === rawPriority) tierReason = `Tier ${tier === "P2" ? "B" : "C"}: ${tierReason}`;
   const priority = tier;
   const icp = {
@@ -427,7 +427,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (!hasContact) reasons.push("no_contact");
   // A generic company name ("Self Employed") next to a real domain, or a website that does not match the company: a person checks.
   if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) reasons.push("generic_company", "needs_review");
-  else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)) reasons.push("domain_mismatch", "needs_review");
+  // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
+  else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)
+    && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !companyMismatch(a.research))) reasons.push("domain_mismatch", "needs_review");
   // Strong company, only the contact's role is unknown: a person decides (seconds) instead of losing the lead.
   if (g.reviewUnknownRoleAtScore > 0 && icp.score >= g.reviewUnknownRoleAtScore && reasons.length === 1 && reasons[0] === "dm_unknown") reasons.push("needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.

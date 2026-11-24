@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
+import { OUTCOME_LABEL } from "../allocation";
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
@@ -191,7 +192,7 @@ export const REASON_LABEL: Record<string, string> = {
   job_seeker: "job seeker or student",
   pre_score_below_min: "low fit score",
   company_not_found: "company not found",
-  research_failed: "research failed, retrying automatically",
+  research_failed: "research failed (a manager can run it again)",
   apollo_title_conflict: "Apollo lists a junior title; check the role",
   too_large: "company too large",
   public_company: "publicly listed company",
@@ -233,7 +234,7 @@ export const SOURCE_LABEL: Record<string, string> = {
 const REASON_SHORT: Record<string, string> = {
   not_decision_maker: "Not decision maker", dm_unknown: "Role unknown", influencer: "Not the buyer",
   insufficient_data: "Missing company", job_seeker: "Job seeker", "gate:not_job_seeker": "Job seeker",
-  pre_score_below_min: "Low fit", company_not_found: "Company not found", research_failed: "Retrying",
+  pre_score_below_min: "Low fit", company_not_found: "Company not found", research_failed: "Research failed",
   apollo_title_conflict: "Check role", too_large: "Too large", public_company: "Public company",
   no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
   junk_lead: "Junk lead", company_inactive: "Company closed", fact_check_failed: "Facts wrong",
@@ -273,7 +274,7 @@ export function SignalChips({ research }: { research?: ResearchSummary }) {
 
 export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none") return <span className="text-xs text-muted-foreground">Not researched</span>;
-  if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
+  if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
   if (research.gate === "pass") {
     const tier = tierOf(research.priority);
     return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
@@ -396,15 +397,20 @@ export function Verdict({ research }: { research?: ResearchSummary }) {
     const b = <Badge tone="ok">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
     return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
   }
-  if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held</Badge>;
+  if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"}>{research.reviewed === "reject" ? "Held · rejected" : "Held"}</Badge>;
   if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
   return <span className="text-sm text-muted-foreground">—</span>;
 }
 
 /** Why it passed (best buying signal) or why it was held (first reason; the rest on hover). */
 export function Why({ research }: { research?: ResearchSummary }) {
-  if (!research || research.status === "none" || research.status === "requested") return <span className="text-muted-foreground">—</span>;
+  if (!research || research.status === "none" || (research.status === "requested" && !research.gate)) return <span className="text-muted-foreground">—</span>;
   if (research.gate === "pass") {
+    if (research.reviewed === "approve") {
+      const was = (research.heldFor ?? []).map(reasonShort).join(", ");
+      return <TapTip tip={`Approved by ${research.reviewedBy ?? "a person"}${was ? `. It was held for: ${(research.heldFor ?? []).map(reasonTitle).join(", ")}` : ""}`}>Approved{was ? ` (was: ${was})` : ""}</TapTip>;
+    }
+    if (research.companyDoubt) return <TapTip tip="Asked for a US company, but research could not confirm the company or its website. Check before calling.">US company ask: check company</TapTip>;
     const t = research.triggers ?? [];
     if (t.length) return <span>{TRIGGER_LABEL[t[0]!] ?? t[0]}{t.length > 1 && <span className="text-muted-foreground"> +{t.length - 1} more</span>}</span>;
     if (research.formOnly) return <span>{research.individual ? "No company: from the form" : "From the form only"}</span>;
@@ -597,7 +603,7 @@ export function LeadsPage({ me }: { me: Me }) {
         {TABS.map((t) => {
           const active = tab === t.key, c = count(t.key);
           return (
-            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? "Count for this month" : undefined} onClick={() => set({ ...applied, gate: t.key || undefined })}
+            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? "Count for this month" : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
               {t.label}{c !== undefined && <span className="ml-1.5 tabular-nums opacity-60">{c.toLocaleString()}</span>}
             </button>
@@ -641,7 +647,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 <TableHead className="hidden xl:table-cell">Service</TableHead><TableHead className="hidden xl:table-cell">Source</TableHead>
                 <TableHead className="w-36">Status</TableHead>
                 <TableHead className="hidden min-w-[11rem] md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
-                <TableHead className="hidden w-32 lg:table-cell">Owner</TableHead><TableHead className="hidden w-28 whitespace-nowrap sm:table-cell">Added</TableHead>
+                <TableHead className="hidden w-32 lg:table-cell" title="Zoho owner; 'With' = who has it in Sales OS">Owner</TableHead><TableHead className="hidden w-28 whitespace-nowrap sm:table-cell">Added</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -671,13 +677,19 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Verdict research={l.research} />
+                      {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
+                      {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}
+                      {l.stale && l.research?.gate === "pass" && <Badge tone="neutral">Stale</Badge>}
+                      {l.closedInZoho && <Badge tone="neutral">Closed in Zoho</Badge>}
+                      {l.assignment?.outcome && <Badge tone={l.assignment.closed ? "neutral" : "info"}>{OUTCOME_LABEL[l.assignment.outcome]}</Badge>}
                       {l.referralPartner && <Badge tone="info">Referral partner</Badge>}
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
                     </div>
                   </TableCell>
                   <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
-                  <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
+                    {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>
                 </TableRow>
               ))}

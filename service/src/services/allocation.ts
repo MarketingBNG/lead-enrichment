@@ -12,6 +12,7 @@ import {
 import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import type { GateResult } from "../core/gate.js";
+import type { ResearchRecord } from "../ports/index.js";
 
 const CFG_KEY = "alloc:config";
 const ALL_KEY = "alloc:assignments";
@@ -19,6 +20,10 @@ const ALL_KEY = "alloc:assignments";
 const AUTO_WINDOW_MS = 2 * 86_400_000;
 
 let chain: Promise<unknown> = Promise.resolve();
+/** Ready leads that passed before the auto-assign window: checked once per process, never auto-assigned. */
+const tooOld = new Set<string>();
+/** Same rule as the Leads list: the newest finished row decides (a running/failed re-research does not). */
+const effective = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
 /** One writer at a time (single service instance): read-modify-write of the kv blobs. */
 function locked<T>(fn: () => Promise<T>): Promise<T> {
   const run = chain.then(fn, fn);
@@ -94,20 +99,34 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const out = { assigned: 0, warned: 0, reassigned: 0 };
   const cfg = await loadConfig(deps);
   if (!cfg.enabled) return out;
-  const since = new Date(deps.clock.now().getTime() - AUTO_WINDOW_MS).toISOString();
+  const cutoff = deps.clock.now().getTime() - AUTO_WINDOW_MS;
   const all0 = await loadAll(deps);
-  const latest = new Map<string, { at: string; gate?: GateResult }>();
-  for (const r of await deps.stores.research.sampleDone(since, 5000)) {
-    const c = latest.get(r.zohoLeadId);
-    if (!c || r.requestedAt > c.at) latest.set(r.zohoLeadId, { at: r.requestedAt, ...(r.gate ? { gate: r.gate } : {}) });
+  // Every lead whose current state is Ready (researched, form-only or approved), not yet assigned and not known-old.
+  const fresh = (await deps.stores.research.leadIdsByGate({ gate: "pass" })).filter((id) => !all0[id] && !tooOld.has(id));
+  for (let i = 0; i < fresh.length; i += 200) {
+    const hist = await deps.stores.research.forLeads(fresh.slice(i, i + 200));
+    for (const [id, rows] of Object.entries(hist)) {
+      const r = effective(rows);
+      if (r?.gate?.outcome !== "pass") continue;
+      const at = Date.parse(r.gate.review?.at ?? r.completedAt ?? r.requestedAt);
+      if (at < cutoff) { tooOld.add(id); continue; }
+      if (await allocateLead(deps, id, r.gate)) out.assigned++;
+    }
   }
-  for (const [id, v] of latest) {
-    if (v.gate?.outcome !== "pass" || all0[id]) continue;
-    if (await allocateLead(deps, id, v.gate)) out.assigned++;
-  }
+  // Open assignments follow the lead: new tier is applied, and a lead that is no longer Ready leaves the queue.
+  const openIds = Object.values(await loadAll(deps)).filter((a) => !a.closed).map((a) => a.leadId);
+  const states = new Map<string, ReturnType<typeof effective>>();
+  for (let i = 0; i < openIds.length; i += 200) for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(openIds.slice(i, i + 200)))) states.set(id, effective(rows));
   await locked(async () => {
     const all = await loadAll(deps);
     const now = deps.clock.now();
+    for (const a of Object.values(all)) {
+      if (a.closed || !states.has(a.leadId)) continue;
+      const g = states.get(a.leadId)?.gate;
+      if (g?.outcome !== "pass") { a.closed = true; a.log.push(ev(deps, { kind: "tier_change", detail: "no longer Ready", ...(g?.reasons?.length ? { reason: g.reasons.join(", ") } : {}) })); continue; }
+      const tier = tierOfPriority(g.priority ?? null) as Tier | null;
+      if (tier && tier !== a.tier) { a.log.push(ev(deps, { kind: "tier_change", detail: `${a.tier} → ${tier}`, ...(g.tierReason ? { reason: g.tierReason } : {}) })); a.tier = tier; if (g.tierReason) a.tierReason = g.tierReason; }
+    }
     const counts = openCounts(Object.values(all));
     for (const a of Object.values(all)) {
       const act = slaAction(a, now);
@@ -120,7 +139,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         counts[missed] && counts[missed]![a.tier]--;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         const pick = row ? pickRep({ ...cfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy) : { rep: null, skipped: [] };
-        a.rep = pick.rep; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now)); a.warned = {};
+        a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now)); a.warned = {};
         a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
         if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; await tell(deps, cfg, pick.rep, `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.`, a.leadId); }
         else await tell(deps, cfg, null, `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.`, a.leadId);
@@ -142,7 +161,7 @@ export async function overrideAssignment(deps: Deps, leadId: string, rep: string
     const now = deps.clock.now();
     const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
     a.log.push(ev(deps, { kind: "override", rep, by, reason, detail: `${repName(cfg, a.rep)} → ${repName(cfg, rep)}` }));
-    a.rep = rep; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {}; a.closed = false;
+    a.rep = rep; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {}; a.closed = false;
     if (!a.firstCallAt) Object.assign(a, timers(row, now));
     await saveAll(deps, all);
     await tell(deps, cfg, rep, `Assigned to you by ${by}: ${a.leadName} (Tier ${a.tier}).`, leadId);

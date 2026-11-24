@@ -4,6 +4,7 @@ import type { Deps } from "../../deps.js";
 import { Channel, type Lead, type Opportunity, type RecordRef } from "../../schemas/canonical.js";
 import type { ReviewItem } from "../../schemas/review.js";
 import { HttpError, type SessionUser } from "../types.js";
+import { loadAll, loadConfig, repKeyFor } from "../../services/allocation.js";
 
 export function user(req: FastifyRequest): SessionUser {
   if (!req.user) throw new HttpError(401, "unauthorized");
@@ -45,6 +46,21 @@ export async function loadRecord(deps: Deps, ref: RecordRef): Promise<Lead | Opp
 export async function loadOwnedRecord(deps: Deps, req: FastifyRequest, ref: RecordRef): Promise<Lead | Opportunity> {
   const rec = await loadRecord(deps, ref);
   if (!rec) throw new HttpError(404, "not_found");
-  if (isSalesperson(req) && rec.ownerId !== ownerKey(user(req))) throw new HttpError(403, "forbidden");
+  if (isSalesperson(req) && rec.ownerId !== ownerKey(user(req)) && !(ref.type === "lead" && await assignedTo(deps, req, ref.id))) throw new HttpError(403, "forbidden");
   return rec;
+}
+
+/** Sales OS assignment: a rep may open a lead assigned to them even while Zoho still names another owner. */
+export async function assignedTo(deps: Deps, req: FastifyRequest, leadId: string): Promise<boolean> {
+  const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+  const u = user(req);
+  const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+  return !!key && all[leadId]?.rep === key;
+}
+/** Lead ids assigned (open, in Sales OS) to the signed-in rep. */
+export async function assignedLeadIds(deps: Deps, req: FastifyRequest): Promise<string[]> {
+  const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+  const u = user(req);
+  const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+  return key ? Object.values(all).filter((a) => a.rep === key && !a.closed).map((a) => a.leadId) : [];
 }

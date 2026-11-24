@@ -17,8 +17,9 @@ import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
 import type { ListedLead } from "../../ports/index.js";
 import { HttpError } from "../types.js";
+import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
-import { activeEnrichers, enqueueEnrichment, utcDay } from "../../enrichment/orchestrator.js";
+import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
@@ -34,9 +35,17 @@ const newestFirst = (ids: string[]) => /^\d+$/.test(ids[0] ?? "") ? [...ids].sor
 /** With a Sales-OS-side filter on, read at most this many Zoho pages (200 leads each) per request. */
 const MAX_SCAN = 10;
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
-function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
+/** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
+export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
+function researchSummary(rows: ResearchRecord[] = []) {
+  const r = effectiveRow(rows);
+  const latest = rows[0];
+  const done = rows.find((x) => x.status === "done");
   const d = done?.data;
   return {
+    /** A newer research is running / failed while this row still stands. */
+    rerunning: !!latest && latest !== r && latest.status === "requested",
+    lastRunFailed: !!latest && latest !== r && latest.status === "failed",
     triggers: [...new Set((d?.triggers ?? []).map((t) => t.type))],
     noFinanceHead: d?.financeTeam?.hasFinanceHead === "no",
     decisionMakers: (d?.decisionMakers ?? []).filter((c) => c.decisionMaker === "yes" || c.decisionMaker === "likely").length,
@@ -49,7 +58,11 @@ function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
     individual: !!r?.gate?.matchedSignals?.includes("individual_track"),
     dm: r?.gate?.dm ?? null,
     reasons: r?.gate?.reasons ?? [],
+    /** Incorporation-track pass where research doubts the company. */
+    companyDoubt: !!r?.gate?.matchedSignals?.some((x) => x === "website_not_live" || x === "company_mismatch"),
     reviewed: r?.gate?.review?.decision ?? null,
+    reviewedBy: r?.gate?.review?.by ?? null,
+    heldFor: r?.gate?.review?.heldFor ?? [],
     researchedAt: r?.completedAt ?? null,
   };
 }
@@ -85,6 +98,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       order: "created_desc" as const,
     };
     const names = await ownerNames();
+    const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
+    const assignment = (id: string) => {
+      const a = allocAll[id];
+      return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt } : null;
+    };
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
     // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
@@ -93,10 +111,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
       if ((q.gate === "pass" || q.gate === "hold" || q.gate === "stale") && i.research.gate !== (q.gate === "stale" ? "pass" : q.gate)) return false;
-      if (q.gate === "pass" && i.stale) return false;
+      if (q.gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
       if (q.gate === "stale" && !i.stale) return false;
       if (q.gate === "pending" && i.research.status !== "requested") return false;
-      if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review"))) return false;
+      if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
       if (q.gate === "none" && i.research.status !== "none") return false;
       if (q.gate === "todo" && !(i.research.gate === "hold" && !i.research.reviewed)) return false;
       if (tierP && i.research.priority !== tierP) return false;
@@ -134,10 +152,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const done = lastDone(h);
         return {
           ...l,
+          assignment: assignment(l.id),
+          /** Closed / lost / converted in Zoho since research: no longer one to call. */
+          closedInZoho: isExcluded(deps, l),
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
-          research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
+          research: researchSummary(rhist[l.id]),
           form: parseLeadForm(l),
           referralPartner: isReferralPartner(l),
           followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
@@ -216,7 +237,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     ]);
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
+      lead: { ...lead, research: researchSummary(research), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
@@ -308,9 +329,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const rec = (await deps.stores.research.forLead(req.params.id, 1))[0];
     if (!rec?.gate || rec.gate.outcome !== "hold") return reply.code(409).send({ status: "not_held" });
     const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 300) : undefined;
-    const review = { decision, by: user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}) } as const;
+    const review = { decision, by: user(req).name ?? user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}), heldFor: rec.gate.reasons } as const;
     const gate = decision === "approve"
-      ? { ...rec.gate, outcome: "pass" as const, reasons: [], matchedSignals: [...new Set([...rec.gate.matchedSignals, "approved_in_review"])], review }
+      ? { ...rec.gate, outcome: "pass" as const, reasons: [], tierReason: `Approved by ${review.by}`, matchedSignals: [...new Set([...rec.gate.matchedSignals, "approved_in_review"])], review }
       : { ...rec.gate, review };
     await deps.stores.research.setGate(rec.id, gate);
     await deps.stores.audit.append({

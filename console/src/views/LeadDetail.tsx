@@ -52,7 +52,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           Fit and decision maker
-          {gate && <Badge tone={gate.outcome === "pass" ? "ok" : "warn"}>{gate.outcome === "pass" ? "Passed" : "Held"}</Badge>}
+          {gate && <Badge tone={gate.outcome === "pass" ? "ok" : "warn"}>{gate.outcome === "pass" ? (gate.review?.decision === "approve" ? "Approved by a person" : "Passed") : gate.review?.decision === "reject" ? "Held · rejected" : "Held"}</Badge>}
         </CardTitle>
         <CardDescription>Decided before any Apollo or Clay credit is spent. Only US-India cross-border companies pass.</CardDescription>
       </CardHeader>
@@ -61,7 +61,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
           <Table><TableBody>
             <TableRow>
               <TableHead scope="row" className={rowHead}>Contact</TableHead>
-              <TableCell>{DM_LABEL[gate.dm]} <span className="text-xs text-muted-foreground">(from {gate.dmSource === "both" ? "title and research" : gate.dmSource})</span></TableCell>
+              <TableCell>{gate.matchedSignals.includes("individual_track") ? "The person is the buyer (no company)" : <>{DM_LABEL[gate.dm]} <span className="text-xs text-muted-foreground">(from {gate.dmSource === "both" ? "title and research" : gate.dmSource})</span></>}</TableCell>
             </TableRow>
             <TableRow>
               <TableHead scope="row" className={rowHead}>Fit score</TableHead>
@@ -71,7 +71,8 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
                   <div className="flex-1"><Bar value={gate.preScore ?? 0} max={100} label={`Fit score ${gate.preScore ?? 0} of 100`} /></div>
                   {tierOf(gate.priority) && <Badge tone="info">Tier {tierOf(gate.priority)}</Badge>}
                 </div>
-                {minPreScore !== undefined && <div className="mt-1 text-xs text-muted-foreground">Needs {minPreScore} to pass.</div>}
+                {gate.tierReason && <div className="mt-1 text-xs text-muted-foreground">{gate.tierReason}</div>}
+                {minPreScore !== undefined && !gate.matchedSignals.includes("individual_track") && !gate.matchedSignals.includes("incorporation_track") && <div className="mt-1 text-xs text-muted-foreground">Needs {minPreScore} to pass.</div>}
               </TableCell>
             </TableRow>
             {gate.matchedSignals.length > 0 && (
@@ -86,9 +87,16 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
                 <TableCell><ul className="list-disc pl-4 text-sm">{uniqReasons(gate.reasons).map((r) => <li key={r}>{reasonTitle(r)}</li>)}</ul></TableCell>
               </TableRow>
             )}
+            {gate.review && (
+              <TableRow>
+                <TableHead scope="row" className={rowHead}>{gate.review.decision === "approve" ? "Approved" : "Rejected"}</TableHead>
+                <TableCell className="text-sm">By {gate.review.by} on {fmtDate(gate.review.at)}{gate.review.note ? ` · "${gate.review.note}"` : ""}
+                  {gate.review.heldFor?.length ? <div className="text-xs text-muted-foreground">Was held for: {uniqReasons(gate.review.heldFor).map(reasonTitle).join(", ")}</div> : null}</TableCell>
+              </TableRow>
+            )}
             <TableRow>
               <TableHead scope="row" className={rowHead}>Evaluated</TableHead>
-              <TableCell className="text-xs text-muted-foreground">{fmtDate(gate.evaluatedAt)} · {gate.basis === "research" ? "with AI research" : "from the Zoho title only"}</TableCell>
+              <TableCell className="text-xs text-muted-foreground">{fmtDate(gate.evaluatedAt)} · {gate.basis === "research" ? "with AI research" : gate.matchedSignals.includes("individual_track") ? "from the form answers (no company to research)" : "from the Zoho record and form only"}</TableCell>
             </TableRow>
           </TableBody></Table>
         )}

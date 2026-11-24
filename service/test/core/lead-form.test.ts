@@ -276,3 +276,12 @@ describe("gate: false-information checks", () => {
     expect(gate(lead(base), research({ company: { ...research().company, identityMatch: "match", summary: "could not confirm the founder" } })).reasons).not.toContain("company_mismatch");
   });
 });
+
+describe("gate: domain_mismatch spares a found company on a live site", () => {
+  it("brand vs legal name with a live site is not held; no research still is", () => {
+    const l = lead({ company: "ClimeUp", domain: "greenworks.in", email: "a@greenworks.in" });
+    const live = research({ siteCheck: { status: "live", url: "https://greenworks.in", checkedAt: "2026-11-24T00:00:00Z" } }, "greenworks.in");
+    expect(gate(l, live).reasons).not.toContain("domain_mismatch");
+    expect(gate(l).reasons).toContain("domain_mismatch");
+  });
+});
