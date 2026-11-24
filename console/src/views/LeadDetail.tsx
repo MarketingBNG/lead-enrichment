@@ -326,7 +326,7 @@ function Verification({ data }: { data: ResearchData }) {
               {reg.legalName ?? "Found"}{reg.jurisdiction ? ` · ${reg.jurisdiction}` : ""}{reg.status ? ` · ${reg.status}` : ""}
             </Badge>
           : <Badge tone={reg.found === "no" ? "warn" : "neutral"}>{reg.found === "no" ? "Not found" : "Not checked"}</Badge>}
-        {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="text-xs underline">record</a>}
+        {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="shrink-0 text-xs underline">record</a>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium">2-source check:</span>
