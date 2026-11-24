@@ -45,6 +45,8 @@ function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
     preScore: r?.gate?.preScore ?? null,
     priority: r?.gate?.priority ?? null,
     tierReason: r?.gate?.tierReason ?? null,
+    formOnly: r?.status === "skipped",
+    individual: !!r?.gate?.matchedSignals?.includes("individual_track"),
     dm: r?.gate?.dm ?? null,
     reasons: r?.gate?.reasons ?? [],
     reviewed: r?.gate?.review?.decision ?? null,

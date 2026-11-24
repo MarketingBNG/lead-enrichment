@@ -381,10 +381,20 @@ function LinkedinRow({ leadId, links, reload }: { leadId: string; links: Linkedi
   );
 }
 
-export function ResearchPanel({ rec, leadId, revealed, reload, narrow = false, links: linkProps = {} }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research"> }) {
+/** Why there is no research: passed or held from the form alone (no company to research, or a clear hold). */
+export function noResearchText(latest?: ResearchRecord | null): string {
+  if (latest?.status === "skipped" && latest.gate?.outcome === "pass") return latest.gate.matchedSignals?.includes("individual_track")
+    ? "No AI research: there is no company to research. This lead is ready from the form answers only."
+    : "No AI research: ready from the form answers only.";
+  if (latest?.status === "skipped" && latest.gate?.outcome === "hold") return "No AI research: held on the form answers (see the reason above), so no credit was spent.";
+  if (latest?.status === "requested") return "AI research is running…";
+  return "No AI research yet for this lead.";
+}
+
+export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = false, links: linkProps = {} }: { rec: ResearchRecord | null | undefined; latest?: ResearchRecord | null; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research"> }) {
   if (!rec?.data) return (
     <Card><CardContent className="space-y-4 pt-6">
-      <Empty>No AI research yet for this lead.</Empty>
+      <Empty>{noResearchText(latest)}</Empty>
       <LinkedinRow leadId={leadId} links={linkProps} reload={reload} />
     </CardContent></Card>
   );
@@ -565,7 +575,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           )}
         </TabsContent>
         <TabsContent value="research">
-          <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+          <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
         </TabsContent>
         <TabsContent value="enriched">
           <Card>

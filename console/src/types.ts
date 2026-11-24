@@ -238,6 +238,9 @@ export interface ResearchSummary {
   status: ResearchStatus; gate: GateOutcome | null; preScore: number | null; priority: "P1" | "P2" | "P3" | null;
   /** Which tier rule was met, e.g. "Tier B: no strong reason (good fit only)". */
   tierReason?: string | null;
+  /** Passed/held from the form alone (no paid research ran); individual = no company. */
+  formOnly?: boolean;
+  individual?: boolean;
   dm: DmClass | null; reasons: string[]; researchedAt: string | null; reviewed?: "approve" | "reject" | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }

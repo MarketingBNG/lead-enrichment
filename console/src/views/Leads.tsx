@@ -407,6 +407,7 @@ export function Why({ research }: { research?: ResearchSummary }) {
   if (research.gate === "pass") {
     const t = research.triggers ?? [];
     if (t.length) return <span>{TRIGGER_LABEL[t[0]!] ?? t[0]}{t.length > 1 && <span className="text-muted-foreground"> +{t.length - 1} more</span>}</span>;
+    if (research.formOnly) return <span>{research.individual ? "No company: from the form" : "From the form only"}</span>;
     if (research.noFinanceHead) return <span>No CFO or finance head</span>;
     return <span>{research.dm === "decision_maker" ? "Decision maker confirmed" : "Good fit"}</span>;
   }
@@ -462,7 +463,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <AssignmentCard leadId={id} canManage={canManage} />
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
-        <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+        <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
       </div>
     </>
   );

@@ -54,6 +54,17 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, { reason: "backfill", lead });
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }
+  // Passed from the form alone (no research row with data): refresh their tier under the current rules too.
+  for (const id of await deps.stores.research.leadIdsByGate({ gate: "pass" })) {
+    const rec = (await deps.stores.research.forLead(id, 1))[0];
+    if (!rec?.gate || rec.status !== "skipped" || rec.gate.review) continue;
+    const lead = await deps.crm.getLead(id).catch(() => null);
+    if (!lead) continue;
+    out.checked++;
+    const gate = decideGate({ lead, tier0: triage(lead, deps.config), cfg: deps.config, now: deps.clock.now() });
+    if (gate.outcome === "hold") { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
+    if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }
+  }
   await deps.stores.kv.set(key, new Date().toISOString());
   return out;
 }
