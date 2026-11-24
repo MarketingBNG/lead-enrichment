@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort } from "@/components/ui/sort-head";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const ZOHO_FIELDS: [string, string][] = [
@@ -231,6 +232,7 @@ const sameFirst = (a: string, b: string) => a.trim().split(/\s+/)[0]?.toLowerCas
 /** Other decision makers at the company (web + free Apollo search). "Reveal" costs 1 Apollo credit. */
 function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void; fb: (p: FeedbackPart) => React.ReactNode }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const dm = useSort(list, { name: (c) => c.name, title: (c) => c.title, dm: (c) => DM_VERDICT[c.decisionMaker], via: (c) => SOURCE_LABEL[c.source] });
   const reveal = async (c: DecisionMakerContact) => {
     const key = c.apolloId ?? c.linkedinUrl ?? c.name;
     setBusy(key);
@@ -255,9 +257,9 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
       <CardContent>
         {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (
           <Table>
-            <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Title</TableHead><TableHead>Decision maker</TableHead><TableHead>Found via</TableHead><TableHead>Contact</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><SortHead k="name" label="Name" sort={dm.sort} onSort={dm.toggle} /><SortHead k="title" label="Title" sort={dm.sort} onSort={dm.toggle} /><SortHead k="dm" label="Decision maker" sort={dm.sort} onSort={dm.toggle} /><SortHead k="via" label="Found via" sort={dm.sort} onSort={dm.toggle} /><TableHead>Contact</TableHead></TableRow></TableHeader>
             <TableBody>
-              {list.map((c) => {
+              {dm.sorted.map((c) => {
                 const r = findRevealed(c);
                 const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
                 const src = safeUrl(c.sourceUrl ?? "");
@@ -501,6 +503,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
     </Button>
   );
   const gateOn = usage.data?.gate?.enabled ?? false;
+  const rh = useSort(d.data?.research?.history, { req: (h) => h.requestedAt, reason: (h) => h.reason, status: (h) => h.status, gate: (h) => h.gate?.outcome, searches: (h) => h.usage?.webSearches, by: (h) => h.requestedBy ?? "system" });
+  const eh = useSort(d.data?.history, { req: (h) => h.requestedAt, provider: (h) => PROVIDER_LABEL[h.provider] ?? h.provider, reason: (h) => h.reason, status: (h) => h.status, done: (h) => h.completedAt, by: (h) => h.requestedBy ?? "system" });
   if (d.loading && !d.data) return <Loading rows={8} />;
   if (!d.data) return <>{back}<ErrorBox error={d.error} /></>;
   const { lead, profile, history, research } = d.data;
@@ -617,10 +621,10 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               {!research?.history.length ? <Empty>No research yet.</Empty> : (
                 <Table>
                   <TableHeader>
-                    <TableRow><TableHead>Requested</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead><TableHead>Gate</TableHead><TableHead>Searches</TableHead><TableHead>By</TableHead></TableRow>
+                    <TableRow>{([["req", "Requested"], ["reason", "Reason"], ["status", "Status"], ["gate", "Gate"], ["searches", "Searches"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={rh.sort} onSort={rh.toggle} />)}</TableRow>
                   </TableHeader>
                   <TableBody>
-                    {research.history.map((h) => (
+                    {rh.sorted.map((h) => (
                       <TableRow key={h.id}>
                         <TableCell className="whitespace-nowrap">{fmtDate(h.requestedAt)}</TableCell>
                         <TableCell>{h.reason.replace("_", "-")}</TableCell>
@@ -648,10 +652,10 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               {history.length === 0 ? <Empty>No enrichment requests yet.</Empty> : (
                 <Table>
                   <TableHeader>
-                    <TableRow><TableHead>Requested</TableHead><TableHead>Provider</TableHead><TableHead>Reason</TableHead><TableHead>Status</TableHead><TableHead>Completed</TableHead><TableHead>By</TableHead></TableRow>
+                    <TableRow>{([["req", "Requested"], ["provider", "Provider"], ["reason", "Reason"], ["status", "Status"], ["done", "Completed"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={eh.sort} onSort={eh.toggle} />)}</TableRow>
                   </TableHeader>
                   <TableBody>
-                    {history.map((h) => (
+                    {eh.sorted.map((h) => (
                       <TableRow key={h.id}>
                         <TableCell className="whitespace-nowrap">{fmtDate(h.requestedAt)}</TableCell>
                         <TableCell>{PROVIDER_LABEL[h.provider] ?? h.provider}</TableCell>

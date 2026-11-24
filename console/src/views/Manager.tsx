@@ -6,6 +6,7 @@ import { Bar, Empty, ErrorBox, Loading, PageHeader, pct, useAsync } from "../ui"
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort } from "@/components/ui/sort-head";
 
 const FUNNEL_ORDER = ["enriched", "qualified", "contacted", "engaged", "discovery", "won", "lost"];
 
@@ -30,8 +31,9 @@ const rowHead = "text-sm font-medium normal-case tracking-normal text-foreground
 const num = "text-right tabular-nums whitespace-nowrap";
 
 function RowsTable({ rows, caption }: { rows: Array<Record<string, unknown>>; caption: string }) {
-  if (!rows.length) return <Empty>None.</Empty>;
   const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).slice(0, 6);
+  const st = useSort(rows, Object.fromEntries(cols.map((c) => [c, (r: Record<string, unknown>) => { const v = r[c]; return typeof v === "number" || typeof v === "string" || typeof v === "boolean" ? v : v == null ? undefined : JSON.stringify(v); }])));
+  if (!rows.length) return <Empty>None.</Empty>;
   return (
     <>
     {/* Phones: one card per row instead of a wide table. */}
@@ -45,9 +47,9 @@ function RowsTable({ rows, caption }: { rows: Array<Record<string, unknown>>; ca
     <div className="hidden sm:block">
     <Table>
       <TableCaption className="sr-only">{caption}</TableCaption>
-      <TableHeader><TableRow>{cols.map((c) => <TableHead key={c} scope="col">{heading(c)}</TableHead>)}</TableRow></TableHeader>
+      <TableHeader><TableRow>{cols.map((c) => <SortHead key={c} k={c} label={heading(c)} sort={st.sort} onSort={st.toggle} />)}</TableRow></TableHeader>
       <TableBody>
-        {rows.map((r, i) => <TableRow key={i}>{cols.map((c) => <TableCell key={c} className="whitespace-nowrap">{cell(r[c])}</TableCell>)}</TableRow>)}
+        {st.sorted.map((r, i) => <TableRow key={i}>{cols.map((c) => <TableCell key={c} className="whitespace-nowrap">{cell(r[c])}</TableCell>)}</TableRow>)}
       </TableBody>
     </Table>
     </div>

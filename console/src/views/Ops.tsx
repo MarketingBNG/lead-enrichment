@@ -6,10 +6,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort } from "@/components/ui/sort-head";
 
 export function OpsPage() {
   const s = useAsync(() => api.opsSummary(), []);
   const dl = useAsync(() => api.deadLetters(), []);
+  const ds = useSort(dl.data, { event: (d) => d.event.event_type, object: (d) => `${d.event.object_type} ${d.event.object_id}`, reason: (d) => d.reason, created: (d) => d.createdAt });
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
@@ -76,10 +78,10 @@ export function OpsPage() {
             <Table>
               <TableCaption className="sr-only">Dead-lettered events</TableCaption>
               <TableHeader>
-                <TableRow><TableHead scope="col">Event</TableHead><TableHead scope="col">Object</TableHead><TableHead scope="col">Reason</TableHead><TableHead scope="col">Created</TableHead><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
+                <TableRow><SortHead k="event" label="Event" sort={ds.sort} onSort={ds.toggle} /><SortHead k="object" label="Object" sort={ds.sort} onSort={ds.toggle} /><SortHead k="reason" label="Reason" sort={ds.sort} onSort={ds.toggle} /><SortHead k="created" label="Created" sort={ds.sort} onSort={ds.toggle} /><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
               </TableHeader>
               <TableBody>
-                {dl.data!.map((d) => (
+                {ds.sorted.map((d) => (
                   <TableRow key={d.id}>
                     <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground break-words">{d.event.idempotency_key}</div></TableCell>
                     <TableCell>{d.event.object_type} {d.event.object_id}</TableCell>

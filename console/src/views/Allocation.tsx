@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort } from "@/components/ui/sort-head";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
@@ -60,18 +61,25 @@ function LeadRowCells({ a, name, now }: { a: Assignment; name: (k?: string | nul
   );
 }
 
+function BoardList({ rows, empty, name, now, reps, onDone }: { rows: Assignment[]; empty: string; name: (k?: string | null) => string; now: number; reps: Parameters<typeof Reassign>[0]["reps"]; onDone: () => void }) {
+  const s = useSort(rows, { lead: (a) => a.leadName ?? a.leadId, tier: (a) => a.tier, with: (a) => (a.rep ? name(a.rep) : undefined), moves: (a) => (a.rep ? a.reassignAt : undefined) });
+  if (rows.length === 0) return <Empty>{empty}</Empty>;
+  const h = (k: string, label: string) => <SortHead k={k} label={label} sort={s.sort} onSort={s.toggle} />;
+  return (
+    <div className="overflow-x-auto"><Table>
+      <TableHeader><TableRow>{h("lead", "Lead")}{h("tier", "Tier")}{h("with", "With")}{h("moves", "Moves in")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
+      <TableBody>{s.sorted.map((a) => <TableRow key={a.leadId}><LeadRowCells a={a} name={name} now={now} /><TableCell><Reassign a={a} reps={reps} onDone={onDone} /></TableCell></TableRow>)}</TableBody>
+    </Table></div>
+  );
+}
+
 function BoardTab() {
   const b = useAsync(() => alloc.board(), []);
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const reps = b.data?.reps ?? [];
   const name = (k?: string | null) => reps.find((r) => r.key === k)?.name ?? k ?? "—";
-  const list = (rows: Assignment[], empty: string) => rows.length === 0 ? <Empty>{empty}</Empty> : (
-    <div className="overflow-x-auto"><Table>
-      <TableHeader><TableRow><TableHead>Lead</TableHead><TableHead>Tier</TableHead><TableHead>With</TableHead><TableHead>Moves in</TableHead><TableHead>Reassign</TableHead></TableRow></TableHeader>
-      <TableBody>{rows.map((a) => <TableRow key={a.leadId}><LeadRowCells a={a} name={name} now={now} /><TableCell><Reassign a={a} reps={reps} onDone={b.reload} /></TableCell></TableRow>)}</TableBody>
-    </Table></div>
-  );
+  const list = (rows: Assignment[], empty: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} />;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex justify-end"><Button size="sm" variant="outline" onClick={b.reload} disabled={b.loading}><RefreshCw className={b.loading ? "animate-spin" : undefined} /> Refresh</Button></div>
@@ -180,6 +188,9 @@ function ReportsTab() {
   const cfg = useAsync(() => alloc.config(), []);
   const name = (k: string) => cfg.data?.reps.find((x) => x.key === k)?.name ?? k;
   const d = r.data;
+  const sp = useSort(d?.byRepTier, { rep: (x) => name(x.rep), tier: (x) => x.tier, leads: (x) => x.leads, called: (x) => x.called, avg: (x) => x.avgMinToFirstCall, sla: (x) => x.pctWithinSla, misses: (x) => x.misses, overrides: (x) => x.overrides }, { key: "rep", dir: "asc" });
+  const oc = useSort(d?.outcomes, { rep: (o) => name(o.rep), tier: (o) => o.tier, connected: (o) => o.connected ?? 0, no_answer: (o) => o.no_answer ?? 0, callback: (o) => o.callback ?? 0, not_fit: (o) => o.not_fit ?? 0, wrong_number: (o) => o.wrong_number ?? 0 });
+  const H = (st: typeof sp, k: string, label: string, right = false) => <SortHead k={k} label={label} sort={st.sort} onSort={st.toggle} className={right ? "text-right" : undefined} align={right ? "right" : undefined} />;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-2">
@@ -195,8 +206,8 @@ function ReportsTab() {
           <section>
             <h2 className="mb-2 text-sm font-semibold">Speed to lead</h2>
             <div className="overflow-x-auto"><Table>
-              <TableHeader><TableRow><TableHead>Person</TableHead><TableHead>Tier</TableHead><TableHead className="text-right">Leads</TableHead><TableHead className="text-right">Called</TableHead><TableHead className="text-right">Avg min to call</TableHead><TableHead className="text-right">On time</TableHead><TableHead className="text-right">Missed</TableHead><TableHead className="text-right">Overrides</TableHead></TableRow></TableHeader>
-              <TableBody>{d.byRepTier.sort((a, b) => name(a.rep).localeCompare(name(b.rep)) || a.tier.localeCompare(b.tier)).map((x) => (
+              <TableHeader><TableRow>{H(sp, "rep", "Person")}{H(sp, "tier", "Tier")}{H(sp, "leads", "Leads", true)}{H(sp, "called", "Called", true)}{H(sp, "avg", "Avg min to call", true)}{H(sp, "sla", "On time", true)}{H(sp, "misses", "Missed", true)}{H(sp, "overrides", "Overrides", true)}</TableRow></TableHeader>
+              <TableBody>{sp.sorted.map((x) => (
                 <TableRow key={`${x.rep}${x.tier}`}>
                   <TableCell>{name(x.rep)}</TableCell><TableCell>{x.tier}</TableCell>
                   <TableCell className="text-right tabular-nums">{x.leads}</TableCell><TableCell className="text-right tabular-nums">{x.called}</TableCell>
@@ -218,8 +229,8 @@ function ReportsTab() {
           <section>
             <h2 className="mb-2 text-sm font-semibold">Call outcomes by tier</h2>
             <div className="overflow-x-auto"><Table>
-              <TableHeader><TableRow><TableHead>Person</TableHead><TableHead>Tier</TableHead><TableHead className="text-right">Connected</TableHead><TableHead className="text-right">No answer</TableHead><TableHead className="text-right">Call back</TableHead><TableHead className="text-right">Not a fit</TableHead><TableHead className="text-right">Wrong number</TableHead></TableRow></TableHeader>
-              <TableBody>{d.outcomes.map((o) => (
+              <TableHeader><TableRow><SortHead k="rep" label="Person" sort={oc.sort} onSort={oc.toggle} /><SortHead k="tier" label="Tier" sort={oc.sort} onSort={oc.toggle} />{([["connected", "Connected"], ["no_answer", "No answer"], ["callback", "Call back"], ["not_fit", "Not a fit"], ["wrong_number", "Wrong number"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={oc.sort} onSort={oc.toggle} className="text-right" align="right" />)}</TableRow></TableHeader>
+              <TableBody>{oc.sorted.map((o) => (
                 <TableRow key={`${o.rep}${o.tier}`}><TableCell>{name(o.rep)}</TableCell><TableCell>{o.tier}</TableCell>
                   {(["connected", "no_answer", "callback", "not_fit", "wrong_number"] as const).map((k) => <TableCell key={k} className="text-right tabular-nums">{o[k] ?? 0}</TableCell>)}</TableRow>
               ))}</TableBody>

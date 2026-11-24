@@ -8,6 +8,7 @@ import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort } from "@/components/ui/sort-head";
 import { reasonLabel, reasonTitle, TRIGGER_LABEL } from "./Leads";
 
 const n = (v: number) => v.toLocaleString();
@@ -114,6 +115,10 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
 export function OverviewPage() {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
+  const rs = useSort(d?.ready, {
+    tier: (r) => r.tier, company: (r) => r.company, contact: (r) => r.name, dm: (r) => r.decisionMaker?.name,
+    why: (r) => (r.trigger ? TRIGGER_LABEL[r.trigger.type] ?? r.trigger.type : undefined),
+  });
   const funnelMax = Math.max(1, d?.researched ?? 0);
   // Codes with the same label (job_seeker, gate:not_job_seeker) are the same leads: show once.
   const reasons = (() => { const m = new Map<string, { reason: string; count: number }>();
@@ -154,12 +159,12 @@ export function OverviewPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Tier</TableHead><TableHead>Company</TableHead><TableHead>Contact</TableHead>
-                      <TableHead className="hidden md:table-cell">Decision maker</TableHead><TableHead className="hidden lg:table-cell">Why now</TableHead>
+                      <SortHead k="tier" label="Tier" sort={rs.sort} onSort={rs.toggle} /><SortHead k="company" label="Company" sort={rs.sort} onSort={rs.toggle} /><SortHead k="contact" label="Contact" sort={rs.sort} onSort={rs.toggle} />
+                      <SortHead k="dm" label="Decision maker" className="hidden md:table-cell" sort={rs.sort} onSort={rs.toggle} /><SortHead k="why" label="Why now" className="hidden lg:table-cell" sort={rs.sort} onSort={rs.toggle} />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {d.ready.map((r) => (
+                    {rs.sorted.map((r) => (
                       <TableRow key={r.leadId} className="cursor-pointer hover:bg-muted/50" onClick={() => openResearch(r.leadId)}>
                         <TableCell>{r.tier ? <Badge tone={r.tier === "A" ? "ok" : r.tier === "B" ? "info" : "neutral"}>Tier {r.tier}</Badge> : "—"}</TableCell>
                         <TableCell className="font-medium">

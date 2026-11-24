@@ -12,7 +12,8 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
+import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { linksOf, ResearchPanel } from "./LeadDetail";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -594,7 +595,21 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
   ];
-  const items = leads.data?.items ?? [];
+  const raw = leads.data?.items ?? [];
+  const tierRank = (l: LeadRow) => ({ P1: 1, P2: 2, P3: 3 } as Record<string, number>)[l.research?.priority ?? ""] ?? undefined;
+  const { sorted: items, sort: colSort, setSort: setColSort, toggle: colToggle } = useSort(raw, {
+    name: (l) => leadName(l), company: (l) => l.company, service: (l) => (l.form?.services ?? []).map((x) => SERVICE_LABEL[x] ?? x).join(", "),
+    source: (l) => (l.form && l.form.source !== "unknown" ? SOURCE_LABEL[l.form.source] ?? l.form.source : undefined),
+    status: tierRank, why: (l) => l.research?.tierReason ?? undefined, contact: (l) => l.email ?? l.phone, owner: (l) => l.ownerName, added: (l) => l.createdAt,
+  });
+  // "Added" sorts the whole list (server); other columns sort the leads on this page.
+  const onSort = (k: string) => {
+    if (k === "added") { setColSort(null); set({ ...applied, sort: applied.sort === "oldest" ? undefined : "oldest" }); return; }
+    colToggle(k);
+  };
+  const addedSort: SortState = !applied.sort || applied.sort === "newest" ? (colSort ? null : { key: "added", dir: "desc" }) : applied.sort === "oldest" ? { key: "added", dir: "asc" } : null;
+  const shownSort = colSort ?? addedSort;
+  useEffect(() => { setColSort(null); }, [applied.sort, setColSort]);
   const next = leads.data?.nextCursor ?? null;
   return (
     <section aria-labelledby="leads-h">
@@ -659,11 +674,15 @@ export function LeadsPage({ me }: { me: Me }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead><TableHead className="hidden sm:table-cell">Company</TableHead>
-                <TableHead className="hidden xl:table-cell">Service</TableHead><TableHead className="hidden xl:table-cell">Source</TableHead>
-                <TableHead className="w-36">Status</TableHead>
-                <TableHead className="hidden min-w-[11rem] md:table-cell">Why</TableHead><TableHead className="w-32">Contact</TableHead>
-                <TableHead className="hidden w-32 lg:table-cell" title="Zoho owner; 'With' = who has it in Sales OS">Owner</TableHead><TableHead className="hidden w-28 whitespace-nowrap sm:table-cell">Added</TableHead>
+                <SortHead k="name" label="Name" sort={shownSort} onSort={onSort} title="Sort this page by name" />
+                <SortHead k="company" label="Company" className="hidden sm:table-cell" sort={shownSort} onSort={onSort} title="Sort this page by company" />
+                <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="source" label="Source" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="status" label="Status" className="w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
+                <SortHead k="why" label="Why" className="hidden min-w-[11rem] md:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="contact" label="Contact" className="w-32" sort={shownSort} onSort={onSort} />
+                <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />
+                <SortHead k="added" label="Added" className="hidden w-28 whitespace-nowrap sm:table-cell" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
               </TableRow>
             </TableHeader>
             <TableBody>
