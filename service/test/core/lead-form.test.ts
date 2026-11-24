@@ -117,7 +117,7 @@ describe("gate: individual track", () => {
     expect(t.individual).toBe(true);
     expect(t.holdReasons).not.toContain("insufficient_data");
     const g = gate(l);
-    expect(g).toMatchObject({ outcome: "pass", dm: "decision_maker", priority: "P3", tierReason: "Tier C: no real company" });
+    expect(g).toMatchObject({ outcome: "pass", dm: "decision_maker", priority: "P3", tierReason: expect.stringMatching(/^Tier C: .* · Not B because: no real company/) });
     expect(g.matchedSignals).toContain("individual_track");
     expect(gate(lead({ company: "Self employed", firstName: "A", email: "a@gmail.com", servicesRequired: "Taxation and accounting", description: "Exploring only" })).priority).toBe("P3");
     expect(gate(lead({ company: "", email: "a@gmail.com", servicesRequired: "Company registration", description: "Exploring only" })).priority).toBe("P3");
@@ -296,5 +296,21 @@ describe("tier: revenue as a strong reason", () => {
     expect(small.priority).not.toBe("P1");
     if (big.priority === "P1") expect(big.tierReason).toMatch(/^Tier A/);
     expect(["P1", "P2"]).toContain(big.priority);
+  });
+});
+
+describe("gate: tier reason lines (tier rules doc)", () => {
+  it("Tier B and C say what is missing for the tier above; Tier A names its signals", () => {
+    for (const l of [lead({ leadSource: "Calendly" }), lead({ leadSource: "Meta" }), lead({ company: "", email: "a@gmail.com", servicesRequired: "Company registration" })]) {
+      const g = gate(l);
+      if (g.priority === "P2") expect(g.tierReason).toMatch(/^Tier B: .* · Not A because: /);
+      if (g.priority === "P3") expect(g.tierReason).toMatch(/^Tier C: .* · Not B because: /);
+      if (g.priority === "P1") expect(g.tierReason).not.toMatch(/strong trigger/);
+    }
+  });
+  it("Tier A needs the role backed by 2 sources and a proven company", () => {
+    const g = gate(lead({ leadSource: "Calendly" }), research({}));
+    expect(g.priority).not.toBe("P1");
+    expect(g.tierReason).toMatch(/Not A because: .*(role not backed|company not proven)/);
   });
 });

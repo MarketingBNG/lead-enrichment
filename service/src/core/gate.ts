@@ -269,7 +269,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity.form-retier.domain-live.big-revenue";
+export const GATE_RULES_VERSION = "2026-11-24.tier-reason-lines";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -361,17 +361,36 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const strongTypes = ["us_expansion", "us_hiring", "compliance_gap", "compliance_issue", "leadership_change", "finance_hiring", "funding"];
   // Revenue is a strong reason only for a big company (tier rules: Rs 10 Cr+ / about $1.2M), not any estimated revenue.
   const bigRevenue = typeof revenue === "number" && revenue >= g.strongRevenueUsd;
-  const strong = direct || referral || soon || complianceGap || usHiring || bigRevenue || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
+  // Strong signals (tier rules doc), named so the reason line says which one. Investor interest alone is not on the list.
+  const strongNames = [
+    ...(direct ? ["direct enquiry"] : []), ...(referral ? ["referral"] : []), ...(soon ? ["wants to start now"] : []),
+    ...(triggers.some((t) => t.type === "us_expansion") ? ["US expansion"] : []), ...(usHiring ? ["hiring in the US"] : []),
+    ...(complianceGap ? ["compliance gap"] : []), ...(triggers.some((t) => t.type === "leadership_change" || t.type === "finance_hiring") ? ["finance leadership change"] : []),
+    ...(bigRevenue ? ["big company (revenue)"] : []), ...(triggers.some((t) => t.type === "funding") ? ["new funding"] : []),
+  ];
+  const strong = strongNames.length > 0;
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
+  // Tier A basic checks: the contact's role backed by 2 independent sources, and the company proven real (registry or live site).
+  const roleSources = new Set(a.research?.verification?.pocRoleSources ?? []).size;
+  const roleChecked = roleSources >= 2 || a.tier0.dm === "decision_maker" && roleSources >= 1;
+  const registered = a.research?.verification?.registry?.found === "yes";
+  const siteLive = a.research?.siteCheck?.status === "live";
+  const companyReal = registered || siteLive;
+  const contactWord = a.lead.phone?.replace(/\D/g, "") ? "phone found" : "email found";
+  const dmWord = dm === "decision_maker" ? (roleSources >= 2 ? `decision maker confirmed (${roleSources} sources)` : "decision maker") : "";
+  const missingA = [
+    ...(dm !== "decision_maker" ? ["decision maker not confirmed"] : !roleChecked ? ["role not backed by 2 sources"] : []),
+    ...(!hasContact ? ["no phone or email"] : []), ...(!strong ? ["no strong signal (good fit only)"] : []),
+    ...(!companyReal && !individual ? ["company not proven (no registry match or live site)"] : []),
+  ];
   let tier: Priority = rawPriority;
-  let tierReason = rawPriority === "P1" ? "decision maker, contact and a strong reason" : rawPriority === "P2" ? "clear service need" : "low fit";
-  if (tier === "P1" && !(dm === "decision_maker" && hasContact && strong)) {
-    tier = "P2";
-    tierReason = dm !== "decision_maker" ? "Tier B: decision maker not confirmed" : !hasContact ? "Tier B: no phone or email" : "Tier B: no strong reason (good fit only)";
-  }
-  if (noRealCompany && tier !== "P3") { tier = "P3"; tierReason = "Tier C: no real company"; }
-  if (tier === "P1") tierReason = `Tier A: ${direct || referral ? "direct enquiry" : soon && !triggers.length ? "decision maker, wants to start now" : "decision maker + strong trigger"}`;
-  else if (tier === rawPriority) tierReason = `Tier ${tier === "P2" ? "B" : "C"}: ${tierReason}`;
+  if (tier === "P1" && missingA.length) tier = "P2";
+  if (noRealCompany && tier !== "P3") tier = "P3";
+  const passed = [dmWord, ...strongNames, ...(hasContact ? [contactWord] : []), ...(registered ? ["registered company"] : siteLive ? ["live website"] : [])].filter(Boolean);
+  const missingB = [...(noRealCompany ? ["no real company"] : []), ...(!hasContact ? ["no phone or email"] : []), ...(rawPriority === "P3" && !noRealCompany ? ["low fit score"] : [])];
+  const tierReason = tier === "P1" ? `Tier A: ${passed.join(" · ")}`
+    : tier === "P2" ? `Tier B: ${passed.length ? passed.join(" · ") : "clear service need"} · Not A because: ${(missingA.length ? missingA : ["fit score below Tier A"]).join(", ")}`
+    : `Tier C: ${passed.length ? passed.join(" · ") : "still contactable"} · Not B because: ${(missingB.length ? missingB : ["weak fit"]).join(", ")}`;
   const priority = tier;
   const icp = {
     ...base, score, priority,
