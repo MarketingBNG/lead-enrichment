@@ -11,6 +11,8 @@ async function main(): Promise<void> {
   await runtime.start();
 
   const scheduler = startScheduler(runtime.deps, runtime.bus);
+  // Start the lead mirror (first full load / catch-up) now instead of waiting for the first 5-minute tick.
+  void scheduler.runNow("leadMirrorSync");
   // Events whose processing was interrupted (crash/deploy/store outage) -> dead letters, so ops can replay them.
   const sweeper = setInterval(() => {
     runtime.dispatcher.sweepStuck()

@@ -352,9 +352,13 @@ export class FakeCrm implements CrmPort {
       && (!opts.ownerId || l.ownerId === opts.ownerId)
       && (!opts.ids || opts.ids.includes(l.id))
       && (!opts.createdAfter || Date.parse(created(l)) > Date.parse(opts.createdAfter))
-      && (!opts.createdBefore || Date.parse(created(l)) < Date.parse(opts.createdBefore)));
-    const asc = opts.order === "created_asc";
-    rows = rows.sort((a, b) => (asc ? 1 : -1) * (created(a).localeCompare(created(b)) || a.id.localeCompare(b.id)));
+      && (!opts.createdBefore || Date.parse(created(l)) < Date.parse(opts.createdBefore))
+      && (!opts.modifiedAfter || Date.parse(l.modifiedAt ?? "") > Date.parse(opts.modifiedAfter)));
+    if (opts.order === "modified_asc") rows = rows.sort((a, b) => (a.modifiedAt ?? "").localeCompare(b.modifiedAt ?? "") || a.id.localeCompare(b.id));
+    else {
+      const asc = opts.order === "created_asc";
+      rows = rows.sort((a, b) => (asc ? 1 : -1) * (created(a).localeCompare(created(b)) || a.id.localeCompare(b.id)));
+    }
     const offset = Math.max(parseInt(opts.cursor ?? "0", 10) || 0, 0);
     const page = rows.slice(offset, offset + opts.limit).map((l) => {
       const r = rawStatus(l);

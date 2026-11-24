@@ -82,8 +82,10 @@ export interface ListLeadsOptions {
   createdAfter?: string;
   /** ISO datetime: only leads created strictly before this. */
   createdBefore?: string;
-  /** Default "created_desc" (newest first). */
-  order?: "created_desc" | "created_asc";
+  /** ISO datetime: only leads modified (Zoho Modified_Time) strictly after this (lead mirror sync). */
+  modifiedAfter?: string;
+  /** Default "created_desc" (newest first). "modified_asc" = oldest modification first (lead mirror sync). */
+  order?: "created_desc" | "created_asc" | "modified_asc";
   cursor?: string | null;
   limit: number;
 }
@@ -114,6 +116,10 @@ export interface CrmPort {
   listUsers(): Promise<CrmUser[]>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
+  /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */
+  listLeadsUnpatched?(opts: ListLeadsOptions): Promise<ListLeadsResult>;
+  /** Optional (OverlayCrm): applies local overlay patches to listed leads (one overlay read for the whole batch). */
+  applyLeadPatches?(items: ListedLead[]): Promise<ListedLead[]>;
   /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
   callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;
@@ -332,6 +338,28 @@ export interface Stores {
   enrichment: EnrichmentStore;
   /** Lead research (Claude + web search) and gate verdicts (Sales OS only). */
   research: ResearchStore;
+  /** Local copy of the Zoho leads, refreshed by the leadMirrorSync job (optional so custom Stores stay valid). */
+  leadMirror?: LeadMirrorStore;
+}
+
+// ---------------------------------------------------------------- lead mirror (copy of Zoho leads; Zoho stays read-only)
+/** Same options as CrmPort.listLeads, plus `omit`; `limit` is not capped at 200 here and `cursor` is an offset. */
+export interface LeadMirrorQuery extends ListLeadsOptions {
+  /** Top-level lead keys left out of each returned lead (lighter rows when counting). */
+  omit?: string[];
+}
+export interface LeadMirrorStore {
+  /**
+   * Idempotent upsert by lead id. A row is only replaced by data with the same or a newer modifiedAt (an older read never
+   * overwrites a newer one); `syncedAt` is recorded either way, so a lead that Zoho still returns is never "stale".
+   */
+  upsertMany(leads: ListedLead[], syncedAt: string): Promise<number>;
+  /** Same filters, order and result shape as CrmPort.listLeads (search matches last/first name, company, email, case-insensitively). */
+  query(o: LeadMirrorQuery): Promise<ListLeadsResult>;
+  count(): Promise<number>;
+  /** Rows not touched by any sync since `beforeIso` (deleted in Zoho when a full pass completed after that time). */
+  countStale(beforeIso: string): Promise<number>;
+  deleteStale(beforeIso: string): Promise<number>;
 }
 
 // ---------------------------------------------------------------- enrichment (Sales OS store; never written to Zoho)
@@ -384,8 +412,8 @@ export interface EnrichmentStore {
   complete(id: string, r: { status: Exclude<EnrichmentStatus, "requested">; data?: EnrichmentData; error?: string }): Promise<EnrichmentRecord | null>;
   /** Newest first. */
   forLead(zohoLeadId: string, limit?: number): Promise<EnrichmentRecord[]>;
-  /** Newest-first history per lead (list views). */
-  forLeads(zohoLeadIds: string[]): Promise<Record<string, EnrichmentRecord[]>>;
+  /** Newest-first history per lead (list views). slim: the provider's raw payload is left out of `data` (counting many leads). */
+  forLeads(zohoLeadIds: string[], opts?: { slim?: boolean }): Promise<Record<string, EnrichmentRecord[]>>;
   /** Atomic check-and-increment: true (and incremented) if used < cap, false when capped. */
   reserveCredit(provider: CreditProvider, day: string, bucket: EnrichmentReason, cap: number): Promise<boolean>;
   /** Returns one reserved credit (never below 0). */
@@ -454,7 +482,8 @@ export interface ResearchStore {
   complete(id: string, r: { status: "done" | "failed"; data?: import("../schemas/research.js").ResearchData; gate?: import("../core/gate.js").GateResult; usage?: LlmUsage; model?: string; promptVersion?: string; error?: string }): Promise<ResearchRecord | null>;
   /** Newest first. */
   forLead(zohoLeadId: string, limit?: number): Promise<ResearchRecord[]>;
-  forLeads(zohoLeadIds: string[]): Promise<Record<string, ResearchRecord[]>>;
+  /** slim: `data`, `usage` and `feedback` are left out (counting many leads; the tab rules only read status and gate). */
+  forLeads(zohoLeadIds: string[], opts?: { slim?: boolean }): Promise<Record<string, ResearchRecord[]>>;
   markDispatched(id: string): Promise<boolean>;
   clearDispatched(id: string): Promise<void>;
   countByStatus(): Promise<Record<ResearchStatus, number>>;

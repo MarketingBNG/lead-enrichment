@@ -15,7 +15,8 @@
 import { latestAudit } from "../../research/audit.js";
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
-import type { ListedLead } from "../../ports/index.js";
+import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
+import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 import { HttpError } from "../types.js";
 import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
@@ -24,10 +25,13 @@ import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { companyDomainOf, isReferralPartner } from "../../core/gate.js";
-import { followUpDue, parseLeadForm } from "../../core/lead-form.js";
+import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
+/** Tab counts are a full scan: reuse a result for the same filters for this long. */
+const COUNT_TTL_MS = 60_000;
+const countCache = new Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>();
 /** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
 export const STALE_DAYS = 30;
 /** Zoho record ids grow with creation time: sorting them newest-first gives "newest lead first" without reading Zoho. */
@@ -36,6 +40,15 @@ const newestFirst = (ids: string[]) => /^\d+$/.test(ids[0] ?? "") ? [...ids].sor
 const MAX_SCAN = 10;
 /** Tab counts read at most this many Zoho pages of 200 (10,000 leads); beyond that the counts are marked as capped. */
 const COUNT_MAX_PAGES = 50;
+/** Lead mirror: leads read per query while counting / scanning (a few thousand rows per Postgres query). */
+const MIRROR_COUNT_CHUNK = 5000;
+const MIRROR_SCAN_CHUNK = 1000;
+/** With the follow-up filter every lead needs a Zoho Calls read, so counting and scanning stay capped (as with live Zoho reads). */
+const FOLLOWUP_CHUNK = 1000;
+/** Same as the live-Zoho path: ids per query when a gate / tier list is answered from Sales OS first (Zoho takes 50; the mirror many more). */
+const MIRROR_IDS_CHUNK = 200;
+/** What the tab rules read when the lead form is not needed (no service / source filter). */
+const NO_FORM: LeadForm = { services: [], source: "unknown", spam: false, individual: false };
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 /** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
 export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
@@ -106,6 +119,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       ...(to ? { createdBefore: to } : {}),
       order: (q.sort === "oldest" ? "created_asc" : "created_desc") as "created_desc" | "created_asc",
     };
+    // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
+    const useMirror = await mirrorReady(deps);
+    const listLeads = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o) : deps.crm.listLeads(o as ListLeadsOptions));
+    const needForm = !!(q.service || q.source);
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
     const assignment = (id: string) => {
@@ -150,9 +167,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       }
       return out;
     }
-    async function decorate(leads: ListedLead[], withCalls = !!q.followup) {
+    /** slim (counting / scanning many leads): research and enrichment rows without their payloads; the form is parsed only when a filter needs it. */
+    async function decorate(leads: ListedLead[], withCalls = !!q.followup, slim = false) {
       const ids = leads.map((l) => l.id);
-      const [hist, rhist, calls] = await Promise.all([deps.stores.enrichment.forLeads(ids), deps.stores.research.forLeads(ids), withCalls ? callTimes(ids) : Promise.resolve({} as Record<string, string[]>)]);
+      const [hist, rhist, calls] = await Promise.all([
+        deps.stores.enrichment.forLeads(ids, slim ? { slim: true } : undefined), deps.stores.research.forLeads(ids, slim ? { slim: true } : undefined),
+        withCalls ? callTimes(ids) : Promise.resolve({} as Record<string, string[]>)]);
       const now = deps.clock.now();
       return leads.map((l) => {
         // Only calls that already happened (Zoho also stores future scheduled calls); a booked call means nothing is overdue.
@@ -170,8 +190,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
           research: researchSummary(rhist[l.id]),
-          form: parseLeadForm(l),
-          referralPartner: isReferralPartner(l),
+          form: slim && !needForm ? NO_FORM : parseLeadForm(l),
+          referralPartner: slim ? false : isReferralPartner(l),
           followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
           enrichment: {
             status: h[0]?.status ?? "none",
@@ -196,8 +216,37 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
     // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.
     if (q.counts === "1") {
+      // Same filters within 60 s (polling, tab switches, other people) reuse the last count instead of rescanning every lead.
+      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
+      const hit = countCache.get(ck);
+      if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.value;
+      const value = await countTabs();
+      countCache.set(ck, { at: Date.now(), value });
+      if (countCache.size > 500) countCache.delete(countCache.keys().next().value!);
+      return value;
+    }
+    async function countTabs() {
       const tabs = ["pass", "stale", "hold", "review", "pending", "none", ""] as const;
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
+      if (useMirror) {
+        // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
+        // run on slim rows (no research / enrichment payloads, no lead description unless a form filter needs it).
+        const chunk = q.followup ? FOLLOWUP_CHUNK : MIRROR_COUNT_CHUNK;
+        const par = q.followup ? 1 : 3;
+        const cap = q.followup ? COUNT_MAX_PAGES * 200 : Infinity;
+        const omit = needForm ? [] : ["description"];
+        let offset = 0, scanned = 0, more = true;
+        while (more && scanned < cap) {
+          const got = await Promise.all(Array.from({ length: par }, (_, i) => listLeads({ ...base, cursor: String(offset + i * chunk), limit: chunk, omit })));
+          for (const r of got) {
+            scanned += r.items.length;
+            for (const row of await decorate(r.items, !!q.followup, true)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+            if (!r.nextCursor) { more = false; break; }
+          }
+          offset += par * chunk;
+        }
+        return { counts, capped: more };
+      }
       let offset = 0, more = true, pages = 0;
       while (more && pages < COUNT_MAX_PAGES) {
         const offsets = Array.from({ length: Math.min(4, COUNT_MAX_PAGES - pages) }, (_, i) => offset + i * 200);
@@ -238,9 +287,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       // Up to 4 Zoho reads at once; results are used in order and the cursor stops after the chunk that filled the page.
       while (pos < all.length && found.length < PAGE) {
         const chunks: string[][] = [];
-        for (let p = pos; p < all.length && chunks.length < 4; p += 50) chunks.push(all.slice(p, p + 50));
+        const idsPer = useMirror ? MIRROR_IDS_CHUNK : 50;
+        for (let p = pos; p < all.length && chunks.length < 4; p += idsPer) chunks.push(all.slice(p, p + idsPer));
         const reads = await Promise.all(chunks.map(async (ids) => {
-          const r = await deps.crm.listLeads({ ...base, ids, limit: 200 });
+          const r = await listLeads({ ...base, ids, limit: 200 });
           const order = new Map(ids.map((id, i) => [id, i]));
           r.items.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
           return (await decorate(r.items)).filter(keep);
@@ -252,8 +302,29 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     let cursor: string | null = q.cursor ?? null;
     const items: Row[] = [];
     if (!filtering) {
-      const r = await deps.crm.listLeads({ ...base, cursor, limit: PAGE });
+      const r = await listLeads({ ...base, cursor, limit: PAGE });
       return { items: await withFollowUp(await decorate(r.items)), nextCursor: r.nextCursor };
+    }
+    if (useMirror) {
+      // Filters applied here, scanning the local copy (no Zoho page cap): chunks of leads are tested on slim rows until a page's
+      // worth matches, the cursor is the exact position after the last lead returned, then only those leads are decorated in full.
+      let pos = parseInt(cursor ?? "0", 10) || 0;
+      const kept: string[] = [];
+      let chunk = q.followup ? FOLLOWUP_CHUNK : MIRROR_SCAN_CHUNK, scanned = 0, more = true;
+      const omit = needForm ? [] : ["description"];
+      while (more && kept.length < PAGE && (!q.followup || scanned < MAX_SCAN * 200)) {
+        const r = await listLeads({ ...base, cursor: String(pos), limit: chunk, omit });
+        const rows = await decorate(r.items, !!q.followup, true);
+        let i = 0;
+        for (; i < rows.length && kept.length < PAGE; i++) if (keep(rows[i]!)) kept.push(rows[i]!.id);
+        pos += i; scanned += i;
+        more = i < rows.length || !!r.nextCursor;
+        if (!q.followup) chunk = Math.min(chunk * 2, MIRROR_COUNT_CHUNK);
+      }
+      const full = kept.length ? (await listLeads({ ids: kept, limit: kept.length })).items : [];
+      const order = new Map(kept.map((id, i) => [id, i]));
+      full.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      return { items: await withFollowUp(await decorate(full)), nextCursor: more ? String(pos) : null };
     }
     // Filters applied here: read up to 4 Zoho pages of 200 at once (offset cursor), up to MAX_SCAN pages in all.
     const start = parseInt(cursor ?? "0", 10) || 0;

@@ -1,0 +1,69 @@
+/** Postgres LeadMirrorStore (table zoho_leads). Semantics match store/memory/lead-mirror.ts. Raw SQL: jsonb operators and ON CONFLICT. */
+import type { LeadMirrorQuery, LeadMirrorStore, ListedLead } from "../../ports/index.js";
+import { mirrorColumns, searchTerm } from "../lead-mirror-shared.js";
+import { raw, type Db, type Row } from "./pool.js";
+
+/** One upsert statement per this many leads (a jsonb array parameter). */
+const UPSERT_BATCH = 500;
+const fresh = "(zoho_leads.modified_at IS NULL OR EXCLUDED.modified_at IS NULL OR EXCLUDED.modified_at >= zoho_leads.modified_at)";
+const keep = (col: string) => `${col} = CASE WHEN ${fresh} THEN EXCLUDED.${col} ELSE zoho_leads.${col} END`;
+
+export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
+  const { rows, exec } = raw(db);
+  return {
+    async upsertMany(leads, syncedAt) {
+      // One row per id per statement (ON CONFLICT cannot touch a row twice); the later entry wins, like the memory store.
+      const byId = new Map<string, ListedLead>();
+      for (const l of leads) byId.set(l.id, l);
+      const all = [...byId.values()];
+      for (let i = 0; i < all.length; i += UPSERT_BATCH) {
+        const payload = all.slice(i, i + UPSERT_BATCH).map((l) => {
+          const c = mirrorColumns(l);
+          return { id: c.id, data: l, created_at: c.createdAt, modified_at: c.modifiedAt, status: c.status, owner_id: c.ownerId, search: c.search, converted: c.converted };
+        });
+        await exec(
+          `INSERT INTO zoho_leads (id, data, created_at, modified_at, status, owner_id, search, converted, synced_at)
+           SELECT e->>'id', e->'data', (e->>'created_at')::timestamptz, (e->>'modified_at')::timestamptz, e->>'status', e->>'owner_id',
+                  e->>'search', (e->>'converted')::boolean, $2::timestamptz
+             FROM jsonb_array_elements($1::jsonb) AS e
+           ON CONFLICT (id) DO UPDATE SET ${["data", "created_at", "modified_at", "status", "owner_id", "search", "converted"].map(keep).join(", ")},
+             synced_at = GREATEST(zoho_leads.synced_at, EXCLUDED.synced_at)`,
+          JSON.stringify(payload), syncedAt);
+      }
+      return leads.length;
+    },
+
+    async query(o: LeadMirrorQuery) {
+      const args: unknown[] = [];
+      const p = (v: unknown, cast = "") => { args.push(v); return `$${args.length}${cast}`; };
+      const list = (v: string[]) => `ARRAY(SELECT jsonb_array_elements_text(${p(JSON.stringify(v), "::jsonb")}))`;
+      const where: string[] = [];
+      if (o.status) where.push(`status = ${p(o.status)}`);
+      if (o.excludeStatuses?.length) where.push(`(status IS NULL OR status <> ALL(${list(o.excludeStatuses)}))`);
+      if (o.includeStatuses?.length) where.push(`(status IS NULL OR status = ANY(${list(o.includeStatuses)}))`);
+      if (o.excludeConverted) where.push("converted = false");
+      if (o.ownerId) where.push(`owner_id = ${p(o.ownerId)}`);
+      if (o.ids) where.push(`id = ANY(${list(o.ids)})`);
+      if (o.createdAfter) where.push(`created_at > ${p(new Date(o.createdAfter).toISOString(), "::timestamptz")}`);
+      if (o.createdBefore) where.push(`created_at < ${p(new Date(o.createdBefore).toISOString(), "::timestamptz")}`);
+      if (o.modifiedAfter) where.push(`modified_at > ${p(new Date(o.modifiedAfter).toISOString(), "::timestamptz")}`);
+      const s = searchTerm(o.search);
+      // The fields are joined with SEARCH_SEP, which the term never contains: a term matches inside one field, never across two.
+      if (s) where.push(`strpos(search, ${p(s)}) > 0`);
+      const dir = o.order === "created_asc" || o.order === "modified_asc" ? "ASC" : "DESC";
+      const col = o.order === "modified_asc" ? "modified_at" : "created_at";
+      const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
+      const limit = Math.max(o.limit, 1);
+      const data = o.omit?.length ? `data - ${list(o.omit)}` : "data";
+      const sql = `SELECT ${data} AS data FROM zoho_leads ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+                   ORDER BY ${col} ${dir} NULLS LAST, id ${dir} LIMIT ${limit + 1} OFFSET ${offset}`;
+      const got = await rows<Row>(sql, ...args);
+      const more = got.length > limit;
+      return { items: (more ? got.slice(0, limit) : got).map((r) => r.data as ListedLead), nextCursor: more ? String(offset + limit) : null };
+    },
+
+    async count() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads"))[0]!.n); },
+    async countStale(beforeIso) { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso))[0]!.n); },
+    async deleteStale(beforeIso) { return exec("DELETE FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso); },
+  };
+}

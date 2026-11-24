@@ -12,6 +12,7 @@ import { createMemoryOverlayStore } from "./overlay.js";
 import { createMemoryRoleStore } from "../roles.js";
 import { createMemoryEnrichmentStore } from "./enrichment.js";
 import { createMemoryResearchStore } from "./research.js";
+import { createMemoryLeadMirrorStore } from "./lead-mirror.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -178,6 +179,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
     roles: createMemoryRoleStore(clock),
     enrichment: createMemoryEnrichmentStore(clock, ids),
     research: createMemoryResearchStore(clock, ids),
+    leadMirror: createMemoryLeadMirrorStore(),
 
     kv: {
       async get(key) { return kv.get(key) ?? null; },

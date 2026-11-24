@@ -11,6 +11,7 @@ import { createPgOverlayStore } from "./overlay.js";
 import { createPgRoleStore } from "./roles.js";
 import { createPgEnrichmentStore } from "./enrichment.js";
 import { createPgResearchStore } from "./research.js";
+import { createPgLeadMirrorStore } from "./lead-mirror.js";
 
 const ts = (v: unknown): string => iso(v as Date);
 
@@ -236,6 +237,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
     roles: createPgRoleStore(db, clock),
     enrichment: createPgEnrichmentStore(db, clock, ids),
     research: createPgResearchStore(db, clock, ids),
+    leadMirror: createPgLeadMirrorStore(db),
 
     kv: {
       async get(key) {

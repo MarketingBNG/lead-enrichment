@@ -10,8 +10,9 @@ import { enrichmentBackfill, newLeadsSync } from "./enrichment.js";
 import { activeEnrichers } from "../enrichment/orchestrator.js";
 import { researchAudit } from "../research/audit.js";
 import { allocationSweep } from "../services/allocation.js";
+import { leadMirrorSync } from "../services/lead-mirror.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -23,6 +24,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   enrichmentBackfill,
   researchAudit: (d) => researchAudit(d),
   allocationSweep: (d) => allocationSweep(d),
+  leadMirrorSync: (d) => leadMirrorSync(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -38,12 +40,15 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   researchAudit: 24 * 60 * 60_000,
   // Every minute: assign new Ready leads and run the call timers (Tier A first call is 5 minutes).
   allocationSweep: 60_000,
+  // Local copy of the Zoho leads (read-only): first run loads everything, then only what changed; a full pass daily.
+  leadMirrorSync: 5 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
 export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "apolloPoll" && !deps.config.enrichment.apollo.searchPullEnabled) return 0;
   if ((name === "newLeadsSync" || name === "enrichmentBackfill") && activeEnrichers(deps).length === 0) return 0;
+  if (name === "leadMirrorSync" && (!deps.config.enrichment.leadMirror.enabled || !deps.stores.leadMirror)) return 0;
   if (name === "researchAudit" && (!deps.config.enrichment.research.enabled || deps.llm.available === false
     || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
   return DEFAULT_INTERVALS_MS[name];

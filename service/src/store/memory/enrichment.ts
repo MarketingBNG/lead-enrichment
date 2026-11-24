@@ -39,10 +39,15 @@ export function createMemoryEnrichmentStore(clock: Clock, ids: IdGen): Enrichmen
     async forLead(leadId, limit = 50) {
       return [...rows.values()].filter((r) => r.zohoLeadId === leadId).sort(newestFirst).slice(0, limit).map(clone);
     },
-    async forLeads(leadIds) {
+    async forLeads(leadIds, opts) {
       const set = new Set(leadIds);
       const out: Record<string, EnrichmentRecord[]> = {};
-      for (const r of [...rows.values()].sort(newestFirst)) if (set.has(r.zohoLeadId)) (out[r.zohoLeadId] ??= []).push(clone(r));
+      for (const r of [...rows.values()].sort(newestFirst)) {
+        if (!set.has(r.zohoLeadId)) continue;
+        const c = clone(r);
+        if (opts?.slim && c.data) delete c.data.raw;
+        (out[r.zohoLeadId] ??= []).push(c);
+      }
       return out;
     },
     async reserveCredit(provider, day, bucket, cap) {

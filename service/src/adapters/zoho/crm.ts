@@ -575,6 +575,8 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");
       if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);
       if (o.createdBefore) where.push(`Created_Time < ${coqlStr(toZohoDateTime(o.createdBefore))}`);
+      const modifiedF = lf.modifiedAt ?? "Modified_Time";
+      if (o.modifiedAfter) where.push(`${modifiedF} > ${coqlStr(toZohoDateTime(o.modifiedAfter))}`);
       // COQL has no documented LIKE escape: strip the % and _ wildcards so the term matches literally.
       const s = o.search?.replace(/[%_]/g, " ").trim();
       if (s) {
@@ -584,10 +586,10 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (!where.length) where.push("id is not null");
       const limit = Math.min(Math.max(o.limit, 1), 200);
       const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
-      const dir = o.order === "created_asc" ? "asc" : "desc";
+      const orderBy = o.order === "modified_asc" ? `${modifiedF} asc` : `Created_Time ${o.order === "created_asc" ? "asc" : "desc"}`;
       const res = await http.request<DataResponse>({
         method: "POST", path: "/coql", idempotent: true,
-        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${coqlAnd(where)} order by Created_Time ${dir} limit ${offset}, ${limit}` },
+        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${coqlAnd(where)} order by ${orderBy} limit ${offset}, ${limit}` },
       });
       const rows = res?.data ?? [];
       const items: ListedLead[] = rows.map((r) => {

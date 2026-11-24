@@ -200,6 +200,22 @@ export class OverlayCrm implements CrmPort {
     return { ...r, items };
   }
 
+  /** The inner CRM's listing as stored upstream (no local patches): what the lead mirror stores. */
+  listLeadsUnpatched(opts: ListLeadsOptions): Promise<ListLeadsResult> { return this.inner.listLeads(opts); }
+
+  /**
+   * Same merge as listLeads, for leads read from the lead mirror: ONE overlay read for the whole batch (not one per lead).
+   * Local-only leads are not added (listLeads never lists them either).
+   */
+  async applyLeadPatches(items: ListedLead[]): Promise<ListedLead[]> {
+    const patched = new Map((await this.store.listRecords("lead")).filter((r) => !r.local).map((r) => [r.id, r]));
+    if (!patched.size) return items;
+    return items.map((l) => {
+      const rec = patched.get(l.id);
+      return rec ? this.mergeRecord<ListedLead>(l as unknown as Record<string, unknown>, rec) : l;
+    });
+  }
+
   // ------------------------------------------------------------ writes (overlay only)
   async createLead(lead: LeadCreate): Promise<Lead> {
     const id = this.newId("lead");

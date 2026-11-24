@@ -575,13 +575,15 @@ export function LeadsPage({ me }: { me: Me }) {
   const ov = useAsync(() => api.overview(), []);
   const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); counts.reload(); };
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
-  usePollWhile(running, reloadAll);
+  // While research runs, poll the page and credits only; the tab counts (a full scan) refresh every 30 s at most.
+  const lastCounts = useRef(0);
+  usePollWhile(running, () => { leads.reload(); usage.reload(); if (Date.now() - lastCounts.current > 30_000) { lastCounts.current = Date.now(); counts.reload(); } });
   const set = (f: Filters) => { setCursors([]); setApplied(f); };
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
-  const { gate: _g, ...countFilters } = applied;
+  const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts
   const counts = useAsync(() => api.leadCounts(countFilters), [JSON.stringify(countFilters)]);
-  const count = (k: "" | GateFilter): number | undefined => (counts.loading ? undefined : counts.data?.counts[(k || "all") as keyof typeof counts.data.counts]);
+  const count = (k: "" | GateFilter): number | undefined => (counts.loading && !counts.data ? undefined : counts.data?.counts[(k || "all") as keyof typeof counts.data.counts]);
 
   const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? "Owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
@@ -626,7 +628,7 @@ export function LeadsPage({ me }: { me: Me }) {
           return (
             <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
-              {t.label}{c !== undefined ? <span className="ml-1.5 tabular-nums opacity-60">{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
+              {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
                 : counts.loading ? <span className="ml-1.5 inline-block h-3 w-6 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
             </button>
           );

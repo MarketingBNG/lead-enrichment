@@ -61,9 +61,17 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
     async forLead(leadId, limit = 50) {
       return (await db.lead_research.findMany({ where: { zoho_lead_id: leadId }, orderBy: order, take: limit })).map(toRecord);
     },
-    async forLeads(leadIds) {
+    async forLeads(leadIds, opts) {
       const out: Record<string, ResearchRecord[]> = {};
       if (leadIds.length === 0) return out;
+      if (opts?.slim) {
+        // Counting many leads: no data / usage / feedback, ids as one jsonb list (a Prisma IN list stops at the bind-parameter limit).
+        const got = await q(
+          `SELECT id, zoho_lead_id, status, request_key, reason, day, requested_by, model, prompt_version, gate, error, requested_at, dispatched_at, completed_at
+             FROM lead_research WHERE zoho_lead_id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) ORDER BY requested_at DESC, id DESC`, [JSON.stringify(leadIds)]);
+        for (const row of got.rows as Row[]) { const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e); }
+        return out;
+      }
       for (const row of await db.lead_research.findMany({ where: { zoho_lead_id: { in: leadIds } }, orderBy: order })) {
         const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e);
       }

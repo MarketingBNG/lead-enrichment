@@ -47,9 +47,17 @@ export function createPgEnrichmentStore(db: Db, clock: Clock, ids: IdGen): Enric
     async forLead(leadId, limit = 50) {
       return (await db.enrichments.findMany({ where: { zoho_lead_id: leadId }, orderBy: order, take: limit })).map(toRecord);
     },
-    async forLeads(leadIds) {
+    async forLeads(leadIds, opts) {
       const out: Record<string, EnrichmentRecord[]> = {};
       if (leadIds.length === 0) return out;
+      if (opts?.slim) {
+        // Counting many leads: the provider's raw payload stays out of data; ids as one jsonb list (no bind-parameter limit).
+        const got = await rows(
+          `SELECT id, zoho_lead_id, provider, status, request_key, reason, day, requested_by, (data - 'raw') AS data, requested_at, completed_at, error, dispatched_at
+             FROM enrichments WHERE zoho_lead_id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) ORDER BY requested_at DESC, id DESC`, JSON.stringify(leadIds));
+        for (const row of got) { const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e); }
+        return out;
+      }
       for (const row of await db.enrichments.findMany({ where: { zoho_lead_id: { in: leadIds } }, orderBy: order })) {
         const e = toRecord(row); (out[e.zohoLeadId] ??= []).push(e);
       }

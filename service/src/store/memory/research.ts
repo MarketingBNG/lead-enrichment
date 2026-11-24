@@ -43,10 +43,14 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
     async forLead(leadId, limit = 50) {
       return [...rows.values()].filter((r) => r.zohoLeadId === leadId).sort(newestFirst).slice(0, limit).map(clone);
     },
-    async forLeads(leadIds) {
+    async forLeads(leadIds, opts) {
       const set = new Set(leadIds);
       const out: Record<string, ResearchRecord[]> = {};
-      for (const r of [...rows.values()].sort(newestFirst)) if (set.has(r.zohoLeadId)) (out[r.zohoLeadId] ??= []).push(clone(r));
+      for (const r of [...rows.values()].sort(newestFirst)) {
+        if (!set.has(r.zohoLeadId)) continue;
+        const { data: _d, usage: _u, feedback: _f, ...rest } = r;
+        (out[r.zohoLeadId] ??= []).push(clone(opts?.slim ? rest : r));
+      }
       return out;
     },
     async markDispatched(id) {

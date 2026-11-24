@@ -267,6 +267,25 @@ export const EnrichmentConfig = z.object({
       "Investment / Venture Capital", "Other",
     ]),
   }).prefault({}),
+  /**
+   * Local copy of the Zoho leads (Postgres table zoho_leads), refreshed by the leadMirrorSync job. The Leads page lists,
+   * filters and counts from it instead of reading Zoho live. Zoho stays read-only. enabled=false: always read Zoho live.
+   */
+  leadMirror: z.object({
+    enabled: z.boolean().default(true),
+    /** Leads per Zoho read while syncing (COQL allows at most 200 per call). */
+    pageSize: z.number().int().min(1).max(200).default(200),
+    /** Zoho reads per time window; a window ends before the COQL offset ceiling, the next one starts at the last timestamp read. */
+    windowPages: z.number().int().min(1).max(10).default(10),
+    /** Each incremental sync re-reads leads modified this many minutes before the newest one already copied (late commits). */
+    overlapMinutes: z.number().int().min(0).default(5),
+    /** A full pass (reads every lead, removes the ones deleted in Zoho) runs when the last one is older than this. */
+    reconcileHours: z.number().min(1).default(24),
+    /** The Leads page falls back to reading Zoho live when the last successful sync is older than this. */
+    maxStaleMinutes: z.number().min(1).default(30),
+    /** A full pass never removes more than this share of the copied leads (a Zoho outage must not wipe the copy). */
+    maxDeleteShare: z.number().min(0).max(1).default(0.2),
+  }).prefault({}),
 });
 export type EnrichmentConfig = z.infer<typeof EnrichmentConfig>;
 
