@@ -209,7 +209,9 @@ describe("gate: legal form and customer geography", () => {
       research({ details: { legalForm: "partnership", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never));
     expect(asked.reasons).not.toContain("local_india_only");
     expect(g({ legalForm: "proprietorship", revenueGeography: "india_and_us" }).reasons).not.toContain("local_india_only");
-    expect(g({ legalForm: "proprietorship", revenueGeography: "india_only" }, { usPresence: "likely" }).reasons).not.toContain("local_india_only");
+    const proven = gate(lead(base), research({ details: { legalForm: "proprietorship", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "likely" },
+      verification: { usPresenceSources: ["https://x.com/us-office"] } } as never));
+    expect(proven.reasons).not.toContain("local_india_only");
   });
 });
 
@@ -251,5 +253,26 @@ describe("gate: developer brief phase 1 (tiers + data checks)", () => {
       if (g.priority === "P1") expect(g.tierReason).toMatch(/^Tier A/);
       expect(g.tierReason).toMatch(/^Tier [ABC]:/);
     }
+  });
+});
+
+describe("gate: false-information checks", () => {
+  const base = { title: "Founder", email: "a@acme.com", country: "India", industry: "Software" };
+  it("US presence without a source counts as unknown", async () => {
+    const { withProvenUsPresence } = await import("../../src/core/gate.js");
+    const r = research({ company: { ...research().company, usPresence: "yes" } });
+    expect(withProvenUsPresence(r).company.usPresence).toBe("unknown");
+    const proven = { ...r, verification: { usPresenceSources: ["https://acme.com/contact-us"] } } as never;
+    expect(withProvenUsPresence(proven).company.usPresence).toBe("yes");
+  });
+  it("dead / for-sale website and a different business are held (flagged only on the incorporation track)", () => {
+    const parked = research({ siteCheck: { status: "parked", url: "https://imps.com/", checkedAt: "x" } } as never);
+    expect(gate(lead(base), parked).reasons).toContain("website_not_live");
+    const asked = gate(lead({ ...base, description: "Company registration in U.S." }), parked);
+    expect(asked.reasons).not.toContain("website_not_live");
+    expect(asked.matchedSignals).toContain("website_not_live");
+    const other = research({ company: { ...research().company, summary: "The CRM name 'Facebook' does not match the domain shopx.com" } });
+    expect(gate(lead(base), other).reasons).toContain("company_mismatch");
+    expect(gate(lead(base), research({ company: { ...research().company, identityMatch: "match", summary: "could not confirm the founder" } })).reasons).not.toContain("company_mismatch");
   });
 });

@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-24.legal-form-geo";
+export const RESEARCH_PROMPT_VERSION = "2026-11-24.us-proof-identity";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -158,7 +158,12 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "company.found: false when you cannot identify the company confidently; then keep the other company fields unknown/null.",
     "company.industry: exactly one of the provided industry options (use \"Other\" when none fits), or null.",
     "company.publiclyListed: true only if its shares trade on a stock exchange (it or its parent). Large or listed companies usually have in-house finance teams.",
-    "usPresence / indiaPresence: yes (clear evidence), likely (indirect evidence), no (evidence against), unknown.",
+    "usPresence / indiaPresence: yes (clear evidence), likely (indirect evidence), no (evidence against), unknown. " +
+      "US presence needs CONCRETE proof on a page you found: a US street address, a US (+1) phone number, a US entity record (LLC/Inc/Corp in a state registry) " +
+      "or a US office listed on the company's own site. Serving US clients, a .com domain, USD prices alone or a similarly named US company are NOT proof: use unknown. " +
+      "Put the proving URLs in usPresenceSources; with no URL, say unknown.",
+    "company.identityMatch: match when the company you describe is clearly the lead's company (name, email domain or website agree); " +
+      "mismatch when the name, domain and website point to different businesses (e.g. CRM name 'Facebook' but the domain is a small shop, or the site is a for-sale page); unsure otherwise.",
     "poc.decisionMaker: yes = owner, founder, C-level, MD/director or head of finance who can buy finance services; " +
       "likely = senior finance or operations leader; unlikely = junior, individual contributor or unrelated function; unknown = cannot verify.",
     "If poc.nameUnreadable is true the CRM lost the person's name (shown as ?). Identify them only from poc.emailNameHint " +

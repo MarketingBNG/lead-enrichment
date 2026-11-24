@@ -21,6 +21,8 @@ export const ResearchLlmOutput = z.object({
     signals: z.array(z.string().max(200)).max(5),
     /** Shares listed on a stock exchange (NYSE, NASDAQ, NSE, BSE...). */
     publiclyListed: z.boolean(),
+    /** Does the company found match the lead's company name / email domain / website? mismatch = research found a different business. */
+    identityMatch: z.enum(["match", "mismatch", "unsure"]).optional(),
   }),
   poc: z.object({
     decisionMaker: DmVerdict,
@@ -133,7 +135,7 @@ export interface VerificationCheck {
 }
 import type { FactCheckResult } from "../research/factcheck.js";
 type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
-export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult;
+export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { siteCheck?: import("../research/site-check.js").SiteCheck; decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult;
   /** The contact as found by Apollo's FREE people search (no credit): an independent title source, and whether Apollo has a work email. */
   apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null };
 

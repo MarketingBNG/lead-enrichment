@@ -29,9 +29,11 @@ export function applyTwoSourceRule(o: ResearchLlmData): ResearchLlmData & { chec
   if (o.company.found && (registry || enough(v.companySources))) verified.push("company");
   const presence = (key: "usPresence" | "indiaPresence", urls: string[]) => {
     const val = o.company[key];
-    if (val !== "yes") return val;
-    if (enough(urls)) { verified.push(key); return val; }
-    downgraded.push(key);
+    if (val !== "yes" && val !== "likely") return val;
+    if (val === "yes" && enough(urls)) { verified.push(key); return val; }
+    // No source at all: an unproven claim counts as unknown (no points), one source: likely.
+    if (urls.length === 0) { downgraded.push(key); return "unknown" as const; }
+    if (val === "yes") downgraded.push(key);
     return "likely" as const;
   };
   const usPresence = presence("usPresence", v.usPresenceSources);

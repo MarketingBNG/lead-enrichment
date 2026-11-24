@@ -269,9 +269,25 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.tier-a-strict-1";
+export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity";
+
+/** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
+export function withProvenUsPresence(r: ResearchData): ResearchData {
+  const us = r.company.usPresence;
+  if ((us === "yes" || us === "likely") && !(r.verification?.usPresenceSources ?? []).length) return { ...r, company: { ...r.company, usPresence: "unknown" } };
+  return r;
+}
+
+const MISMATCH = /does not match|doesn't match|could not (confidently )?(identify|confirm|match)|placeholder|not the same (business|company)|unrelated (business|company)|appears unrelated|belongs to (a )?different/i;
+/** Research found a different business than the lead's (or could not tell which one it is). */
+export function companyMismatch(r: ResearchData | undefined): boolean {
+  if (!r) return false;
+  if (r.company.identityMatch) return r.company.identityMatch === "mismatch";
+  return MISMATCH.test(r.company.summary ?? "");
+}
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
+  if (a.research) a = { ...a, research: withProvenUsPresence(a.research) };
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
   const form = parseLeadForm(a.lead);
@@ -361,7 +377,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(companyMismatch(a.research) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -392,6 +408,14 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")
     // Asking us for a US company or US market access is the US link: that is what we sell.
     && !form.services.includes("incorporation") && !form.services.includes("all") && form.reason !== "us_market") reasons.push("local_india_only");
+  // The website does not work or is not theirs (for sale / parked): the company facts cannot be trusted.
+  // Incorporation-track leads are still called (the person asked us for a US company), so it is only flagged there.
+  const site = a.research?.siteCheck?.status;
+  const siteDown = site === "dead" || site === "parked";
+  if (siteDown && !usAsk) reasons.push("website_not_live");
+  // Research described a different business than the lead's: a person checks before anyone relies on it.
+  const mismatch = companyMismatch(a.research);
+  if (mismatch && !usAsk && !individual) reasons.push("company_mismatch");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
   if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");

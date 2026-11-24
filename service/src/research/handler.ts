@@ -11,6 +11,7 @@ import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/pr
 import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage } from "../core/gate.js";
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
+import { checkSite } from "./site-check.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
@@ -112,6 +113,11 @@ async function finish(
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
     decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
+  // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
+  const site = deps.webFetch
+    ? await checkSite(data.company.website ?? (tier0.companyDomain ? `https://${tier0.companyDomain}` : undefined), deps.clock.now(), deps.webFetch).catch(() => undefined)
+    : undefined;
+  if (site) data = { ...data, siteCheck: site };
   const pocHit = findPocHit(await apolloHits, pocName);
   if (pocHit) data = { ...data, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
     ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };

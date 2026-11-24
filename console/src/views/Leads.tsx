@@ -211,10 +211,12 @@ export const REASON_LABEL: Record<string, string> = {
   generic_company: "generic company name (e.g. Self Employed) with a business domain: check",
   domain_mismatch: "website does not match the company name: check",
   local_india_only: "not a fit: small local business selling only in India, no US link",
+  website_not_live: "website does not load or is for sale",
+  company_mismatch: "research found a different business than the lead's: check who this is",
 };
 export const SIGNAL_LABEL: Record<string, string> = {
   bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
-  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
+  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", website_not_live: "Website down", website_coming_soon: "Site coming soon", company_mismatch: "Company unclear", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
   us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",
   referral_partner: "Referral partner (CA / lawyer)",
 };
@@ -236,7 +238,7 @@ const REASON_SHORT: Record<string, string> = {
   junk_lead: "Junk lead", company_inactive: "Company closed", fact_check_failed: "Facts wrong",
   needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
   visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
-  no_contact: "No contact", generic_company: "Generic company", domain_mismatch: "Wrong website", local_india_only: "Local, India only",
+  no_contact: "No contact", generic_company: "Generic company", domain_mismatch: "Wrong website", local_india_only: "Local, India only", website_not_live: "Website down", company_mismatch: "Company unclear",
 };
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");

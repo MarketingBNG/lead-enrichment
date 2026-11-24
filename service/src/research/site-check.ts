@@ -1,0 +1,53 @@
+/**
+ * Free check that a lead's website is a real, live company site (no AI call):
+ *   dead        = the domain does not resolve, the connection fails, or the server answers 404/410/5xx
+ *   parked      = a "domain for sale" / parking page (the company does not own or use it)
+ *   coming_soon = a "launching soon" / under-construction placeholder (a brand-new business)
+ *   live        = anything else
+ *   unknown     = the check could not decide (timeout, bot wall, 403)
+ */
+export type SiteStatus = "live" | "dead" | "parked" | "coming_soon" | "unknown";
+export interface SiteCheck { status: SiteStatus; url: string; httpStatus?: number; checkedAt: string; note?: string }
+
+const PARKED = /domain (name )?(is |may be )?for sale|buy this domain|this domain (is|may be) for sale|make an offer|parked (free|domain)|domain parking|sedoparking|parkingcrew|bodis\.com|afternic|dan\.com\/buy|hugedomains|godaddy\.com\/domainsearch|is available for purchase/i;
+const COMING_SOON = /coming soon|launching soon|under construction|site is under maintenance|opening soon|website is coming|stay tuned/i;
+
+export function normalizeSiteUrl(website: string | null | undefined): string | undefined {
+  const w = (website ?? "").trim();
+  if (!w || /\s/.test(w)) return undefined;
+  const url = /^https?:\/\//i.test(w) ? w : `https://${w}`;
+  try { const u = new URL(url); return u.hostname.includes(".") ? u.toString() : undefined; } catch { return undefined; }
+}
+
+/** Classify a fetched page (exported for tests). */
+export function classifyPage(httpStatus: number, html: string): SiteStatus {
+  if (httpStatus === 404 || httpStatus === 410 || httpStatus >= 500) return "dead";
+  if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429) return "unknown";
+  const text = html.slice(0, 200_000);
+  if (PARKED.test(text)) return "parked";
+  // A placeholder: the phrase is there and the page has almost no other content.
+  const visible = text.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (COMING_SOON.test(visible) && visible.length < 1500) return "coming_soon";
+  return "live";
+}
+
+export async function checkSite(website: string | null | undefined, now: Date, fetchFn: typeof fetch = fetch, timeoutMs = 10_000): Promise<SiteCheck | undefined> {
+  const url = normalizeSiteUrl(website);
+  if (!url) return undefined;
+  const at = now.toISOString();
+  const get = async (u: string) => fetchFn(u, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; SalesOS site check)", accept: "text/html" } });
+  try {
+    let res: Response;
+    try { res = await get(url); } catch (e) {
+      // https failed (bad certificate, no TLS): try plain http once before calling it dead.
+      if (url.startsWith("https://")) res = await get(url.replace(/^https:/, "http:")); else throw e;
+    }
+    const html = (res.headers.get("content-type") ?? "").includes("html") || !res.headers.get("content-type") ? await res.text().catch(() => "") : "";
+    return { status: classifyPage(res.status, html), url, httpStatus: res.status, checkedAt: at };
+  } catch (err) {
+    const msg = err instanceof Error ? `${err.name}: ${(err as { cause?: { code?: string } }).cause?.code ?? err.message}` : String(err);
+    // Timeouts are inconclusive; DNS / refused / reset mean nobody runs a site there.
+    const timeout = /timeout|abort/i.test(msg);
+    return { status: timeout ? "unknown" : "dead", url, checkedAt: at, note: msg.slice(0, 160) };
+  }
+}
