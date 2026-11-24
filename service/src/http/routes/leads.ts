@@ -34,6 +34,8 @@ export const STALE_DAYS = 30;
 const newestFirst = (ids: string[]) => /^\d+$/.test(ids[0] ?? "") ? [...ids].sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : BigInt(b) < BigInt(a) ? -1 : 0)) : ids;
 /** With a Sales-OS-side filter on, read at most this many Zoho pages (200 leads each) per request. */
 const MAX_SCAN = 10;
+/** Tab counts read at most this many Zoho pages of 200 (10,000 leads); beyond that the counts are marked as capped. */
+const COUNT_MAX_PAGES = 50;
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 /** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
 export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
@@ -90,7 +92,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -114,22 +116,24 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
     // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
     const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup);
-    const keep = (i: Row): boolean => {
+    /** Same rule for the list and for the tab counts (counts call it once per tab). */
+    const keepFor = (i: Row, gate: string | undefined): boolean => {
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
-      if ((q.gate === "pass" || q.gate === "hold" || q.gate === "stale") && i.research.gate !== (q.gate === "stale" ? "pass" : q.gate)) return false;
-      if (q.gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
-      if (q.gate === "stale" && !i.stale) return false;
-      if (q.gate === "pending" && i.research.status !== "requested") return false;
-      if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
-      if (q.gate === "none" && i.research.status !== "none") return false;
-      if (q.gate === "todo" && !(i.research.gate === "hold" && !i.research.reviewed)) return false;
+      if ((gate === "pass" || gate === "hold" || gate === "stale") && i.research.gate !== (gate === "stale" ? "pass" : gate)) return false;
+      if (gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
+      if (gate === "stale" && !i.stale) return false;
+      if (gate === "pending" && i.research.status !== "requested") return false;
+      if (gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
+      if (gate === "none" && i.research.status !== "none") return false;
+      if (gate === "todo" && !(i.research.gate === "hold" && !i.research.reviewed)) return false;
       if (tierP && i.research.priority !== tierP) return false;
       if (q.service && !(i.form.services as string[]).includes(q.service)) return false;
       if (q.source && i.form.source !== q.source) return false;
       if (q.followup === "due" && !i.followUp.due) return false;
       return true;
     };
+    const keep = (i: Row): boolean => keepFor(i, q.gate);
     type Row = Awaited<ReturnType<typeof decorate>>[number];
     // Zoho Calls per lead (one batched read per 50 leads). Any failure just means "no call data" for the page.
     async function callTimes(ids: string[]): Promise<Record<string, string[]>> {
@@ -188,6 +192,24 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const booked = all.some((t) => Date.parse(t) > now.getTime());
         return { ...r, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
       });
+    }
+    // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
+    // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.
+    if (q.counts === "1") {
+      const tabs = ["pass", "stale", "hold", "review", "pending", "none", ""] as const;
+      const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
+      let offset = 0, more = true, pages = 0;
+      while (more && pages < COUNT_MAX_PAGES) {
+        const offsets = Array.from({ length: Math.min(4, COUNT_MAX_PAGES - pages) }, (_, i) => offset + i * 200);
+        const got = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...base, cursor: String(o), limit: 200 })));
+        for (const r of got) {
+          pages++;
+          for (const row of await decorate(r.items)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+          if (!r.nextCursor) { more = false; break; }
+        }
+        offset += offsets.length * 200;
+      }
+      return { counts, capped: more };
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.

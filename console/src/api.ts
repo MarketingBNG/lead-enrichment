@@ -84,6 +84,12 @@ export const api = {
     const s = p.toString();
     return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
   },
+  /** Per-tab counts for the same filters as listLeads (gate and cursor ignored). capped = more than 10,000 leads matched. */
+  leadCounts: (q: { search?: string; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" } = {}) => {
+    const p = new URLSearchParams({ counts: "1" });
+    for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+    return request<{ counts: Record<"pass" | "stale" | "hold" | "review" | "pending" | "none" | "all", number>; capped: boolean }>("GET", `/sapi/leads?${p.toString()}`);
+  },
   reviewHeld: (id: string, decision: "approve" | "reject", note?: string) =>
     request<{ status: string }>("POST", `/sapi/leads/${enc(id)}/review`, { decision, ...(note ? { note } : {}) }),
   getLead: (id: string) => request<LeadDetail>("GET", `/sapi/leads/${enc(id)}`),

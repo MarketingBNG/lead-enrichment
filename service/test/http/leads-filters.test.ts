@@ -19,6 +19,20 @@ function setup() {
 }
 const ids = (r: { json(): { items: { id: string }[] } }) => r.json().items.map((i) => i.id).sort();
 
+describe("leads tab counts follow the filters", () => {
+  it("counts change with the date and owner filters", async () => {
+    const t = setup();
+    const mgr = await t.login("mgr_1");
+    const c = async (qs: string) => (await t.app.inject({ method: "GET", url: `/api/leads?counts=1${qs}`, cookies: mgr })).json();
+    expect((await c("")).counts.all).toBe(3);
+    expect((await c("")).counts.none).toBe(3);
+    expect((await c("&from=2026-11-17&to=2026-11-17")).counts.all).toBe(1);
+    expect((await c("&owner=rep_1")).counts.all).toBe(2);
+    expect((await c("&gate=pass")).counts.all).toBe(3); // the tab itself does not change the counts
+    expect((await c("")).capped).toBe(false);
+  });
+});
+
 describe("leads list: Zoho created date, owner", () => {
   it("filters by created day in India time and shows the owner's name", async () => {
     const t = setup();

@@ -570,13 +570,15 @@ export function LeadsPage({ me }: { me: Me }) {
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const ov = useAsync(() => api.overview(), []);
-  const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); };
+  const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); counts.reload(); };
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
   usePollWhile(running, reloadAll);
   const set = (f: Filters) => { setCursors([]); setApplied(f); };
   const tab = applied.gate ?? "";
-  const count = (k: "" | GateFilter) => (k === "pass" ? ov.data?.passed : k === "hold" ? ov.data?.held : k === "pending" ? ov.data?.researching
-    : k === "review" ? (ov.data?.reasons?.find((x) => x.reason === "needs_review")?.count ?? 0) : undefined);
+  // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
+  const { gate: _g, ...countFilters } = applied;
+  const counts = useAsync(() => api.leadCounts(countFilters), [JSON.stringify(countFilters)]);
+  const count = (k: "" | GateFilter): number | undefined => (counts.loading ? undefined : counts.data?.counts[(k || "all") as keyof typeof counts.data.counts]);
 
   const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? "Owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
@@ -605,9 +607,10 @@ export function LeadsPage({ me }: { me: Me }) {
         {TABS.map((t) => {
           const active = tab === t.key, c = count(t.key);
           return (
-            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? "Count for this month" : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
+            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
-              {t.label}{c !== undefined && <span className="ml-1.5 tabular-nums opacity-60">{c.toLocaleString()}</span>}
+              {t.label}{c !== undefined ? <span className="ml-1.5 tabular-nums opacity-60">{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
+                : counts.loading ? <span className="ml-1.5 inline-block h-3 w-6 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
             </button>
           );
         })}
