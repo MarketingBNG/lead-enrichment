@@ -1,0 +1,194 @@
+/**
+ * Lead allocation (developer brief §4–5): pure rules. Which row a lead uses, who in the row gets it (skipping reps who
+ * are inactive, in a meeting or at their open-lead limit), the call timers, and what the SLA sweep should do next.
+ * No Zoho writes here: assignment lives in Sales OS; the Zoho owner is only synced after a manager approves.
+ */
+
+export type Tier = "A" | "B" | "C";
+export type LeadType = "direct" | "form" | "canada" | "us_tax" | "meta" | "linkedin" | "website" | "other";
+export type RepStatus = "active" | "leave" | "meeting";
+export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
+
+export interface Rep {
+  key: string;
+  name: string;
+  /** Matched to the signed-in user (email) and to Zoho users (id) for the Owner sync. */
+  email?: string;
+  zohoUserId?: string;
+  status: RepStatus;
+  /** Max open (not yet called) leads per tier; 0 = no limit. */
+  limits: Record<Tier, number>;
+}
+export interface AllocRow {
+  id: string;
+  label: string;
+  tiers: Tier[];
+  types: LeadType[];
+  reps: string[];
+  /** Minutes to first call; reassign when no call by reassignMin. 0/0 = same day (end of the business day). */
+  firstCallMin: number;
+  reassignMin: number;
+  /** Equal turns among the reps (Tier C) instead of first-in-row. */
+  roundRobin?: boolean;
+}
+export interface AllocConfig { version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean }
+
+export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "unknown_rep" | "missed" }
+export interface AllocEvent {
+  at: string;
+  kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync";
+  rep?: string;
+  rowId?: string;
+  skipped?: Skip[];
+  by?: string;
+  reason?: string;
+  detail?: string;
+}
+export interface Assignment {
+  leadId: string;
+  leadName?: string;
+  company?: string;
+  tier: Tier;
+  tierReason?: string;
+  leadType: LeadType;
+  rowId: string | null;
+  /** null = manager queue (everyone in the row was skipped). */
+  rep: string | null;
+  createdAt?: string;
+  assignedAt: string;
+  slaDueAt: string;
+  reassignAt: string;
+  firstCallAt?: string;
+  /** A call was placed and the outcome has not been picked yet: the rep must pick one before the next lead. */
+  outcomePending?: boolean;
+  outcome?: CallOutcome;
+  callbackAt?: string;
+  closed?: boolean;
+  /** Reps who already missed this lead (never given it again). */
+  missedBy: string[];
+  warned: { rep?: boolean; manager?: boolean };
+  overrides: number;
+  zohoOwnerSynced?: string;
+  log: AllocEvent[];
+  calls: Array<{ id: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" }>;
+}
+
+const R = (key: string, name: string): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 } });
+/** Defaults from the brief (CFO3 conversion report, Aug–Oct 2026). Editable from Ops; stored in Sales OS. */
+export function defaultAllocConfig(): AllocConfig {
+  return {
+    version: 1, enabled: false, cursor: {}, // off until a manager fills in emails and switches it on
+    reps: [R("sadhana", "Sadhana"), R("nafis", "Nafis Sir"), R("ravi", "Ravi"), R("prateek", "Prateek"), R("hardik", "Hardik"),
+      R("kansingh", "KanSingh"), R("hemlata", "Hemlata"), R("madhu", "Madhu"), R("nikhil", "Nikhil")],
+    rows: [
+      { id: "a_direct", label: "Tier A direct enquiry / big deal", tiers: ["A"], types: ["direct"], reps: ["sadhana", "nafis", "prateek", "ravi"], firstCallMin: 5, reassignMin: 30 },
+      { id: "ab_canada", label: "Canada", tiers: ["A", "B"], types: ["canada"], reps: ["ravi", "hardik"], firstCallMin: 5, reassignMin: 30 },
+      { id: "ab_ustax", label: "US tax (ITIN, 5472, FBAR, 1120)", tiers: ["A", "B"], types: ["us_tax"], reps: ["ravi", "kansingh"], firstCallMin: 5, reassignMin: 30 },
+      { id: "a_form", label: "Tier A form lead", tiers: ["A"], types: ["form", "meta", "linkedin", "website", "other"], reps: ["prateek", "madhu", "ravi", "kansingh"], firstCallMin: 5, reassignMin: 30 },
+      { id: "b_meta", label: "Tier B Meta", tiers: ["B"], types: ["meta"], reps: ["ravi", "prateek", "madhu", "kansingh"], firstCallMin: 15, reassignMin: 45 },
+      { id: "b_linkedin", label: "Tier B LinkedIn", tiers: ["B"], types: ["linkedin"], reps: ["madhu", "prateek", "hemlata"], firstCallMin: 15, reassignMin: 45 },
+      { id: "b_website", label: "Tier B website / landing page", tiers: ["B"], types: ["website", "form", "direct", "other"], reps: ["sadhana", "madhu"], firstCallMin: 15, reassignMin: 45 },
+      { id: "c_all", label: "Tier C", tiers: ["C"], types: ["direct", "form", "canada", "us_tax", "meta", "linkedin", "website", "other"], reps: ["hemlata", "hardik", "nikhil"], firstCallMin: 0, reassignMin: 0, roundRobin: true },
+    ],
+  };
+}
+
+export interface LeadFacts { tier: Tier; source?: string; services: string[]; text: string; bigDeal?: boolean; bigCompanyLinkedin?: boolean }
+const US_TAX = /\b(itin|5472|fbar|1120|1040|us tax|irs)\b/i;
+/** Lead type from the source and form (direct enquiry beats channel; Canada and US tax are specialist rows). */
+export function leadTypeOf(f: LeadFacts): LeadType {
+  const src = (f.source ?? "").toLowerCase();
+  if (f.services.includes("canada")) return "canada";
+  if (US_TAX.test(f.text) && !f.services.includes("incorporation")) return "us_tax";
+  if (/call|phone|calendly|e-?mail|referr/.test(src) || f.bigDeal || f.bigCompanyLinkedin) return "direct";
+  if (/meta|facebook|instagram/.test(src)) return "meta";
+  if (/linkedin/.test(src)) return "linkedin";
+  if (/website|landing|google|seo/.test(src)) return "website";
+  return src ? "other" : "form";
+}
+
+export function rowFor(cfg: AllocConfig, tier: Tier, type: LeadType): AllocRow | null {
+  return cfg.rows.find((r) => r.tiers.includes(tier) && r.types.includes(type)) ?? cfg.rows.find((r) => r.tiers.includes(tier)) ?? null;
+}
+
+/** Pick the rep: first eligible in row order (or next in equal turns), with every skipped rep and why. */
+export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Record<string, Record<Tier, number>>, exclude: string[] = []):
+  { rep: string | null; skipped: Skip[]; cursor?: number } {
+  const skipped: Skip[] = [];
+  const reps = new Map(cfg.reps.map((r) => [r.key, r]));
+  const n = row.reps.length;
+  const start = row.roundRobin ? (cfg.cursor[row.id] ?? 0) % Math.max(n, 1) : 0;
+  for (let i = 0; i < n; i++) {
+    const idx = (start + i) % n;
+    const key = row.reps[idx]!;
+    const r = reps.get(key);
+    if (!r) { skipped.push({ rep: key, why: "unknown_rep" }); continue; }
+    if (exclude.includes(key)) { skipped.push({ rep: key, why: "missed" }); continue; }
+    if (r.status === "leave") { skipped.push({ rep: key, why: "leave" }); continue; }
+    if (r.status === "meeting") { skipped.push({ rep: key, why: "meeting" }); continue; }
+    const lim = r.limits[tier] ?? 0;
+    if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) { skipped.push({ rep: key, why: "at_limit" }); continue; }
+    return { rep: key, skipped, ...(row.roundRobin ? { cursor: (idx + 1) % n } : {}) };
+  }
+  return { rep: null, skipped };
+}
+
+/** Same-day rows: due at 7 pm IST today (or tomorrow when assigned after 6 pm). */
+export function timers(row: AllocRow | null, now: Date): { slaDueAt: string; reassignAt: string } {
+  if (!row || (row.firstCallMin === 0 && row.reassignMin === 0)) {
+    const ist = new Date(now.getTime() + 5.5 * 3600_000);
+    const end = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 19, 0) - 5.5 * 3600_000;
+    const due = new Date(now.getTime() > end - 3600_000 ? end + 86_400_000 : end).toISOString();
+    return { slaDueAt: due, reassignAt: due };
+  }
+  return { slaDueAt: new Date(now.getTime() + row.firstCallMin * 60_000).toISOString(), reassignAt: new Date(now.getTime() + row.reassignMin * 60_000).toISOString() };
+}
+
+/** Open = assigned, not closed, no call yet (what counts toward a rep's limit and the SLA). */
+export const isOpen = (a: Assignment) => !a.closed && !a.firstCallAt && !!a.rep;
+export function openCounts(all: Assignment[]): Record<string, Record<Tier, number>> {
+  const out: Record<string, Record<Tier, number>> = {};
+  for (const a of all) if (isOpen(a)) { const c = (out[a.rep!] ??= { A: 0, B: 0, C: 0 }); c[a.tier]++; }
+  return out;
+}
+
+/** What the sweep must do for one assignment right now. */
+export function slaAction(a: Assignment, now: Date): "none" | "warn_rep" | "warn_manager" | "reassign" {
+  if (!isOpen(a)) return "none";
+  const t0 = Date.parse(a.assignedAt), t1 = Date.parse(a.reassignAt), t = now.getTime();
+  if (t >= t1) return "reassign";
+  const frac = (t - t0) / Math.max(1, t1 - t0);
+  if (frac >= 0.8 && !a.warned.manager) return "warn_manager";
+  if (frac >= 0.5 && !a.warned.rep) return "warn_rep";
+  return "none";
+}
+
+/** Speed-to-lead and misses per rep and tier (phase 4 reports). */
+export function speedReport(all: Assignment[], sinceIso: string) {
+  const rows = new Map<string, { rep: string; tier: Tier; leads: number; called: number; withinSla: number; totalMin: number; misses: number; overrides: number }>();
+  const get = (rep: string, tier: Tier) => { const k = `${rep}|${tier}`; let r = rows.get(k); if (!r) rows.set(k, r = { rep, tier, leads: 0, called: 0, withinSla: 0, totalMin: 0, misses: 0, overrides: 0 }); return r; };
+  const weekly = new Map<string, Record<string, number>>();
+  for (const a of all) {
+    if (a.assignedAt < sinceIso) continue;
+    for (const e of a.log) {
+      if (e.kind === "miss" && e.rep) {
+        get(e.rep, a.tier).misses++;
+        const d = new Date(e.at); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+        const wk = d.toISOString().slice(0, 10); const w = weekly.get(wk) ?? {}; w[e.rep] = (w[e.rep] ?? 0) + 1; weekly.set(wk, w);
+      }
+    }
+    if (!a.rep) continue;
+    const r = get(a.rep, a.tier);
+    r.leads++; r.overrides += a.log.filter((e) => e.kind === "override").length;
+    if (a.firstCallAt) {
+      r.called++;
+      const start = Date.parse(a.createdAt ?? a.assignedAt);
+      r.totalMin += Math.max(0, (Date.parse(a.firstCallAt) - start) / 60_000);
+      if (a.firstCallAt <= a.slaDueAt) r.withinSla++;
+    }
+  }
+  return {
+    byRepTier: [...rows.values()].map((r) => ({ ...r, avgMinToFirstCall: r.called ? Math.round(r.totalMin / r.called) : null, pctWithinSla: r.leads ? Math.round((r.withinSla / r.leads) * 100) : null })),
+    missesByWeek: [...weekly.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([week, byRep]) => ({ week, byRep })),
+  };
+}

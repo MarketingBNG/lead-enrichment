@@ -1,0 +1,158 @@
+/**
+ * Lead allocation, call timers and dialer (developer brief §4–6).
+ *   GET  /api/allocation/config                 rows, reps, limits, timers          manager, ops_admin
+ *   PUT  /api/allocation/config                 replace them                        ops_admin, manager
+ *   POST /api/allocation/reps/:key/status       active | leave | meeting            the rep, manager, ops_admin
+ *   GET  /api/allocation/board                  live board: open leads per rep, at risk, at limit, manager queue
+ *   GET  /api/allocation/mine                   the signed-in rep's queue (timer order) and callbacks
+ *   GET  /api/allocation/lead/:id               assignment + log for the lead card
+ *   POST /api/allocation/lead/:id/assign        manager override {rep, reason}
+ *   POST /api/allocation/lead/:id/call          click-to-call (logs the call, returns the dial link)
+ *   POST /api/allocation/lead/:id/outcome       {outcome, callbackAt?}
+ *   POST /api/allocation/lead/:id/zoho-owner    write the rep as Zoho Lead Owner (manager-approved)
+ *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
+ *   POST /api/allocation/run                    run the sweep now                    ops_admin
+ */
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { requireRole } from "../auth.js";
+import { HttpError, type RouteCtx } from "../types.js";
+import { user } from "./access.js";
+import { isOpen, openCounts, slaAction, speedReport, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import {
+  allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+} from "../../services/allocation.js";
+
+const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
+const STATUSES: RepStatus[] = ["active", "leave", "meeting"];
+const TIERS: Tier[] = ["A", "B", "C"];
+const fail = (e: unknown): never => {
+  const st = (e as { status?: number }).status;
+  if (st) throw new HttpError(st, (e as Error).message);
+  throw e;
+};
+const by = (req: FastifyRequest) => { const u = user(req); return u.name ?? u.email ?? u.id; };
+
+function validConfig(c: unknown): c is AllocConfig {
+  const x = c as AllocConfig;
+  if (!x || !Array.isArray(x.reps) || !Array.isArray(x.rows)) return false;
+  const keys = new Set(x.reps.map((r) => r.key));
+  return x.reps.every((r) => typeof r.key === "string" && r.key && typeof r.name === "string" && STATUSES.includes(r.status) && TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0))
+    && x.rows.every((r) => typeof r.id === "string" && Array.isArray(r.reps) && r.reps.every((k) => keys.has(k)) && r.tiers.every((t) => TIERS.includes(t))
+      && Number.isFinite(r.firstCallMin) && Number.isFinite(r.reassignMin) && r.firstCallMin >= 0 && r.reassignMin >= r.firstCallMin);
+}
+
+export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
+  const { deps } = ctx;
+  const mgr = { preHandler: requireRole("manager", "ops_admin") };
+
+  api.get("/allocation/config", mgr, async () => loadConfig(deps));
+  api.put<{ Body: AllocConfig }>("/allocation/config", mgr, async (req) => {
+    const cur = await loadConfig(deps);
+    const next = { ...req.body, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
+    if (!validConfig(next)) throw new HttpError(400, "invalid_config", { message: "Every row needs known reps, tiers A/B/C and reassign time ≥ first-call time; every rep needs a status and limits." });
+    await saveConfig(deps, next);
+    return next;
+  });
+
+  api.post<{ Params: { key: string }; Body: { status: RepStatus } }>("/allocation/reps/:key/status", async (req) => {
+    const cfg = await loadConfig(deps);
+    const u = user(req);
+    const self = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    if (self !== req.params.key && u.role !== "manager" && u.role !== "ops_admin") throw new HttpError(403, "forbidden");
+    if (!STATUSES.includes(req.body?.status)) throw new HttpError(400, "invalid_status");
+    const r = cfg.reps.find((x) => x.key === req.params.key);
+    if (!r) throw new HttpError(404, "unknown_rep");
+    r.status = req.body.status;
+    await saveConfig(deps, cfg);
+    return r;
+  });
+
+  api.get("/allocation/board", mgr, async () => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const list = Object.values(all);
+    const now = deps.clock.now();
+    const counts = openCounts(list);
+    return {
+      reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
+        atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]) })),
+      atRisk: list.filter((a) => isOpen(a) && (slaAction(a, now) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      managerQueue: list.filter((a) => !a.rep && !a.closed),
+      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
+    };
+  });
+
+  api.get("/allocation/mine", async (req) => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const u = user(req);
+    const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    if (!key) return { rep: null, status: null, open: [], callbacks: [], outcomePending: [] };
+    const mine = Object.values(all).filter((a) => a.rep === key && !a.closed);
+    return {
+      rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null,
+      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      outcomePending: mine.filter((a) => a.outcomePending),
+      callbacks: mine.filter((a) => a.outcome === "callback" && a.callbackAt).sort((a, b) => a.callbackAt!.localeCompare(b.callbackAt!)),
+    };
+  });
+
+  api.get<{ Params: { id: string } }>("/allocation/lead/:id", async (req) => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const a = all[req.params.id];
+    return a ? { ...a, repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null } : null;
+  });
+
+  api.post<{ Params: { id: string }; Body: { rep: string; reason: string } }>("/allocation/lead/:id/assign", mgr, async (req) => {
+    const reason = String(req.body?.reason ?? "").trim();
+    if (reason.length < 3) throw new HttpError(400, "reason_required", { message: "Say why you are reassigning this lead." });
+    return overrideAssignment(deps, req.params.id, String(req.body?.rep ?? ""), by(req), reason.slice(0, 500)).catch(fail);
+  });
+
+  api.post<{ Params: { id: string } }>("/allocation/lead/:id/call", async (req, reply) => {
+    const cfg = await loadConfig(deps);
+    const u = user(req);
+    const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    const r = await startCall(deps, req.params.id, key);
+    if (r.status === "outcome_pending") return reply.code(409).send({ ...r, message: "Pick the outcome of your last call first." });
+    return r;
+  });
+
+  api.post<{ Params: { id: string }; Body: { outcome: CallOutcome; callbackAt?: string } }>("/allocation/lead/:id/outcome", async (req) => {
+    if (!OUTCOMES.includes(req.body?.outcome)) throw new HttpError(400, "invalid_outcome");
+    return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt).catch(fail);
+  });
+
+  api.post<{ Params: { id: string } }>("/allocation/lead/:id/zoho-owner", mgr, async (req) => syncZohoOwner(deps, req.params.id, by(req)).catch(fail));
+
+  api.get<{ Querystring: { days?: string } }>("/allocation/report", mgr, async (req) => {
+    const days = Math.min(365, Math.max(1, parseInt(req.query.days ?? "30", 10) || 30));
+    const since = new Date(deps.clock.now().getTime() - days * 86_400_000).toISOString();
+    const list = Object.values(await loadAll(deps));
+    const outcomes: Record<string, Record<string, number>> = {};
+    for (const a of list) if (a.assignedAt >= since && a.outcome) { const k = `${a.rep ?? "-"}|${a.tier}`; (outcomes[k] ??= {})[a.outcome] = ((outcomes[k] ??= {})[a.outcome] ?? 0) + 1; }
+    return { days, ...speedReport(list, since), outcomes: Object.entries(outcomes).map(([k, v]) => { const [rep, tier] = k.split("|"); return { rep, tier, ...v }; }) };
+  });
+
+  api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
+}
+
+/** Dialer call-log webhook (any provider): header x-dialer-secret; body {leadId, callId, startedAt?, durationSec?, recordingUrl?, rep?}. */
+export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps"]): void {
+  app.post<{ Body: Record<string, unknown> }>("/dialer", async (req, reply) => {
+    const secret = deps.env.DIALER_WEBHOOK_SECRET;
+    if (!secret || req.headers["x-dialer-secret"] !== secret) return reply.code(401).send({ error: "unauthorized" });
+    const b = req.body ?? {};
+    const leadId = String(b.leadId ?? b.lead_id ?? b.CustomField ?? "");
+    const callId = String(b.callId ?? b.call_id ?? b.CallSid ?? "");
+    if (!leadId || !callId) return reply.code(400).send({ error: "leadId_and_callId_required" });
+    const dur = Number(b.durationSec ?? b.duration ?? b.DialCallDuration);
+    const ok = await recordDialerCall(deps, {
+      leadId, callId,
+      ...(typeof b.startedAt === "string" ? { startedAt: new Date(b.startedAt).toISOString() } : {}),
+      ...(Number.isFinite(dur) ? { durationSec: dur } : {}),
+      ...(typeof (b.recordingUrl ?? b.RecordingUrl) === "string" ? { recordingUrl: String(b.recordingUrl ?? b.RecordingUrl) } : {}),
+      ...(typeof b.rep === "string" ? { rep: b.rep } : {}),
+    });
+    return reply.code(ok ? 200 : 404).send({ ok });
+  });
+}

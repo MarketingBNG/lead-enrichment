@@ -331,6 +331,12 @@ export const EnvConfig = z.object({
   VERIFY_LLM_MODEL: z.string().optional(),
   // Alerts
   ALERT_WEBHOOK_URL: z.string().optional(),
+  // Dialer (brief §5): call logs arrive at POST /webhooks/dialer with header x-dialer-secret.
+  DIALER_WEBHOOK_SECRET: z.string().optional(),
+  /** Click-to-call URL template for the chosen dialer, e.g. https://dialer.example/call?to={phone}&agent={rep}. Unset: tel: link. */
+  DIALER_CLICK_TO_CALL_URL: z.string().optional(),
+  /** Console address for links in rep notifications. */
+  CONSOLE_BASE_URL: z.string().default("https://leads.usaindiacfo.us"),
 }).superRefine((e, ctx) => {
   if (e.NODE_ENV === "production" && !e.SERVICE_SHARED_SECRET) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["SERVICE_SHARED_SECRET"], message: "SERVICE_SHARED_SECRET is required in production" });

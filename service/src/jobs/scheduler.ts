@@ -9,8 +9,9 @@ import { sweepSends } from "../services/send.js";
 import { enrichmentBackfill, newLeadsSync } from "./enrichment.js";
 import { activeEnrichers } from "../enrichment/orchestrator.js";
 import { researchAudit } from "../research/audit.js";
+import { allocationSweep } from "../services/allocation.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -21,6 +22,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   newLeadsSync,
   enrichmentBackfill,
   researchAudit: (d) => researchAudit(d),
+  allocationSweep: (d) => allocationSweep(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -34,6 +36,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   enrichmentBackfill: 60 * 60_000,
   // Checked daily; acts at most once a week (see research/audit.ts).
   researchAudit: 24 * 60 * 60_000,
+  // Every minute: assign new Ready leads and run the call timers (Tier A first call is 5 minutes).
+  allocationSweep: 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */

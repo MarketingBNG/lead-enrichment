@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AssignmentCard } from "./Calls";
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
@@ -434,7 +435,7 @@ function ContactCell({ lead }: { lead: LeadRow }) {
 const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
 
 /** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
-function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; row?: LeadRow; usage?: EnrichmentUsage; onChanged: () => void; inline?: boolean }) {
+function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = false }: { id: string; row?: LeadRow; usage?: EnrichmentUsage; onChanged: () => void; inline?: boolean; canManage?: boolean }) {
   const Title = inline ? "h2" : DialogTitle;
   const Desc = inline ? "p" : DialogDescription;
   const d = useAsync(() => api.getLead(id), [id]);
@@ -458,6 +459,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
             <a href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
           </Button>
         </div>
+        <AssignmentCard leadId={id} canManage={canManage} />
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
         <ResearchPanel rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
@@ -688,7 +690,7 @@ export function LeadsPage({ me }: { me: Me }) {
       </nav>
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
         <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0">
-          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} />}
+          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={me.role !== "salesperson"} />}
         </DialogContent>
       </Dialog>
     </section>
