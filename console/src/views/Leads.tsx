@@ -508,6 +508,21 @@ const fmtDay = (iso?: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 };
+const fmtTime = (iso?: string) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+};
+/** Zoho lead status as sales calls it: Untouched / CNR / Dead (others shown as Zoho names them). */
+const ZOHO_STATUS: Record<string, { label: string; tone: "info" | "warn" | "neutral" }> = {
+  "Untouched Lead": { label: "Untouched", tone: "info" }, "Not Reachable": { label: "CNR", tone: "warn" }, "Dead Lead": { label: "Dead", tone: "neutral" },
+};
+function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: string; status: string | null } }) {
+  const raw = lead.rawStatus ?? lead.legacyStatus ?? lead.status ?? "";
+  if (!raw) return null;
+  const s = ZOHO_STATUS[raw] ?? { label: raw, tone: "neutral" as const };
+  return <span title={`Zoho status: ${raw}`}><Badge tone={s.tone}>{s.label}</Badge></span>;
+}
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
@@ -698,6 +713,7 @@ export function LeadsPage({ me }: { me: Me }) {
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
                         <div className="truncate text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
+                        {l.createdAt && <div className="truncate text-xs tabular-nums text-muted-foreground sm:hidden">{new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}, {fmtTime(l.createdAt)}</div>}
                       </div>
                     </div>
                   </TableCell>
@@ -713,6 +729,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <ZohoStatus lead={l} />
                       <Verdict research={l.research} />
                       {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
                       {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}
@@ -727,7 +744,8 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
                     {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>
-                  <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}</TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}
+                    {l.createdAt && <div className="text-xs text-muted-foreground">{fmtTime(l.createdAt)} IST</div>}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
