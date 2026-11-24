@@ -92,7 +92,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -104,7 +104,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
       ...(from ? { createdAfter: from } : {}),
       ...(to ? { createdBefore: to } : {}),
-      order: "created_desc" as const,
+      order: (q.sort === "oldest" ? "created_asc" : "created_desc") as "created_desc" | "created_asc",
     };
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
@@ -213,9 +213,26 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
+    // Tier / score / timer order needs Sales OS data, so those sorts list researched leads from Sales OS (any gate when no tab).
+    const dbSort = q.sort === "tier" || q.sort === "score" || q.sort === "timer";
     const dbGate = q.gate === "stale" ? "pass" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
-    if ((dbGate || tierP) && (!q.cursor || q.cursor.startsWith("db:"))) {
-      const all = newestFirst(await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) }));
+    if ((dbGate || tierP || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
+      const f: { gate?: "hold" | "pass" | "pending" | "review" | "todo"; priority?: string } = { ...(dbGate ? { gate: dbGate as "pass" } : {}), ...(tierP ? { priority: tierP } : {}) };
+      const byScore = await deps.stores.research.leadIdsByGate(f);
+      let all: string[];
+      if (q.sort === "score") all = byScore;
+      else if (q.sort === "tier") {
+        const set = new Set(byScore);
+        const parts = await Promise.all((tierP ? [tierP] : ["P1", "P2", "P3"]).map((p) => deps.stores.research.leadIdsByGate({ ...f, priority: p })));
+        const seen = new Set<string>();
+        all = [...parts.flatMap((ids) => newestFirst(ids.filter((id) => set.has(id)))), ...newestFirst(byScore)].filter((id) => !seen.has(id) && !!seen.add(id));
+      } else if (q.sort === "timer") {
+        const open = Object.values(allocAll).filter((a) => !a.closed && !a.firstCallAt && a.rep).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)).map((a) => a.leadId);
+        const set = new Set(byScore);
+        const first = open.filter((id) => set.has(id));
+        const firstSet = new Set(first);
+        all = [...first, ...newestFirst(byScore).filter((id) => !firstSet.has(id))];
+      } else all = q.sort === "oldest" ? newestFirst(byScore).reverse() : newestFirst(byScore);
       let pos = q.cursor ? parseInt(q.cursor.slice(3), 10) || 0 : 0;
       const found: Row[] = [];
       // Up to 4 Zoho reads at once; results are used in order and the cursor stops after the chunk that filled the page.

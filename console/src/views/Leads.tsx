@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
@@ -478,7 +478,9 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 }
 
 type GateFilter = "pass" | "stale" | "hold" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
+type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
+const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
@@ -636,8 +638,17 @@ export function LeadsPage({ me }: { me: Me }) {
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
           <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-            onClick={() => { setSearch(""); set(applied.gate ? { gate: applied.gate } : {}); }}>Clear all</button>
+            onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
         )}
+        <div className="ml-auto">
+          <Select value={applied.sort ?? "newest"} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
+            <SelectTrigger aria-label="Sort leads" title="Sort" className="h-8 w-auto gap-1.5 rounded-full px-3 text-sm [&>svg:last-child]:hidden">
+              <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{SORTS.find(([k]) => k === (applied.sort ?? "newest"))?.[1]}</span>
+            </SelectTrigger>
+            <SelectContent align="end">{SORTS.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
       </form>
 
       <ErrorBox error={leads.error ?? usage.error} />
