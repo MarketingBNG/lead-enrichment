@@ -285,3 +285,16 @@ describe("gate: domain_mismatch spares a found company on a live site", () => {
     expect(gate(l).reasons).toContain("domain_mismatch");
   });
 });
+
+describe("tier: revenue as a strong reason", () => {
+  const base = { title: "Founder", email: "a@acme.com", country: "India", industry: "Software", phone: "+919800000000" };
+  it("small estimated revenue does not make Tier A; $1.2M+ can", () => {
+    const at = (usd: number) => gate(lead(base), research({ details: { annualRevenueUsd: usd, revenueBasis: "estimated" },
+      company: { ...research().company, usPresence: "yes", crossBorderEvidence: ["US LLC + India office"] },
+      verification: { usPresenceSources: ["https://a.com", "https://b.com"] } } as never));
+    const small = at(300_000), big = at(5_000_000);
+    expect(small.priority).not.toBe("P1");
+    if (big.priority === "P1") expect(big.tierReason).toMatch(/^Tier A/);
+    expect(["P1", "P2"]).toContain(big.priority);
+  });
+});

@@ -269,7 +269,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity.form-retier.domain-live";
+export const GATE_RULES_VERSION = "2026-11-24.site-us-proof-identity.form-retier.domain-live.big-revenue";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -359,7 +359,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const hasContact = !!a.lead.phone?.replace(/\D/g, "") || (!!a.lead.email && /@[^@\s]+\.[a-z]{2,}$/i.test(a.lead.email.trim()));
   const direct = /\b(call|phone|calendly|e-?mail|referr)/i.test(src);
   const strongTypes = ["us_expansion", "us_hiring", "compliance_gap", "compliance_issue", "leadership_change", "finance_hiring", "funding"];
-  const strong = direct || referral || soon || complianceGap || usHiring || !!revenueSignal || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
+  // Revenue is a strong reason only for a big company (tier rules: Rs 10 Cr+ / about $1.2M), not any estimated revenue.
+  const bigRevenue = typeof revenue === "number" && revenue >= g.strongRevenueUsd;
+  const strong = direct || referral || soon || complianceGap || usHiring || bigRevenue || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
   let tier: Priority = rawPriority;
   let tierReason = rawPriority === "P1" ? "decision maker, contact and a strong reason" : rawPriority === "P2" ? "clear service need" : "low fit";

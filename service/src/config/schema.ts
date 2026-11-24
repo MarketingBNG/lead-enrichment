@@ -189,6 +189,8 @@ export const EnrichmentConfig = z.object({
     referralBonus: z.number().int().min(0).max(50).default(20),
     /** Research finds a US/India filing gap (ODI/FEMA, 5472/1120, overdue returns, nexus, BE-13). */
     complianceGapBonus: z.number().int().min(0).max(50).default(5),
+    /** Annual revenue (USD) that counts as a strong Tier A reason: a big company (Rs 10 Cr+). */
+    strongRevenueUsd: z.number().min(0).default(1_200_000),
     /** Points by annual revenue (stated or estimated by research): the highest band reached counts. */
     /** Points by Zoho Lead_Source (regex, case-insensitive; first match wins). Learned from converted leads since Jan 2024 (base 3.6%). */
     leadSourcePoints: z.array(z.object({ pattern: z.string(), points: z.number().int().min(-50).max(50) })).default([
