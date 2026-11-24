@@ -209,6 +209,9 @@ export interface LeadRow {
   employeeCount?: number;
   ownerId?: string;
   ownerName?: string | null;
+  /** Days since the lead was added to Zoho; stale = Ready and older than 30 days. */
+  ageDays?: number | null;
+  stale?: boolean;
   status: string | null;
   rawStatus?: string;
   legacyStatus?: string;
@@ -228,11 +231,13 @@ export type GateOutcome = "pass" | "hold";
 export type ResearchStatus = "none" | "requested" | "done" | "failed" | "skipped";
 export interface GateResult {
   outcome: GateOutcome; reasons: string[]; dm: DmClass; dmSource: "title" | "research" | "both";
-  preScore: number | null; priority?: "P1" | "P2" | "P3"; matchedSignals: string[]; failedGates: string[];
+  preScore: number | null; priority?: "P1" | "P2" | "P3"; tierReason?: string; matchedSignals: string[]; failedGates: string[];
   basis: "tier0" | "research"; evaluatedAt: string; gateVersion: string;
 }
 export interface ResearchSummary {
   status: ResearchStatus; gate: GateOutcome | null; preScore: number | null; priority: "P1" | "P2" | "P3" | null;
+  /** Which tier rule was met, e.g. "Tier B: no strong reason (good fit only)". */
+  tierReason?: string | null;
   dm: DmClass | null; reasons: string[]; researchedAt: string | null; reviewed?: "approve" | "reject" | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }

@@ -27,6 +27,10 @@ import { followUpDue, parseLeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
+/** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
+export const STALE_DAYS = 30;
+/** Zoho record ids grow with creation time: sorting them newest-first gives "newest lead first" without reading Zoho. */
+const newestFirst = (ids: string[]) => /^\d+$/.test(ids[0] ?? "") ? [...ids].sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : BigInt(b) < BigInt(a) ? -1 : 0)) : ids;
 /** With a Sales-OS-side filter on, read at most this many Zoho pages (200 leads each) per request. */
 const MAX_SCAN = 10;
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
@@ -40,6 +44,7 @@ function researchSummary(r: ResearchRecord | undefined, done?: ResearchRecord) {
     gate: r?.gate?.outcome ?? null,
     preScore: r?.gate?.preScore ?? null,
     priority: r?.gate?.priority ?? null,
+    tierReason: r?.gate?.tierReason ?? null,
     dm: r?.gate?.dm ?? null,
     reasons: r?.gate?.reasons ?? [],
     reviewed: r?.gate?.review?.decision ?? null,
@@ -85,7 +90,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const keep = (i: Row): boolean => {
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
-      if ((q.gate === "pass" || q.gate === "hold") && i.research.gate !== q.gate) return false;
+      if ((q.gate === "pass" || q.gate === "hold" || q.gate === "stale") && i.research.gate !== (q.gate === "stale" ? "pass" : q.gate)) return false;
+      if (q.gate === "pass" && i.stale) return false;
+      if (q.gate === "stale" && !i.stale) return false;
       if (q.gate === "pending" && i.research.status !== "requested") return false;
       if (q.gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review"))) return false;
       if (q.gate === "none" && i.research.status !== "none") return false;
@@ -125,6 +132,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const done = lastDone(h);
         return {
           ...l,
+          ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
+          stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
           research: researchSummary(rhist[l.id]?.[0], rhist[l.id]?.find((x) => x.status === "done")),
           form: parseLeadForm(l),
@@ -152,9 +161,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
-    const dbGate = q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
+    const dbGate = q.gate === "stale" ? "pass" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
     if ((dbGate || tierP) && (!q.cursor || q.cursor.startsWith("db:"))) {
-      const all = await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) });
+      const all = newestFirst(await deps.stores.research.leadIdsByGate({ ...(dbGate ? { gate: dbGate } : {}), ...(tierP ? { priority: tierP } : {}) }));
       let pos = q.cursor ? parseInt(q.cursor.slice(3), 10) || 0 : 0;
       const found: Row[] = [];
       // Up to 4 Zoho reads at once; results are used in order and the cursor stops after the chunk that filled the page.

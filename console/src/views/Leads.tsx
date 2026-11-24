@@ -207,6 +207,9 @@ export const REASON_LABEL: Record<string, string> = {
   visa_only: "not a fit: visa / immigration ask only",
   wealth_management_only: "not a fit: wealth management ask only",
   non_profit_or_course: "not a fit: NGO, charity, coaching or course seller",
+  no_contact: "no phone or email: nobody to call",
+  generic_company: "generic company name (e.g. Self Employed) with a business domain: check",
+  domain_mismatch: "website does not match the company name: check",
   local_india_only: "not a fit: small local business selling only in India, no US link",
 };
 export const SIGNAL_LABEL: Record<string, string> = {
@@ -232,7 +235,8 @@ const REASON_SHORT: Record<string, string> = {
   no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
   junk_lead: "Junk lead", company_inactive: "Company closed", fact_check_failed: "Facts wrong",
   needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
-  visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course", local_india_only: "Local, India only",
+  visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
+  no_contact: "No contact", generic_company: "Generic company", domain_mismatch: "Wrong website", local_india_only: "Local, India only",
 };
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
@@ -384,7 +388,11 @@ export function LeadActions({ lead, usage, onDone, compact = true }: { lead: Lea
 export function Verdict({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none") return <span className="text-sm text-muted-foreground">Not researched</span>;
   if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
-  if (research.gate === "pass") { const t = tierOf(research.priority); return <Badge tone="ok">Ready{t ? ` · Tier ${t}` : ""}</Badge>; }
+  if (research.gate === "pass") {
+    const t = tierOf(research.priority);
+    const b = <Badge tone="ok">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
+    return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
+  }
   if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held</Badge>;
   if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
   return <span className="text-sm text-muted-foreground">—</span>;
@@ -456,7 +464,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false }: { id: string; 
   );
 }
 
-type GateFilter = "pass" | "hold" | "review" | "pending" | "none";
+type GateFilter = "pass" | "stale" | "hold" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" };
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
@@ -485,7 +493,7 @@ const fmtDay = (iso?: string) => {
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 };
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "pass", label: "Ready to call" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
+  { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
@@ -540,7 +548,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "hold", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "stale", "hold", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
   const [open, setOpen] = useState<string | null>(query.get("lead"));
@@ -554,7 +562,8 @@ export function LeadsPage({ me }: { me: Me }) {
   usePollWhile(running, reloadAll);
   const set = (f: Filters) => { setCursors([]); setApplied(f); };
   const tab = applied.gate ?? "";
-  const count = (k: "" | GateFilter) => (k === "pass" ? ov.data?.passed : k === "hold" ? ov.data?.held : k === "pending" ? ov.data?.researching : undefined);
+  const count = (k: "" | GateFilter) => (k === "pass" ? ov.data?.passed : k === "hold" ? ov.data?.held : k === "pending" ? ov.data?.researching
+    : k === "review" ? (ov.data?.reasons?.find((x) => x.reason === "needs_review")?.count ?? 0) : undefined);
 
   const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? "Owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
@@ -604,6 +613,9 @@ export function LeadsPage({ me }: { me: Me }) {
         <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
         <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
         <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
+        {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
+          <PillSelect label="Owner" value={applied.owner} options={(owners.data ?? []).map((o) => [o.id, o.name] as [string, string])} onChange={(v) => set({ ...applied, owner: v })} />
+        )}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (

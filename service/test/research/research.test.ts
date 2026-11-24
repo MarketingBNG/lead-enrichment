@@ -61,7 +61,7 @@ describe("evaluateLead: Tier 0", () => {
 describe("evaluateLead: research", () => {
   it("researches, passes the gate, then enriches with Apollo only (waterfall)", async () => {
     const { t, add } = setup();
-    add("L1");
+    add("L1", { leadSource: "Calendly" }); // direct enquiry: Tier A, strong fact check
     expect((await evaluateLead(t.deps, "L1", { reason: "new" })).status).toBe("queued");
     await t.drain();
     const calls = t.llm.callsFor("lead_research");
@@ -81,7 +81,7 @@ describe("evaluateLead: research", () => {
 
   it("fact check: wrong company facts hold the lead before any Apollo credit", async () => {
     const { t, add } = setup();
-    add("L1");
+    add("L1", { leadSource: "Calendly" }); // direct enquiry: Tier A, strong fact check
     t.llm.setResponder("lead_factcheck_strong", () => ({ results: [{ id: "company", verdict: "contradicted", note: "different company", sourceUrl: null }] }));
     await evaluateLead(t.deps, "L1", { reason: "new" });
     await t.drain();
@@ -92,7 +92,7 @@ describe("evaluateLead: research", () => {
 
   it("fact check: an error holds the lead for a human instead of spending credits", async () => {
     const { t, add } = setup();
-    add("L1");
+    add("L1", { leadSource: "Calendly" }); // direct enquiry: Tier A, strong fact check
     t.llm.setResponder("lead_factcheck_strong", () => { throw new Error("boom"); });
     await evaluateLead(t.deps, "L1", { reason: "new" });
     await t.drain();

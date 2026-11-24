@@ -117,9 +117,9 @@ describe("gate: individual track", () => {
     expect(t.individual).toBe(true);
     expect(t.holdReasons).not.toContain("insufficient_data");
     const g = gate(l);
-    expect(g).toMatchObject({ outcome: "pass", dm: "decision_maker", priority: "P1" });
+    expect(g).toMatchObject({ outcome: "pass", dm: "decision_maker", priority: "P3", tierReason: "Tier C: no real company" });
     expect(g.matchedSignals).toContain("individual_track");
-    expect(gate(lead({ company: "Self employed", firstName: "A", email: "a@gmail.com", servicesRequired: "Taxation and accounting", description: "Exploring only" })).priority).toBe("P2");
+    expect(gate(lead({ company: "Self employed", firstName: "A", email: "a@gmail.com", servicesRequired: "Taxation and accounting", description: "Exploring only" })).priority).toBe("P3");
     expect(gate(lead({ company: "", email: "a@gmail.com", servicesRequired: "Company registration", description: "Exploring only" })).priority).toBe("P3");
     // Stored research that did not find a company never holds an individual.
     expect(gate(l, research({ company: { ...research().company, found: false } })).reasons).not.toContain("company_not_found");
@@ -224,5 +224,32 @@ describe("gate: incorporation track", () => {
     expect(gate(lead(base), notFound).reasons).toContain("company_not_found");
     const low = research({ confidence: "low", check: {} as never });
     expect(gate(lead({ ...base, description: "Company registration in U.S." }), low).reasons).not.toContain("needs_review");
+  });
+});
+
+describe("gate: developer brief phase 1 (tiers + data checks)", () => {
+  it("domainMismatch: flags a website that shares nothing with the company name", async () => {
+    const { domainMismatch } = await import("../../src/core/gate.js");
+    expect(domainMismatch("Sutherland Global", "start.com")).toBe(true);
+    expect(domainMismatch("Sutherland Global", "sutherlandglobal.com")).toBe(false);
+    expect(domainMismatch("BNG Advisors Pvt Ltd", "bngadvisors.com")).toBe(false);
+    expect(domainMismatch("Tata Consultancy Services", "tcs.com")).toBe(false);
+    expect(domainMismatch("Pvt Ltd", "x.com")).toBe(false);
+  });
+  it("holds a lead with no phone and no email", () => {
+    expect(gate(lead({ email: undefined, phone: undefined })).reasons).toContain("no_contact");
+  });
+  it("'Business - ceramic' is not a real company", () => {
+    expect(triage(lead({ company: "Business - ceramic", email: "a@gmail.com" }), cfg).holdReasons).toContain("no_real_company");
+  });
+  it("a generic company name next to a real domain goes to a person", () => {
+    expect(gate(lead({ company: "Self Employed", email: "a@acme.com" })).reasons).toEqual(expect.arrayContaining(["generic_company", "needs_review"]));
+  });
+  it("Tier A never without a strong reason; always says why", () => {
+    for (const l of [lead({ leadSource: "Meta" }), lead({ leadSource: "Calendly" })]) {
+      const g = gate(l);
+      if (g.priority === "P1") expect(g.tierReason).toMatch(/^Tier A/);
+      expect(g.tierReason).toMatch(/^Tier [ABC]:/);
+    }
   });
 });

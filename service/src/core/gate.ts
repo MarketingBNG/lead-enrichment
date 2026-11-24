@@ -26,6 +26,8 @@ export interface GateResult {
   dmSource: "title" | "research" | "both";
   preScore: number | null;
   priority?: Priority;
+  /** Plain words for which tier rule was met (or why Tier A was capped). */
+  tierReason?: string;
   matchedSignals: string[];
   failedGates: string[];
   basis: "tier0" | "research";
@@ -73,7 +75,7 @@ export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string
   return normalizeDomain(email.split("@")[1]);
 }
 
-const JUNK_COMPANY = /^(self[\s-]*employed|freelanc\w*|independent|individual|personal|private|own business|business ?owner|student|unemployed|home ?maker|housewife|retired|na|n\/a|none|nil|null|test|not applicable|no company|company|[-.\s]*)$/i;
+const JUNK_COMPANY = /^(business\s*[-:–].*|self[\s-]*employed|freelanc\w*|independent|individual|personal|private|own business|business ?owner|student|unemployed|home ?maker|housewife|retired|na|n\/a|none|nil|null|test|not applicable|no company|company|[-.\s]*)$/i;
 const squash = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 /** "Self-Employed", "NA", or the person's own name typed as the company (only matters when there is no company domain). */
 export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastName">): boolean {
@@ -82,6 +84,20 @@ export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastNa
   const sq = squash(c);
   const first = squash(lead.firstName), last = squash(lead.lastName);
   return !!sq && (sq === first + last || sq === last + first || (!!first && sq === first) || (!!last && last.length > 2 && sq === last));
+}
+
+const NAME_FILLER = new Set(["the", "and", "pvt", "private", "ltd", "limited", "llp", "llc", "inc", "corp", "co", "company", "group", "global", "india", "usa", "us", "international", "solutions", "services", "technologies", "tech", "consulting", "consultants", "enterprises", "industries"]);
+/** The website domain shares no word, and not the initials, with the company name (e.g. "Sutherland Global" on start.com). */
+export function domainMismatch(company: string | undefined, domain: string): boolean {
+  const words = (company ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const key = words.filter((w) => !NAME_FILLER.has(w));
+  if (!key.length) return false;
+  const host = domain.toLowerCase().replace(/^www\./, "").split(".")[0] ?? "";
+  if (key.some((w) => w.length >= 3 && (host.includes(w) || w.includes(host)))) return false;
+  const initials = words.map((w) => w[0]).join("");
+  if (initials.length >= 2 && host.startsWith(initials)) return false;
+  if (key.some((w) => w.length >= 4 && host.includes(w.slice(0, 4)))) return false;
+  return true;
 }
 
 const JUNK_LEAD_COMPANY = /^(need to create|will disclose later|to be (decided|updated)|tbd|not disclosed|moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
@@ -253,7 +269,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.incorporation-track-2";
+export const GATE_RULES_VERSION = "2026-11-24.tier-a-strict-1";
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   const g = a.cfg.enrichment.gate;
@@ -321,7 +337,24 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const score = Math.max(0, Math.min(100, base.score + bonus));
   // Individual track: tier from the form, not the company score (there is no company to score).
   // Personal cross-border tax converts better than incorporation-only: tax_accounting is P2 at minimum.
-  const priority: Priority = individual ? (soon || referral ? "P1" : exploring && !form.services.includes("tax_accounting") ? "P3" : "P2") : bonus ? priorityFor(score, a.cfg.icp) : base.priority;
+  const rawPriority: Priority = individual ? (soon || referral ? "P1" : exploring && !form.services.includes("tax_accounting") ? "P3" : "P2") : bonus ? priorityFor(score, a.cfg.icp) : base.priority;
+  // Tier A needs all three: confirmed decision maker, a phone or email, and a strong reason (developer brief §3).
+  // "Good fit" / "other trigger" alone stops at B. No real company (or a junk one) is at most C.
+  const hasContact = !!a.lead.phone?.replace(/\D/g, "") || (!!a.lead.email && /@[^@\s]+\.[a-z]{2,}$/i.test(a.lead.email.trim()));
+  const direct = /\b(call|phone|calendly|e-?mail|referr)/i.test(src);
+  const strongTypes = ["us_expansion", "us_hiring", "compliance_gap", "compliance_issue", "leadership_change", "finance_hiring", "funding"];
+  const strong = direct || referral || complianceGap || usHiring || !!revenueSignal || investorResearch || triggers.some((t) => strongTypes.includes(t.type));
+  const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
+  let tier: Priority = rawPriority;
+  let tierReason = rawPriority === "P1" ? "decision maker, contact and a strong reason" : rawPriority === "P2" ? "clear service need" : "low fit";
+  if (tier === "P1" && !(dm === "decision_maker" && hasContact && strong)) {
+    tier = "P2";
+    tierReason = dm !== "decision_maker" ? "Tier B: decision maker not confirmed" : !hasContact ? "Tier B: no phone or email" : "Tier B: no strong reason (good fit only)";
+  }
+  if (noRealCompany && tier !== "P3") { tier = "P3"; tierReason = "Tier C: no real company"; }
+  if (tier === "P1") tierReason = `Tier A: ${direct || referral ? "direct enquiry" : "decision maker + strong trigger"}`;
+  else if (tier === rawPriority) tierReason = `Tier ${tier === "P2" ? "B" : "C"}: ${tierReason}`;
+  const priority = tier;
   const icp = {
     ...base, score, priority,
     matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []),
@@ -366,6 +399,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
     && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
   if (apolloConflict && !partner) reasons.push("apollo_title_conflict");
+  // No phone and no email: nobody can call it, so it cannot be Ready.
+  if (!hasContact) reasons.push("no_contact");
+  // A generic company name ("Self Employed") next to a real domain, or a website that does not match the company: a person checks.
+  if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) reasons.push("generic_company", "needs_review");
+  else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)) reasons.push("domain_mismatch", "needs_review");
   // Strong company, only the contact's role is unknown: a person decides (seconds) instead of losing the lead.
   if (g.reviewUnknownRoleAtScore > 0 && icp.score >= g.reviewUnknownRoleAtScore && reasons.length === 1 && reasons[0] === "dm_unknown") reasons.push("needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
@@ -374,7 +412,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const uniq = [...new Set(reasons)];
   return {
     outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source,
-    preScore: icp.score, priority: icp.priority, matchedSignals: icp.matchedSignals,
+    preScore: icp.score, priority: icp.priority, tierReason, matchedSignals: icp.matchedSignals,
     failedGates: icp.failedGates.map((f) => f.name),
     basis: a.research ? "research" : "tier0", evaluatedAt: a.now.toISOString(), gateVersion: a.cfg.icp.version,
   };
