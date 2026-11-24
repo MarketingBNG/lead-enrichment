@@ -52,11 +52,17 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       if (s) where.push(`strpos(search, ${p(s)}) > 0`);
       const dir = o.order === "created_asc" || o.order === "modified_asc" ? "ASC" : "DESC";
       const col = o.order === "modified_asc" ? "modified_at" : "created_at";
-      const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
-      const limit = Math.max(o.limit, 1);
-      const data = o.omit?.length ? `data - ${list(o.omit)}` : "data";
-      const sql = `SELECT ${data} AS data FROM zoho_leads ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-                   ORDER BY ${col} ${dir} NULLS LAST, id ${dir} LIMIT ${limit + 1} OFFSET ${offset}`;
+      const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0); // an integer: it is written into the SQL text
+      const limit = Math.max(Math.trunc(o.limit) || 1, 1);
+      const data = o.omit?.length ? `z.data - ${list(o.omit)}` : "z.data";
+      // The inner query orders and pages over narrow columns only (zoho_leads_created_idx serves the default order without a sort,
+      // and the wide jsonb `data` is never read for the rows skipped by OFFSET); `data` is fetched for the page's rows only.
+      // No NULLS clause: the default (NULLS FIRST for DESC, LAST for ASC) is what the index stores.
+      const sql = `SELECT ${data} AS data
+                     FROM (SELECT id, ${col} AS k FROM zoho_leads ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+                            ORDER BY ${col} ${dir}, id ${dir} LIMIT ${limit + 1} OFFSET ${offset}) p
+                     JOIN zoho_leads z ON z.id = p.id
+                    ORDER BY p.k ${dir}, p.id ${dir}`;
       const got = await rows<Row>(sql, ...args);
       const more = got.length > limit;
       return { items: (more ? got.slice(0, limit) : got).map((r) => r.data as ListedLead), nextCursor: more ? String(offset + limit) : null };
@@ -64,6 +70,12 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
 
     async count() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads"))[0]!.n); },
     async countStale(beforeIso) { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso))[0]!.n); },
-    async deleteStale(beforeIso) { return exec("DELETE FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso); },
+    async staleIds(beforeIso, limit) {
+      return (await rows<Row>("SELECT id FROM zoho_leads WHERE synced_at < $1::timestamptz ORDER BY id LIMIT $2::int", beforeIso, Math.max(Math.trunc(limit) || 1, 1))).map((r) => String(r.id));
+    },
+    async deleteStaleIds(ids, beforeIso) {
+      if (!ids.length) return 0;
+      return exec("DELETE FROM zoho_leads WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))) AND synced_at < $2::timestamptz", JSON.stringify(ids), beforeIso);
+    },
   };
 }

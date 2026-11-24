@@ -9,11 +9,12 @@
  *  3. Once a day (reconcileHours): a full pass that re-reads every lead and removes the copies that Zoho no longer has.
  *
  * Safe with two instances: upserts are idempotent, an older read never overwrites a newer one (modifiedAt guard), and a full
- * pass only deletes rows that NO sync touched since that pass started (a concurrent run keeps its rows alive).
+ * pass only removes a row that no sync touched since the pass began AND that Zoho no longer returns when asked for it by id
+ * (a skipped or reordered read, or a clock difference between instances, can never delete a lead Zoho still has).
  * The copy holds leads exactly as Zoho returned them; local overlay patches are applied when reading (applyLeadPatches).
  */
 import type { Deps } from "../deps.js";
-import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../ports/index.js";
+import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, OverlayRecord } from "../ports/index.js";
 import { isoOrNull } from "../store/lead-mirror-shared.js";
 
 export const MIRROR_STATE_KEY = "leadMirror:state";
@@ -29,8 +30,15 @@ export interface MirrorState {
   /** Newest Zoho Modified_Time copied so far. */
   modifiedCursor?: string;
   lastReconcileAt?: string;
+  /** Last time a full pass was started (successful or not): a failing pass is retried after reconcileRetryMinutes, not every tick. */
+  lastReconcileAttemptAt?: string;
   lastReconcileDeleted?: number;
   lastError?: string;
+  /**
+   * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
+   * Leads page reads Zoho live until a full pass completes without that problem.
+   */
+  incomplete?: string;
 }
 
 type MirrorDeps = Pick<Deps, "stores" | "config" | "clock" | "log">;
@@ -40,24 +48,37 @@ export async function readMirrorState(deps: Pick<Deps, "stores">): Promise<Mirro
 }
 const writeState = (deps: Pick<Deps, "stores">, s: MirrorState) => deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify(s));
 
+/** One "stale" warning per 5 minutes per process, not one per request. */
+const lastStaleWarn = new WeakMap<object, number>();
+
 /** The Leads page may use the mirror: enabled, first full load done, and the last sync is recent. */
 export async function mirrorReady(deps: MirrorDeps): Promise<boolean> {
   const cfg = deps.config.enrichment.leadMirror;
   if (!cfg.enabled || !deps.stores.leadMirror) return false;
   const s = await readMirrorState(deps);
   if (!s.fullLoadCompletedAt || !s.lastSyncAt) return false;
+  if (s.incomplete) {
+    if (Date.now() - (lastStaleWarn.get(deps.log) ?? 0) > 300_000) {
+      lastStaleWarn.set(deps.log, Date.now());
+      deps.log.warn({ incomplete: s.incomplete }, "lead mirror may be missing leads: the Leads page reads Zoho live until a full pass completes");
+    }
+    return false;
+  }
   const age = deps.clock.now().getTime() - Date.parse(s.lastSyncAt);
   if (age > cfg.maxStaleMinutes * 60_000) {
-    deps.log.warn({ lastSyncAt: s.lastSyncAt, lastError: s.lastError }, "lead mirror is stale: the Leads page reads Zoho live until the sync recovers");
+    if (Date.now() - (lastStaleWarn.get(deps.log) ?? 0) > 300_000) {
+      lastStaleWarn.set(deps.log, Date.now());
+      deps.log.warn({ lastSyncAt: s.lastSyncAt, lastError: s.lastError }, "lead mirror is stale: the Leads page reads Zoho live until the sync recovers");
+    }
     return false;
   }
   return true;
 }
 
 /** Same options and result as CrmPort.listLeads, answered from the mirror, with local overlay patches applied (like OverlayCrm.listLeads). */
-export async function mirrorList(deps: Pick<Deps, "stores" | "crm">, q: LeadMirrorQuery): Promise<ListLeadsResult> {
+export async function mirrorList(deps: Pick<Deps, "stores" | "crm">, q: LeadMirrorQuery, patches?: Map<string, OverlayRecord>): Promise<ListLeadsResult> {
   const r = await deps.stores.leadMirror!.query(q);
-  return deps.crm.applyLeadPatches ? { ...r, items: await deps.crm.applyLeadPatches(r.items) } : r;
+  return deps.crm.applyLeadPatches ? { ...r, items: await deps.crm.applyLeadPatches(r.items, patches) } : r;
 }
 
 type Key = "created" | "modified";
@@ -70,12 +91,16 @@ type Key = "created" | "modified";
 async function readAll(
   deps: MirrorDeps & Pick<Deps, "crm">, key: Key, after: string | undefined,
   onBatch: (items: ListedLead[]) => Promise<void>, onWindow?: (after: string) => Promise<void>,
-): Promise<{ read: number; newestModified: string | null }> {
+): Promise<{ read: number; newestModified: string | null; forcedSteps: number }> {
   const cfg = deps.config.enrichment.leadMirror;
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const stamp = (l: ListedLead) => isoOrNull(key === "created" ? l.createdAt : l.modifiedAt);
+  // Offsets shift while a window is read (a lead edited or deleted in Zoho mid-scan moves every later row by one), so each page
+  // starts a few rows before the previous one ended: a shifted row is read twice instead of never. Upserts are idempotent.
+  const overlap = Math.floor(cfg.pageSize / 10);
   let read = 0;
   let newestModified: string | null = null;
+  let forcedSteps = 0;
   for (;;) {
     let offset = 0;
     let last: string | null = null;
@@ -91,13 +116,19 @@ async function readAll(
         for (const l of r.items) { const m = isoOrNull(l.modifiedAt); if (m && (!newestModified || m > newestModified)) newestModified = m; }
         last = stamp(r.items[r.items.length - 1]!) ?? last;
       }
-      offset += r.items.length;
+      offset += r.items.length > overlap ? r.items.length - overlap : r.items.length;
       if (!r.nextCursor || r.items.length === 0) { exhausted = true; break; }
     }
-    if (exhausted) return { read, newestModified };
+    if (exhausted) return { read, newestModified, forcedSteps };
     if (!last) throw new Error(`lead mirror: Zoho returned leads without a ${key === "created" ? "Created_Time" : "Modified_Time"}; cannot page past ${offset} leads`);
     let next = new Date(Date.parse(last) - 1000).toISOString();
-    if (after && Date.parse(next) <= Date.parse(after)) next = last; // a whole window on one second: step past it
+    if (after && Date.parse(next) <= Date.parse(after)) {
+      // A whole window on one second: step past it. Leads on that second beyond the window are NOT read by this pass (only the
+      // Modified_Time sync can still bring them in), so the caller must not treat "not seen" as "deleted in Zoho".
+      next = last;
+      forcedSteps++;
+      deps.log.error({ key, at: last, window: cfg.windowPages * cfg.pageSize }, "lead mirror: more leads than one window share one second; leads on it may be skipped by this read");
+    }
     after = next;
     await onWindow?.(after);
   }
@@ -105,14 +136,18 @@ async function readAll(
 
 export interface MirrorSyncResult { mode: "disabled" | "initial" | "incremental"; read: number; reconciled: boolean; deleted: number }
 
+const FORCED = (n: number) => `${n} window(s) of leads share one second, so the copy may be missing leads`;
+
 export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const cfg = deps.config.enrichment.leadMirror;
   const store = deps.stores.leadMirror;
   if (!cfg.enabled || !store) return { mode: "disabled", read: 0, reconciled: false, deleted: 0 };
   const nowIso = () => deps.clock.now().toISOString();
   const upsert = (items: ListedLead[]) => store.upsertMany(items, nowIso()).then(() => undefined);
+  const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const state = await readMirrorState(deps);
   const startedAt = nowIso();
+  const ageMs = (iso: string) => deps.clock.now().getTime() - Date.parse(iso);
   try {
     if (!state.fullLoadCompletedAt) {
       state.fullLoadStartedAt ??= startedAt;
@@ -122,7 +157,11 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       state.fullLoadCompletedAt = nowIso();
       state.lastSyncAt = startedAt;
       state.modifiedCursor = state.fullLoadStartedAt;
-      state.lastReconcileAt = state.fullLoadCompletedAt;
+      // The first verification pass runs soon (not a day later): leads that shared a page boundary with others on one second, or
+      // that moved while the load ran, are read again, and anything Zoho no longer has is removed.
+      const firstPassHours = Math.min(1, cfg.reconcileHours);
+      state.lastReconcileAt = new Date(deps.clock.now().getTime() - (cfg.reconcileHours - firstPassHours) * 3_600_000).toISOString();
+      if (r.forcedSteps > 0) state.incomplete = FORCED(r.forcedSteps); else delete state.incomplete;
       delete state.lastError;
       await writeState(deps, state);
       deps.log.info({ leads: r.read }, "lead mirror: first full load complete");
@@ -135,12 +174,19 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     if (inc.newestModified && (!state.modifiedCursor || inc.newestModified > state.modifiedCursor)) state.modifiedCursor = inc.newestModified;
     state.lastSyncAt = startedAt;
     delete state.lastError;
+    // A Modified_Time window that could not be read completely: the next full pass repairs it (and clears this).
+    if (inc.forcedSteps > 0) state.incomplete = FORCED(inc.forcedSteps);
     await writeState(deps, state);
     let read = inc.read, deleted = 0, reconciled = false;
 
-    // Daily full pass: refresh everything and drop the copies Zoho no longer has.
-    if (!state.lastReconcileAt || deps.clock.now().getTime() - Date.parse(state.lastReconcileAt) >= cfg.reconcileHours * 3_600_000) {
+    // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);
+    // a pass that fails is retried after reconcileRetryMinutes, not at every tick (it re-reads every lead).
+    const due = !state.lastReconcileAt || ageMs(state.lastReconcileAt) >= cfg.reconcileHours * 3_600_000 || !!state.incomplete;
+    const retryOk = !state.lastReconcileAttemptAt || ageMs(state.lastReconcileAttemptAt) >= cfg.reconcileRetryMinutes * 60_000;
+    if (due && retryOk) {
       const passStart = nowIso();
+      state.lastReconcileAttemptAt = passStart;
+      await writeState(deps, state);
       const full = await readAll(deps, "created", undefined, upsert);
       read += full.read;
       const stale = await store.countStale(passStart);
@@ -148,10 +194,26 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       if (stale > Math.max(25, total * cfg.maxDeleteShare)) {
         deps.log.error({ stale, total }, "lead mirror: full pass would remove too many leads; nothing removed (check that Zoho returned every lead)");
         state.lastError = `full pass skipped removing ${stale} of ${total} leads`;
-      } else {
-        deleted = await store.deleteStale(passStart);
+      } else if (stale > 0) {
+        // Not seen by this pass is only a candidate: ask Zoho for each one by id. Still there = refreshed and kept; gone = removed.
+        const candidates = await store.staleIds(passStart, stale + 100);
+        const gone: string[] = [];
+        for (let i = 0; i < candidates.length; i += 50) {
+          const chunk = candidates.slice(i, i + 50);
+          const r = await list({ ids: chunk, limit: 50 });
+          await upsert(r.items);
+          const found = new Set(r.items.map((l) => l.id));
+          for (const id of chunk) if (!found.has(id)) gone.push(id);
+        }
+        deleted = await store.deleteStaleIds(gone, passStart);
         if (deleted) deps.log.info({ deleted }, "lead mirror: removed leads deleted in Zoho");
       }
+      if (full.forcedSteps > 0) {
+        // This pass could not reach every lead either: keep the page on Zoho until a pass can.
+        state.incomplete = FORCED(full.forcedSteps);
+        state.lastError = `full pass: ${state.incomplete}`;
+        deps.log.error({ forcedSteps: full.forcedSteps }, "lead mirror: the Leads page reads Zoho live because some leads cannot be read in time order (too many on one second)");
+      } else delete state.incomplete;
       state.lastReconcileAt = nowIso();
       state.lastReconcileDeleted = deleted;
       reconciled = true;

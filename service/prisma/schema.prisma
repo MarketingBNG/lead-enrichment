@@ -240,3 +240,22 @@ model users_seen {
   name         String
   last_seen_at DateTime @db.Timestamptz(6)
 }
+
+/// Local read-only copy of the Zoho leads (lead mirror). `data` is the listed lead; the other columns are indexed copies.
+model zoho_leads {
+  id          String    @id
+  data        Json
+  created_at  DateTime? @db.Timestamptz(6)
+  modified_at DateTime? @db.Timestamptz(6)
+  status      String?
+  owner_id    String?
+  search      String    @default("")
+  converted   Boolean   @default(false)
+  synced_at   DateTime  @db.Timestamptz(6)
+
+  @@index([created_at(sort: Desc), id(sort: Desc)], map: "zoho_leads_created_idx")
+  @@index([modified_at], map: "zoho_leads_modified_idx")
+  @@index([owner_id], map: "zoho_leads_owner_idx")
+  @@index([status], map: "zoho_leads_status_idx")
+  @@index([synced_at], map: "zoho_leads_synced_idx")
+}

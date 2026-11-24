@@ -118,8 +118,10 @@ export interface CrmPort {
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
   /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */
   listLeadsUnpatched?(opts: ListLeadsOptions): Promise<ListLeadsResult>;
-  /** Optional (OverlayCrm): applies local overlay patches to listed leads (one overlay read for the whole batch). */
-  applyLeadPatches?(items: ListedLead[]): Promise<ListedLead[]>;
+  /** Optional (OverlayCrm): the local overlay patches over Zoho leads by lead id, read once (a request reuses it for every chunk). */
+  leadPatchSnapshot?(): Promise<Map<string, OverlayRecord>>;
+  /** Optional (OverlayCrm): applies local overlay patches to listed leads; pass a snapshot to avoid re-reading the overlay. */
+  applyLeadPatches?(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]>;
   /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
   callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;
@@ -357,9 +359,11 @@ export interface LeadMirrorStore {
   /** Same filters, order and result shape as CrmPort.listLeads (search matches last/first name, company, email, case-insensitively). */
   query(o: LeadMirrorQuery): Promise<ListLeadsResult>;
   count(): Promise<number>;
-  /** Rows not touched by any sync since `beforeIso` (deleted in Zoho when a full pass completed after that time). */
+  /** Rows not touched by any sync since `beforeIso`: candidates for "deleted in Zoho" (the caller confirms each one in Zoho). */
   countStale(beforeIso: string): Promise<number>;
-  deleteStale(beforeIso: string): Promise<number>;
+  staleIds(beforeIso: string, limit: number): Promise<string[]>;
+  /** Removes the given rows, but only those still untouched since `beforeIso` (a sync that refreshed one in the meantime keeps it). */
+  deleteStaleIds(ids: string[], beforeIso: string): Promise<number>;
 }
 
 // ---------------------------------------------------------------- enrichment (Sales OS store; never written to Zoho)

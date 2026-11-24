@@ -97,6 +97,7 @@ All secrets live in Coolify secrets or `.env`, never in git. To rotate one:
 - `GET /api/ops/summary` returns `{eventsByStatus, deadLetterCount, backlog, duplicateRate, errorRate}`.
 - **Migrations:**
   - Run `node dist/store/postgres/migrate.js`.
+- **Lead mirror** (Leads page reads a Postgres copy of the Zoho leads, see architecture.md): the kv key `leadMirror:state` holds `fullLoadCompletedAt`, `lastSyncAt`, `modifiedCursor`, `lastReconcileAt`, `lastReconcileAttemptAt`, `incomplete` (set = some leads could not be read, the page reads Zoho live), `lastError`. The first full load takes a few minutes (about 200 leads per Zoho read); until it completes the page reads Zoho live. If `lastSyncAt` is over 10 minutes old the page falls back to Zoho live (warning "lead mirror is stale" in the log). To switch it off set `enrichment.leadMirror.enabled: false` in config/enrichment.yaml; to rebuild the copy, delete the `leadMirror:state` kv row and truncate `zoho_leads`.
 
 ## Research gate: form signals (GATE_RULES_VERSION 2026-11-20.form-signals)
 

@@ -3,8 +3,10 @@ import { createMemoryStores } from "../../src/store/memory/index.js";
 import { fixedClock } from "../../src/util/clock.js";
 import { randomIds, sequentialIds } from "../../src/util/ids.js";
 import { storeContract } from "./contract.js";
+import { leadMirrorContract } from "./lead-mirror-contract.js";
 
 storeContract("memory", async (clock) => createMemoryStores(clock, sequentialIds()));
+leadMirrorContract("memory", async (clock) => createMemoryStores(clock, sequentialIds()));
 
 describe("util", () => {
   it("fixedClock advance/set", () => {

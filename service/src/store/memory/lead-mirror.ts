@@ -39,10 +39,10 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       const list = [...rows.values()].filter((r) => matches(r.cols, o, s));
       const dir = o.order === "created_asc" || o.order === "modified_asc" ? 1 : -1;
       const key = (r: Row) => (o.order === "modified_asc" ? r.cols.modifiedAt : r.cols.createdAt);
-      // Same order as SQL: ORDER BY <time> <dir> NULLS LAST, id <dir>.
+      // Same order as SQL: ORDER BY <time> <dir>, id <dir> (Postgres default: a missing time sorts as the largest value).
       list.sort((a, b) => {
         const x = key(a), y = key(b);
-        if (x !== y) return x === null ? 1 : y === null ? -1 : dir * (x < y ? -1 : 1);
+        if (x !== y) return dir * (x === null ? 1 : y === null ? -1 : x < y ? -1 : 1);
         return dir * (a.cols.id < b.cols.id ? -1 : a.cols.id > b.cols.id ? 1 : 0);
       });
       const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
@@ -56,9 +56,10 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
     },
     async count() { return rows.size; },
     async countStale(beforeIso) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).length; },
-    async deleteStale(beforeIso) {
+    async staleIds(beforeIso, limit) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).map((r) => r.cols.id).sort().slice(0, limit); },
+    async deleteStaleIds(ids, beforeIso) {
       let n = 0;
-      for (const [id, r] of rows) if (r.syncedAt < beforeIso) { rows.delete(id); n++; }
+      for (const id of ids) { const r = rows.get(id); if (r && r.syncedAt < beforeIso) { rows.delete(id); n++; } }
       return n;
     },
   };

@@ -84,7 +84,7 @@ describe("jobs", () => {
     let cleared = 0;
     t.apollo.failNext(new Error("apollo down"));
     const s = startScheduler(t.deps, t.bus as MemoryBus, {
-      intervals: { apolloPoll: 1000, firefliesPoll: 0, followupScan: 0, staleScan: 0, reconciliation: 0, sendSweep: 0, researchAudit: 0, allocationSweep: 0 },
+      intervals: { apolloPoll: 1000, firefliesPoll: 0, followupScan: 0, staleScan: 0, reconciliation: 0, sendSweep: 0, researchAudit: 0, allocationSweep: 0, leadMirrorSync: 0 },
       setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
       clearInterval: () => { cleared++; },
     });

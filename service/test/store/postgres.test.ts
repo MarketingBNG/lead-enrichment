@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, createPgStores, migrate, type Db } from "../../src/store/postgres/index.js";
 import { sequentialIds } from "../../src/util/ids.js";
 import { storeContract } from "./contract.js";
+import { leadMirrorContract } from "./lead-mirror-contract.js";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -14,7 +15,12 @@ describe.skipIf(!url)("postgres stores (prisma)", () => {
   afterAll(async () => { await db?.$disconnect(); });
 
   const reset = () => db.$executeRawUnsafe(
-    "TRUNCATE events, idempotency_keys, dead_letters, audit_log, review_items, send_attempts, conversations, kv, overlay_records, overlay_tasks, overlay_notes, overlay_activities, overlay_conversations, enrichments, enrichment_credits, lead_research RESTART IDENTITY");
+    "TRUNCATE events, idempotency_keys, dead_letters, audit_log, review_items, send_attempts, conversations, kv, overlay_records, overlay_tasks, overlay_notes, overlay_activities, overlay_conversations, enrichments, enrichment_credits, lead_research, zoho_leads RESTART IDENTITY");
+
+  leadMirrorContract("postgres", async (clock) => {
+    await reset();
+    return createPgStores(db, clock, sequentialIds());
+  });
 
   storeContract("postgres", async (clock) => {
     await reset();

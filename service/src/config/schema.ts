@@ -281,8 +281,10 @@ export const EnrichmentConfig = z.object({
     overlapMinutes: z.number().int().min(0).default(5),
     /** A full pass (reads every lead, removes the ones deleted in Zoho) runs when the last one is older than this. */
     reconcileHours: z.number().min(1).default(24),
+    /** A full pass that failed (or left the copy incomplete) is tried again after this many minutes, not at every sync tick. */
+    reconcileRetryMinutes: z.number().min(1).default(60),
     /** The Leads page falls back to reading Zoho live when the last successful sync is older than this. */
-    maxStaleMinutes: z.number().min(1).default(30),
+    maxStaleMinutes: z.number().min(1).default(10),
     /** A full pass never removes more than this share of the copied leads (a Zoho outage must not wipe the copy). */
     maxDeleteShare: z.number().min(0).max(1).default(0.2),
   }).prefault({}),

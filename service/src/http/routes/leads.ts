@@ -31,7 +31,7 @@ import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } fr
 const PAGE = 50;
 /** Tab counts are a full scan: reuse a result for the same filters for this long. */
 const COUNT_TTL_MS = 60_000;
-const countCache = new Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>();
+const countCaches = new WeakMap<object, Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>>();
 /** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
 export const STALE_DAYS = 30;
 /** Zoho record ids grow with creation time: sorting them newest-first gives "newest lead first" without reading Zoho. */
@@ -121,7 +121,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     };
     // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
     const useMirror = await mirrorReady(deps);
-    const listLeads = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o) : deps.crm.listLeads(o as ListLeadsOptions));
+    // The local overlay patches are read once per request and applied to every chunk read from the copy.
+    const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
+    const listLeads = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));
     const needForm = !!(q.service || q.source);
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
@@ -218,6 +220,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if (q.counts === "1") {
       // Same filters within 60 s (polling, tab switches, other people) reuse the last count instead of rescanning every lead.
       const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
+      const countCache = countCaches.get(deps) ?? countCaches.set(deps, new Map()).get(deps)!;
       const hit = countCache.get(ck);
       if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.value;
       const value = await countTabs();
@@ -312,13 +315,19 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const kept: string[] = [];
       let chunk = q.followup ? FOLLOWUP_CHUNK : MIRROR_SCAN_CHUNK, scanned = 0, more = true;
       const omit = needForm ? [] : ["description"];
+      // 3 chunks are read at once (1 with the follow-up filter) and used in order: the cursor only moves past leads actually tested.
+      const par = q.followup ? 1 : 3;
       while (more && kept.length < PAGE && (!q.followup || scanned < MAX_SCAN * 200)) {
-        const r = await listLeads({ ...base, cursor: String(pos), limit: chunk, omit });
-        const rows = await decorate(r.items, !!q.followup, true);
-        let i = 0;
-        for (; i < rows.length && kept.length < PAGE; i++) if (keep(rows[i]!)) kept.push(rows[i]!.id);
-        pos += i; scanned += i;
-        more = i < rows.length || !!r.nextCursor;
+        const got = await Promise.all(Array.from({ length: par }, (_, k) => listLeads({ ...base, cursor: String(pos + k * chunk), limit: chunk, omit })));
+        const decorated = await Promise.all(got.map((r) => decorate(r.items, !!q.followup, true)));
+        for (let g = 0; g < got.length && kept.length < PAGE; g++) {
+          const rows = decorated[g]!;
+          let i = 0;
+          for (; i < rows.length && kept.length < PAGE; i++) if (keep(rows[i]!)) kept.push(rows[i]!.id);
+          pos += i; scanned += i;
+          more = i < rows.length || !!got[g]!.nextCursor;
+          if (!more) break;
+        }
         if (!q.followup) chunk = Math.min(chunk * 2, MIRROR_COUNT_CHUNK);
       }
       const full = kept.length ? (await listLeads({ ids: kept, limit: kept.length })).items : [];

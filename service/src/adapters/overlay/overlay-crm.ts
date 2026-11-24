@@ -22,6 +22,8 @@ import { missingStageEvidence } from "../zoho/crm.js";
 
 /** Prefix of every id created by the overlay (records that exist only in Sales OS). */
 export const LOCAL_ID_PREFIX = "local_";
+/** How long the snapshot of local lead patches is reused by the Leads list (see leadPatchSnapshot). */
+const PATCH_CACHE_MS = 5_000;
 export const isLocalId = (id: string): boolean => id.startsWith(LOCAL_ID_PREFIX);
 
 const lc = (s: string | undefined | null) => (s ?? "").trim().toLowerCase();
@@ -53,6 +55,7 @@ export class OverlayCrm implements CrmPort {
   private readonly clock: Clock;
   private readonly ids: IdGen;
   private readonly policy: PolicyConfig;
+  private patchCache: { at: number; p: Promise<Map<string, OverlayRecord>> } | null = null;
 
   constructor(o: OverlayCrmOptions) {
     this.inner = o.inner; this.store = o.store; this.clock = o.clock; this.ids = o.ids; this.policy = o.policy;
@@ -207,8 +210,18 @@ export class OverlayCrm implements CrmPort {
    * Same merge as listLeads, for leads read from the lead mirror: ONE overlay read for the whole batch (not one per lead).
    * Local-only leads are not added (listLeads never lists them either).
    */
-  async applyLeadPatches(items: ListedLead[]): Promise<ListedLead[]> {
-    const patched = new Map((await this.store.listRecords("lead")).filter((r) => !r.local).map((r) => [r.id, r]));
+  leadPatchSnapshot(): Promise<Map<string, OverlayRecord>> {
+    // Every list / count request asks for it: share one read for a few seconds (dropped on every local lead write here).
+    if (this.patchCache && Date.now() - this.patchCache.at < PATCH_CACHE_MS) return this.patchCache.p;
+    const p = this.store.listRecords("lead").then((rs) => new Map(rs.filter((r) => !r.local).map((r) => [r.id, r] as const)));
+    const entry = { at: Date.now(), p };
+    this.patchCache = entry;
+    p.catch(() => { if (this.patchCache === entry) this.patchCache = null; });
+    return p;
+  }
+
+  async applyLeadPatches(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]> {
+    const patched = snapshot ?? await this.leadPatchSnapshot();
     if (!patched.size) return items;
     return items.map((l) => {
       const rec = patched.get(l.id);
@@ -220,6 +233,7 @@ export class OverlayCrm implements CrmPort {
   async createLead(lead: LeadCreate): Promise<Lead> {
     const id = this.newId("lead");
     const data = { ...lead, id, salesOsManaged: true, modifiedAt: this.nowIso() };
+    this.patchCache = null;
     const rec = await this.store.putLocal("lead", id, data);
     return this.mergeRecord<Lead>({ ...rec.data, id }, rec);
   }
@@ -228,7 +242,9 @@ export class OverlayCrm implements CrmPort {
     const cur = await this.getLead(id);
     if (!cur) throw new Error(`lead ${id} not found`);
     const { id: _ignored, ...rest } = patch as LeadPatch & { id?: string };
+    this.patchCache = null;
     await this.store.patch("lead", id, { ...rest, modifiedAt: this.nowIso() });
+    this.patchCache = null;
     return (await this.getLead(id))!;
   }
 
@@ -287,7 +303,9 @@ export class OverlayCrm implements CrmPort {
       ownerId: lead.ownerId, salesOsManaged: true, nextAction: lead.nextAction, nextActionAt: lead.nextActionAt,
       discovery: {}, stageEnteredAt: now, modifiedAt: now, [CONVERTED_FROM]: leadId,
     });
+    this.patchCache = null;
     await this.store.patch("lead", leadId, { converted: true, modifiedAt: now });
+    this.patchCache = null;
     return { accountId, contactId, opportunityId };
   }
 

@@ -62,3 +62,11 @@ research:
     apolloSeniorities: [owner, founder, c_suite, partner, vp, head, director]
     maxApolloResults: 10
   webSearchTool: web_search_20250305
+
+# Local Postgres copy of the Zoho leads (read-only; Zoho is never written). The Leads page lists, filters and counts from it.
+# First run loads every lead (a few minutes); then every minute only what changed; once a day a full pass removes leads deleted in Zoho.
+# enabled: false = the Leads page reads Zoho live (slow). Deploy needs migration 1_lead_mirror first: node dist/store/postgres/migrate.js
+leadMirror:
+  enabled: true
+  maxStaleMinutes: 10          # the page falls back to Zoho live when the last successful sync is older than this
+  reconcileHours: 24           # full pass interval

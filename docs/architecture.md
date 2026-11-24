@@ -36,6 +36,15 @@ The dependency direction is `http/jobs → handlers → core → ports ← adapt
 | **Fireflies** | Raw transcripts (not copied, D6) |
 | **Never** | A parallel pipeline or business state outside Zoho |
 
+## Lead mirror (Leads page speed)
+
+The Leads page used to read leads live from Zoho (about 0.5 s per 200 leads) and filter them in the app, so tab counts over 10,000 leads took 15 to 20 s. Now a **read-only copy** of the Zoho leads lives in Postgres (table `zoho_leads`, migration `1_lead_mirror`): the lead as the Zoho adapter returned it (`data` jsonb) plus indexed columns (created, modified, raw status, owner, converted, a lowercased search text). Zoho is only ever read.
+
+- **Sync** (`leadMirrorSync`, `service/src/services/lead-mirror.ts`, every minute and once at start, so a new Zoho lead shows within about a minute): the first run loads every lead oldest first, in time windows (resumable after a restart). After that it reads only leads modified since the newest Zoho `Modified_Time` already copied (minus a 5-minute overlap). Pages overlap by 10% so a lead that moves while a window is read is read twice instead of skipped. A full pass re-reads every lead about an hour after the first load, then once a day (`reconcileHours`); a failed pass is retried after `reconcileRetryMinutes` (60), not every tick. A copy the pass did not see is only a candidate: Zoho is asked for it by id, and it is removed only when Zoho no longer returns it (never more than 20% of the copy in one pass). Upserts are idempotent and an older read never overwrites a newer one, so two instances are safe. Leads deleted in Zoho can stay listed until the next full pass. If more leads than one window share one second, the copy is flagged `incomplete` and the page reads Zoho live until a full pass can read everything. State (first load done, last sync, cursor) is in `kv` under `leadMirror:state`.
+- **Reads:** `GET /api/leads` (list, filters, `counts=1`) uses the copy once the first load is complete and the last sync is under `maxStaleMinutes` (10) old; before that, or when `enrichment.leadMirror.enabled` is false, it reads Zoho live as before. Local overlay patches are applied on read (the copy keeps Zoho's own values; the patch list is cached for 5 s and dropped on every local write). Counts cover every matching lead (no 10,000 cap) on slim rows: research and enrichment payloads are not loaded, and the lead description only when a service or source filter is on. The follow-up filter still needs one Zoho Calls read per 50 leads, so it stays capped at 10,000 leads. `GET /api/leads/:id` still reads Zoho live.
+- **Search** matches like Zoho's COQL `like %term%`: case-insensitive, inside last name, first name, company or email (not across two fields); `%` and `_` are treated as spaces.
+- Config: `enrichment.leadMirror` (`enabled`, `pageSize`, `windowPages`, `overlapMinutes`, `reconcileHours`, `reconcileRetryMinutes`, `maxStaleMinutes`, `maxDeleteShare`). Deploy order: run the migration first (`node dist/store/postgres/migrate.js`).
+
 ## Event flow (§7)
 
 Every event follows the same path:

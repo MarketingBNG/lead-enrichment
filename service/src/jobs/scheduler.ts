@@ -41,7 +41,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   // Every minute: assign new Ready leads and run the call timers (Tier A first call is 5 minutes).
   allocationSweep: 60_000,
   // Local copy of the Zoho leads (read-only): first run loads everything, then only what changed; a full pass daily.
-  leadMirrorSync: 5 * 60_000,
+  // Every minute (one cheap read when nothing changed) so a new Zoho lead shows on the Leads page within about a minute.
+  leadMirrorSync: 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
