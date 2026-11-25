@@ -2,6 +2,7 @@
 import { loadAppConfig, loadEnv } from "./config/load.js";
 import { buildRuntime } from "./container.js";
 import { buildServer } from "./http/server.js";
+import { failStuckResearch } from "./jobs/enrichment.js";
 import { startScheduler } from "./jobs/scheduler.js";
 
 async function main(): Promise<void> {
@@ -13,6 +14,11 @@ async function main(): Promise<void> {
   const scheduler = startScheduler(runtime.deps, runtime.bus);
   // Start the lead mirror (first full load / catch-up) now instead of waiting for the first 5-minute tick.
   void scheduler.runNow("leadMirrorSync");
+  // On-demand research runs inside this process: any still "requested" from before this start was cut off by the restart
+  // (a deploy). Mark it failed now, not an hour later, so the lead can be researched again straight away.
+  const bootIso = runtime.deps.clock.now().toISOString();
+  void failStuckResearch(runtime.deps, { before: bootIso, onDemandOnly: true, why: "interrupted by a server restart; run Research again" })
+    .catch((e: unknown) => runtime.deps.log.warn({ err: e instanceof Error ? e.message : String(e) }, "interrupted research sweep failed"));
   // Events whose processing was interrupted (crash/deploy/store outage) -> dead letters, so ops can replay them.
   const sweeper = setInterval(() => {
     runtime.dispatcher.sweepStuck()

@@ -98,15 +98,16 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
  * Research stuck in "requested" for over an hour (the service restarted mid-call): mark it failed so the lead
  * leaves "Researching" and is retried automatically (the usual failed-research retry).
  */
-export async function failStuckResearch(deps: Deps): Promise<number> {
-  const stuck = await deps.stores.research.stuckRequested(new Date(deps.clock.now().getTime() - 3_600_000).toISOString());
+export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string } = {}): Promise<number> {
+  const before = opts.before ?? new Date(deps.clock.now().getTime() - 3_600_000).toISOString();
+  const stuck = (await deps.stores.research.stuckRequested(before)).filter((r) => !opts.onDemandOnly || r.reason === "on_demand");
   let n = 0;
   for (const rec of stuck) {
     const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
     const tier0 = lead ? triage(lead, deps.config) : { dm: "unknown" as const, holdReasons: [] };
     const base = lead ? decideGate({ lead, tier0, cfg: deps.config, now: deps.clock.now() }) : undefined;
     const gate = base ? { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] } : undefined;
-    if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: "timed out (no result within an hour); retried automatically" })) n++;
+    if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); retried automatically" })) n++;
   }
   if (n) deps.log.warn({ count: n }, "stuck research marked failed");
   return n;
