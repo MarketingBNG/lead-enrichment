@@ -4,6 +4,8 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 25 Nov | a6e2355 | No way to research/enrich a lead of our choosing or one not in Zoho | Add lead by hand + bulk Research/Enrich on selected leads (managers/admins) |
+| 25 Nov | a6e2355 | "Enrich anyway" was logged even when nothing was enriched | Logged only when enrichment really starts |
 | 25 Nov | ad6dae3, 12ea6ca | Why card said "Role not confirmed" for a Founder & CEO (title known from Apollo) | Card uses the job title, checked with the same rules as the gate |
 | 25 Nov | 6b83623, 12ea6ca | Restarts counted as failed research, so a lead hit its 3 tries a day (Monil) | Restart cut-offs don't count; 3 real failures a day still stop it |
 | 25 Nov | 20bd47e | Owner filter listed everyone in Zoho, not the sales team; no way to remove a user | Owner list = app Users with salesperson/manager role; admins can remove a user |
