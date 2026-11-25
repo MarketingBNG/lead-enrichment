@@ -40,15 +40,17 @@ describe("lead routes RBAC", () => {
     expect(all.items.map((l: { id: string }) => l.id).sort()).toEqual(["R1", "R2"]);
   });
 
-  it("enrich: queued, then skipped_recent; force is manager/ops only", async () => {
+  it("enrich: managers and admins only; queued, then skipped_recent", async () => {
     const t = setup();
-    const rep = await t.login("rep_1");
+    const salesRep = await t.login("rep_1");
+    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: salesRep, payload: {} })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: salesRep, payload: { override: true } })).statusCode).toBe(403);
+    const rep = await t.login("mgr_1");
     const r1 = await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: rep, payload: {} });
     expect(r1.statusCode).toBe(202);
     expect(r1.json().status).toBe("queued");
     await t.drain();
     expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: rep, payload: {} })).json().status).toBe("skipped_recent");
-    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: rep, payload: { force: true } })).statusCode).toBe(403);
     const detail = (await t.app.inject({ method: "GET", url: "/api/leads/R1", cookies: rep })).json();
     expect(detail.profile.fields.title).toMatchObject({ value: "CFO", source: "apollo" });
     expect(detail.history).toHaveLength(2);

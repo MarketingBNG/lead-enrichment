@@ -425,7 +425,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const force = req.body?.force === true;
     const includeExcluded = force && req.body?.includeExcluded === true;
     const override = req.body?.override === true;
-    if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "force is manager or ops only" });
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Enrich is for managers and admins only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     if (deps.config.enrichment.gate.enabled) {
       const gate = (await deps.stores.research.forLead(req.params.id, 1))[0]?.gate;

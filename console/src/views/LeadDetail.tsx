@@ -529,14 +529,14 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             {icon("research", Telescope)}{researching ? "Researching…" : gate ? "Research again" : "Research now"}
           </Button>
         )}
-        {(!gateOn || gate?.outcome === "pass") && (
+        {canForce && (!gateOn || gate?.outcome === "pass") && (
           <WithTip tip={capped ? `Daily on-demand cap reached.\n${usageTooltip(usage.data)}` : usageTooltip(usage.data)}>
             <Button size="sm" disabled={busy !== null || capped || enriching} onClick={() => act("enrich")}>
               {icon("enrich", Sparkles)}{busy === "enrich" ? "Queuing…" : "Enrich now"}
             </Button>
           </WithTip>
         )}
-        {gateOn && gate?.outcome === "hold" && (
+        {canForce && gateOn && gate?.outcome === "hold" && (
           <WithTip tip="Spends Apollo/Clay credits even though the gate held this lead. The override is logged with your name.">
             <Button size="sm" variant="secondary" disabled={busy !== null || capped || enriching} onClick={() => act("override")}>
               {icon("override", Sparkles)}Enrich anyway

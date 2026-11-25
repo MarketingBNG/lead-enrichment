@@ -3,7 +3,7 @@ import type React from "react";
 import { ArrowRight, Mail, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
-import type { Overview } from "../types";
+import type { Me, Overview } from "../types";
 import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -112,7 +112,7 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function OverviewPage() {
+export function OverviewPage({ me }: { me: Me }) {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
   const rs = useSort(d?.ready, {
@@ -131,7 +131,7 @@ export function OverviewPage() {
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
         <RerunHeld onDone={o.reload} />
         {(d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
-        {(d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
+        {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>

@@ -44,19 +44,19 @@ describe("research routes", () => {
   it("enrich needs research, refuses a held lead, and allows an audited override", async () => {
     const t = setup();
     const rep = await t.login("rep_1");
-    const none = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: {} });
+    const none = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: await t.login("mgr_1"), payload: {} });
     expect(none.statusCode).toBe(409);
     expect(none.json().status).toBe("research_required");
     // On demand, the junior title does not hold by itself: research runs, and the unverified role keeps it held.
     expect((await t.app.inject({ method: "POST", url: "/api/leads/R2/research", cookies: rep, payload: {} })).json().status).toBe("queued");
     await t.drain();
-    const held = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: {} });
+    const held = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: await t.login("mgr_1"), payload: {} });
     expect(held.statusCode).toBe(409);
     expect(held.json()).toMatchObject({ status: "gate_hold", gate: { reasons: expect.arrayContaining(["not_decision_maker"]) } });
-    const ok = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: rep, payload: { override: true } });
+    const ok = await t.app.inject({ method: "POST", url: "/api/leads/R2/enrich", cookies: await t.login("mgr_1"), payload: { override: true } });
     expect(ok.statusCode).toBe(202);
     const audit = await t.deps.stores.audit.forRecord({ type: "lead", id: "R2" });
-    expect(audit[0]).toMatchObject({ action: "enrichment.override", actorId: "rep_1" });
+    expect(audit[0]).toMatchObject({ action: "enrichment.override", actorId: "mgr_1" });
     expect(audit[0]!.reason).toContain("not_decision_maker");
   });
 

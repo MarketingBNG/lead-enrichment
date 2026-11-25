@@ -347,7 +347,7 @@ export function toastEnqueue(r: EnqueueResult) {
 }
 
 /** Research first; Enrich only for passed leads; "Enrich anyway" overrides a hold (audited). */
-export function LeadActions({ lead, usage, onDone, compact = true }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void; compact?: boolean }) {
+export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = false }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void; compact?: boolean; canEnrich?: boolean }) {
   const [busy, setBusy] = useState<"research" | "enrich" | null>(null);
   const [msg, setMsg] = useState<string>();
   const gateOn = usage?.gate?.enabled ?? false;
@@ -379,7 +379,9 @@ export function LeadActions({ lead, usage, onDone, compact = true }: { lead: Lea
     </WithTip>
   );
   let buttons: React.ReactNode;
-  if (!gateOn) buttons = enrichBtn("Enrich", false);
+  // Enrich spends Apollo/Clay credits: managers and admins only. Salespeople can still research.
+  if (!canEnrich) buttons = gateOn ? researchBtn : null;
+  else if (!gateOn) buttons = enrichBtn("Enrich", false);
   else if (!r || r.status === "none" || r.status === "requested") buttons = researchBtn;
   else if (r.gate === "pass") buttons = enrichBtn("Enrich", false);
   else buttons = <>{enrichBtn("Enrich anyway", true)}{!compact && researchBtn}</>;
@@ -464,7 +466,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           <Verdict research={lead.research} /><Why research={lead.research} />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} />
+          <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
           <Button size="sm" variant="ghost" asChild>
             <a href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
           </Button>

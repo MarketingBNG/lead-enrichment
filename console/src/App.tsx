@@ -116,7 +116,7 @@ export function App() {
 
   let page: JSX.Element;
   switch (section) {
-    case "overview": page = <OverviewPage />; break;
+    case "overview": page = <OverviewPage me={me} />; break;
     case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
     case "queue": page = <QueuePage />; break;
     case "calls": page = <CallsPage />; break;
