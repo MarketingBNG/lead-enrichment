@@ -355,10 +355,15 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
   const capped = onDemandCapped(usage);
   const off = usage !== undefined && usage.providers.length === 0;
   const enriching = lead.enrichment?.status === "requested";
+  const [excluded, setExcluded] = useState(false);
   const run = async (kind: "research" | "enrich", override = false) => {
     setBusy(kind); setMsg(undefined);
     try {
-      if (kind === "research") { const x = await api.researchLead(lead.id); setMsg(evaluateMessage(x)); toastEvaluate(x); }
+      if (kind === "research") {
+        // override here = a manager's "Research anyway" on a lead whose status is normally skipped.
+        const x = await api.researchLead(lead.id, override, override);
+        setExcluded(x.status === "excluded"); setMsg(evaluateMessage(x)); toastEvaluate(x);
+      }
       else { const x = await api.enrichLead(lead.id, { override }); setMsg(enqueueMessage(x)); toastEnqueue(x); }
       onDone();
     } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); toastError(e, kind === "research" ? "Research failed" : "Enrichment failed"); }
@@ -385,9 +390,16 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
   else if (!r || r.status === "none" || r.status === "requested") buttons = researchBtn;
   else if (r.gate === "pass") buttons = enrichBtn("Enrich", false);
   else buttons = <>{enrichBtn("Enrich anyway", true)}{!compact && researchBtn}</>;
+  const anyway = canEnrich && excluded && (
+    <WithTip tip="This lead's status is normally skipped. Runs research now (and enrichment if it passes). Logged with your name.">
+      <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => run("research", true)}>
+        {spin("research") ? <Loader2 className="animate-spin" /> : <Telescope />}Research anyway
+      </Button>
+    </WithTip>
+  );
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {buttons}
+      {buttons}{anyway}
       {msg && <span className="text-xs text-muted-foreground" role="status">{msg}</span>}
     </div>
   );
@@ -518,7 +530,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
     <>
       <div className="border-b p-6 pr-12">
         <Title className="text-xl font-bold">{leadName(lead)}</Title>
-        <Desc className="text-sm text-muted-foreground">{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</Desc>
+        <Desc className={[lead.title, lead.company].some(Boolean) ? "text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
         <div className="mt-4"><WhyCard research={lead.research} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -530,7 +542,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <AssignmentCard leadId={id} canManage={canManage} />
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
-        <details className="group">
+        {!research?.lastDone && !research?.latest ? <p className="text-sm text-muted-foreground">Research details appear here once the lead is researched.</p> : <details className="group">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden">
             <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />Research details
             <span className="font-normal text-muted-foreground">company, contacts, sources</span>
@@ -538,7 +550,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           <div className="pt-2">
             <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
           </div>
-        </details>
+        </details>}
       </div>
     </>
   );

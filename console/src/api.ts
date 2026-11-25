@@ -105,8 +105,9 @@ export const api = {
     }
   },
   /** Research first (Claude + web search), then the gate. 429 (research_capped) is returned as a result. */
-  researchLead: async (id: string, force = false): Promise<EvaluateResult> => {
-    try { return await request<EvaluateResult>("POST", `/sapi/leads/${enc(id)}/research`, force ? { force: true } : {}); }
+  researchLead: async (id: string, force = false, includeExcluded = false): Promise<EvaluateResult> => {
+    const body = force ? (includeExcluded ? { force: true, includeExcluded: true } : { force: true }) : {};
+    try { return await request<EvaluateResult>("POST", `/sapi/leads/${enc(id)}/research`, body); }
     catch (e) {
       if (e instanceof ApiError && e.status === 429 && e.body && typeof e.body === "object") return e.body as EvaluateResult;
       throw e;
