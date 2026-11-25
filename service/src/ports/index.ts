@@ -23,6 +23,8 @@ export interface Logger {
 export interface LeadMatchQuery { email?: string; linkedinUrl?: string; lastName?: string; domain?: string; company?: string }
 export interface CrmMatches { leads: Lead[]; contacts: Contact[]; accounts: Account[] }
 
+/** leadSource of leads added by hand in Sales OS (the "Added by hand" view lists these). */
+export const CUSTOM_LEAD_SOURCE = "Added in Sales OS";
 export type LeadCreate = Omit<Lead, "id" | "modifiedAt">;
 export type LeadPatch = Partial<Omit<Lead, "id">>;
 export type OpportunityPatch = Partial<Omit<Opportunity, "id" | "discovery">> & { discovery?: Partial<DiscoveryFacts> };
@@ -122,6 +124,8 @@ export interface CrmPort {
   leadPatchSnapshot?(): Promise<Map<string, OverlayRecord>>;
   /** Optional (OverlayCrm): applies local overlay patches to listed leads; pass a snapshot to avoid re-reading the overlay. */
   applyLeadPatches?(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]>;
+  /** Optional (OverlayCrm): leads created by hand in Sales OS (never in Zoho), newest first, overlay applied. */
+  listLocalLeads?(): Promise<ListedLead[]>;
   /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
   callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;

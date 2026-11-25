@@ -363,3 +363,9 @@ export interface EnrichmentUsage {
     treatUnknownDmAs?: "hold" | "pass"; researchByStatus: Record<string, number>;
   };
 }
+
+/** POST /leads/custom: the new lead's id and where its research stands. */
+export interface CustomLeadResult { id: string; research: Omit<EvaluateResult, "status"> & { status: EvaluateStatus | "failed" } }
+export type BulkOutcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
+/** POST /leads/bulk: how many leads ended in each state. */
+export interface BulkResult { action: "research" | "enrich"; total: number; counts: Record<BulkOutcome, number>; results: Array<{ id: string; status: BulkOutcome }> }

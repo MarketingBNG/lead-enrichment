@@ -220,6 +220,12 @@ export class OverlayCrm implements CrmPort {
     return p;
   }
 
+  /** Leads created by hand in Sales OS (local ids only, never in Zoho), newest first. */
+  async listLocalLeads(): Promise<ListedLead[]> {
+    const at = (l: ListedLead) => Date.parse(l.createdAt ?? l.modifiedAt ?? "") || 0;
+    return (await this.localOf<ListedLead>("lead")).sort((a, b) => at(b) - at(a));
+  }
+
   async applyLeadPatches(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]> {
     const patched = snapshot ?? await this.leadPatchSnapshot();
     if (!patched.size) return items;

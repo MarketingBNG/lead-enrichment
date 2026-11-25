@@ -338,6 +338,12 @@ export class FakeCrm implements CrmPort {
   }
 
   /** Read-only paged listing. createdAt = modifiedAt (fake); rawStatus = legacyStatus or the canonical Zoho value. */
+  /** Stand-in for OverlayCrm.listLocalLeads: leads added by hand in Sales OS. */
+  async listLocalLeads(): Promise<import("../../ports/index.js").ListedLead[]> {
+    const at = (l: Lead) => Date.parse((l as { createdAt?: string }).createdAt ?? l.modifiedAt ?? "") || 0;
+    return [...this.leads.values()].filter((l) => l.leadSource === "Added in Sales OS").sort((a, b) => at(b) - at(a)).map(clone);
+  }
+
   async listLeads(opts: import("../../ports/index.js").ListLeadsOptions): Promise<import("../../ports/index.js").ListLeadsResult> {
     this.enter("listLeads", [opts]);
     const rawStatus = (l: Lead) => (l as { rawStatus?: string }).rawStatus ?? l.legacyStatus ?? (l.status ?? undefined);

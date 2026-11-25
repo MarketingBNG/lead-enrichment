@@ -15,7 +15,7 @@
 import { latestAudit } from "../../research/audit.js";
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
-import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
+import type { LeadCreate, LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 import { HttpError } from "../types.js";
 import { removedUsers, resolveRole } from "../auth.js";
@@ -23,13 +23,16 @@ import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../..
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
-import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
+import { CUSTOM_LEAD_SOURCE, FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, isReferralPartner } from "../../core/gate.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
 const PAGE = 50;
+/** Bulk research / enrich: most leads per request, and how many run at once. */
+const BULK_MAX = 50;
+const BULK_CONCURRENCY = 3;
 /** Tab counts are a full scan: reuse a result for the same filters for this long. */
 const COUNT_TTL_MS = 60_000;
 const countCaches = new WeakMap<object, Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>>();
@@ -122,7 +125,117 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return [...out.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
+  /** "Enrich anyway" (also used by bulk enrich): audited, because it spends credits on a lead the gate did not pass. */
+  const auditOverride = async (leadId: string, actorId: string, gate: { outcome: string; reasons: string[] } | undefined) => {
+    const held = gate?.reasons.length ? " (held: " + gate.reasons.join(", ") + ")" : "";
+    await deps.stores.audit.append({
+      record: { type: "lead", id: leadId }, action: "enrichment.override",
+      fields: { gate: { before: gate?.outcome ?? "none" } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+      actorType: "human", actorId, reason: "Enrich anyway" + held,
+    });
+  };
+
+  /** Optional text field: trimmed, capped, empty = undefined. */
+  const text = (v: unknown, max: number, label: string): string | undefined => {
+    if (v === undefined || v === null || v === "") return undefined;
+    if (typeof v !== "string") throw new HttpError(400, "invalid", { message: `${label} must be text` });
+    const t = v.trim();
+    if (t.length > max) throw new HttpError(400, "invalid", { message: `${label} is too long (max ${max} characters)` });
+    return t || undefined;
+  };
+
+  /** Add a lead by hand (managers and admins). Stored only in Sales OS, never in Zoho; research starts at once and enrichment follows if it passes. */
+  api.post<{ Body: Record<string, unknown> | undefined }>("/leads/custom", async (req, reply) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Adding leads is for managers and admins only" });
+    const b = req.body ?? {};
+    const firstName = text(b.firstName, 80, "First name");
+    const lastName = text(b.lastName, 80, "Last name");
+    if (!firstName || !lastName) throw new HttpError(400, "invalid", { message: "First and last name are required" });
+    const company = text(b.company, 160, "Company") ?? "";
+    const title = text(b.title, 120, "Job title");
+    const email = text(b.email, 254, "Email")?.toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, "invalid", { message: "That email doesn't look right" });
+    const phone = text(b.phone, 40, "Phone");
+    if (phone && !/^\+?[\d\s().-]{6,}$/.test(phone)) throw new HttpError(400, "invalid", { message: "That phone number doesn't look right" });
+    const site = text(b.website, 200, "Website");
+    let domain: string | undefined;
+    if (site) {
+      try {
+        const host = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.toLowerCase().replace(/^www\./, "");
+        if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new Error("host");
+        domain = host;
+      } catch { throw new HttpError(400, "invalid", { message: "That website doesn't look right" }); }
+    }
+    const li = text(b.linkedinUrl, 300, "LinkedIn link");
+    const linkedinUrl = li ? normalizeLinkedin(li) ?? undefined : undefined;
+    if (li && !linkedinUrl) throw new HttpError(400, "invalid", { message: "Paste a LinkedIn profile link, like https://www.linkedin.com/in/name" });
+    const ownerId = text(b.ownerId, 100, "Owner");
+    if (ownerId && !(await ownerNames()).has(ownerId)) throw new HttpError(400, "invalid", { message: "Unknown owner" });
+    if (email) {
+      const dup = ((await deps.crm.listLocalLeads?.()) ?? []).find((l) => l.email?.trim().toLowerCase() === email);
+      if (dup) throw new HttpError(409, "duplicate", { id: dup.id, message: "A lead with this email was already added" });
+    }
+    const draft: LeadCreate & { createdAt: string } = {
+      source: "manual", company, lastName, firstName, status: null, salesOsManaged: true, converted: false,
+      consent: { emailOptOut: false, whatsappConsent: false }, leadSource: CUSTOM_LEAD_SOURCE, createdAt: deps.clock.now().toISOString(),
+      ...(domain ? { domain } : {}), ...(title ? { title } : {}), ...(email ? { email } : {}), ...(phone ? { phone } : {}),
+      ...(linkedinUrl ? { linkedinUrl } : {}), ...(ownerId ? { ownerId } : {}),
+    };
+    const lead = await deps.crm.createLead(draft);
+    await deps.stores.audit.append({
+      record: { type: "lead", id: lead.id }, action: "lead.created_by_hand",
+      fields: { leadSource: { after: CUSTOM_LEAD_SOURCE } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+      actorType: "human", actorId: user(req).id, reason: "Added by hand in Sales OS",
+    });
+    // The lead is saved either way: a research error must not hide it from the person who just added it.
+    const research = await evaluateLead(deps, lead.id, { reason: "on_demand", requestedBy: user(req).id, force: true, includeExcluded: true, lead: lead as never })
+      .catch((err) => { deps.log.warn({ err: err instanceof Error ? err.message : String(err), leadId: lead.id }, "research after add-by-hand failed"); return { status: "failed" as const }; });
+    return reply.code(201).send({ id: lead.id, research });
+  });
+
+  /** Research or enrich up to 50 chosen leads (managers and admins), whatever their Zoho status. Both spend credits. */
+  api.post<{ Body: { ids?: unknown; action?: unknown } | undefined }>("/leads/bulk", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Bulk actions are for managers and admins only" });
+    const action = req.body?.action;
+    if (action !== "research" && action !== "enrich") throw new HttpError(400, "invalid", { message: "action must be research or enrich" });
+    const raw = req.body?.ids;
+    if (!Array.isArray(raw) || raw.length === 0 || raw.some((x) => typeof x !== "string" || !x.trim() || x.length > 100)) throw new HttpError(400, "invalid", { message: "Pick at least one lead" });
+    const ids = [...new Set((raw as string[]).map((x) => x.trim()))];
+    if (ids.length > BULK_MAX) throw new HttpError(400, "too_many", { message: `Pick at most ${BULK_MAX} leads at a time` });
+    const by = user(req).id;
+    type Outcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
+    const one = async (id: string): Promise<Outcome> => {
+      const lead = await deps.crm.getLead(id);
+      if (!lead) return "not_found";
+      if (action === "research") {
+        const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, force: true, includeExcluded: true, lead: lead as never });
+        return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
+          : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
+      }
+      const gate = deps.config.enrichment.gate.enabled ? (await deps.stores.research.forLead(id, 1))[0]?.gate : undefined;
+      // Leads of the manager's choosing: any Zoho status (e.g. Semi-Qualified). Recently enriched leads are still not paid for twice.
+      const r = await enqueueEnrichment(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never });
+      // Audit an override only if it really queued, and only if the gate had not passed.
+      if (r.status === "queued" && deps.config.enrichment.gate.enabled && gate?.outcome !== "pass") await auditOverride(id, by, gate);
+      return r.status === "queued" ? "queued" : r.status === "skipped_recent" || r.status === "already_requested" || r.status === "too_soon" ? "already_done"
+        : r.status === "capped" || r.status === "user_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
+    };
+    // A few at a time: each one may call the LLM or write the audit log.
+    const results: Array<{ id: string; status: Outcome }> = new Array(ids.length);
+    let nextIdx = 0;
+    await Promise.all(Array.from({ length: Math.min(BULK_CONCURRENCY, ids.length) }, async () => {
+      while (nextIdx < ids.length) {
+        const i = nextIdx++;
+        const id = ids[i]!;
+        results[i] = { id, status: await one(id).catch((err) => { deps.log.warn({ err: err instanceof Error ? err.message : String(err), leadId: id, action }, "bulk lead action failed"); return "failed" as const; }) };
+      }
+    }));
+    const counts: Record<Outcome, number> = { queued: 0, done: 0, already_done: 0, capped: 0, skipped: 0, not_found: 0, failed: 0 };
+    for (const r of results) counts[r.status]++;
+    return { action, total: ids.length, counts, results };
+  });
+
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string; local?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -232,6 +345,27 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const booked = all.some((t) => Date.parse(t) > now.getTime());
         return { ...r, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
       });
+    }
+    // "Added by hand" view: leads created in Sales OS (never in Zoho). Few, so filtered, counted and paged in memory (newest first).
+    if (q.local === "1") {
+      const s = q.search?.trim().toLowerCase();
+      const all = ((await deps.crm.listLocalLeads?.()) ?? []).filter((l) => {
+        const at = Date.parse(l.createdAt ?? l.modifiedAt ?? "") || 0;
+        return (!base.ownerId || l.ownerId === base.ownerId)
+          && (!base.createdAfter || at > Date.parse(base.createdAfter)) && (!base.createdBefore || at < Date.parse(base.createdBefore))
+          && (!s || [l.firstName, l.lastName, l.company, l.email].some((v) => v?.toLowerCase().includes(s)));
+      });
+      if (base.order === "created_asc") all.reverse();
+      const rows = await decorate(all, !!q.followup);
+      if (q.counts === "1") {
+        const tabs = ["pass", "stale", "hold", "review", "pending", "none", ""] as const;
+        const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
+        for (const row of rows) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+        return { counts, capped: false };
+      }
+      const kept = rows.filter(keep);
+      const pos = parseInt(q.cursor ?? "0", 10) || 0;
+      return { items: await withFollowUp(kept.slice(pos, pos + PAGE)), nextCursor: pos + PAGE < kept.length ? String(pos + PAGE) : null };
     }
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
     // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.
@@ -445,22 +579,16 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const override = req.body?.override === true;
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Enrich is for managers and admins only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    let gate: { outcome: string; reasons: string[] } | undefined;
     if (deps.config.enrichment.gate.enabled) {
-      const gate = (await deps.stores.research.forLead(req.params.id, 1))[0]?.gate;
+      gate = (await deps.stores.research.forLead(req.params.id, 1))[0]?.gate;
       if (!override && !gate) return reply.code(409).send({ status: "research_required", providers: [] });
       if (!override && gate?.outcome === "hold") return reply.code(409).send({ status: "gate_hold", gate, providers: [] });
-      if (override) {
-        const held = gate?.reasons.length ? " (held: " + gate.reasons.join(", ") + ")" : "";
-        await deps.stores.audit.append({
-          record: { type: "lead", id: req.params.id }, action: "enrichment.override",
-          fields: { gate: { before: gate?.outcome ?? "none" } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
-          actorType: "human", actorId: user(req).id, reason: "Enrich anyway" + held,
-        });
-      }
     }
     const res = await enqueueEnrichment(deps, req.params.id, {
       reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never,
     });
+    if (override && deps.config.enrichment.gate.enabled && res.status === "queued") await auditOverride(req.params.id, user(req).id, gate);
     const code = res.status === "queued" ? 202 : res.status === "capped" || res.status === "user_capped" || res.status === "too_soon" ? 429 : 200;
     return reply.code(code).send(res);
   });

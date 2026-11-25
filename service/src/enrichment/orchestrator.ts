@@ -95,7 +95,7 @@ export async function enqueueEnrichment(deps: EnrichDeps, zohoLeadId: string, op
   const lead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
   if (!lead) return { status: "not_found", providers: [] };
   const force = !!opts.force;
-  if (!(force && opts.includeExcluded) && isExcluded(deps, lead)) return { status: "excluded", providers: [] };
+  if (!opts.includeExcluded && isExcluded(deps, lead)) return { status: "excluded", providers: [] };
   const history = await deps.stores.enrichment.forLead(zohoLeadId, 20);
   if (opts.followUpOf) {
     // Waterfall step: the primary just completed, so the recency check would always say "recent".

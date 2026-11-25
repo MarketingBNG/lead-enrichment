@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
-import type { DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
+import type { BulkResult, DmClass, EnqueueResult, EnrichmentUsage, EvaluateResult, LeadRow, Me, ResearchSummary } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { linksOf, ResearchPanel } from "./LeadDetail";
+import { AddLeadDialog } from "./AddLead";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
@@ -563,7 +565,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 }
 
 type GateFilter = "pass" | "stale" | "hold" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; local?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
@@ -657,6 +659,13 @@ function PillToggle({ on, onClick, children }: { on: boolean; onClick: () => voi
   );
 }
 
+/** "12 queued, 3 already done, 1 capped": only the states that happened. */
+export function bulkSummary(r: BulkResult): string {
+  const c = r.counts, label: Array<[number, string]> = [
+    [c.queued, "queued"], [c.done, "done"], [c.already_done, "already done"], [c.capped, "capped"], [c.skipped, "skipped"], [c.not_found, "not found"], [c.failed, "failed"]];
+  return label.filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`).join(", ") || "Nothing to do";
+}
+
 export function LeadsPage({ me }: { me: Me }) {
   // Opens on this month (matches the tab counts); the date pill's x shows every month.
   const [range, setRange] = useState<Range>("month");
@@ -669,9 +678,15 @@ export function LeadsPage({ me }: { me: Me }) {
   const [open, setOpen] = useState<string | null>(query.get("lead"));
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
+  const canManage = me.role !== "salesperson";
+  const [adding, setAdding] = useState(false);
+  // Chosen leads for the bulk bar (managers and admins). Cleared whenever the list changes.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState<"research" | "enrich" | null>(null);
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const ov = useAsync(() => api.overview(), []);
+  useEffect(() => { setPicked(new Set()); }, [JSON.stringify(applied), cursor]);
   const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); counts.reload(); };
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
   // While research runs, poll the page and credits only; the tab counts (a full scan) refresh every 30 s at most.
@@ -695,6 +710,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
+    ...(applied.local ? [{ key: "local", label: "Added by hand", clear: () => set(without("local")) }] : []),
   ];
   const raw = leads.data?.items ?? [];
   const tierRank = (l: LeadRow) => ({ P1: 1, P2: 2, P3: 3 } as Record<string, number>)[l.research?.priority ?? ""] ?? undefined;
@@ -712,10 +728,24 @@ export function LeadsPage({ me }: { me: Me }) {
   const shownSort = colSort ?? addedSort;
   useEffect(() => { setColSort(null); }, [applied.sort, setColSort]);
   const next = leads.data?.nextCursor ?? null;
+  const allPicked = items.length > 0 && items.every((l) => picked.has(l.id));
+  const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
+  const runBulk = async (action: "research" | "enrich") => {
+    const ids = [...picked];
+    if (action === "enrich" && !window.confirm(`Enrich ${ids.length} lead${ids.length === 1 ? "" : "s"}? This spends Apollo/Clay credits, even on leads the gate held.`)) return;
+    setBulkBusy(action);
+    try {
+      const r = await api.bulkLeads(ids, action);
+      toastOk(action === "research" ? "Research" : "Enrichment", bulkSummary(r));
+      setPicked(new Set()); reloadAll();
+    } catch (e) { toastError(e, action === "research" ? "Research failed" : "Enrichment failed"); }
+    finally { setBulkBusy(null); }
+  };
   return (
-    <section aria-labelledby="leads-h">
+    <section aria-labelledby="leads-h" className={picked.size > 0 ? "pb-20" : undefined}>
       <PageHeader id="leads-h" title="Leads">
         <span className="hidden text-sm text-muted-foreground sm:inline">Researched by AI, fact-checked, then enriched with Apollo.</span>
+        {canManage && <Button size="sm" onClick={() => setAdding(true)}><Plus /> Add lead</Button>}
         <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
@@ -751,6 +781,7 @@ export function LeadsPage({ me }: { me: Me }) {
           <PillSelect label="Owner" value={applied.owner} options={(owners.data ?? []).map((o) => [o.id, o.name] as [string, string])} onChange={(v) => set({ ...applied, owner: v })} />
         )}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
+        {canManage && <PillToggle on={applied.local === "1"} onClick={() => set({ ...applied, local: applied.local === "1" ? undefined : "1" })}>Added by hand</PillToggle>}
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
           <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
@@ -775,6 +806,12 @@ export function LeadsPage({ me }: { me: Me }) {
           <Table>
             <TableHeader>
               <TableRow>
+                {canManage && (
+                  <TableHead className="w-10 pr-0">
+                    <Checkbox aria-label="Select all leads on this page" checked={allPicked}
+                      onCheckedChange={(v) => setPicked(v === true ? new Set(items.map((l) => l.id)) : new Set())} />
+                  </TableHead>
+                )}
                 <SortHead k="name" label="Name" sort={shownSort} onSort={onSort} title="Sort this page by name" />
                 <SortHead k="company" label="Company" className="hidden sm:table-cell" sort={shownSort} onSort={onSort} title="Sort this page by company" />
                 <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
@@ -789,6 +826,11 @@ export function LeadsPage({ me }: { me: Me }) {
             <TableBody>
               {items.map((l) => (
                 <TableRow key={l.id} className={`cursor-pointer hover:bg-secondary/60 ${open === l.id ? "bg-accent/70" : ""}`} onClick={() => setOpen(l.id)}>
+                  {canManage && (
+                    <TableCell className="w-10 pr-0" onClick={(e) => e.stopPropagation()}>
+                      <Checkbox aria-label={`Select ${leadName(l)}`} checked={picked.has(l.id)} onCheckedChange={() => togglePick(l.id)} />
+                    </TableCell>
+                  )}
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center sm:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
@@ -840,9 +882,33 @@ export function LeadsPage({ me }: { me: Me }) {
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
         <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
       </nav>
+      {picked.size > 0 && (
+        <div role="region" aria-label="Selected leads" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-lg">
+          <span className="mr-auto text-sm font-medium tabular-nums">{picked.size} selected</span>
+          <Button size="sm" variant="outline" disabled={bulkBusy !== null} onClick={() => runBulk("research")}>
+            {bulkBusy === "research" ? <Loader2 className="animate-spin" /> : <Telescope />}Research
+          </Button>
+          <Button size="sm" variant="outline" disabled={bulkBusy !== null} onClick={() => runBulk("enrich")}>
+            {bulkBusy === "enrich" ? <Loader2 className="animate-spin" /> : <Sparkles />}Enrich
+          </Button>
+          <Button size="sm" variant="ghost" disabled={bulkBusy !== null} onClick={() => setPicked(new Set())}>Clear</Button>
+        </div>
+      )}
+      {canManage && (
+        <AddLeadDialog open={adding} onClose={() => setAdding(false)} owners={owners.data ?? []}
+          onOpenExisting={(id) => { setAdding(false); setOpen(id); }}
+          onAdded={(r) => {
+            setAdding(false);
+            // Show it right away: the Added by hand view, every date and tab.
+            setRange("all"); set({ local: "1" }); setOpen(r.id);
+            if (r.research.status === "failed") toastOk("Lead added", "Research could not start. Use Research on the lead.");
+            else toastEvaluate(r.research as EvaluateResult);
+            reloadAll();
+          }} />
+      )}
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
         <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0">
-          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={me.role !== "salesperson"} />}
+          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={canManage} />}
         </DialogContent>
       </Dialog>
     </section>
