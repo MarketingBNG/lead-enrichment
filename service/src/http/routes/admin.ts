@@ -2,7 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import type { RecordRef } from "../../schemas/canonical.js";
 import type { AppRole } from "../../store/roles.js";
-import { isEnvAdmin, resolveRole, requireRole } from "../auth.js";
+import { isEnvAdmin, removedUsers, resolveRole, requireRole, setRemoved } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
 
@@ -21,8 +21,8 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
 
   async function listUsers() {
     const s = store();
-    const [seen, roles] = await Promise.all([s.listSeen(), s.listRoles()]);
-    const emails = new Set<string>([...seen.map((u) => u.email), ...roles.map((r) => r.email), ...envAdmins()]);
+    const [seen, roles, removed] = await Promise.all([s.listSeen(), s.listRoles(), removedUsers(deps)]);
+    const emails = new Set<string>([...seen.map((u) => u.email), ...roles.map((r) => r.email), ...envAdmins()].filter((e) => !removed.has(e) || isEnvAdmin(deps, e)));
     const byEmail = new Map(seen.map((u) => [u.email, u]));
     const out = [];
     for (const email of [...emails].sort()) {
@@ -48,6 +48,7 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
     }
     const by = user(req).id;
     const row = await store().setRole(email, role as AppRole, by);
+    await setRemoved(deps, email, false); // giving a role adds a removed user back
     await deps.stores.audit.append({
       // audit_log.record_type is free text; "user" is outside the CRM RecordType enum on purpose.
       record: { type: "user", id: email } as unknown as RecordRef,
@@ -60,5 +61,29 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
       reason: `role set by ${by}`,
     });
     return { email, role: row.role, source: "db" as const, updatedBy: row.updatedBy, updatedAt: row.updatedAt };
+  });
+
+  /** Removes a user from the app: gone from the Users list and the Owner filter, and blocked from signing in until given a role again. */
+  api.delete<{ Params: { email: string } }>("/admin/users/:email", admin, async (req) => {
+    const email = decodeURIComponent(req.params.email).trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid email");
+    if (isEnvAdmin(deps, email)) throw new HttpError(409, "this admin is set by OPS_ADMIN_EMAILS and cannot be removed here");
+    const by = user(req).id;
+    if (email === by) throw new HttpError(409, "you cannot remove yourself");
+    const before = await resolveRole(deps, email);
+    if (before.role === "ops_admin" && (await listUsers()).filter((u) => u.role === "ops_admin").length <= 1) throw new HttpError(409, "cannot remove the last admin");
+    await setRemoved(deps, email, true);
+    await store().removeUser(email);
+    await deps.stores.audit.append({
+      record: { type: "user", id: email } as unknown as RecordRef,
+      action: "user_removed",
+      fields: { role: { before: before.role, after: null } },
+      source: "console",
+      workflowVersion: deps.env.WORKFLOW_VERSION,
+      actorType: "human",
+      actorId: by,
+      reason: `removed by ${by}`,
+    });
+    return { email, removed: true };
   });
 }

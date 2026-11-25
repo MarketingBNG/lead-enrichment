@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, Lock, RefreshCw, UserPlus } from "lucide-react";
+import { Loader2, Lock, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { api } from "../api";
 import type { Role } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
@@ -34,6 +34,14 @@ export function UsersPage() {
     finally { setBusy(null); }
   };
 
+  const remove = async (email: string) => {
+    if (!window.confirm(`Remove ${email} from Sales OS? They can't sign in until you add them back.`)) return;
+    setBusy(email); setErr(undefined); setMsg(undefined);
+    try { await api.removeUser(email); const m = `${email} was removed.`; setMsg(m); toastOk("User removed", m); users.reload(); }
+    catch (e) { setErr(e); toastError(e, "Could not remove the user"); }
+    finally { setBusy(null); }
+  };
+
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = newEmail.trim().toLowerCase();
@@ -48,7 +56,7 @@ export function UsersPage() {
           <RefreshCw className={users.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked.</p>
+      <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked. Removing someone blocks their sign-in until you add them back.</p>
       <ErrorBox error={users.error ?? err} />
       {msg && <p role="status" className="sr-only">{msg}</p>}
       <Card className="mb-4">
@@ -82,7 +90,7 @@ export function UsersPage() {
                   <TableCell className="break-words">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
                   <TableCell className="hidden md:table-cell">{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap sm:table-cell">{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</TableCell>
-                  <TableCell className="w-40 sm:min-w-[10rem]">
+                  <TableCell className="w-52 sm:min-w-[12rem]">
                     {u.locked ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -98,7 +106,9 @@ export function UsersPage() {
                           <SelectTrigger className="h-8 w-40" aria-label={`Role for ${u.email}`}><SelectValue /></SelectTrigger>
                           <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
                         </Select>
-                        {busy === u.email && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
+                        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Remove ${u.email}`} title="Remove from Sales OS" disabled={busy === u.email} onClick={() => void remove(u.email)}>
+                          {busy === u.email ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                        </Button>
                       </div>
                     )}
                   </TableCell>

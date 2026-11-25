@@ -13,6 +13,8 @@ export interface RoleStore {
   /** Upserts the users-seen entry (name and lastSeenAt). */
   touchSeen(email: string, name: string): Promise<void>;
   listSeen(): Promise<SeenUser[]>;
+  /** Deletes the role and users-seen rows (user removed from the app). */
+  removeUser(email: string): Promise<void>;
 }
 
 export function createMemoryRoleStore(clock: Clock): RoleStore {
@@ -28,5 +30,6 @@ export function createMemoryRoleStore(clock: Clock): RoleStore {
     async listRoles() { return [...roles.values()].map((r) => ({ ...r })); },
     async touchSeen(email, name) { seen.set(email, { email, name, lastSeenAt: clock.now().toISOString() }); },
     async listSeen() { return [...seen.values()].map((s) => ({ ...s })); },
+    async removeUser(email) { roles.delete(email); seen.delete(email); },
   };
 }

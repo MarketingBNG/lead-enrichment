@@ -49,17 +49,31 @@ describe("leads list: Zoho created date, owner", () => {
     expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?owner=rep_2", cookies: mgr }))).toEqual(["D2"]);
     const rep = await t.login("rep_1");
     expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?owner=rep_2", cookies: rep }))).toEqual(["D1", "D3"]);
+    await t.deps.stores.roles!.setRole("rep1@example.com", "salesperson", "test");
     const owners = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json();
     expect(owners.map((o: { name: string }) => o.name)).toContain("Riya Rep");
   });
-  it("owner filter lists only the business development team (Zoho sales profiles)", async () => {
+  it("owner filter lists the app's sales team (salesperson / manager in Users), not removed users or admins", async () => {
     const t = setup();
-    t.crm.addUser({ id: "bd_1", name: "Bina Sales", email: "b@x.com", role: "salesperson", profile: "Sales Team" });
-    t.crm.addUser({ id: "pm_1", name: "Pat Project", email: "p@x.com", role: "salesperson", profile: "Project Users" });
+    t.crm.addUser({ id: "bd_1", name: "Bina Sales", email: "b@x.com", role: "salesperson" });
+    t.crm.addUser({ id: "pm_1", name: "Pat Project", email: "p@x.com", role: "salesperson" });
+    t.crm.addUser({ id: "rs_1", name: "Rahul Gone", email: "r@x.com", role: "salesperson" });
+    t.crm.addUser({ id: "ad_1", name: "Ada Admin", email: "a@x.com", role: "salesperson" });
+    const roles = t.deps.stores.roles!;
+    await roles.setRole("b@x.com", "salesperson", "test");
+    await roles.setRole("r@x.com", "salesperson", "test");
+    await roles.setRole("a@x.com", "ops_admin", "test");
+    // Pat is in Zoho but not in the app's Users: not listed.
+    const ops = await t.login("ops_1");
+    expect((await t.app.inject({ method: "DELETE", url: "/api/admin/users/r%40x.com", cookies: ops })).statusCode).toBe(200);
     const mgr = await t.login("mgr_1");
     const names = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json().map((o: { name: string }) => o.name);
     expect(names).toContain("Bina Sales");
     expect(names).not.toContain("Pat Project");
+    expect(names).not.toContain("Rahul Gone");
+    expect(names).not.toContain("Ada Admin");
+    const users = (await t.app.inject({ method: "GET", url: "/api/admin/users", cookies: ops })).json().map((u: { email: string }) => u.email);
+    expect(users).not.toContain("r@x.com");
   });
 });
 

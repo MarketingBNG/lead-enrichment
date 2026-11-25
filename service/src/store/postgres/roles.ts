@@ -31,5 +31,9 @@ export function createPgRoleStore(db: Db, clock: Clock): RoleStore {
     async listSeen() {
       return (await db.users_seen.findMany({ orderBy: { email: "asc" } })).map(toSeen);
     },
+    async removeUser(email) {
+      await db.user_roles.deleteMany({ where: { email } });
+      await db.users_seen.deleteMany({ where: { email } });
+    },
   };
 }

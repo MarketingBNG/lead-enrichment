@@ -54,6 +54,17 @@ export function isEnvAdmin(deps: Deps, email: string): boolean {
  * Role for a lowercase email: (1) OPS_ADMIN_EMAILS env -> ops_admin; (2) user_roles in the DB;
  * (3) MANAGER_EMAILS env -> manager; (4) config/users.yaml defaultRole (salesperson).
  */
+/** Emails removed from the app by an admin (kv list); they cannot sign in until given a role again. */
+export const REMOVED_USERS_KEY = "users:removed";
+export async function removedUsers(deps: Pick<Deps, "stores">): Promise<Set<string>> {
+  try { return new Set(JSON.parse((await deps.stores.kv.get(REMOVED_USERS_KEY)) ?? "[]") as string[]); } catch { return new Set(); }
+}
+export async function setRemoved(deps: Pick<Deps, "stores">, email: string, removed: boolean): Promise<void> {
+  const s = await removedUsers(deps);
+  if (removed) s.add(email); else s.delete(email);
+  await deps.stores.kv.set(REMOVED_USERS_KEY, JSON.stringify([...s].sort()));
+}
+
 export async function resolveRole(deps: Deps, email: string): Promise<{ role: Role; source: RoleSource }> {
   if (isEnvAdmin(deps, email)) return { role: "ops_admin", source: "env" };
   const row = await deps.stores.roles?.getRole(email);
@@ -108,6 +119,9 @@ export function requireAuth(deps: Deps): preHandlerHookHandler {
       if (!domain || !allowedDomains(deps).includes(domain)) {
         deps.log.warn({ event: "login_denied" }, "email domain not allowed");
         return reply.code(403).send({ error: "forbidden", message: "Your Google account's domain isn't allowed" });
+      }
+      if (!isEnvAdmin(deps, id) && (await removedUsers(deps)).has(id)) {
+        return reply.code(403).send({ error: "forbidden", message: "Your access to Sales OS was removed. Ask an admin to add you back." });
       }
       const zohoUserId = await resolveZohoUserId(deps, id);
       const { role } = await resolveRole(deps, id);

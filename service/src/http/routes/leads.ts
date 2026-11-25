@@ -18,6 +18,7 @@ import type { RouteCtx } from "../types.js";
 import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 import { HttpError } from "../types.js";
+import { removedUsers, resolveRole } from "../auth.js";
 import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
@@ -100,9 +101,23 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return owners;
   };
   const ownerNames = async () => (await loadOwners()).map;
+  // Owner filter = the app's own sales team: people in Users with the salesperson or manager role (not removed), matched
+  // to their Zoho user by email. Without a role store (dev/tests) it falls back to the Zoho business development team.
   api.get("/leads/owners", async () => {
     const { map, bd } = await loadOwners();
-    return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    const roleStore = deps.stores.roles;
+    if (!roleStore) return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    const [seen, roles, removed, zoho] = await Promise.all([roleStore.listSeen(), roleStore.listRoles(), removedUsers(deps), deps.crm.listUsers().catch(() => [])]);
+    const zohoByEmail = new Map(zoho.filter((u) => u.active !== false && u.email).map((u) => [u.email!.trim().toLowerCase(), u]));
+    const out = new Map<string, string>();
+    for (const email of new Set([...seen.map((s) => s.email), ...roles.map((r) => r.email)])) {
+      if (removed.has(email)) continue;
+      const { role } = await resolveRole(deps, email);
+      if (role !== "salesperson" && role !== "manager") continue;
+      const z = zohoByEmail.get(email);
+      if (z) out.set(z.id, z.name || seen.find((s) => s.email === email)?.name || email);
+    }
+    return [...out.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   });
 
   api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string } }>("/leads", async (req) => {

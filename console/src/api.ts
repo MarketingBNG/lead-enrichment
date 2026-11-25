@@ -49,6 +49,7 @@ export const api = {
   logout: () => request<unknown>("POST", "/sapi/auth/logout"),
   adminUsers: () => request<AdminUser[]>("GET", "/sapi/admin/users"),
   setUserRole: (email: string, role: Role) => request<unknown>("PUT", `/sapi/admin/users/${enc(email)}`, { role }),
+  removeUser: (email: string) => request<unknown>("DELETE", `/sapi/admin/users/${enc(email)}`),
 
   listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number } = {}) => {
     const p = new URLSearchParams();
