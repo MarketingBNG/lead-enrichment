@@ -38,6 +38,8 @@ export const RESEARCH_IN_FLIGHT_TTL_MS = 24 * 3_600_000;
 /** A failed research (usually a malformed AI answer) is retried after an hour, at most MAX_RESEARCH_FAILURES times in 3 days. */
 export const RESEARCH_FAILED_RETRY_MS = 3_600_000;
 export const MAX_RESEARCH_FAILURES = 3;
+/** Most research requests per lead per day, counting runs cut off by restarts. */
+export const MAX_RESEARCH_KEYS = 8;
 
 export function researchCapFor(deps: Pick<Deps, "config">, reason: EnrichmentReason): number {
   const r = deps.config.enrichment.research;
@@ -48,14 +50,18 @@ export function researchAvailable(deps: Pick<Deps, "config" | "llm">): boolean {
   return deps.config.enrichment.research.enabled && deps.llm.available !== false;
 }
 
+/** Error text of research cut off by a server restart (deploy): not the lead's fault, so it never counts as a failed try. */
+export const INTERRUPTED_ERROR = "interrupted by a server restart; run Research again";
+export const isInterrupted = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && (r.error ?? "").startsWith("interrupted by a server restart");
+
 export function recentlyResearched(history: ResearchRecord[], now: Date, refreshDays: number): boolean {
   const t = now.getTime();
-  const recentFailures = history.filter((r) => r.status === "failed" && t - Date.parse(r.completedAt ?? r.requestedAt) < 3 * 86_400_000).length;
+  const recentFailures = history.filter((r) => r.status === "failed" && !isInterrupted(r) && t - Date.parse(r.completedAt ?? r.requestedAt) < 3 * 86_400_000).length;
   if (recentFailures >= MAX_RESEARCH_FAILURES) return true;
   return history.some((r) => {
     if (r.status === "requested") return t - Date.parse(r.requestedAt) < RESEARCH_IN_FLIGHT_TTL_MS;
     const at = Date.parse(r.completedAt ?? r.requestedAt);
-    if (r.status === "failed") return t - at < RESEARCH_FAILED_RETRY_MS;
+    if (r.status === "failed") return !isInterrupted(r) && t - at < RESEARCH_FAILED_RETRY_MS;
     return t - at < refreshDays * 86_400_000;
   });
 }
@@ -96,14 +102,19 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   if (existing && opts.reason === "on_demand" && existing.status === "skipped" && existing.gate?.outcome === "hold") {
     existing = await deps.stores.research.byRequestKey(`${key}:od`);
   }
-  // Today's request failed: retry under a numbered key (recentlyResearched above already spaced and capped retries).
-  for (let n = 1; existing?.status === "failed" && n < MAX_RESEARCH_FAILURES; n++) existing = await deps.stores.research.byRequestKey(`${key}:retry${n}`);
+  // Today's request failed: retry under the next numbered key. Real failures are capped at MAX_RESEARCH_FAILURES a day;
+  // runs cut off by a restart do not count (bounded by MAX_RESEARCH_KEYS so a restart loop cannot run up costs).
+  let slot = 0, realFailures = 0;
+  while (existing?.status === "failed" && slot < MAX_RESEARCH_KEYS) {
+    if (!isInterrupted(existing)) realFailures++;
+    if (realFailures >= MAX_RESEARCH_FAILURES) break;
+    slot++;
+    existing = await deps.stores.research.byRequestKey(`${key}:retry${slot}`);
+  }
   if (existing) return { status: "already_requested", researchId: existing.id, ...(existing.gate ? { gate: existing.gate } : {}) };
 
   const sameDayHold = opts.reason === "on_demand" && (await deps.stores.research.byRequestKey(key))?.status === "skipped";
-  const failedToday = (await Promise.all([key, ...Array.from({ length: MAX_RESEARCH_FAILURES - 1 }, (_, i) => `${key}:retry${i + 1}`)]
-    .map((k) => deps.stores.research.byRequestKey(k)))).filter((x) => x?.status === "failed").length;
-  const requestKey = sameDayHold ? `${key}:od` : failedToday ? `${key}:retry${failedToday}` : key;
+  const requestKey = sameDayHold ? `${key}:od` : slot ? `${key}:retry${slot}` : key;
   const base = { zohoLeadId, requestKey, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
   const tier0 = triage(lead, deps.config);
   // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);
