@@ -4,9 +4,10 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 25 Nov | ad6dae3, 12ea6ca | Why card said "Role not confirmed" for a Founder & CEO (title known from Apollo) | Card uses the job title, checked with the same rules as the gate |
+| 25 Nov | 6b83623, 12ea6ca | Restarts counted as failed research, so a lead hit its 3 tries a day (Monil) | Restart cut-offs don't count; 3 real failures a day still stop it |
 | 25 Nov | 20bd47e | Owner filter listed everyone in Zoho, not the sales team; no way to remove a user | Owner list = app Users with salesperson/manager role; admins can remove a user |
 | 25 Nov | 38679df | Searching a full name ("Monil Porwal") found nothing | Each word can match a different field (first name, last name, company, email) |
-| 25 Nov | not fixed yet | Restarts count as failed research, so a lead hits its 3 tries a day (Monil today) | Open: don't count restart cut-offs |
 | 25 Nov | c4ca178 | 4 workers still not enough: 4 call-transcript retries filled all 4 workers, so research still waited | Retries are scheduled on the queue for later; no worker sits waiting |
 | 25 Nov | e20ed12 | Research and enrichment waited behind other jobs: one worker, and a failed job waited 5 min before retrying | 4 queue workers instead of 1 |
 | 25 Nov | d4d7132 | A deploy cut off running research and blocked the lead for an hour | Cut-off research is marked failed at startup, so it can run again |
