@@ -19,10 +19,13 @@ export interface DispatcherOptions {
 export type ProcessOutcome =
   | { status: "done"; eventId: string; attempts: number }
   | { status: "skipped_duplicate"; eventId: string }
+  | { status: "retry_scheduled"; eventId: string; attempts: number; delayMs: number }
   | { status: "dead_lettered"; eventId: string; reason: string; deadLetterId: string };
 
 export interface Dispatcher {
   process(envelope: unknown): Promise<ProcessOutcome>;
+  /** Continues an event whose retry was scheduled on the bus (see RetryingBus), after `attempts` tries. */
+  resume(envelope: EventEnvelope, attempts: number): Promise<ProcessOutcome>;
   replay(deadLetterId: string): Promise<ProcessOutcome>;
   /**
    * Dead-letters events left in received/processing/failed for longer than `olderThanMs`
@@ -33,6 +36,15 @@ export interface Dispatcher {
   /** Late-binds the bus (the bus needs the dispatcher, and handlers need the bus). */
   setBus(bus: EventBus): void;
 }
+
+/**
+ * A bus that can deliver an event again later. With it, a failed handler's retry is scheduled on the bus and the worker
+ * moves on; without it (memory bus, tests) the dispatcher waits out the delay itself, holding that worker.
+ */
+export interface RetryingBus extends EventBus {
+  scheduleRetry(envelope: EventEnvelope, attempts: number, delayMs: number): Promise<void>;
+}
+const canRetryLater = (b: EventBus | undefined): b is RetryingBus => !!b && typeof (b as Partial<RetryingBus>).scheduleRetry === "function";
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -101,11 +113,11 @@ export function createDispatcher(deps: DispatcherDeps, registry: HandlerRegistry
     }
   }
 
-  async function run(env: EventEnvelope): Promise<ProcessOutcome> {
+  async function run(env: EventEnvelope, priorAttempts = 0): Promise<ProcessOutcome> {
     const handler = registry[env.event_type];
     if (!handler) return deadLetter(env, `no_handler: ${env.event_type}`, true);
-    // Cutoff uses a per-run counter: the stored counter is cumulative across replays.
-    let attempts = 0;
+    // Cutoff uses a per-run counter (carried across scheduled retries): the stored counter is cumulative across replays.
+    let attempts = priorAttempts;
     for (;;) {
       attempts++;
       await deps.stores.events.incrementAttempts(env.event_id);
@@ -119,6 +131,10 @@ export function createDispatcher(deps: DispatcherDeps, registry: HandlerRegistry
         if (attempts >= maxAttempts) return deadLetter(env, `max_attempts_exceeded (${attempts}): ${errMsg(e)}`, true);
         const delay = Math.min(maxDelayMs, Math.max(backoffDelay(attempts, baseDelayMs, maxDelayMs), retryAfter(e) ?? 0));
         deps.log.warn({ eventId: env.event_id, attempts, delay, err: errMsg(e) }, "handler failed; retrying");
+        if (canRetryLater(bus)) {
+          await bus.scheduleRetry(env, attempts, delay);
+          return { status: "retry_scheduled", eventId: env.event_id, attempts, delayMs: delay };
+        }
         await sleep(delay);
         await deps.stores.events.setStatus(env.event_id, "processing");
       }
@@ -181,5 +197,15 @@ export function createDispatcher(deps: DispatcherDeps, registry: HandlerRegistry
     return { deadLettered: out };
   }
 
-  return { process, replay, sweepStuck, setBus: (b) => { bus = b; } };
+  async function resume(env: EventEnvelope, attempts: number): Promise<ProcessOutcome> {
+    return guarded(env, async () => {
+      const cur = await deps.stores.events.get(env.event_id);
+      // Already finished or dead-lettered (e.g. replayed by ops meanwhile): nothing to do.
+      if (cur && (cur.status === "done" || cur.status === "dead_lettered")) return { status: "skipped_duplicate", eventId: env.event_id };
+      await deps.stores.events.setStatus(env.event_id, "processing");
+      return run(env, attempts);
+    });
+  }
+
+  return { process, resume, replay, sweepStuck, setBus: (b) => { bus = b; } };
 }

@@ -1,8 +1,8 @@
 /** Durable bus on pg-boss 10. The dispatcher owns retries and dedupe; singletonKey avoids duplicate queued jobs. */
 import PgBoss from "pg-boss";
 import type { EventEnvelope } from "../schemas/events.js";
-import type { EventBus, Logger } from "../ports/index.js";
-import type { Dispatcher } from "./dispatcher.js";
+import type { Logger } from "../ports/index.js";
+import type { Dispatcher, RetryingBus } from "./dispatcher.js";
 
 export const EVENTS_QUEUE = "sales-os-events";
 
@@ -20,7 +20,7 @@ export interface PgBossBusOptions {
   boss?: PgBoss;
 }
 
-export class PgBossBus implements EventBus {
+export class PgBossBus implements RetryingBus {
   private boss: PgBoss;
   private started = false;
 
@@ -35,7 +35,11 @@ export class PgBossBus implements EventBus {
     await this.boss.createQueue(EVENTS_QUEUE);
     for (let i = 0; i < Math.max(1, this.opts.workers ?? 4); i++) {
       await this.boss.work<EventEnvelope>(EVENTS_QUEUE, { batchSize: this.opts.batchSize ?? 1 }, async (jobs) => {
-        for (const job of jobs) await this.opts.dispatcher.process(job.data);
+        for (const job of jobs) {
+          const d = job.data as unknown as { retryOf?: EventEnvelope; attempts?: number };
+          if (d.retryOf) await this.opts.dispatcher.resume(d.retryOf, d.attempts ?? 0);
+          else await this.opts.dispatcher.process(job.data);
+        }
       });
     }
     this.started = true;
@@ -51,5 +55,10 @@ export class PgBossBus implements EventBus {
     if (!this.started) throw new Error("PgBossBus.publish before start()");
     // retryLimit 0: the dispatcher does bounded retries and dead-lettering itself.
     await this.boss.send(EVENTS_QUEUE, e as unknown as object, { singletonKey: e.idempotency_key, retryLimit: 0 });
+  }
+
+  /** Delivers the event again after `delayMs` (the dispatcher's retry), without holding a worker while waiting. */
+  async scheduleRetry(e: EventEnvelope, attempts: number, delayMs: number): Promise<void> {
+    await this.boss.send(EVENTS_QUEUE, { retryOf: e, attempts }, { startAfter: Math.max(1, Math.ceil(delayMs / 1000)), retryLimit: 0 });
   }
 }

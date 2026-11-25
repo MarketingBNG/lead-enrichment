@@ -33,6 +33,25 @@ describe("dispatcher", () => {
     expect(await t.deps.stores.deadLetters.count()).toBe(0);
   });
 
+  it("with a bus that can retry later, schedules the retry instead of holding the worker, then resumes", async () => {
+    let calls = 0;
+    const slept: number[] = [];
+    const h: Handler = async () => { if (++calls < 2) throw new Error("not ready"); };
+    const t = makeTestDeps({ registry: { "lead.enriched": h }, dispatcher: { baseDelayMs: 100, sleep: async (ms) => { slept.push(ms); } } });
+    const scheduled: Array<{ attempts: number; delayMs: number }> = [];
+    const retrying = Object.assign(Object.create(t.bus), { scheduleRetry: async (_e: unknown, attempts: number, delayMs: number) => { scheduled.push({ attempts, delayMs }); } });
+    t.dispatcher.setBus(retrying);
+    const e = ev(t);
+    const first = await t.dispatcher.process(e);
+    expect(first).toMatchObject({ status: "retry_scheduled", attempts: 1, delayMs: 100 });
+    expect(slept).toEqual([]);
+    expect(scheduled).toEqual([{ attempts: 1, delayMs: 100 }]);
+    const second = await t.dispatcher.resume(e, 1);
+    expect(second).toMatchObject({ status: "done", attempts: 2 });
+    expect((await t.deps.stores.events.get(e.event_id))?.status).toBe("done");
+    expect(await t.dispatcher.resume(e, 2)).toMatchObject({ status: "skipped_duplicate" });
+  });
+
   it("dead-letters after maxAttempts and notifies ops", async () => {
     let calls = 0;
     const t = makeTestDeps({ registry: { "lead.enriched": async () => { calls++; throw new Error("down"); } }, dispatcher: { maxAttempts: 3 } });
