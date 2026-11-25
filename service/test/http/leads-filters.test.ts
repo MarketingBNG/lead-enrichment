@@ -92,3 +92,19 @@ describe("leads list: form, source and follow-up", () => {
     expect(due.json().items[0].followUp).toMatchObject({ calls: 1, due: true });
   });
 });
+
+describe("leads list: title role for the Why card", () => {
+  it("classifies the job title with the gate's own rules (no substring matches)", async () => {
+    const t = setup();
+    t.crm.addLead({ id: "T1", lastName: "Ceo", company: "X", title: "Founder & CEO", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    t.crm.addLead({ id: "T2", lastName: "Coord", company: "X", title: "Accounts Coordinator", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    t.crm.addLead({ id: "T3", lastName: "Asst", company: "X", title: "Assistant to CEO", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    const mgr = await t.login("mgr_1");
+    const items = (await t.app.inject({ method: "GET", url: "/api/leads", cookies: mgr })).json().items as Array<{ id: string; titleRole: { dm: string } | null }>;
+    const dm = (id: string) => items.find((i) => i.id === id)?.titleRole?.dm;
+    expect(dm("T1")).toBe("decision_maker");
+    expect(dm("T2")).not.toBe("decision_maker");
+    expect(dm("T3")).not.toBe("decision_maker");
+    expect(items.find((i) => i.id === "D1")?.titleRole).toBeNull();
+  });
+});

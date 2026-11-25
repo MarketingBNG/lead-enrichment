@@ -98,9 +98,11 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   }
   const key = researchKey(zohoLeadId, day);
   let existing = await deps.stores.research.byRequestKey(key);
-  // Same-day title-only hold, now requested on demand: use a separate key so real research can still run once today.
+  // Same-day title-only hold, now requested on demand: real research runs on its own key chain (`:od`, `:od:retryN`).
+  let chain = key;
   if (existing && opts.reason === "on_demand" && existing.status === "skipped" && existing.gate?.outcome === "hold") {
-    existing = await deps.stores.research.byRequestKey(`${key}:od`);
+    chain = `${key}:od`;
+    existing = await deps.stores.research.byRequestKey(chain);
   }
   // Today's request failed: retry under the next numbered key. Real failures are capped at MAX_RESEARCH_FAILURES a day;
   // runs cut off by a restart do not count (bounded by MAX_RESEARCH_KEYS so a restart loop cannot run up costs).
@@ -109,12 +111,11 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
     if (!isInterrupted(existing)) realFailures++;
     if (realFailures >= MAX_RESEARCH_FAILURES) break;
     slot++;
-    existing = await deps.stores.research.byRequestKey(`${key}:retry${slot}`);
+    existing = await deps.stores.research.byRequestKey(`${chain}:retry${slot}`);
   }
   if (existing) return { status: "already_requested", researchId: existing.id, ...(existing.gate ? { gate: existing.gate } : {}) };
 
-  const sameDayHold = opts.reason === "on_demand" && (await deps.stores.research.byRequestKey(key))?.status === "skipped";
-  const requestKey = sameDayHold ? `${key}:od` : slot ? `${key}:retry${slot}` : key;
+  const requestKey = slot ? `${chain}:retry${slot}` : chain;
   const base = { zohoLeadId, requestKey, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
   const tier0 = triage(lead, deps.config);
   // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);

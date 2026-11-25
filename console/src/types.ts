@@ -195,6 +195,8 @@ export interface OpsSummary {
 export type EnrichmentProvider = "apollo" | "clay";
 export type EnrichmentStatus = "none" | "requested" | "done" | "not_found" | "failed";
 export interface LeadRow {
+  /** Job title (enrichment first, else Zoho) classified by the gate title rules. */
+  titleRole?: { title: string; dm: DmClass } | null;
   id: string;
   company: string;
   firstName?: string;

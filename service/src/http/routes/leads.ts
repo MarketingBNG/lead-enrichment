@@ -25,7 +25,7 @@ import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../en
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
-import { companyDomainOf, isReferralPartner } from "../../core/gate.js";
+import { classifyTitle, companyDomainOf, isReferralPartner } from "../../core/gate.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
@@ -87,6 +87,8 @@ const slimResearch = ({ data: _d, ...r }: ResearchRecord) => r;
 
 export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
+  /** The job title (enrichment first, else Zoho) classified by the gate's own title rules, for the Why card when research left the role open. */
+  const titleRole = (title: string | undefined | null) => (title?.trim() ? { title: title.trim(), dm: classifyTitle(title, deps.config.icp.decisionMaker) } : null);
 
   // Zoho user id -> name for the Owner column (Zoho users list, cached 10 minutes).
   let owners: { at: number; map: Map<string, string>; bd: Set<string> } | null = null;
@@ -207,6 +209,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
           research: researchSummary(rhist[l.id]),
+          titleRole: titleRole(l.title),
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
           followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
@@ -378,7 +381,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     ]);
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, research: researchSummary(research), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
+      lead: { ...lead, research: researchSummary(research), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
