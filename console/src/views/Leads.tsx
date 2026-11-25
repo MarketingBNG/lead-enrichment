@@ -422,7 +422,11 @@ export function Verdict({ research }: { research?: ResearchSummary }) {
 type Factors = { headline: string; rule?: string; good: string[]; bad: string[]; unknown: string[] };
 
 /** Every reason behind the verdict, sorted into what helped, what hurt and what is still unknown. */
-export function whyFactors(r: ResearchSummary): Factors {
+/** Titles that make someone the buyer for a fractional CFO (owner / top management / finance head). */
+const DM_TITLE = /(founder|co-?founder|ceo|chief|cfo|coo|cto|owner|proprietor|managing director|md|director|partner|president|chairman|head of finance|finance head|vp finance)/i;
+
+/** role = a job title found outside the AI research (Apollo/Clay enrichment or the Zoho record), used when research could not confirm the role. */
+export function whyFactors(r: ResearchSummary, role?: string | null): Factors {
   const good: string[] = [], bad: string[] = [], unknown: string[] = [];
   const passed = r.gate === "pass";
   const t = tierOf(r.priority);
@@ -434,7 +438,8 @@ export function whyFactors(r: ResearchSummary): Factors {
   if (r.dm === "decision_maker") good.push("Decision maker confirmed");
   else if (r.dm === "influencer") unknown.push("Influencer, not the final decision maker");
   else if (r.dm === "not_decision_maker") bad.push("Not a decision maker");
-  else if (r.dm === "unknown") unknown.push("Role not confirmed");
+  else if (role && DM_TITLE.test(role)) good.push(`Decision maker by title: ${role}`);
+  else if (r.dm === "unknown") unknown.push(role ? `Role not confirmed (title: ${role})` : "Role not confirmed");
   for (const x of r.triggers ?? []) good.push(TRIGGER_LABEL[x] ?? x);
   if (r.noFinanceHead) good.push("No in-house CFO or finance head");
   if ((r.decisionMakers ?? 0) > 0 && r.dm !== "decision_maker") good.push(`${r.decisionMakers} decision maker${r.decisionMakers! > 1 ? "s" : ""} found at the company`);
@@ -450,10 +455,10 @@ export function whyFactors(r: ResearchSummary): Factors {
 const factorTip = (f: Factors) => [f.headline, f.rule, ...f.good.map((x) => `✓ ${x}`), ...f.bad.map((x) => `✗ ${x}`), ...f.unknown.map((x) => `? ${x}`)].filter(Boolean).join(String.fromCharCode(10));
 
 /** Table cell: the main reason, then how many points helped / hurt (full list on hover or tap). */
-export function Why({ research }: { research?: ResearchSummary }) {
+export function Why({ research, role }: { research?: ResearchSummary; role?: string | null }) {
   if (!research || research.status === "none" || (research.status === "requested" && !research.gate)) return <span className="text-muted-foreground">—</span>;
   if (!research.gate) return <span className="text-muted-foreground">—</span>;
-  const f = whyFactors(research);
+  const f = whyFactors(research, role);
   const lead = research.gate === "pass" ? (f.good[0] ? { ok: true, text: f.good[0] } : null) : (f.bad[0] ? { ok: false, text: f.bad[0] } : null);
   const moreGood = f.good.length - (lead?.ok ? 1 : 0), moreBad = f.bad.length - (lead && !lead.ok ? 1 : 0);
   return (
@@ -480,11 +485,11 @@ function FactorList({ title, items, mark, tone }: { title: string; items: string
 }
 
 /** Lead panel: the verdict and every reason behind it, grouped. */
-export function WhyCard({ research }: { research?: ResearchSummary }) {
+export function WhyCard({ research, role }: { research?: ResearchSummary; role?: string | null }) {
   if (!research || research.status === "none") return <p className="text-sm text-muted-foreground">Not researched yet. Click Research to find out if this lead is worth calling.</p>;
   if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
   if (!research.gate) return <Verdict research={research} />;
-  const f = whyFactors(research);
+  const f = whyFactors(research, role);
   const passed = research.gate === "pass";
   const ok = <FactorList title="Helps" items={f.good} mark="✓" tone="text-emerald-600 dark:text-emerald-400" />;
   const no = <FactorList title="Hurts" items={f.bad} mark="✗" tone="text-red-600 dark:text-red-400" />;
@@ -532,7 +537,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-4"><WhyCard research={lead.research} /></div>
+        <div className="mt-4"><WhyCard research={lead.research} role={(d.data.profile?.fields?.title?.value as string | undefined) ?? lead.title} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
           <Button size="sm" variant="ghost" asChild>
@@ -818,7 +823,7 @@ export function LeadsPage({ me }: { me: Me }) {
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} /></TableCell>
+                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.title} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
                     {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>
