@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 25 Nov | 803db17 | Lots of empty space on wide screens; "Ready · Tier B" split over two lines | Page uses full width (up to 1920px); short badges stay on one line |
 | 25 Nov | 3995620 | Add lead by hand was too complicated | Removed; only existing Zoho leads |
 | 25 Nov | a6e2355 | No way to research/enrich Zoho leads of our choosing | Tick leads, then Research or Enrich (managers/admins) |
 | 25 Nov | a6e2355 | "Enrich anyway" was logged even when nothing was enriched | Logged only when enrichment really starts |
