@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 25 Nov | 20bd47e | Owner filter listed everyone in Zoho, not the sales team; no way to remove a user | Owner list = app Users with salesperson/manager role; admins can remove a user |
 | 25 Nov | 38679df | Searching a full name ("Monil Porwal") found nothing | Each word can match a different field (first name, last name, company, email) |
 | 25 Nov | not fixed yet | Restarts count as failed research, so a lead hits its 3 tries a day (Monil today) | Open: don't count restart cut-offs |
 | 25 Nov | c4ca178 | 4 workers still not enough: 4 call-transcript retries filled all 4 workers, so research still waited | Retries are scheduled on the queue for later; no worker sits waiting |
