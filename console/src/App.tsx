@@ -227,7 +227,7 @@ export function App() {
     <TooltipProvider delayDuration={300}>
       <div className="flex min-h-screen flex-col overflow-x-clip">
         <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
-          <div className="mx-auto flex h-14 w-full max-w-[1400px] items-center gap-6 px-4 md:px-6">
+          <div className="mx-auto flex h-14 w-full max-w-[1920px] items-center gap-6 px-4 md:px-6 xl:px-10">
             <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
               <DialogTrigger asChild>
                 <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
@@ -245,7 +245,7 @@ export function App() {
             <div className="ml-auto w-auto max-w-[50%]">{userMenu}</div>
           </div>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1400px] flex-1 px-4 pb-12 pt-6 md:px-6">
+        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-4 pb-12 pt-6 md:px-6 xl:px-10">
           {page}
         </main>
       </div>

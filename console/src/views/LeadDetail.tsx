@@ -322,7 +322,7 @@ function Verification({ data }: { data: ResearchData }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium">Registry:</span>
         {reg.found === "yes"
-          ? <Badge tone={reg.status && /struck|dissolv|inactive|strike/i.test(reg.status) ? "danger" : "ok"}>
+          ? <Badge className="whitespace-normal break-words" tone={reg.status && /struck|dissolv|inactive|strike/i.test(reg.status) ? "danger" : "ok"}>
               {reg.legalName ?? "Found"}{reg.jurisdiction ? ` · ${reg.jurisdiction}` : ""}{reg.status ? ` · ${reg.status}` : ""}
             </Badge>
           : <Badge tone={reg.found === "no" ? "warn" : "neutral"}>{reg.found === "no" ? "Not found" : "Not checked"}</Badge>}

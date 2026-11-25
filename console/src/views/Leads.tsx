@@ -276,7 +276,7 @@ export function SignalChips({ research }: { research?: ResearchSummary }) {
 
 export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none") return <span className="text-xs text-muted-foreground">Not researched</span>;
-  if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
+  if (research.status === "requested" && !research.gate) return <Badge tone="info" className="whitespace-nowrap">Researching…</Badge>;
   if (research.gate === "pass") {
     const tier = tierOf(research.priority);
     // Form-only leads (no company researched): nothing confirms the role, so no "DM" claim.
@@ -291,7 +291,7 @@ export function GateBadge({ research }: { research?: ResearchSummary }) {
       </WithTip>
     );
   }
-  if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
+  if (research.status === "failed") return <Badge tone="danger" className="whitespace-nowrap">Research failed</Badge>;
   return <span className="text-xs text-muted-foreground">—</span>;
 }
 
@@ -412,10 +412,10 @@ export function Verdict({ research }: { research?: ResearchSummary }) {
   if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
   if (research.gate === "pass") {
     const t = tierOf(research.priority);
-    const b = <Badge tone="ok">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
+    const b = <Badge tone="ok" className="whitespace-nowrap">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
     return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
   }
-  if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"}>{research.reviewed === "reject" ? "Held · rejected" : "Held"}</Badge>;
+  if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"} className="whitespace-nowrap">{research.reviewed === "reject" ? "Held · rejected" : "Held"}</Badge>;
   if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
   return <span className="text-sm text-muted-foreground">—</span>;
 }
@@ -606,7 +606,7 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   const raw = lead.rawStatus ?? lead.legacyStatus ?? lead.status ?? "";
   if (!raw) return null;
   const s = ZOHO_STATUS[raw] ?? { label: raw, tone: "neutral" as const };
-  return <span title={`Zoho status: ${raw}`}><Badge tone={s.tone}>{s.label}</Badge></span>;
+  return <span title={`Zoho status: ${raw}`}><Badge tone={s.tone} className="whitespace-nowrap">{s.label}</Badge></span>;
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
