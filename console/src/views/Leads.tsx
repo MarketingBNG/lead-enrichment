@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, Plus, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
@@ -17,7 +17,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { linksOf, ResearchPanel } from "./LeadDetail";
-import { AddLeadDialog } from "./AddLead";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
@@ -565,7 +564,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 }
 
 type GateFilter = "pass" | "stale" | "hold" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; local?: "1"; sort?: SortKey };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
@@ -679,7 +678,6 @@ export function LeadsPage({ me }: { me: Me }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
   const canManage = me.role !== "salesperson";
-  const [adding, setAdding] = useState(false);
   // Chosen leads for the bulk bar (managers and admins). Cleared whenever the list changes.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState<"research" | "enrich" | null>(null);
@@ -710,7 +708,6 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
-    ...(applied.local ? [{ key: "local", label: "Added by hand", clear: () => set(without("local")) }] : []),
   ];
   const raw = leads.data?.items ?? [];
   const tierRank = (l: LeadRow) => ({ P1: 1, P2: 2, P3: 3 } as Record<string, number>)[l.research?.priority ?? ""] ?? undefined;
@@ -745,7 +742,6 @@ export function LeadsPage({ me }: { me: Me }) {
     <section aria-labelledby="leads-h" className={picked.size > 0 ? "pb-20" : undefined}>
       <PageHeader id="leads-h" title="Leads">
         <span className="hidden text-sm text-muted-foreground sm:inline">Researched by AI, fact-checked, then enriched with Apollo.</span>
-        {canManage && <Button size="sm" onClick={() => setAdding(true)}><Plus /> Add lead</Button>}
         <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
@@ -781,7 +777,6 @@ export function LeadsPage({ me }: { me: Me }) {
           <PillSelect label="Owner" value={applied.owner} options={(owners.data ?? []).map((o) => [o.id, o.name] as [string, string])} onChange={(v) => set({ ...applied, owner: v })} />
         )}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
-        {canManage && <PillToggle on={applied.local === "1"} onClick={() => set({ ...applied, local: applied.local === "1" ? undefined : "1" })}>Added by hand</PillToggle>}
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
           <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
@@ -893,18 +888,6 @@ export function LeadsPage({ me }: { me: Me }) {
           </Button>
           <Button size="sm" variant="ghost" disabled={bulkBusy !== null} onClick={() => setPicked(new Set())}>Clear</Button>
         </div>
-      )}
-      {canManage && (
-        <AddLeadDialog open={adding} onClose={() => setAdding(false)} owners={owners.data ?? []}
-          onOpenExisting={(id) => { setAdding(false); setOpen(id); }}
-          onAdded={(r) => {
-            setAdding(false);
-            // Show it right away: the Added by hand view, every date and tab.
-            setRange("all"); set({ local: "1" }); setOpen(r.id);
-            if (r.research.status === "failed") toastOk("Lead added", "Research could not start. Use Research on the lead.");
-            else toastEvaluate(r.research as EvaluateResult);
-            reloadAll();
-          }} />
       )}
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
         <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0">

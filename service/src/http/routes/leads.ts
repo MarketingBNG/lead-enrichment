@@ -23,7 +23,7 @@ import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../..
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
-import { CUSTOM_LEAD_SOURCE, FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, isReferralPartner } from "../../core/gate.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
@@ -135,64 +135,6 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     });
   };
 
-  /** Optional text field: trimmed, capped, empty = undefined. */
-  const text = (v: unknown, max: number, label: string): string | undefined => {
-    if (v === undefined || v === null || v === "") return undefined;
-    if (typeof v !== "string") throw new HttpError(400, "invalid", { message: `${label} must be text` });
-    const t = v.trim();
-    if (t.length > max) throw new HttpError(400, "invalid", { message: `${label} is too long (max ${max} characters)` });
-    return t || undefined;
-  };
-
-  /** Add a lead by hand (managers and admins). Stored only in Sales OS, never in Zoho; research starts at once and enrichment follows if it passes. */
-  api.post<{ Body: Record<string, unknown> | undefined }>("/leads/custom", async (req, reply) => {
-    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Adding leads is for managers and admins only" });
-    const b = req.body ?? {};
-    const firstName = text(b.firstName, 80, "First name");
-    const lastName = text(b.lastName, 80, "Last name");
-    if (!firstName || !lastName) throw new HttpError(400, "invalid", { message: "First and last name are required" });
-    const company = text(b.company, 160, "Company") ?? "";
-    const title = text(b.title, 120, "Job title");
-    const email = text(b.email, 254, "Email")?.toLowerCase();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new HttpError(400, "invalid", { message: "That email doesn't look right" });
-    const phone = text(b.phone, 40, "Phone");
-    if (phone && !/^\+?[\d\s().-]{6,}$/.test(phone)) throw new HttpError(400, "invalid", { message: "That phone number doesn't look right" });
-    const site = text(b.website, 200, "Website");
-    let domain: string | undefined;
-    if (site) {
-      try {
-        const host = new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.toLowerCase().replace(/^www\./, "");
-        if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new Error("host");
-        domain = host;
-      } catch { throw new HttpError(400, "invalid", { message: "That website doesn't look right" }); }
-    }
-    const li = text(b.linkedinUrl, 300, "LinkedIn link");
-    const linkedinUrl = li ? normalizeLinkedin(li) ?? undefined : undefined;
-    if (li && !linkedinUrl) throw new HttpError(400, "invalid", { message: "Paste a LinkedIn profile link, like https://www.linkedin.com/in/name" });
-    const ownerId = text(b.ownerId, 100, "Owner");
-    if (ownerId && !(await ownerNames()).has(ownerId)) throw new HttpError(400, "invalid", { message: "Unknown owner" });
-    if (email) {
-      const dup = ((await deps.crm.listLocalLeads?.()) ?? []).find((l) => l.email?.trim().toLowerCase() === email);
-      if (dup) throw new HttpError(409, "duplicate", { id: dup.id, message: "A lead with this email was already added" });
-    }
-    const draft: LeadCreate & { createdAt: string } = {
-      source: "manual", company, lastName, firstName, status: null, salesOsManaged: true, converted: false,
-      consent: { emailOptOut: false, whatsappConsent: false }, leadSource: CUSTOM_LEAD_SOURCE, createdAt: deps.clock.now().toISOString(),
-      ...(domain ? { domain } : {}), ...(title ? { title } : {}), ...(email ? { email } : {}), ...(phone ? { phone } : {}),
-      ...(linkedinUrl ? { linkedinUrl } : {}), ...(ownerId ? { ownerId } : {}),
-    };
-    const lead = await deps.crm.createLead(draft);
-    await deps.stores.audit.append({
-      record: { type: "lead", id: lead.id }, action: "lead.created_by_hand",
-      fields: { leadSource: { after: CUSTOM_LEAD_SOURCE } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
-      actorType: "human", actorId: user(req).id, reason: "Added by hand in Sales OS",
-    });
-    // The lead is saved either way: a research error must not hide it from the person who just added it.
-    const research = await evaluateLead(deps, lead.id, { reason: "on_demand", requestedBy: user(req).id, force: true, includeExcluded: true, lead: lead as never })
-      .catch((err) => { deps.log.warn({ err: err instanceof Error ? err.message : String(err), leadId: lead.id }, "research after add-by-hand failed"); return { status: "failed" as const }; });
-    return reply.code(201).send({ id: lead.id, research });
-  });
-
   /** Research or enrich up to 50 chosen leads (managers and admins), whatever their Zoho status. Both spend credits. */
   api.post<{ Body: { ids?: unknown; action?: unknown } | undefined }>("/leads/bulk", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Bulk actions are for managers and admins only" });
@@ -235,7 +177,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return { action, total: ids.length, counts, results };
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string; local?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -345,27 +287,6 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const booked = all.some((t) => Date.parse(t) > now.getTime());
         return { ...r, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
       });
-    }
-    // "Added by hand" view: leads created in Sales OS (never in Zoho). Few, so filtered, counted and paged in memory (newest first).
-    if (q.local === "1") {
-      const s = q.search?.trim().toLowerCase();
-      const all = ((await deps.crm.listLocalLeads?.()) ?? []).filter((l) => {
-        const at = Date.parse(l.createdAt ?? l.modifiedAt ?? "") || 0;
-        return (!base.ownerId || l.ownerId === base.ownerId)
-          && (!base.createdAfter || at > Date.parse(base.createdAfter)) && (!base.createdBefore || at < Date.parse(base.createdBefore))
-          && (!s || [l.firstName, l.lastName, l.company, l.email].some((v) => v?.toLowerCase().includes(s)));
-      });
-      if (base.order === "created_asc") all.reverse();
-      const rows = await decorate(all, !!q.followup);
-      if (q.counts === "1") {
-        const tabs = ["pass", "stale", "hold", "review", "pending", "none", ""] as const;
-        const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
-        for (const row of rows) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
-        return { counts, capped: false };
-      }
-      const kept = rows.filter(keep);
-      const pos = parseInt(q.cursor ?? "0", 10) || 0;
-      return { items: await withFollowUp(kept.slice(pos, pos + PAGE)), nextCursor: pos + PAGE < kept.length ? String(pos + PAGE) : null };
     }
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
     // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.

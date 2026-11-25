@@ -3,7 +3,7 @@ import type {
   AdminUser, Role,
   Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  BulkResult, CustomLeadResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
+  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -79,21 +79,18 @@ export const api = {
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "stale" | "hold" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; local?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "pass" | "stale" | "hold" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
     return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
   },
   /** Per-tab counts for the same filters as listLeads (gate and cursor ignored). capped = more than 10,000 leads matched. */
-  leadCounts: (q: { search?: string; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; local?: "1" } = {}) => {
+  leadCounts: (q: { search?: string; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" } = {}) => {
     const p = new URLSearchParams({ counts: "1" });
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     return request<{ counts: Record<"pass" | "stale" | "hold" | "review" | "pending" | "none" | "all", number>; capped: boolean }>("GET", `/sapi/leads?${p.toString()}`);
   },
-  /** Add a lead by hand (managers / admins). 409 = same email already added: the error body has the existing id. */
-  addLead: (body: { firstName: string; lastName: string; company?: string; website?: string; email?: string; linkedinUrl?: string; title?: string; phone?: string; ownerId?: string }) =>
-    request<CustomLeadResult>("POST", "/sapi/leads/custom", body),
   /** Research or enrich up to 50 chosen leads (managers / admins). */
   bulkLeads: (ids: string[], action: "research" | "enrich") => request<BulkResult>("POST", "/sapi/leads/bulk", { ids, action }),
   reviewHeld: (id: string, decision: "approve" | "reject", note?: string) =>

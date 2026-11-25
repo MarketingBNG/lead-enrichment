@@ -17,61 +17,6 @@ function setup() {
 }
 const GOOD = { firstName: "  Nina ", lastName: "Shah", company: "Shah Foods", website: "https://www.shahfoods.com/about", email: "Nina@ShahFoods.com", linkedinUrl: "linkedin.com/in/nina-shah", title: "Founder", phone: "+1 (555) 010-2000" };
 
-describe("POST /leads/custom (add lead by hand)", () => {
-  it("is for managers and admins only", async () => {
-    const t = setup();
-    const rep = await t.login("rep_1");
-    expect((await t.app.inject({ method: "POST", url: "/api/leads/custom", cookies: rep, payload: GOOD })).statusCode).toBe(403);
-    expect(t.crm.callsTo("createLead")).toHaveLength(0);
-  });
-
-  it("creates the lead, starts research and lists it in the Added by hand view", async () => {
-    const t = setup();
-    const mgr = await t.login("mgr_1");
-    const r = await t.app.inject({ method: "POST", url: "/api/leads/custom", cookies: mgr, payload: { ...GOOD, ownerId: "rep_2" } });
-    expect(r.statusCode).toBe(201);
-    const { id, research } = r.json();
-    expect(research.status).toBe("queued");
-    const lead = t.crm.leads.get(id)!;
-    expect(lead).toMatchObject({ firstName: "Nina", lastName: "Shah", email: "nina@shahfoods.com", domain: "shahfoods.com", linkedinUrl: "https://www.linkedin.com/in/nina-shah", leadSource: "Added in Sales OS", ownerId: "rep_2" });
-    expect((lead as { createdAt?: string }).createdAt).toBe(t.clock.now().toISOString());
-    const list = (await t.app.inject({ method: "GET", url: "/api/leads?local=1", cookies: mgr })).json();
-    expect(list.items.map((i: { id: string }) => i.id)).toEqual([id]);
-    expect(list.items[0].research.status).toBe("requested");
-    const counts = (await t.app.inject({ method: "GET", url: "/api/leads?local=1&counts=1", cookies: mgr })).json();
-    expect(counts.counts.all).toBe(1);
-    expect((await t.app.inject({ method: "GET", url: `/api/leads/${id}`, cookies: mgr })).statusCode).toBe(200);
-  });
-
-  it("validates and trims input", async () => {
-    const t = setup();
-    const mgr = await t.login("mgr_1");
-    const post = (payload: object) => t.app.inject({ method: "POST", url: "/api/leads/custom", cookies: mgr, payload });
-    expect((await post({ ...GOOD, lastName: "  " })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, firstName: undefined })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, email: "not-an-email" })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, website: "not a site" })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, linkedinUrl: "https://example.com/in/x" })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, phone: "call me" })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, company: "x".repeat(161) })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, ownerId: "nobody" })).statusCode).toBe(400);
-    expect((await post({ ...GOOD, title: 5 })).statusCode).toBe(400);
-    expect(t.crm.callsTo("createLead")).toHaveLength(0);
-    // Only the names are required.
-    expect((await post({ firstName: "A", lastName: "B" })).statusCode).toBe(201);
-  });
-
-  it("returns 409 with the existing id when the email was already added", async () => {
-    const t = setup();
-    const mgr = await t.login("mgr_1");
-    const first = await t.app.inject({ method: "POST", url: "/api/leads/custom", cookies: mgr, payload: GOOD });
-    const again = await t.app.inject({ method: "POST", url: "/api/leads/custom", cookies: mgr, payload: { ...GOOD, firstName: "Other", email: "NINA@shahfoods.com" } });
-    expect(again.statusCode).toBe(409);
-    expect(again.json().id).toBe(first.json().id);
-    expect(t.crm.callsTo("createLead")).toHaveLength(1);
-  });
-});
-
 describe("POST /leads/bulk (research / enrich chosen leads)", () => {
   const bulk = (t: ReturnType<typeof setup>, cookies: Record<string, string>, payload: object) => t.app.inject({ method: "POST", url: "/api/leads/bulk", cookies, payload });
 
