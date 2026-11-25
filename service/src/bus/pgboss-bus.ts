@@ -11,6 +11,11 @@ export interface PgBossBusOptions {
   dispatcher: Dispatcher;
   log: Logger;
   batchSize?: number;
+  /**
+   * Parallel workers on the events queue (default 4). A failing handler waits out its retry delay (up to 5 minutes) inside
+   * its worker; with a single worker that wait held up every other event (research, enrichment) behind it.
+   */
+  workers?: number;
   /** Inject a pre-built instance (tests). */
   boss?: PgBoss;
 }
@@ -28,9 +33,11 @@ export class PgBossBus implements EventBus {
     if (this.started) return;
     await this.boss.start();
     await this.boss.createQueue(EVENTS_QUEUE);
-    await this.boss.work<EventEnvelope>(EVENTS_QUEUE, { batchSize: this.opts.batchSize ?? 1 }, async (jobs) => {
-      for (const job of jobs) await this.opts.dispatcher.process(job.data);
-    });
+    for (let i = 0; i < Math.max(1, this.opts.workers ?? 4); i++) {
+      await this.boss.work<EventEnvelope>(EVENTS_QUEUE, { batchSize: this.opts.batchSize ?? 1 }, async (jobs) => {
+        for (const job of jobs) await this.opts.dispatcher.process(job.data);
+      });
+    }
     this.started = true;
   }
 
