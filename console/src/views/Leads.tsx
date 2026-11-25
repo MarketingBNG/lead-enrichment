@@ -407,27 +407,85 @@ export function Verdict({ research }: { research?: ResearchSummary }) {
   return <span className="text-sm text-muted-foreground">—</span>;
 }
 
-/** Why it passed (best buying signal) or why it was held (first reason; the rest on hover). */
+type Factors = { headline: string; rule?: string; good: string[]; bad: string[]; unknown: string[] };
+
+/** Every reason behind the verdict, sorted into what helped, what hurt and what is still unknown. */
+export function whyFactors(r: ResearchSummary): Factors {
+  const good: string[] = [], bad: string[] = [], unknown: string[] = [];
+  const passed = r.gate === "pass";
+  const t = tierOf(r.priority);
+  const headline = passed
+    ? `Ready${t ? ` · Tier ${t}` : ""}${t === "A" ? ": call first" : ""}`
+    : r.reviewed === "reject" ? "Held: rejected by a person" : "Held: not worth calling yet";
+  if (r.reviewed === "approve") good.push(`Approved by ${r.reviewedBy ?? "a person"}`);
+  if (r.reviewed === "reject") bad.push(`Rejected by ${r.reviewedBy ?? "a person"}`);
+  if (r.dm === "decision_maker") good.push("Decision maker confirmed");
+  else if (r.dm === "influencer") unknown.push("Influencer, not the final decision maker");
+  else if (r.dm === "not_decision_maker") bad.push("Not a decision maker");
+  else if (r.dm === "unknown") unknown.push("Role not confirmed");
+  for (const x of r.triggers ?? []) good.push(TRIGGER_LABEL[x] ?? x);
+  if (r.noFinanceHead) good.push("No in-house CFO or finance head");
+  if ((r.decisionMakers ?? 0) > 0 && r.dm !== "decision_maker") good.push(`${r.decisionMakers} decision maker${r.decisionMakers! > 1 ? "s" : ""} found at the company`);
+  if (r.formOnly) (r.individual ? unknown : good).push(r.individual ? "No company: individual, from the form" : "Judged from the website form only");
+  if (r.companyDoubt) bad.push("Company or website not confirmed");
+  for (const x of uniqReasons(r.reasons)) bad.push(reasonTitle(x));
+  if (r.reviewed === "approve") for (const x of r.heldFor ?? []) unknown.push(`Was held for: ${reasonLabel(x)}`);
+  if (passed && !(r.triggers ?? []).length && !r.noFinanceHead) unknown.push("No buying signal found");
+  const uniq = (a: string[]) => [...new Set(a)];
+  return { headline, rule: r.tierReason ?? undefined, good: uniq(good), bad: uniq(bad.filter((b) => !good.includes(b))), unknown: uniq(unknown) };
+}
+
+const factorTip = (f: Factors) => [f.headline, f.rule, ...f.good.map((x) => `✓ ${x}`), ...f.bad.map((x) => `✗ ${x}`), ...f.unknown.map((x) => `? ${x}`)].filter(Boolean).join(String.fromCharCode(10));
+
+/** Table cell: the main reason, then how many points helped / hurt (full list on hover or tap). */
 export function Why({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none" || (research.status === "requested" && !research.gate)) return <span className="text-muted-foreground">—</span>;
-  if (research.gate === "pass") {
-    if (research.reviewed === "approve") {
-      const was = (research.heldFor ?? []).map(reasonShort).join(", ");
-      return <TapTip tip={`Approved by ${research.reviewedBy ?? "a person"}${was ? `. It was held for: ${(research.heldFor ?? []).map(reasonTitle).join(", ")}` : ""}`}>Approved{was ? ` (was: ${was})` : ""}</TapTip>;
-    }
-    if (research.companyDoubt) return <TapTip tip="Asked for a US company, but research could not confirm the company or its website. Check before calling.">US company ask: check company</TapTip>;
-    const t = research.triggers ?? [];
-    if (t.length) return <span>{TRIGGER_LABEL[t[0]!] ?? t[0]}{t.length > 1 && <span className="text-muted-foreground"> +{t.length - 1} more</span>}</span>;
-    if (research.formOnly) return <span>{research.individual ? "No company: from the form" : "From the form only"}</span>;
-    if (research.noFinanceHead) return <span>No CFO or finance head</span>;
-    return <span>{research.dm === "decision_maker" ? "Decision maker confirmed" : "Good fit"}</span>;
-  }
-  const [first, ...rest] = uniqReasons(research.reasons);
-  if (!first) return <span className="text-muted-foreground">—</span>;
+  if (!research.gate) return <span className="text-muted-foreground">—</span>;
+  const f = whyFactors(research);
+  const lead = research.gate === "pass" ? (f.good[0] ? { ok: true, text: f.good[0] } : null) : (f.bad[0] ? { ok: false, text: f.bad[0] } : null);
+  const moreGood = f.good.length - (lead?.ok ? 1 : 0), moreBad = f.bad.length - (lead && !lead.ok ? 1 : 0);
   return (
-    <TapTip tip={rest.length ? uniqReasons(research.reasons).map((r) => `• ${reasonTitle(r)}`).join("\n") : reasonTitle(first)}>
-      {reasonShort(first)}{rest.length > 0 && <span className="text-muted-foreground"> +{rest.length}</span>}
+    <TapTip tip={factorTip(f)}>
+      <span className="inline-flex flex-wrap items-center gap-x-1.5">
+        {lead ? <span><span className={lead.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"} aria-hidden>{lead.ok ? "✓" : "✗"}</span> {lead.text}</span> : <span className="text-muted-foreground">Good fit</span>}
+        {moreGood > 0 && <span className="text-xs text-emerald-600 dark:text-emerald-400">+{moreGood} ✓</span>}
+        {moreBad > 0 && <span className="text-xs text-red-600 dark:text-red-400">{moreBad} ✗</span>}
+      </span>
     </TapTip>
+  );
+}
+
+function FactorList({ title, items, mark, tone }: { title: string; items: string[]; mark: string; tone: string }) {
+  if (!items.length) return null;
+  return (
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</p>
+      <ul className="mt-1 space-y-1">
+        {items.map((x) => <li key={x} className="flex gap-2 text-sm"><span className={`shrink-0 font-bold ${tone}`} aria-hidden>{mark}</span><span className="min-w-0 break-words">{x}</span></li>)}
+      </ul>
+    </div>
+  );
+}
+
+/** Lead panel: the verdict and every reason behind it, grouped. */
+export function WhyCard({ research }: { research?: ResearchSummary }) {
+  if (!research || research.status === "none") return <p className="text-sm text-muted-foreground">Not researched yet. Click Research to find out if this lead is worth calling.</p>;
+  if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
+  if (!research.gate) return <Verdict research={research} />;
+  const f = whyFactors(research);
+  const passed = research.gate === "pass";
+  const ok = <FactorList title="Helps" items={f.good} mark="✓" tone="text-emerald-600 dark:text-emerald-400" />;
+  const no = <FactorList title="Hurts" items={f.bad} mark="✗" tone="text-red-600 dark:text-red-400" />;
+  return (
+    <section aria-label="Why this lead" className={`rounded-lg border p-4 ${passed ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/40 bg-amber-500/5"}`}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Why this lead</p>
+      <p className="mt-1 text-base font-bold">{f.headline}</p>
+      {f.rule && <p className="text-sm text-muted-foreground">{f.rule}</p>}
+      <div className="mt-3 space-y-3">
+        {passed ? <>{ok}{no}</> : <>{no}{ok}</>}
+        <FactorList title="Not sure yet" items={f.unknown} mark="?" tone="text-muted-foreground" />
+      </div>
+    </section>
   );
 }
 
@@ -462,9 +520,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="text-xl font-bold">{leadName(lead)}</Title>
         <Desc className="text-sm text-muted-foreground">{[lead.title, lead.company].filter(Boolean).join(" · ") || "—"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
-          <Verdict research={lead.research} /><Why research={lead.research} />
-        </div>
+        <div className="mt-4"><WhyCard research={lead.research} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
           <Button size="sm" variant="ghost" asChild>
@@ -474,7 +530,15 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <AssignmentCard leadId={id} canManage={canManage} />
       </div>
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
-        <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />Research details
+            <span className="font-normal text-muted-foreground">company, contacts, sources</span>
+          </summary>
+          <div className="pt-2">
+            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+          </div>
+        </details>
       </div>
     </>
   );
