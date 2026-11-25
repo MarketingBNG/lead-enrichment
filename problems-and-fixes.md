@@ -4,7 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
-| 25 Nov | (next) | 4 workers still not enough: 4 call-transcript retries filled all 4 workers, so research still waited | Retries are scheduled on the queue for later; no worker sits waiting |
+| 25 Nov | c4ca178 | 4 workers still not enough: 4 call-transcript retries filled all 4 workers, so research still waited | Retries are scheduled on the queue for later; no worker sits waiting |
 | 25 Nov | e20ed12 | Research and enrichment waited behind other jobs: one worker, and a failed job waited 5 min before retrying | 4 queue workers instead of 1 |
 | 25 Nov | d4d7132 | A deploy cut off running research and blocked the lead for an hour | Cut-off research is marked failed at startup, so it can run again |
 | 25 Nov | 2f1141b | Leads with a skipped status (e.g. Semi-Qualified) could not be researched; stray "—" and empty "Research details" in the lead panel | Managers get "Research anyway"; empty bits hidden |
