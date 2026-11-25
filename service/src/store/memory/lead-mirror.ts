@@ -1,11 +1,11 @@
 /** In-memory LeadMirrorStore. Semantics match store/postgres/lead-mirror.ts (see test/store/contract.ts). */
 import type { LeadMirrorQuery, LeadMirrorStore, ListedLead } from "../../ports/index.js";
-import { isFresh, mirrorColumns, searchTerm, type MirrorColumns } from "../lead-mirror-shared.js";
+import { isFresh, mirrorColumns, searchWords, type MirrorColumns } from "../lead-mirror-shared.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
 interface Row { lead: ListedLead; cols: MirrorColumns; syncedAt: string }
 
-function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string | null): boolean {
+function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
   const t = (v: string) => new Date(v).toISOString();
   return (!o.status || c.status === o.status)
     && (!o.excludeStatuses?.length || c.status === null || !o.excludeStatuses.includes(c.status))
@@ -16,7 +16,7 @@ function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string | null): boolea
     && (!o.createdAfter || (c.createdAt !== null && c.createdAt > t(o.createdAfter)))
     && (!o.createdBefore || (c.createdAt !== null && c.createdAt < t(o.createdBefore)))
     && (!o.modifiedAfter || (c.modifiedAt !== null && c.modifiedAt > t(o.modifiedAfter)))
-    && (!s || c.search.includes(s));
+    && s.every((w) => c.search.includes(w));
 }
 
 export function createMemoryLeadMirrorStore(): LeadMirrorStore {
@@ -35,7 +35,7 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       return leads.length;
     },
     async query(o) {
-      const s = searchTerm(o.search);
+      const s = searchWords(o.search);
       const list = [...rows.values()].filter((r) => matches(r.cols, o, s));
       const dir = o.order === "created_asc" || o.order === "modified_asc" ? 1 : -1;
       const key = (r: Row) => (o.order === "modified_asc" ? r.cols.modifiedAt : r.cols.createdAt);

@@ -140,7 +140,8 @@ describe("lead search strips LIKE wildcards", () => {
     const crm = createZohoCrm({ env: zEnv, mapping, policy, sla: { timezone: "Asia/Kolkata" }, clock: fakeClock(), log: silentLog, fetch: f.fetch, sleep: async () => {} });
     await crm.listLeads({ search: "a_b%", limit: 10, order: "created_desc", cursor: null });
     const body = JSON.stringify(f.calls.at(-1)!.body);
-    expect(body).toContain("%a b%");
+    expect(body).toContain("%a%"); // "a_b%" -> words "a" and "b", each matched literally
+    expect(body).toContain("%b%");
     expect(body).not.toMatch(/a_b|b%%/);
   });
 });

@@ -1,6 +1,6 @@
 /** Postgres LeadMirrorStore (table zoho_leads). Semantics match store/memory/lead-mirror.ts. Raw SQL: jsonb operators and ON CONFLICT. */
 import type { LeadMirrorQuery, LeadMirrorStore, ListedLead } from "../../ports/index.js";
-import { mirrorColumns, searchTerm } from "../lead-mirror-shared.js";
+import { mirrorColumns, searchWords } from "../lead-mirror-shared.js";
 import { raw, type Db, type Row } from "./pool.js";
 
 /** One upsert statement per this many leads (a jsonb array parameter). */
@@ -47,9 +47,9 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       if (o.createdAfter) where.push(`created_at > ${p(new Date(o.createdAfter).toISOString(), "::timestamptz")}`);
       if (o.createdBefore) where.push(`created_at < ${p(new Date(o.createdBefore).toISOString(), "::timestamptz")}`);
       if (o.modifiedAfter) where.push(`modified_at > ${p(new Date(o.modifiedAfter).toISOString(), "::timestamptz")}`);
-      const s = searchTerm(o.search);
+      const words = searchWords(o.search);
       // The fields are joined with SEARCH_SEP, which the term never contains: a term matches inside one field, never across two.
-      if (s) where.push(`strpos(search, ${p(s)}) > 0`);
+      for (const w of words) where.push(`strpos(search, ${p(w)}) > 0`);
       const dir = o.order === "created_asc" || o.order === "modified_asc" ? "ASC" : "DESC";
       const col = o.order === "modified_asc" ? "modified_at" : "created_at";
       const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0); // an integer: it is written into the SQL text

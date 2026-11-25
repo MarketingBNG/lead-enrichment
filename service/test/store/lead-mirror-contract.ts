@@ -57,16 +57,17 @@ export function leadMirrorContract(name: string, make: MakeStores): void {
       expect(await ids({ order: "modified_asc" })).toEqual(["A", "C", "D", "B"]);
     });
 
-    it("search: case-insensitive substring of last name, first name, company or email; never across two fields", async () => {
+    it("search: case-insensitive substring of last name, first name, company or email; each word may match a different field", async () => {
       await seed();
       expect(await ids({ search: "ACME" })).toEqual(["C"]);
       expect(await ids({ search: "quinn" })).toEqual(["D"]);
       expect(await ids({ search: "zed" })).toEqual(["D"]);
       expect(await ids({ search: "a@x.com" })).toEqual(["A"]);
       expect((await ids({ search: "first" })).sort()).toEqual(["A", "B", "C"]);
-      expect(await ids({ search: "Zed Quinn" })).toEqual([]); // spans first and last name: Zoho's per-field LIKE does not match it either
+      expect(await ids({ search: "Zed Quinn" })).toEqual(["D"]); // full name: first + last name
+      expect(await ids({ search: "Zed nobody" })).toEqual([]); // every word must match
       expect((await ids({ search: "%" })).length).toBe(4); // blank after stripping the wildcards = no search
-      expect(await ids({ search: "a_b" })).toEqual([]);
+      expect(await ids({ search: "a_b" })).toEqual(["B"]); // "_" is not a wildcard: words "a" and "b"
     });
 
     it("omit drops the given keys from each lead", async () => {

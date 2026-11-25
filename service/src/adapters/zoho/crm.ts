@@ -579,8 +579,9 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (o.modifiedAfter) where.push(`${modifiedF} > ${coqlStr(toZohoDateTime(o.modifiedAfter))}`);
       // COQL has no documented LIKE escape: strip the % and _ wildcards so the term matches literally.
       const s = o.search?.replace(/[%_]/g, " ").trim();
-      if (s) {
-        const like = coqlStr(`%${s}%`);
+      // Each word must match one of the fields ("Monil Porwal" = first name + last name).
+      for (const w of (s ?? "").split(/\s+/).filter(Boolean).slice(0, 4)) {
+        const like = coqlStr(`%${w}%`);
         where.push(`(${coqlAnd([lf.lastName, lf.firstName, lf.company, lf.email].filter(Boolean).map((f) => `${f} like ${like}`), "or")})`);
       }
       if (!where.length) where.push("id is not null");

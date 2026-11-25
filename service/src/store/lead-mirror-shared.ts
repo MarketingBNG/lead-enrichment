@@ -44,6 +44,11 @@ export function searchTerm(search: string | undefined): string | null {
   return s ? s : null;
 }
 
+/** The search term as separate words: a lead matches when EVERY word is found in one of its fields ("Monil Porwal" = first + last name). */
+export function searchWords(search: string | undefined): string[] {
+  return (searchTerm(search) ?? "").split(/\s+/).filter(Boolean);
+}
+
 /** Newer-or-equal wins; a missing timestamp on either side means "replace". */
 export const isFresh = (incoming: string | null, existing: string | null): boolean =>
   incoming === null || existing === null || incoming >= existing;
