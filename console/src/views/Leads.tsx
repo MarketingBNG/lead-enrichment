@@ -770,6 +770,8 @@ export function LeadsPage({ me }: { me: Me }) {
       <div role="tablist" aria-label="Lead views" className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none]">
         {TABS.map((t) => {
           const active = tab === t.key, c = count(t.key);
+          // "Not our service" only shows when it has leads (or is the open tab).
+          if (t.key === "offservice" && !active && !c) return null;
           return (
             <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
