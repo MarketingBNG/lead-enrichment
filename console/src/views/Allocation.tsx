@@ -185,7 +185,7 @@ function RulesTab({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             const ne = nameError(r), fe = numError(`${r.id}.first`, r.firstCallMin), me = numError(`${r.id}.move`, r.reassignMin);
             return (
               <TableRow key={r.id} className={cn(mdRow, "max-md:grid-cols-2")}>
-                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin ? " · equal turns" : ""}</div></TableCell>
+                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin ? " · equal turns" : ""}</div></TableCell>
                 <TableCell data-label="People, in order" className={cn(mdCell, "max-md:col-span-2")}>
                   <Input className="h-8 md:min-w-[14rem]" aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
                     onChange={(e) => { const v = e.target.value; setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
@@ -214,7 +214,7 @@ function RulesTab({ onDirty }: { onDirty: (dirty: boolean) => void }) {
             const ee = emailError(r.email);
             return (
               <TableRow key={r.key} className={cn(mdRow, "max-md:grid-cols-3")}>
-                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0">{r.name}</TableCell>
+                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}</TableCell>
                 <TableCell data-label="Email" className={cn(mdCell, "max-md:col-span-3")}>
                   <Input className="h-8 md:min-w-[12rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
                   {ee && <Err>{ee}</Err>}

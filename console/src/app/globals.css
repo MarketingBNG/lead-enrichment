@@ -94,4 +94,6 @@
   html, body { @apply m-0; }
   body { @apply bg-background font-sans text-foreground antialiased; font-size: 15px; line-height: 1.5; }
   main:focus { outline: none; }
+  /* Tabs get focus on click; show their ring only for keyboard users (App sets data-kb on keydown). */
+  html:not([data-kb]) [role="tab"]:focus-visible { --tw-ring-shadow: 0 0 #0000; --tw-ring-offset-shadow: 0 0 #0000; }
 }

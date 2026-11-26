@@ -6,7 +6,7 @@ import { BarChart3, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inb
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { Me, Role } from "./types";
-import { ErrorBox, Loading, toastError } from "./ui";
+import { ErrorBox, ShellSkeleton, toastError } from "./ui";
 import { QueuePage } from "./views/Queue";
 import { ReviewsPage } from "./views/Reviews";
 import { HeldPage } from "./views/Held";
@@ -104,15 +104,22 @@ export function App() {
     if (me === null && !meError) window.location.replace("/login");
   }, [me, meError]);
   useEffect(() => { setMenuOpen(false); }, [section]);
+  useEffect(() => {
+    const root = document.documentElement;
+    const kb = (e: KeyboardEvent) => { if (e.key === "Tab" || e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") root.setAttribute("data-kb", ""); };
+    const ptr = () => root.removeAttribute("data-kb");
+    window.addEventListener("keydown", kb, true); window.addEventListener("pointerdown", ptr, true);
+    return () => { window.removeEventListener("keydown", kb, true); window.removeEventListener("pointerdown", ptr, true); };
+  }, []);
 
-  if (me === undefined) return <main className="mx-auto max-w-[1920px] px-4 pb-12 pt-6 md:px-6 xl:px-10"><Loading label="Checking your session" variant="stats" /></main>;
+  if (me === undefined) return <ShellSkeleton label="Checking your session" />;
   if (me === null) {
     return meError
       ? <main className="mx-auto max-w-xl p-4">
           <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error("Your Google account's domain isn't allowed.") : meError} />
           <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>
         </main>
-      : <main className="mx-auto max-w-[1920px] px-4 pb-12 pt-6 md:px-6 xl:px-10"><Loading label="Redirecting to sign-in" variant="stats" /></main>;
+      : <ShellSkeleton label="Redirecting to sign-in" />;
   }
 
   const allowed = (roles: Role[]) => roles.includes(me.role);

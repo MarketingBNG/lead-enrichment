@@ -612,7 +612,7 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   const raw = lead.rawStatus ?? lead.legacyStatus ?? lead.status ?? "";
   if (!raw) return null;
   const s = ZOHO_STATUS[raw] ?? { label: raw, tone: "neutral" as const };
-  return <span title={`Zoho status: ${raw}`}><Badge tone={s.tone} className="whitespace-nowrap">{s.label}</Badge></span>;
+  return <span title={`Zoho status: ${raw}`} className="inline-flex min-w-0 max-w-full"><Badge tone={s.tone} className="max-sm:whitespace-normal max-sm:break-words">{s.label}</Badge></span>;
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
@@ -778,7 +778,7 @@ export function LeadsPage({ me }: { me: Me }) {
 
       <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
-        <div className="relative w-full sm:w-64">
+        <div className="relative w-full sm:w-48 xl:w-64">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
@@ -809,8 +809,8 @@ export function LeadsPage({ me }: { me: Me }) {
         </div>
       </form>
 
-      <ErrorBox error={leads.error ?? usage.error} />
-      {leads.loading && (!leads.data || items.length === 0) ? <Loading rows={8} /> : items.length === 0 ? (
+      <ErrorBox error={leads.error ?? usage.error} onRetry={reloadAll} />
+      {leads.loading && (!leads.data || items.length === 0) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
         <Empty>
           No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.
           {otherTab && (
@@ -819,7 +819,7 @@ export function LeadsPage({ me }: { me: Me }) {
               <button type="button" className="font-medium text-primary underline" onClick={() => set({ ...applied, gate: otherTab.key || undefined })}>{otherTab.label}</button>.
             </div>
           )}
-        </Empty>
+        </Empty>)
       ) : (
         <div className={`overflow-x-auto transition-opacity ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading}>
           <Table>
@@ -872,7 +872,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell className="hidden xl:table-cell">
                     {l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-w-[7.5rem] sm:max-w-none">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <ZohoStatus lead={l} />
                       <Verdict research={l.research} offService={!!l.offService} />

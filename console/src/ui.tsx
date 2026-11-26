@@ -84,6 +84,23 @@ export function Loading({ label = "Loading", rows = 4, variant = "rows" }: { lab
   );
 }
 
+/** First-load placeholder shaped like the real header + page, so nothing jumps when the session check finishes. */
+export function ShellSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex min-h-screen flex-col overflow-x-clip">
+      <div className="border-b bg-background/90" aria-hidden="true">
+        <div className="mx-auto flex h-14 w-full max-w-[1920px] items-center gap-6 px-4 md:px-6 xl:px-10">
+          <Skeleton className="h-8 w-8 rounded-md xl:hidden" />
+          <Skeleton className="h-6 w-24" />
+          <div className="hidden items-center gap-2 xl:flex">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-7 w-20 rounded-full" />)}</div>
+          <Skeleton className="ml-auto h-8 w-8 rounded-full" />
+        </div>
+      </div>
+      <main className="mx-auto w-full max-w-[1920px] px-4 pb-12 pt-6 md:px-6 xl:px-10"><Loading label={label} variant="stats" /></main>
+    </div>
+  );
+}
+
 export function Empty({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className={cn("flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground", className)}>

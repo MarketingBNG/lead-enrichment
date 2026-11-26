@@ -249,14 +249,47 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
   };
   const findRevealed = (c: DecisionMakerContact) => revealed.find((r) => (c.apolloId && r.apolloId === c.apolloId) || (c.linkedinUrl && r.linkedinUrl === c.linkedinUrl) || (!c.apolloId && !c.linkedinUrl && sameFirst(r.name, c.name)));
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">Decision makers at this company {fb("decisionMakers")}</CardTitle>
         <CardDescription>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</CardDescription>
       </CardHeader>
       <CardContent>
-        {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (
-          <Table>
+        {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (<>
+          <ul className="space-y-3 md:hidden">
+            {dm.sorted.map((c) => {
+              const r = findRevealed(c);
+              const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
+              const src = safeUrl(c.sourceUrl ?? "");
+              const key = c.apolloId ?? c.linkedinUrl ?? c.name;
+              const canReveal = !!(c.apolloId || c.linkedinUrl);
+              return (
+                <li key={key} className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
+                  <div className="font-medium [overflow-wrap:anywhere]">
+                    {r?.name ?? c.name}
+                    {li && <a className="ml-1 inline-flex text-primary" href={li} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"><ExternalLink className="h-3 w-3" /></a>}
+                  </div>
+                  <div className="[overflow-wrap:anywhere]">{r?.title ?? c.title ?? "—"}</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge>
+                    <span className="text-xs text-muted-foreground">Found via {SOURCE_LABEL[c.source]}</span>
+                    {c.hasEmail ? <Badge tone="info">Email in Apollo</Badge> : null}
+                  </div>
+                  {c.evidence && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.evidence}{src && <> · <a className="text-primary hover:underline" href={src} target="_blank" rel="noopener noreferrer">source</a></>}</div>}
+                  <div className="[overflow-wrap:anywhere]">
+                    {r ? (
+                      <div>{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
+                    ) : canReveal ? (
+                      <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
+                        {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
+                      </Button>
+                    ) : <span className="text-xs text-muted-foreground">No Apollo or LinkedIn match</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="hidden md:block"><Table>
             <TableHeader><TableRow><SortHead k="name" label="Name" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="title" label="Title" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="dm" label="Decision maker" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="via" label="Found via" sort={dm.sort} onSort={dm.toggle} className="min-w-[8rem] whitespace-nowrap" /><TableHead>Contact</TableHead></TableRow></TableHeader>
             <TableBody>
               {dm.sorted.map((c) => {
@@ -288,8 +321,8 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                 );
               })}
             </TableBody>
-          </Table>
-        )}
+          </Table></div>
+        </>)}
       </CardContent>
     </Card>
   );
@@ -412,7 +445,8 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
   const links: LinkedinLinks = { ...linkProps, research: poc.linkedinUrl ?? null };
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
   return (
-    <div className={narrow ? "flex flex-col gap-4 [&>*]:min-w-0" : "grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0"}>
+    <div className="flex flex-col gap-4 [&>*]:min-w-0">
+    <div className={narrow ? "flex flex-col gap-4 [&>*]:min-w-0" : "flex flex-col gap-4 lg:block lg:columns-2 lg:gap-x-4 [&>*]:min-w-0 lg:[&>*]:mb-4 lg:[&>*]:break-inside-avoid"}>
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={companyConfidence(rec.data)} />{fb("company")}</CardTitle>
@@ -437,7 +471,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
           {c.signals.length > 0 && (<div><div className="font-medium">Signals</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
         </CardContent>
       </Card>
-      <div className="grid min-w-0 gap-4 [&>*]:min-w-0">
+      <>
         <Card>
           <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Point of contact <Badge tone={poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral"}>{DM_VERDICT[poc.decisionMaker]}</Badge>{fb("poc")}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
@@ -467,10 +501,11 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
             </div>
           </CardContent>
         </Card>
-      </div>
+      </>
       <DetailsCard data={rec.data} />
       <TriggersCard data={rec.data} fb={fb} />
       <OutreachCard data={rec.data} fb={fb} />
+    </div>
       <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} />
     </div>
   );
