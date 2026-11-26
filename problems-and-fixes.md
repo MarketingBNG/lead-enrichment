@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 26 Nov | e61f639 | No report of deals by tier or how each rep performs | New Sales report page: deals by tier, rep ranking, skill matrix |
 | 25 Nov | 803db17 | Lots of empty space on wide screens; "Ready · Tier B" split over two lines | Page uses full width (up to 1920px); short badges stay on one line |
 | 25 Nov | 3995620 | Add lead by hand was too complicated | Removed; only existing Zoho leads |
 | 25 Nov | a6e2355 | No way to research/enrich Zoho leads of our choosing | Tick leads, then Research or Enrich (managers/admins) |
