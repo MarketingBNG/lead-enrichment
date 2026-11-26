@@ -54,11 +54,20 @@ export class PgBossBus implements RetryingBus {
   async publish(e: EventEnvelope): Promise<void> {
     if (!this.started) throw new Error("PgBossBus.publish before start()");
     // retryLimit 0: the dispatcher does bounded retries and dead-lettering itself.
-    await this.boss.send(EVENTS_QUEUE, e as unknown as object, { singletonKey: e.idempotency_key, retryLimit: 0 });
+    await this.boss.send(EVENTS_QUEUE, e as unknown as object, { singletonKey: e.idempotency_key, retryLimit: 0, priority: eventPriority(e) });
   }
 
   /** Delivers the event again after `delayMs` (the dispatcher's retry), without holding a worker while waiting. */
   async scheduleRetry(e: EventEnvelope, attempts: number, delayMs: number): Promise<void> {
-    await this.boss.send(EVENTS_QUEUE, { retryOf: e, attempts }, { startAfter: Math.max(1, Math.ceil(delayMs / 1000)), retryLimit: 0 });
+    await this.boss.send(EVENTS_QUEUE, { retryOf: e, attempts }, { startAfter: Math.max(1, Math.ceil(delayMs / 1000)), retryLimit: 0, priority: eventPriority(e) });
   }
+}
+
+/**
+ * Queue order (pg-boss: higher first). Backfill research/enrichment can queue hundreds of jobs and used to make new Zoho
+ * leads wait up to 10 minutes; everything else (new leads, on-demand, calls) goes ahead of it.
+ */
+export function eventPriority(e: EventEnvelope): number {
+  const reason = (e.data as { reason?: unknown } | undefined)?.reason;
+  return reason === "backfill" ? 0 : 10;
 }

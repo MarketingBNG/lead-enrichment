@@ -33,7 +33,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   staleScan: 6 * 60 * 60_000,
   reconciliation: 24 * 60 * 60_000,
   sendSweep: 5 * 60_000,
-  newLeadsSync: 5 * 60_000,
+  // Every minute (one small Zoho read) so research on a new lead starts within about a minute of it reaching Zoho.
+  newLeadsSync: 60_000,
   // Hourly, spending only what is left of the daily backfill cap.
   enrichmentBackfill: 60 * 60_000,
   // Checked daily; acts at most once a week (see research/audit.ts).
