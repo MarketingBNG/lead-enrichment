@@ -463,10 +463,14 @@ export function whyFactors(r: ResearchSummary, role?: TitleRole): Factors {
 const factorTip = (f: Factors) => [f.headline, f.rule, ...f.good.map((x) => `✓ ${x}`), ...f.bad.map((x) => `✗ ${x}`), ...f.unknown.map((x) => `? ${x}`)].filter(Boolean).join(String.fromCharCode(10));
 
 /** Table cell: the main reason, then how many points helped / hurt (full list on hover or tap). */
-export function Why({ research, role }: { research?: ResearchSummary; role?: TitleRole }) {
+const OFF_SERVICE_WHY = "Not our service (trademark or hiring campaign)";
+/** Held leads from trademark / hiring campaigns lead with that reason (older research rows do not carry it). */
+const withOffService = (f: ReturnType<typeof whyFactors>, research: ResearchSummary, offService: boolean) =>
+  offService && research.gate === "hold" && !f.bad.includes(OFF_SERVICE_WHY) ? { ...f, headline: "Not our service: a trademark or hiring campaign lead", rule: undefined, bad: [OFF_SERVICE_WHY, ...f.bad] } : f;
+export function Why({ research, role, offService = false }: { research?: ResearchSummary; role?: TitleRole; offService?: boolean }) {
   if (!research || research.status === "none" || (research.status === "requested" && !research.gate)) return <span className="text-muted-foreground">—</span>;
   if (!research.gate) return <span className="text-muted-foreground">—</span>;
-  const f = whyFactors(research, role);
+  const f = withOffService(whyFactors(research, role), research, offService);
   const lead = research.gate === "pass" ? (f.good[0] ? { ok: true, text: f.good[0] } : null) : (f.bad[0] ? { ok: false, text: f.bad[0] } : null);
   const moreGood = f.good.length - (lead?.ok ? 1 : 0), moreBad = f.bad.length - (lead && !lead.ok ? 1 : 0);
   return (
@@ -493,11 +497,11 @@ function FactorList({ title, items, mark, tone }: { title: string; items: string
 }
 
 /** Lead panel: the verdict and every reason behind it, grouped. */
-export function WhyCard({ research, role }: { research?: ResearchSummary; role?: TitleRole }) {
+export function WhyCard({ research, role, offService = false }: { research?: ResearchSummary; role?: TitleRole; offService?: boolean }) {
   if (!research || research.status === "none") return <p className="text-sm text-muted-foreground">Not researched yet. Click Research to find out if this lead is worth calling.</p>;
   if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
   if (!research.gate) return <Verdict research={research} />;
-  const f = whyFactors(research, role);
+  const f = withOffService(whyFactors(research, role), research, offService);
   const passed = research.gate === "pass";
   const ok = <FactorList title="Helps" items={f.good} mark="✓" tone="text-emerald-600 dark:text-emerald-400" />;
   const no = <FactorList title="Hurts" items={f.bad} mark="✗" tone="text-red-600 dark:text-red-400" />;
@@ -545,7 +549,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} /></div>
+        <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
           <Button size="sm" variant="ghost" asChild>
@@ -870,7 +874,7 @@ export function LeadsPage({ me }: { me: Me }) {
                     <div className="flex flex-wrap gap-1.5">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">
-                    {l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
+                    {l.offService && l.leadSource ? <Badge tone="neutral" className="whitespace-nowrap">{l.leadSource}</Badge> : l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="max-w-[7.5rem] sm:max-w-none">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -885,7 +889,7 @@ export function LeadsPage({ me }: { me: Me }) {
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} /></TableCell>
+                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
                     {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>
