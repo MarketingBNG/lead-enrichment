@@ -33,11 +33,11 @@ export function OpsPage() {
   return (
     <section aria-labelledby="ops-h">
       <PageHeader id="ops-h" title="Ops">
-        <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { s.reload(); dl.reload(); }}>
+        <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { setErr(undefined); setMsg(undefined); s.reload(); dl.reload(); }}>
           <RefreshCw className={s.loading || dl.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <ErrorBox error={s.error} />
+      <ErrorBox error={s.error} onRetry={s.reload} />
       {s.loading && !s.data ? <Loading rows={2} /> : stats && (
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {stats.map((x) => (
@@ -73,9 +73,29 @@ export function OpsPage() {
         <CardHeader><CardTitle id="dl-h">Dead letters</CardTitle></CardHeader>
         <CardContent>
           {msg && <Alert variant="success" role="status" className="mb-3"><AlertDescription>{msg}</AlertDescription></Alert>}
-          <ErrorBox error={err ?? dl.error} />
-          {dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? <Empty>No dead letters.</Empty> : (
-            <Table>
+          <ErrorBox error={err ?? dl.error} onRetry={err ? undefined : dl.reload} />
+          {dl.error ? null : dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? <Empty>No dead letters.</Empty> : (
+            <>
+            <ul className="space-y-3 md:hidden" aria-label="Dead-lettered events">
+              {ds.sorted.map((d) => (
+                <li key={d.id} className="rounded-lg border p-3 text-sm">
+                  <code className="break-all font-mono text-xs">{d.event.event_type}</code>
+                  <div className="break-all text-xs text-muted-foreground">{d.event.idempotency_key}</div>
+                  <div className="mt-2 break-words">{d.event.object_type} {d.event.object_id}</div>
+                  <div className="mt-1 break-words text-muted-foreground">{d.reason}</div>
+                  <div className="mt-1 text-xs text-muted-foreground"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></div>
+                  <div className="mt-3">
+                    {d.replayedAt ? <Badge tone="ok">Replayed {fmtDate(d.replayedAt)}</Badge> : (
+                      <Button size="sm" variant="outline" className="w-full" disabled={busy !== null} onClick={() => replay(d.id)} aria-label={`Replay ${d.event.event_type} ${d.event.object_id}`}>
+                        {busy === d.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                        {busy === d.id ? "Replaying…" : "Replay"}
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <Table className="max-md:hidden">
               <TableCaption className="sr-only">Dead-lettered events</TableCaption>
               <TableHeader>
                 <TableRow><SortHead k="event" label="Event" sort={ds.sort} onSort={ds.toggle} /><SortHead k="object" label="Object" sort={ds.sort} onSort={ds.toggle} /><SortHead k="reason" label="Reason" sort={ds.sort} onSort={ds.toggle} /><SortHead k="created" label="Created" sort={ds.sort} onSort={ds.toggle} /><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
@@ -83,7 +103,7 @@ export function OpsPage() {
               <TableBody>
                 {ds.sorted.map((d) => (
                   <TableRow key={d.id}>
-                    <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground break-words">{d.event.idempotency_key}</div></TableCell>
+                    <TableCell><code className="font-mono text-xs">{d.event.event_type}</code><div className="text-xs text-muted-foreground break-all">{d.event.idempotency_key}</div></TableCell>
                     <TableCell>{d.event.object_type} {d.event.object_id}</TableCell>
                     <TableCell className="max-w-[28rem] break-words">{d.reason}</TableCell>
                     <TableCell className="whitespace-nowrap"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></TableCell>
@@ -99,6 +119,7 @@ export function OpsPage() {
                 ))}
               </TableBody>
             </Table>
+            </>
           )}
         </CardContent>
       </Card>

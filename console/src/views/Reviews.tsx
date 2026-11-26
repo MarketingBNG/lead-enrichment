@@ -51,24 +51,30 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
         </Button>
       </PageHeader>
       <Tabs value={kind} onValueChange={(v) => navigate("/reviews", { kind: v })}>
+        <div className="relative">
         <div ref={listRef} className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
           <TabsList aria-label="Review kinds" className="h-auto w-max justify-start">
             {REVIEW_KINDS.map((k) => (
               <TabsTrigger key={k} value={k} data-kind={k}>
                 {KIND_LABELS[k]}
-                <span
-                  className={cn("min-w-[1.25rem] rounded-full px-1.5 text-center text-xs", counts[k] > 0 ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}
-                  aria-label={`${counts[k]} pending`}
-                >{counts[k]}</span>
+                {list.data ? (
+                  <span
+                    className={cn("min-w-[1.25rem] rounded-full px-1.5 text-center text-xs", counts[k] > 0 ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}
+                    aria-label={`${counts[k]} pending`}
+                  >{counts[k]}</span>
+                ) : <span className="h-4 w-5 animate-pulse rounded-full bg-muted-foreground/20" aria-hidden="true" />}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
-        <ErrorBox error={list.error} />
+        {/* Fade on the right edge: more tabs are a swipe away. */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden" aria-hidden="true" />
+        </div>
+        <ErrorBox error={list.error} onRetry={list.reload} />
         <TabsContent value={kind} forceMount>
           <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)]">
             <div className={cn("min-w-0", selectedId && "hidden md:block")}>
-              {list.loading && !list.data ? <Loading rows={4} /> : filtered.length === 0 ? (
+              {list.error ? null : list.loading && !list.data ? <Loading rows={4} /> : filtered.length === 0 ? (
                 <Empty>No {KIND_LABELS[kind].toLowerCase()} waiting for review. New items appear here from enrichment, calls and CRM updates.</Empty>
               ) : (
                 <ul className="flex flex-col gap-2">
@@ -82,7 +88,8 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                               href={href("/reviews", { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
                               {i.title}
                             </a>
-                            <div className="text-xs text-muted-foreground">{recordLabel(i.record)} · {fmtDate(i.createdAt)}</div>
+                            <div className="text-xs text-muted-foreground">{recordLabel(i.record)}</div>
+                            <div className="whitespace-nowrap text-xs text-muted-foreground">{fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
                             <Badge tone="danger" className="shrink-0 whitespace-nowrap"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
@@ -102,6 +109,8 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                   onDecided={list.reload}
                   onClose={() => navigate("/reviews", { kind })}
                 />
+              ) : list.loading && !list.data ? (
+                <Loading label="Loading reviews" variant="cards" />
               ) : (
                 <Empty>Select an item to review it.</Empty>
               )}

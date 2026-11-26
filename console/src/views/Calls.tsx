@@ -1,6 +1,7 @@
 "use client";
 /** My calls: the rep's assigned leads in timer order, one-click call, the outcome they must pick, callbacks, and their status. */
 import { useEffect, useRef, useState } from "react";
+import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import { Phone, RefreshCw } from "lucide-react";
 import { ApiError } from "../api";
 import { alloc, OUTCOME_LABEL, STATUS_LABEL, timeLeft, type Assignment, type CallOutcome, type RepStatus } from "../allocation";
@@ -85,29 +86,32 @@ export function CallsPage() {
   useEffect(() => { const h = setInterval(() => m.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useNewLeadAlerts(m.data?.open);
   const askAlerts = () => { if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission(); };
+  const [savingStatus, setSavingStatus] = useState(false);
   const setStatus = async (s: RepStatus) => {
-    if (!m.data?.rep) return;
-    try { await alloc.setStatus(m.data.rep, s); m.reload(); } catch (e) { toastError(e, "Could not change status"); }
+    if (!m.data?.rep || s === m.data.status) return;
+    setSavingStatus(true);
+    try { await alloc.setStatus(m.data.rep, s); toastOk(`Status: ${STATUS_LABEL[s]}`); m.reload(); } catch (e) { toastError(e, "Could not change status"); }
+    finally { setSavingStatus(false); }
   };
   const d = m.data;
   return (
     <section aria-labelledby="calls-h" onClick={askAlerts}>
       <PageHeader id="calls-h" title="My calls">
         {d?.rep && (
-          <div role="radiogroup" aria-label="My status" className="flex gap-1 rounded-full bg-secondary p-1">
+          <RadioGroupPrimitive.Root aria-label="My status" value={d.status ?? ""} disabled={savingStatus} onValueChange={(v) => void setStatus(v as RepStatus)} className="flex gap-1 rounded-full bg-secondary p-1">
             {(Object.keys(STATUS_LABEL) as RepStatus[]).map((s) => (
-              <button key={s} type="button" role="radio" aria-checked={d.status === s} onClick={() => void setStatus(s)}
-                className={cn("rounded-full px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", d.status === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+              <RadioGroupPrimitive.Item key={s} value={s}
+                className={cn("rounded-full px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60", d.status === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                 {STATUS_LABEL[s]}
-              </button>
+              </RadioGroupPrimitive.Item>
             ))}
-          </div>
+          </RadioGroupPrimitive.Root>
         )}
         <Button size="sm" variant="outline" onClick={m.reload} disabled={m.loading}><RefreshCw className={m.loading ? "animate-spin" : undefined} /> Refresh</Button>
       </PageHeader>
-      <ErrorBox error={m.error} />
-      {m.loading && !d ? <Loading rows={4} /> : !d?.rep ? (
-        <Empty>You are not set up as a caller yet. Ask an admin to add your email in Allocation → Reps.</Empty>
+      <ErrorBox error={m.error} onRetry={m.reload} />
+      {m.error ? null : m.loading && !d ? <Loading variant="cards" /> : !d?.rep ? (
+        <Empty>You are not set up as a caller yet. Ask an admin to add your email under Allocation → Rules → People.</Empty>
       ) : (
         <div className="flex flex-col gap-6">
           {d.outcomePending.length > 0 && (
@@ -131,7 +135,7 @@ export function CallsPage() {
                   const t = timeLeft(a.reassignAt, now), first = timeLeft(a.slaDueAt, now);
                   return (
                     <li key={a.leadId}>
-                      <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", t.late || first.late ? "border-l-destructive" : t.urgent ? "border-l-warning" : "border-l-border")}>
+                      <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", t.late || first.late ? "border-l-destructive" : t.urgent ? "border-l-warning" : "border-l-transparent")}>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
@@ -142,7 +146,7 @@ export function CallsPage() {
                         </div>
                         <div className="flex items-center gap-3">
                           <span className={cn("text-sm tabular-nums", first.late ? "font-semibold text-destructive" : "text-muted-foreground")} title="Time to first call; the lead moves to the next person when the second timer runs out">
-                            {first.late ? `Moves in ${t.text.replace(" left", "")}` : first.text}
+                            {first.late ? (t.late ? `Overdue ${t.text.replace(" over", "")}` : `Moves in ${t.text.replace(" left", "")}`) : first.text}
                           </span>
                           <CallButton leadId={a.leadId} onCalled={m.reload} />
                         </div>
@@ -158,8 +162,9 @@ export function CallsPage() {
               <h2 className="mb-2 text-sm font-semibold">Call backs</h2>
               <ul className="flex flex-col gap-2">
                 {d.callbacks.map((a) => (
-                  <li key={a.leadId}><Card className={cn("flex items-center justify-between gap-2 border-l-4 p-3", Date.parse(a.callbackAt!) <= now ? "border-l-warning" : "border-l-border")}>
-                    <div className="min-w-0"><a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
+                  <li key={a.leadId}><Card className={cn("flex items-center justify-between gap-2 border-l-4 p-3", Date.parse(a.callbackAt!) <= now ? "border-l-warning" : "border-l-transparent")}>
+                    <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
+                      {Date.parse(a.callbackAt!) <= now && <Badge tone="warn">{now - Date.parse(a.callbackAt!) >= 120_000 ? `Overdue ${Math.floor((now - Date.parse(a.callbackAt!)) / 60_000)} min` : "Due now"}</Badge>}</div>
                       <div className="text-xs text-muted-foreground">Call back {fmtDate(a.callbackAt)}</div></div>
                     <CallButton leadId={a.leadId} onCalled={m.reload} />
                   </Card></li>

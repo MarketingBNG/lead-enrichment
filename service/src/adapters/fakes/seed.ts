@@ -24,6 +24,9 @@ export function seedDemo(crm: FakeCrm, clock: Clock): void {
   crm.addLead({ id: "lead_held_1", source: "legacy", company: "Fig Foods", domain: "fig.example", firstName: "Farah", lastName: "Khan", title: "Intern", email: "farah@fig.example", country: "IN", status: null, ownerId: "rep_1" });
   crm.addLead({ id: "lead_held_2", leadSource: "Landing Page", servicesRequired: "Virtual Office", source: "legacy", company: "Grove Labs", domain: "grove.example", firstName: "Gita", lastName: "Rao", title: "Accounts Executive", email: "gita@grove.example", country: "IN", status: null, ownerId: "rep_1" });
   crm.addLead({ id: "lead_held_3", source: "legacy", company: "", firstName: "Hari", lastName: "Shah", title: "Student", email: "hari@gmail.com", status: null });
+  // Leads from campaigns for services we do not sell (Not our service tab)
+  crm.addLead({ id: "lead_offsvc_1", leadSource: "Trademark Google Ads", source: "legacy", company: "", firstName: "Isha", lastName: "Mehta", email: "isha.m@gmail.com", status: null, legacyStatus: "Untouched Lead", ownerId: "rep_2" });
+  crm.addLead({ id: "lead_offsvc_2", leadSource: "Hiring LinkedIn Ads", source: "legacy", company: "", firstName: "Jay", lastName: "Patel", email: "jay.p@gmail.com", status: null, legacyStatus: "Not Reachable" });
   crm.addLead({ id: "lead_legacy_2", source: "legacy", company: "Echo Media", lastName: "Evans", status: null, legacyStatus: "Contact in Future" });
 
   // Accounts, contacts and opportunities across stages

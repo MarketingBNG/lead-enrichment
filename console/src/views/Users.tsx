@@ -3,6 +3,7 @@ import { Loader2, Lock, RefreshCw, Trash2, UserPlus } from "lucide-react";
 import { api } from "../api";
 import type { Role } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,8 @@ export function UsersPage() {
   const [msg, setMsg] = useState<string>();
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<Role>("salesperson");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const refresh = () => { setErr(undefined); setMsg(undefined); users.reload(); };
 
   const save = async (email: string, role: Role) => {
     setBusy(email); setErr(undefined); setMsg(undefined);
@@ -35,7 +38,6 @@ export function UsersPage() {
   };
 
   const remove = async (email: string) => {
-    if (!window.confirm(`Remove ${email} from Sales OS? They can't sign in until you add them back.`)) return;
     setBusy(email); setErr(undefined); setMsg(undefined);
     try { await api.removeUser(email); const m = `${email} was removed.`; setMsg(m); toastOk("User removed", m); users.reload(); }
     catch (e) { setErr(e); toastError(e, "Could not remove the user"); }
@@ -52,12 +54,12 @@ export function UsersPage() {
   return (
     <section aria-labelledby="users-h">
       <PageHeader id="users-h" title="Users">
-        <Button size="sm" variant="outline" onClick={() => users.reload()} disabled={users.loading}>
+        <Button size="sm" variant="outline" onClick={refresh} disabled={users.loading}>
           <RefreshCw className={users.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
       <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked. Removing someone blocks their sign-in until you add them back.</p>
-      <ErrorBox error={users.error ?? err} />
+      <ErrorBox error={users.error ?? err} onRetry={users.error ? refresh : undefined} />
       {msg && <p role="status" className="sr-only">{msg}</p>}
       <Card className="mb-4">
         <CardHeader className="pb-3"><CardTitle>Add user</CardTitle></CardHeader>
@@ -80,17 +82,17 @@ export function UsersPage() {
           </form>
         </CardContent>
       </Card>
-      {users.loading && !users.data ? <Loading label="Loading users" /> : !users.data?.length ? <Empty>No users yet.</Empty> : (
+      {users.error ? null : users.loading && !users.data ? <Loading label="Loading users" /> : !users.data?.length ? <Empty>No users yet.</Empty> : (
         <Card className="overflow-hidden">
-          <Table>
+          <Table className="max-sm:block max-sm:[&_tbody]:block max-sm:[&_thead]:hidden">
             <TableHeader><TableRow><TableHead scope="col">User</TableHead><TableHead scope="col" className="hidden md:table-cell">Name</TableHead><TableHead scope="col" className="hidden sm:table-cell">Last seen</TableHead><TableHead scope="col">Role</TableHead></TableRow></TableHeader>
             <TableBody>
               {users.data.map((u) => (
-                <TableRow key={u.email}>
-                  <TableCell className="break-words">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
+                <TableRow key={u.email} className="[&>td]:align-middle max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:p-3">
+                  <TableCell className="min-w-0 break-all max-sm:p-0">{u.email}{u.name && u.name !== u.email && <div className="text-xs text-muted-foreground md:hidden">{u.name}</div>}</TableCell>
                   <TableCell className="hidden md:table-cell">{u.name ?? <span className="text-muted-foreground">Not signed in yet</span>}</TableCell>
                   <TableCell className="hidden whitespace-nowrap sm:table-cell">{u.lastSeenAt ? fmtDate(u.lastSeenAt) : "—"}</TableCell>
-                  <TableCell className="w-52 sm:min-w-[12rem]">
+                  <TableCell className="w-52 max-sm:w-full max-sm:p-0 max-sm:pt-1 sm:min-w-[12rem]">
                     {u.locked ? (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -103,10 +105,10 @@ export function UsersPage() {
                     ) : (
                       <div className="flex items-center gap-2">
                         <Select value={u.role} disabled={busy === u.email} onValueChange={(v) => void save(u.email, v as Role)}>
-                          <SelectTrigger className="h-8 w-40" aria-label={`Role for ${u.email}`}><SelectValue /></SelectTrigger>
+                          <SelectTrigger className="h-8 w-40 max-sm:flex-1" aria-label={`Role for ${u.email}`}><SelectValue /></SelectTrigger>
                           <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
                         </Select>
-                        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Remove ${u.email}`} title="Remove from Sales OS" disabled={busy === u.email} onClick={() => void remove(u.email)}>
+                        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Remove ${u.email}`} title="Remove from Sales OS" disabled={busy === u.email} onClick={() => setRemoving(u.email)}>
                           {busy === u.email ? <Loader2 className="animate-spin" /> : <Trash2 />}
                         </Button>
                       </div>
@@ -118,6 +120,8 @@ export function UsersPage() {
           </Table>
         </Card>
       )}
+      <ConfirmDialog open={removing !== null} onOpenChange={(o) => { if (!o) setRemoving(null); }} destructive title="Remove user?" confirmLabel="Remove"
+        description={`${removing ?? ""} can't sign in to Sales OS until you add them back.`} onConfirm={() => { if (removing) void remove(removing); }} />
     </section>
   );
 }

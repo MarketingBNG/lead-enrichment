@@ -5,6 +5,7 @@ import { api } from "../api";
 import { href, navigate } from "../router";
 import type { Me, Overview } from "../types";
 import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -93,10 +94,10 @@ function RefreshRoleUnknown({ count, onDone }: { count: number; onDone: () => vo
   );
 }
 
-function RerunHeld({ onDone }: { onDone: () => void }) {
+function RerunHeld({ count, onDone }: { count?: number; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
   const run = async () => {
-    if (!window.confirm("Research every held lead again with the latest checks (website + Apollo title)? About $0.05 per lead.")) return;
     setBusy(true);
     try {
       const r = await api.rerunHeld();
@@ -105,10 +106,15 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
       onDone();
     } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
   };
+  const cost = count ? `, so about $${(count * 0.05).toFixed(2)} for the ${count.toLocaleString()} held this month` : "";
   return (
-    <Button size="sm" variant="outline" onClick={() => void run()} disabled={busy} title="Managers and ops only. About $0.05 per lead.">
-      <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research all held leads
-    </Button>
+    <>
+      <Button size="sm" variant="outline" onClick={() => setAsk(true)} disabled={busy}>
+        <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research all held leads
+      </Button>
+      <ConfirmDialog open={ask} onOpenChange={setAsk} title="Re-research all held leads?" confirmLabel="Re-research" onConfirm={() => void run()}
+        description={`Every held lead is researched again with the latest checks (website and Apollo title). About $0.05 per lead${cost}. Apollo credits are not used.`} />
+    </>
   );
 }
 
@@ -129,15 +135,15 @@ export function OverviewPage({ me }: { me: Me }) {
   return (
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
-        <RerunHeld onDone={o.reload} />
+        {me.role !== "salesperson" && <RerunHeld count={d?.held} onDone={o.reload} />}
         {(d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <ErrorBox error={o.error} />
-      {o.loading && !d ? <Loading rows={8} /> : d && (
+      <ErrorBox error={o.error} onRetry={o.reload} />
+      {o.loading && !d ? <Loading variant="stats" /> : d && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <BigNumber value={n(d.researched)} label="Researched" hint={d.researching ? `${d.researching} in progress` : "this month"} />

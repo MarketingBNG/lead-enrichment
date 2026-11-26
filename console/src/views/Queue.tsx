@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
+const cap = (v: string) => (v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : v);
+
 function targetHref(i: QueueItem): string {
   if (i.linked.type === "lead" || i.linked.type === "opportunity") return href(`/brief/${i.linked.type}/${i.linked.id}`);
   return href("/reviews");
@@ -25,20 +27,22 @@ export function QueuePage() {
           <RefreshCw className={q.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <ErrorBox error={q.error} />
-      {q.loading && !q.data ? <Loading rows={5} /> : items.length === 0 ? (
+      <ErrorBox error={q.error} onRetry={q.reload} />
+      {q.error ? null : q.loading && !q.data ? <Loading rows={5} /> : items.length === 0 ? (
         <Empty>No open next actions. Nice work.</Empty>
       ) : (
         <ul className="flex flex-col gap-2">
           {items.map((i) => (
             <li key={i.id}>
-              <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", i.overdue ? "border-l-destructive" : "border-l-border")}>
+              <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", i.overdue ? "border-l-destructive" : "border-l-transparent")}>
                 <div className="min-w-0">
                   <a href={targetHref(i)} className="rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{i.subject}</a>
-                  <div className="text-xs text-muted-foreground break-words">
-                    {i.recordTitle} · {i.linked.type} · {i.type}
-                    {i.rationale && <> · {i.rationale}</>}
+                  <div className="mt-0.5 break-words text-sm text-muted-foreground">{i.recordTitle}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Badge tone="neutral">{cap(i.type)}</Badge>
+                    <Badge tone="neutral">{i.linked.type === "opportunity" ? "Deal" : cap(i.linked.type)}</Badge>
                   </div>
+                  {i.rationale && <div className="mt-1 break-words text-xs text-muted-foreground">Why: {i.rationale}</div>}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
                   {i.overdue && <Badge tone="danger">Overdue</Badge>}

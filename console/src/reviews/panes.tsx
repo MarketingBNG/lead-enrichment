@@ -97,7 +97,7 @@ function OutreachPane({ item, children }: PaneProps) {
         </Field>
       )}
       <Field id="o-body" label="Message" hint={<span aria-live="polite">{body.length}/1500</span>}>
-        <Textarea id="o-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} maxLength={1500} disabled={locked} />
+        <Textarea id="o-body" rows={14} className="min-h-[16rem]" value={body} onChange={(e) => setBody(e.target.value)} maxLength={1500} disabled={locked} />
       </Field>
       {pl.talkingPoints?.length > 0 && (
         <div className="space-y-1">
@@ -190,10 +190,12 @@ function DiscoveryPane({ item, children }: PaneProps) {
           <AlertDescription><strong>Convert lead:</strong> this discovery call qualifies the lead. A conversion review (Account, Contact and Deal) will follow.</AlertDescription>
         </Alert>
       )}
-      <div className="space-y-1">
-        <H3>Summary</H3>
-        <p className="whitespace-pre-wrap">{pl.summary}</p>
-      </div>
+      {pl.summary?.trim() && (
+        <div className="space-y-1">
+          <H3>Summary</H3>
+          <p className="whitespace-pre-wrap">{pl.summary}</p>
+        </div>
+      )}
       {pl.actionItems?.length > 0 && (
         <div className="space-y-1">
           <H3>Action items</H3>
@@ -205,7 +207,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
         <p className="text-xs text-muted-foreground">Highlighted rows need a human check before they are written to the CRM.</p>
       </div>
       <div className="rounded-md border">
-        <Table>
+        <Table className="max-md:block max-md:[&_tbody]:block max-md:[&_thead]:hidden">
           <TableCaption className="sr-only">Extracted discovery facts</TableCaption>
           <TableHeader>
             <TableRow><TableHead scope="col">Include</TableHead><TableHead scope="col">Field</TableHead><TableHead scope="col">Value</TableHead><TableHead scope="col">Confidence</TableHead><TableHead scope="col">Evidence</TableHead></TableRow>
@@ -215,8 +217,8 @@ function DiscoveryPane({ item, children }: PaneProps) {
               const id = `f-${f.field}`;
               const label = FIELD_LABELS[f.field] ?? f.field;
               return (
-                <TableRow key={f.field} className={cn(f.requiresValidation && "bg-warning/10 hover:bg-warning/15")}>
-                  <TableCell className={cn(f.requiresValidation && "shadow-[inset_4px_0_0_hsl(var(--warning))]")}>
+                <TableRow key={f.field} className={cn("max-md:grid max-md:grid-cols-[1.5rem_minmax(0,1fr)] max-md:items-center max-md:gap-x-2 max-md:gap-y-2 max-md:p-3", f.requiresValidation && "bg-warning/10 hover:bg-warning/15")}>
+                  <TableCell className={cn("max-md:p-0", f.requiresValidation && "shadow-[inset_4px_0_0_hsl(var(--warning))]")}>
                     <Checkbox
                       id={`${id}-inc`}
                       checked={include[f.field] ?? false}
@@ -225,11 +227,11 @@ function DiscoveryPane({ item, children }: PaneProps) {
                       aria-label={`Include ${label}`}
                     />
                   </TableCell>
-                  <TableHead scope="row" className="min-w-[8rem] text-sm font-medium normal-case tracking-normal text-foreground">
+                  <TableHead scope="row" className="min-w-[8rem] text-sm font-medium normal-case tracking-normal text-foreground max-md:h-auto max-md:min-w-0 max-md:p-0">
                     <Label htmlFor={id}>{label}</Label>
                     {f.requiresValidation && <div className="mt-1"><Badge tone="warn">Validate</Badge></div>}
                   </TableHead>
-                  <TableCell className="min-w-[10rem]">
+                  <TableCell className="min-w-[10rem] max-md:col-span-2 max-md:min-w-0 max-md:p-0">
                     <Textarea
                       id={id}
                       rows={ARRAY_FIELDS.has(f.field) ? 3 : 2}
@@ -240,10 +242,10 @@ function DiscoveryPane({ item, children }: PaneProps) {
                     />
                     {ARRAY_FIELDS.has(f.field) && <div id={`${id}-hint`} className="text-xs text-muted-foreground">One per line</div>}
                   </TableCell>
-                  <TableCell><ConfidenceBadge value={f.confidence} /></TableCell>
-                  <TableCell className="min-w-[14rem] max-w-[22rem] whitespace-normal break-words">
+                  <TableCell className="max-md:col-span-2 max-md:p-0"><ConfidenceBadge value={f.confidence} /></TableCell>
+                  <TableCell className="min-w-[14rem] max-w-[22rem] whitespace-normal break-words max-md:col-span-2 max-md:min-w-0 max-md:max-w-none max-md:p-0">
                     {f.evidence?.length ? (
-                      <ul className="flex min-w-[14rem] flex-col gap-2">
+                      <ul className="flex flex-col gap-2 md:min-w-[14rem]">
                         {f.evidence.map((ev, i) => (
                           <li key={i}>
                             <blockquote className="border-l-2 pl-2 italic">“{ev.quote}”</blockquote>

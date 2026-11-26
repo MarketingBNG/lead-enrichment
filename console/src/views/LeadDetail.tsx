@@ -114,7 +114,7 @@ const GEO: Record<string, string> = { india_only: "India only", us: "US", india_
 /** Other public business facts the research found. Only rows with a value are shown; the rest are listed as not found. */
 function DetailsCard({ data }: { data: ResearchData }) {
   const d = data.details ?? {};
-  const link = (u?: string | null) => { const x = u ? safeUrl(u) : undefined; return x ? <a className="text-primary hover:underline break-words" href={x} target="_blank" rel="noopener noreferrer">{u}</a> : u; };
+  const link = (u?: string | null) => { const x = u ? safeUrl(u) : undefined; return x ? <a className="text-primary hover:underline [overflow-wrap:anywhere]" href={x} target="_blank" rel="noopener noreferrer">{u}</a> : u; };
   const rows: Array<[string, React.ReactNode]> = [
     ["Company LinkedIn", link(d.companyLinkedinUrl)], ["Founded", d.foundedYear], ["Registration no.", d.registryId],
     ["Head office", d.hqAddress], ["US office", d.usOffice], ["India office", d.indiaOffice],
@@ -132,7 +132,7 @@ function DetailsCard({ data }: { data: ResearchData }) {
       <CardContent className="space-y-3 text-sm">
         {have.length > 0 && (
           <Table><TableBody>
-            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead><TableCell className="break-words">{v}</TableCell></TableRow>)}
+            {have.map(([k, v]) => <TableRow key={k}><TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead><TableCell className="[overflow-wrap:anywhere]">{v}</TableCell></TableRow>)}
           </TableBody></Table>
         )}
         {news.length > 0 && (
@@ -257,7 +257,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
       <CardContent>
         {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (
           <Table>
-            <TableHeader><TableRow><SortHead k="name" label="Name" sort={dm.sort} onSort={dm.toggle} /><SortHead k="title" label="Title" sort={dm.sort} onSort={dm.toggle} /><SortHead k="dm" label="Decision maker" sort={dm.sort} onSort={dm.toggle} /><SortHead k="via" label="Found via" sort={dm.sort} onSort={dm.toggle} /><TableHead>Contact</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><SortHead k="name" label="Name" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="title" label="Title" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="dm" label="Decision maker" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="via" label="Found via" sort={dm.sort} onSort={dm.toggle} className="min-w-[8rem] whitespace-nowrap" /><TableHead>Contact</TableHead></TableRow></TableHeader>
             <TableBody>
               {dm.sorted.map((c) => {
                 const r = findRevealed(c);
@@ -274,7 +274,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                     </TableCell>
                     <TableCell>{r?.title ?? c.title ?? "—"}</TableCell>
                     <TableCell><Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge></TableCell>
-                    <TableCell>{SOURCE_LABEL[c.source]}{c.hasEmail ? <div className="text-xs text-muted-foreground">email in Apollo</div> : null}</TableCell>
+                    <TableCell className="whitespace-nowrap">{SOURCE_LABEL[c.source]}{c.hasEmail ? <div className="mt-1"><Badge tone="info">Email in Apollo</Badge></div> : null}</TableCell>
                     <TableCell className="break-words">
                       {r ? (
                         <div className="text-sm">{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
@@ -326,7 +326,7 @@ function Verification({ data }: { data: ResearchData }) {
               {reg.legalName ?? "Found"}{reg.jurisdiction ? ` · ${reg.jurisdiction}` : ""}{reg.status ? ` · ${reg.status}` : ""}
             </Badge>
           : <Badge tone={reg.found === "no" ? "warn" : "neutral"}>{reg.found === "no" ? "Not found" : "Not checked"}</Badge>}
-        {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="shrink-0 text-xs underline">record</a>}
+        {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="shrink-0 whitespace-nowrap text-xs underline">record</a>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium">2-source check:</span>
@@ -412,7 +412,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
   const links: LinkedinLinks = { ...linkProps, research: poc.linkedinUrl ?? null };
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
   return (
-    <div className={narrow ? "flex flex-col gap-4" : "grid gap-4 lg:grid-cols-2"}>
+    <div className={narrow ? "flex flex-col gap-4 [&>*]:min-w-0" : "grid grid-cols-1 items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0"}>
       <Card>
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={companyConfidence(rec.data)} />{fb("company")}</CardTitle>
@@ -431,13 +431,13 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
             <TableRow><TableHead scope="row" className={rowHead}>Industry</TableHead><TableCell>{show(c.industry)}</TableCell></TableRow>
             <TableRow><TableHead scope="row" className={rowHead}>Employees</TableHead><TableCell>{c.employeeRange}</TableCell></TableRow>
             <TableRow><TableHead scope="row" className={rowHead}>HQ</TableHead><TableCell>{show(c.hqCountry)}</TableCell></TableRow>
-            <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="break-words">{show(c.website)}</TableCell></TableRow>
+            <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="[overflow-wrap:anywhere]">{show(c.website)}</TableCell></TableRow>
           </TableBody></Table>
           {c.crossBorderEvidence.length > 0 && (<div><div className="font-medium">US-India evidence</div><ul className="list-disc pl-4">{c.crossBorderEvidence.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
           {c.signals.length > 0 && (<div><div className="font-medium">Signals</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
         </CardContent>
       </Card>
-      <div className="grid gap-4">
+      <div className="grid min-w-0 gap-4 [&>*]:min-w-0">
         <Card>
           <CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Point of contact <Badge tone={poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral"}>{DM_VERDICT[poc.decisionMaker]}</Badge>{fb("poc")}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
@@ -454,8 +454,8 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
                 {sources.map((s) => {
                   const u = safeUrl(s.url);
                   return (
-                    <li key={s.url} className="break-words">
-                      {u ? <a className="inline-flex items-center gap-1 text-primary hover:underline" href={u} target="_blank" rel="noopener noreferrer">{s.url}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a> : s.url}
+                    <li key={s.url} className="[overflow-wrap:anywhere]">
+                      {u ? <a className="text-primary hover:underline" href={u} target="_blank" rel="noopener noreferrer">{s.url}<ExternalLink className="ml-1 inline-block h-3 w-3 shrink-0 align-[-1px]" aria-hidden="true" /></a> : s.url}
                       {s.note && <span className="text-muted-foreground"> — {s.note}</span>}
                     </li>
                   );
@@ -554,10 +554,10 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">
-        <TabsList className="mb-3 h-auto max-w-full justify-start overflow-x-auto">
+        <TabsList className="mb-3 h-auto max-w-full justify-start overflow-x-auto [&>button]:px-2.5 sm:[&>button]:px-3">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="research">Research</TabsTrigger>
-          <TabsTrigger value="enriched">Enriched profile{fields.length ? ` (${fields.length})` : ""}</TabsTrigger>
+          <TabsTrigger value="enriched">Enriched<span className="hidden sm:inline"> profile</span>{fields.length ? ` (${fields.length})` : ""}</TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">

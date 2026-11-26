@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, RefreshCw, X } from "lucide-react";
+import { Check, Loader2, RefreshCw, X } from "lucide-react";
 import { api } from "../api";
 import { href } from "../router";
 import type { LeadRow } from "../types";
@@ -10,18 +10,20 @@ import { Card } from "@/components/ui/card";
 
 /** Held leads nobody has decided on yet. Approve = ready to call (no paid lookup until Enrich); Reject = stays held, leaves this list. */
 export function HeldPage() {
-  const [cursor, setCursor] = useState<string | undefined>();
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors[cursors.length - 1];
   const page = useAsync(() => api.listLeads({ gate: "todo", ...(cursor ? { cursor } : {}) }), [cursor]);
   const [done, setDone] = useState<Record<string, "approve" | "reject">>({});
   const [reason, setReason] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [busyKind, setBusyKind] = useState<"approve" | "reject">("approve");
   const items = (page.data?.items ?? []).filter((l) => !done[l.id]);
   const counts = new Map<string, number>();
   for (const l of items) for (const r of uniqReasons(l.research?.reasons)) counts.set(r, (counts.get(r) ?? 0) + 1);
   const shown = reason ? items.filter((l) => l.research?.reasons.includes(reason)) : items;
 
   const decide = async (l: LeadRow, d: "approve" | "reject") => {
-    setBusy(l.id);
+    setBusy(l.id); setBusyKind(d);
     try {
       await api.reviewHeld(l.id, d);
       setDone((x) => ({ ...x, [l.id]: d }));
@@ -42,36 +44,46 @@ export function HeldPage() {
       </p>
       {counts.size > 0 && (
         <div className="mb-3 flex flex-wrap gap-2">
+          <span className="self-center text-xs text-muted-foreground">On this page:</span>
           <Button size="sm" variant={reason === null ? "default" : "outline"} onClick={() => setReason(null)}>All ({items.length})</Button>
           {[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => (
             <Button key={r} size="sm" variant={reason === r ? "default" : "outline"} onClick={() => setReason(r)}>{reasonTitle(r)} ({n})</Button>
           ))}
         </div>
       )}
-      {page.error ? <ErrorBox error={page.error} /> : page.loading && !page.data ? <Loading /> : !shown.length ? (
+      {page.error ? <ErrorBox error={page.error} onRetry={page.reload} /> : page.loading && !page.data ? <Loading /> : !shown.length ? (
         <Empty>No held leads waiting for a decision{reason ? " with this reason" : ""}.</Empty>
       ) : (
         <div className="space-y-2">
           {shown.map((l) => (
             <Card key={l.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <a className="font-medium hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
-                <span className="text-muted-foreground"> · {l.company || "no company"}{l.title ? ` · ${l.title}` : ""}</span>
-                {tierOf(l.research?.priority) && <Badge className="ml-2">Tier {tierOf(l.research?.priority)}</Badge>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <a className="font-medium hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
+                  {tierOf(l.research?.priority) && <Badge>Tier {tierOf(l.research?.priority)}</Badge>}
+                </div>
+                <div className="break-words text-sm text-muted-foreground">{[l.company || "No company", l.title].filter(Boolean).join(" · ")}</div>
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {uniqReasons(l.research?.reasons).map((r) => <Badge key={r} tone="warn" className="whitespace-normal">{reasonTitle(r)}</Badge>)}
                 </div>
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button size="sm" onClick={() => decide(l, "approve")} disabled={busy === l.id}><Check /> Approve</Button>
-                <Button size="sm" variant="outline" onClick={() => decide(l, "reject")} disabled={busy === l.id}><X /> Reject</Button>
+                <Button size="sm" className="disabled:opacity-70" onClick={() => decide(l, "approve")} disabled={busy === l.id}>
+                  {busy === l.id && busyKind === "approve" ? <Loader2 className="animate-spin" /> : <Check />} {busy === l.id && busyKind === "approve" ? "Approving…" : "Approve"}
+                </Button>
+                <Button size="sm" variant="outline" className="disabled:opacity-70" onClick={() => decide(l, "reject")} disabled={busy === l.id}>
+                  {busy === l.id && busyKind === "reject" ? <Loader2 className="animate-spin" /> : <X />} {busy === l.id && busyKind === "reject" ? "Rejecting…" : "Reject"}
+                </Button>
               </div>
             </Card>
           ))}
         </div>
       )}
-      {page.data?.nextCursor && (
-        <div className="mt-3"><Button size="sm" variant="outline" onClick={() => setCursor(page.data!.nextCursor!)}>Next page</Button></div>
+      {(cursors.length > 0 || page.data?.nextCursor) && (
+        <div className="mt-3 flex gap-2">
+          <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}>Previous page</Button>
+          <Button size="sm" variant="outline" disabled={!page.data?.nextCursor} onClick={() => setCursors((c) => [...c, page.data!.nextCursor!])}>Next page</Button>
+        </div>
       )}
     </section>
   );

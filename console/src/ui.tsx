@@ -3,6 +3,7 @@ import { AlertCircle, Inbox } from "lucide-react";
 import { ApiError } from "./api";
 import type { Confidence } from "./types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Badge as UiBadge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/use-toast";
@@ -44,21 +45,37 @@ export function toastError(e: unknown, title = "Something went wrong") {
   toast({ variant: "destructive", title, description: errorText(e) });
 }
 
-export function ErrorBox({ error, title }: { error: unknown; title?: string }) {
+export function ErrorBox({ error, title, onRetry }: { error: unknown; title?: string; onRetry?: () => void }) {
   if (!error) return null;
   return (
     <Alert variant="destructive" className="my-3">
       <AlertCircle className="h-4 w-4" />
-      <AlertDescription>
-        {title && <strong>{title} </strong>}
-        {errorText(error)}
+      <AlertDescription className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 leading-5">
+        <span className="min-w-0 break-words">
+          {title && <strong>{title} </strong>}
+          {errorText(error)}
+        </span>
+        {onRetry && <Button type="button" size="sm" variant="outline" className="-mt-1 h-7 shrink-0 border-destructive/50 text-destructive" onClick={onRetry}>Try again</Button>}
       </AlertDescription>
     </Alert>
   );
 }
 
 /** Skeleton loading block; the label is announced to screen readers. */
-export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
+export function Loading({ label = "Loading", rows = 4, variant = "rows" }: { label?: string; rows?: number; variant?: "rows" | "cards" | "stats" }) {
+  if (variant === "cards" || variant === "stats") {
+    return (
+      <div role="status" aria-live="polite" className="space-y-4 py-2">
+        <span className="sr-only">{label}…</span>
+        {variant === "stats" && (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-20" />)}
+          </div>
+        )}
+        {Array.from({ length: variant === "stats" ? 2 : 3 }, (_, i) => <Skeleton key={i} className="h-40" />)}
+      </div>
+    );
+  }
   return (
     <div role="status" aria-live="polite" className="space-y-2 py-2">
       <span className="sr-only">{label}…</span>

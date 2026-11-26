@@ -11,6 +11,14 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, colo
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        <script
+          // Sets the theme class before first paint so dark mode never flashes white.
+          dangerouslySetInnerHTML={{
+            __html: `try{var t=localStorage.getItem("sos-theme");if(t!=="dark"&&t!=="system")t="light";if(t==="system")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.classList.remove("light","dark");document.documentElement.classList.add(t);document.documentElement.style.colorScheme=t}catch(e){}`,
+          }}
+        />
+      </head>
       <body>
         {children}
         <Toaster />

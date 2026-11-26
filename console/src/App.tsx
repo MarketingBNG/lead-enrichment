@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { signOut } from "next-auth/react";
 import { BarChart3, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -104,14 +105,14 @@ export function App() {
   }, [me, meError]);
   useEffect(() => { setMenuOpen(false); }, [section]);
 
-  if (me === undefined) return <main className="mx-auto max-w-5xl p-4"><Loading label="Checking your session" /></main>;
+  if (me === undefined) return <main className="mx-auto max-w-[1920px] px-4 pb-12 pt-6 md:px-6 xl:px-10"><Loading label="Checking your session" variant="stats" /></main>;
   if (me === null) {
     return meError
       ? <main className="mx-auto max-w-xl p-4">
           <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error("Your Google account's domain isn't allowed.") : meError} />
           <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>
         </main>
-      : <main className="mx-auto max-w-5xl p-4"><Loading label="Redirecting to sign-in" /></main>;
+      : <main className="mx-auto max-w-[1920px] px-4 pb-12 pt-6 md:px-6 xl:px-10"><Loading label="Redirecting to sign-in" variant="stats" /></main>;
   }
 
   const allowed = (roles: Role[]) => roles.includes(me.role);
@@ -151,7 +152,7 @@ export function App() {
           const Icon = n.icon;
           return (
             <li key={n.path}>
-              <a
+              <Link
                 href={href(n.path)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
@@ -164,7 +165,7 @@ export function App() {
                 {n.path === "/reviews" && pending !== undefined && pending > 0 && (
                   <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
                 )}
-              </a>
+              </Link>
             </li>
           );
         })}
@@ -179,14 +180,14 @@ export function App() {
           const active = `/${section}` === n.path || (section === "brief" && n.path === "/queue");
           return (
             <li key={n.path}>
-              <a href={href(n.path)} aria-current={active ? "page" : undefined}
-                className={cn("flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              <Link href={href(n.path)} aria-current={active ? "page" : undefined}
+                className={cn("flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active && "bg-secondary font-semibold text-foreground")}>
                 {n.label}
                 {n.path === "/reviews" && pending !== undefined && pending > 0 && (
                   <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
                 )}
-              </a>
+              </Link>
             </li>
           );
         })}
@@ -202,7 +203,7 @@ export function App() {
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground" aria-hidden="true">
             {me.name.split(/\s+/).map((s) => s[0]).join("").slice(0, 2).toUpperCase()}
           </span>
-          <span className="hidden min-w-0 flex-1 lg:block">
+          <span className="hidden min-w-0 flex-1 2xl:block">
             <span className="block truncate text-sm font-medium">{me.name}</span>
             <span className="block truncate text-xs text-muted-foreground">{ROLE_LABEL[me.role]}</span>
           </span>
@@ -234,7 +235,7 @@ export function App() {
           <div className="mx-auto flex h-14 w-full max-w-[1920px] items-center gap-6 px-4 md:px-6 xl:px-10">
             <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
               <DialogTrigger asChild>
-                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
+                <Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
               </DialogTrigger>
               <SheetContent>
                 <DialogTitle className="px-2 text-lg font-bold">Sales OS</DialogTitle>
@@ -242,10 +243,10 @@ export function App() {
                 {nav}
               </SheetContent>
             </Dialog>
-            <a href={href("/leads")} className="flex items-center gap-2 text-base font-extrabold tracking-tight">
+            <Link href={href("/leads")} className="flex items-center gap-2 whitespace-nowrap text-base font-extrabold tracking-tight">
               <span aria-hidden="true" className="h-6 w-6 rounded-md bg-gradient-to-br from-indigo-600 to-cyan-500" />Sales OS
-            </a>
-            <div className="hidden md:block">{topNav}</div>
+            </Link>
+            <div className="hidden xl:block">{topNav}</div>
             <div className="ml-auto w-auto max-w-[50%]">{userMenu}</div>
           </div>
         </header>

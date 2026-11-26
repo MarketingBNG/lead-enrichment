@@ -392,6 +392,9 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
   else if (!r || r.status === "none" || r.status === "requested") buttons = researchBtn;
   else if (r.gate === "pass") buttons = enrichBtn("Enrich", false);
   else buttons = <>{enrichBtn("Enrich anyway", true)}{!compact && researchBtn}</>;
+  // Say why Enrich is greyed out (a tooltip alone never shows on touch screens).
+  const showsEnrich = canEnrich && (!gateOn || (!!r && (r.gate === "pass" || r.gate === "hold")));
+  const whyOff = !compact && showsEnrich ? (capped ? "Daily on-demand limit reached." : off ? "No enrichment provider is set up." : enriching ? "Enrichment is already running." : null) : null;
   const anyway = canEnrich && excluded && (
     <WithTip tip="This lead's status is normally skipped. Runs research now (and enrichment if it passes). Logged with your name.">
       <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => run("research", true)}>
@@ -402,6 +405,7 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
   return (
     <div className="flex flex-wrap items-center gap-2">
       {buttons}{anyway}
+      {whyOff && <span className="basis-full text-xs text-muted-foreground">{whyOff}</span>}
       {msg && <span className="text-xs text-muted-foreground" role="status">{msg}</span>}
     </div>
   );
@@ -517,8 +521,8 @@ function ContactCell({ lead }: { lead: LeadRow }) {
     <span className="inline-flex items-center gap-2 text-muted-foreground">
       <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
       <Phone className={`h-4 w-4 ${lead.phone ? "text-foreground" : "opacity-30"}`} aria-label={lead.phone ? "Has phone" : "No phone"} />
-      {found && <Badge tone="ok">Enriched</Badge>}
-      {!found && (lead.enrichment?.status === "done" || lead.enrichment?.status === "not_found") && <span className="text-xs">No contact found</span>}
+      {found && <Badge tone="ok" className="hidden sm:inline-flex">Enriched</Badge>}
+      {!found && (lead.enrichment?.status === "done" || lead.enrichment?.status === "not_found") && <span className="hidden text-xs sm:inline">No contact found</span>}
     </span>
   );
 }
@@ -537,9 +541,9 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
   return (
     <>
-      <div className="border-b p-6 pr-12">
-        <Title className="text-xl font-bold">{leadName(lead)}</Title>
-        <Desc className={[lead.title, lead.company].some(Boolean) ? "text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
+      <div className="border-b p-6">
+        <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
+        <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
         <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -553,11 +557,11 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
       <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
         {!research?.lastDone && !research?.latest ? <p className="text-sm text-muted-foreground">Research details appear here once the lead is researched.</p> : <details className="group">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />Research details
-            <span className="font-normal text-muted-foreground">company, contacts, sources</span>
+            <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" /><span className="whitespace-nowrap">Research details</span>
+            <span className="hidden font-normal text-muted-foreground sm:inline">company, contacts, sources</span>
           </summary>
           <div className="pt-2">
-            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} narrow />
           </div>
         </details>}
       </div>
@@ -727,6 +731,16 @@ export function LeadsPage({ me }: { me: Me }) {
   const shownSort = colSort ?? addedSort;
   useEffect(() => { setColSort(null); }, [applied.sort, setColSort]);
   const next = leads.data?.nextCursor ?? null;
+  // An empty tab points to the tab that does have leads.
+  const otherTab = (() => {
+    if (leads.loading || items.length > 0 || !counts.data) return undefined;
+    for (const t of TABS) {
+      if (t.key === tab) continue;
+      const n = counts.data.counts[(t.key || "all") as keyof typeof counts.data.counts];
+      if (typeof n === "number" && n > 0 && t.key !== "stale") return { key: t.key, label: t.label, n };
+    }
+    return undefined;
+  })();
   const allPicked = items.length > 0 && items.every((l) => picked.has(l.id));
   const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   const runBulk = async (action: "research" | "enrich") => {
@@ -797,7 +811,15 @@ export function LeadsPage({ me }: { me: Me }) {
 
       <ErrorBox error={leads.error ?? usage.error} />
       {leads.loading && (!leads.data || items.length === 0) ? <Loading rows={8} /> : items.length === 0 ? (
-        <Empty>No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.</Empty>
+        <Empty>
+          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.
+          {otherTab && (
+            <div className="mt-1">
+              {otherTab.n.toLocaleString()} lead{otherTab.n === 1 ? " is" : "s are"} under{" "}
+              <button type="button" className="font-medium text-primary underline" onClick={() => set({ ...applied, gate: otherTab.key || undefined })}>{otherTab.label}</button>.
+            </div>
+          )}
+        </Empty>
       ) : (
         <div className={`overflow-x-auto transition-opacity ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading}>
           <Table>
@@ -831,7 +853,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell>
                     <div className="flex items-center gap-3">
                       <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center sm:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
-                      <div className="min-w-0 max-w-[7.5rem] sm:max-w-none">
+                      <div className="min-w-0 max-w-[6.5rem] sm:max-w-none">
                         <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
@@ -875,20 +897,20 @@ export function LeadsPage({ me }: { me: Me }) {
           </Table>
         </div>
       )}
-      <nav className="mt-4 flex items-center gap-2" aria-label="Pagination">
+      {(cursors.length > 0 || next) && <nav className="mt-4 flex items-center gap-2" aria-label="Pagination">
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
         <Button size="sm" variant="outline" disabled={!next} onClick={() => { if (next) setCursors((c) => [...c, next]); }}>Next <ChevronRight /></Button>
-      </nav>
+      </nav>}
       {picked.size > 0 && (
-        <div role="region" aria-label="Selected leads" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-xl flex-wrap items-center gap-2 rounded-lg border bg-card p-3 shadow-lg">
-          <span className="mr-auto text-sm font-medium tabular-nums">{picked.size} selected</span>
+        <div role="region" aria-label="Selected leads" className="fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-xl items-center gap-2 rounded-lg border bg-card p-3 shadow-lg">
+          <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Clear selection" disabled={bulkBusy !== null} onClick={() => setPicked(new Set())}><X /></Button>
+          <span className="mr-auto whitespace-nowrap text-sm font-medium tabular-nums">{picked.size} selected</span>
           <Button size="sm" variant="outline" disabled={bulkBusy !== null} onClick={() => runBulk("research")}>
             {bulkBusy === "research" ? <Loader2 className="animate-spin" /> : <Telescope />}Research
           </Button>
           <Button size="sm" variant="outline" disabled={bulkBusy !== null} onClick={() => runBulk("enrich")}>
             {bulkBusy === "enrich" ? <Loader2 className="animate-spin" /> : <Sparkles />}Enrich
           </Button>
-          <Button size="sm" variant="ghost" disabled={bulkBusy !== null} onClick={() => setPicked(new Set())}>Clear</Button>
         </div>
       )}
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>

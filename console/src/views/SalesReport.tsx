@@ -42,14 +42,14 @@ function Matrix({ title, cols, label, pick, rows, min }: {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead scope="col">Rep</TableHead>
-              {cols.map((c) => <TableHead key={c} scope="col" className="text-right">{label(c)}</TableHead>)}
+              <TableHead scope="col" className="sticky left-0 z-10 whitespace-nowrap bg-card">Rep</TableHead>
+              {cols.map((c) => <TableHead key={c} scope="col" className="min-w-[5.5rem] whitespace-nowrap text-right">{label(c)}</TableHead>)}
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.rep}>
-                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="sticky left-0 z-10 whitespace-nowrap bg-card font-medium">{r.name}</TableCell>
                 {cols.map((c) => {
                   const x = pick(r, c);
                   const small = x.leads < min;
@@ -65,6 +65,7 @@ function Matrix({ title, cols, label, pick, rows, min }: {
           </TableBody>
         </Table>
       </div>
+      <p className="mt-1 text-xs text-muted-foreground sm:hidden">Swipe sideways to see every column.</p>
     </div>
   );
 }
@@ -75,7 +76,10 @@ export function SalesReportPage() {
   const [fresh, setFresh] = useState(false);
   const q = useAsync(() => salesReportApi.get(month, fresh), [month, fresh]);
   const d = q.data;
-  const reps = useSort<RepRow>(d?.reps, {
+  // Leads with no owner are a bucket, not a person: never ranked, shown under the tables.
+  const people = useMemo(() => (d?.reps ?? []).filter((r) => r.rep !== "unassigned"), [d]);
+  const unassigned = d?.reps.find((r) => r.rep === "unassigned");
+  const reps = useSort<RepRow>(people, {
     name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
     sla: (r) => r.pctWithinSla, misses: (r) => r.misses,
   });
@@ -92,8 +96,8 @@ export function SalesReportPage() {
         </Button>
       </PageHeader>
 
-      <ErrorBox error={q.error} />
-      {q.loading && !d && <Loading label="Loading report" />}
+      <ErrorBox error={q.error} onRetry={q.reload} />
+      {q.loading && !d && <Loading label="Loading report" variant="cards" />}
       {d && (
         <div className={cn("space-y-4", q.loading && "opacity-60")}>
           {d.capped && <p className="text-sm text-warning">Very large month: only the first leads were counted.</p>}
@@ -130,7 +134,19 @@ export function SalesReportPage() {
 
               <Card className="p-4">
                 <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
-                <div className="overflow-x-auto">
+                <ul className="space-y-2 sm:hidden">
+                  {reps.sorted.map((r) => (
+                    <li key={r.rep} className="rounded-md border p-3">
+                      <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
+                      <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
+                        {([["Leads", String(r.leads)], ["Deals", String(r.converted)], ["Conversion", PCT(r.pct)], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                          <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
+                        ))}
+                      </dl>
+                    </li>
+                  ))}
+                </ul>
+                <div className="hidden overflow-x-auto sm:block">
                   <Table>
                     <TableHeader><TableRow>
                       <TableHead scope="col" className="w-8">#</TableHead>
@@ -145,8 +161,8 @@ export function SalesReportPage() {
                     <TableBody>
                       {reps.sorted.map((r) => (
                         <TableRow key={r.rep}>
-                          <TableCell className="text-muted-foreground tabular-nums">{d.reps.indexOf(r) + 1}</TableCell>
-                          <TableCell className="font-medium">{r.name}</TableCell>
+                          <TableCell className="text-muted-foreground tabular-nums">{people.indexOf(r) + 1}</TableCell>
+                          <TableCell className="whitespace-nowrap font-medium">{r.name}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.converted}</TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{PCT(r.pct)}</TableCell>
@@ -159,13 +175,14 @@ export function SalesReportPage() {
                   </Table>
                 </div>
                 <Hint>Ranked by conversion, then speed. {d.hints.calls}</Hint>
+                {unassigned && unassigned.leads > 0 && <Hint>Not ranked: {unassigned.leads} lead{unassigned.leads === 1 ? "" : "s"} with no owner{unassigned.converted ? `, ${unassigned.converted} deal${unassigned.converted === 1 ? "" : "s"}` : ""}.</Hint>}
               </Card>
 
               <Card className="p-4">
                 <h2 className="mb-1 text-base font-semibold">Skill matrix</h2>
                 <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show only the count.</p>
-                <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={d.reps} min={d.minLeads} />
-                <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={d.reps} min={d.minLeads} />
+                <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={people} min={d.minLeads} />
+                <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={people} min={d.minLeads} />
               </Card>
             </>
           )}

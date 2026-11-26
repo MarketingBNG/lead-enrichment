@@ -3,7 +3,7 @@
 import * as React from "react";
 import type { ToastActionElement, ToastProps } from "./toast";
 
-const TOAST_LIMIT = 3;
+const TOAST_LIMIT = 2;
 const TOAST_REMOVE_DELAY = 1000;
 
 type ToasterToast = ToastProps & {
@@ -52,7 +52,7 @@ type ToastInput = Omit<ToasterToast, "id">;
 function toast(props: ToastInput) {
   const id = genId();
   const dismiss = () => dispatch({ type: "DISMISS", id });
-  dispatch({ type: "ADD", toast: { ...props, id, open: true, onOpenChange: (open) => { if (!open) dismiss(); } } });
+  dispatch({ type: "ADD", toast: { duration: props.variant === "success" ? 3000 : undefined, ...props, id, open: true, onOpenChange: (open) => { if (!open) dismiss(); } } });
   return { id, dismiss };
 }
 

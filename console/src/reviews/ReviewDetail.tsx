@@ -47,9 +47,9 @@ export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDec
         <div className="min-w-0">
           <h2 id="detail-h" className="text-lg font-semibold break-words">{item.title}</h2>
           <p className="text-xs text-muted-foreground">
-            {item.record.type} {item.record.id} · created {fmtDate(item.createdAt)}
+            <span title={`${item.record.type} ${item.record.id}`}>{recordName(item, record)}</span> · created {fmtDate(item.createdAt)}
             {(item.record.type === "lead" || item.record.type === "opportunity") && (
-              <> · <a className="text-primary hover:underline" href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
+              <> · <a className="whitespace-nowrap text-primary hover:underline" href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
             )}
           </p>
         </div>
@@ -89,6 +89,14 @@ export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDec
       </CardContent>
     </Card>
   );
+}
+
+/** The lead's or deal's name (and company) instead of the internal "lead lead_123". */
+function recordName(item: ReviewItem, record: Record<string, unknown> | null): string {
+  const str = (k: string) => (typeof record?.[k] === "string" ? (record[k] as string).trim() : "");
+  const person = [str("firstName"), str("lastName")].filter(Boolean).join(" ") || str("name");
+  const label = [person, str("company")].filter(Boolean).join(" · ");
+  return label || `${item.record.type === "lead" ? "Lead" : item.record.type === "opportunity" ? "Deal" : item.record.type} ${item.record.id}`;
 }
 
 function StatusBadge({ status }: { status: ReviewItem["status"] }) {

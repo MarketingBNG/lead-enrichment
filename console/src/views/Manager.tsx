@@ -1,6 +1,7 @@
 import type React from "react";
 import { RefreshCw } from "lucide-react";
 import { api } from "../api";
+import { alloc } from "../allocation";
 import { STAGE_LABELS, type OpportunityStage } from "../types";
 import { Bar, Empty, ErrorBox, Loading, PageHeader, pct, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
@@ -10,46 +11,54 @@ import { SortHead, useSort } from "@/components/ui/sort-head";
 
 const FUNNEL_ORDER = ["enriched", "qualified", "contacted", "engaged", "discovery", "won", "lost"];
 
-function cell(v: unknown): React.ReactNode {
-  if (v === null || v === undefined) return "—";
-  if (typeof v === "object") {
-    const o = v as { type?: string; id?: string };
-    if (o.type && o.id) {
-      const label = o.type.charAt(0).toUpperCase() + o.type.slice(1);
-      return o.type === "lead" ? <a className="text-primary hover:underline" href={`/leads/${o.id}`}>{label}</a> : label;
-    }
-    return JSON.stringify(v);
-  }
-  return String(v);
-}
+const cap = (v: unknown) => (typeof v === "string" && v ? v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, " ") : "—");
+const VIOLATION: Record<string, string> = { missing: "No next action", overdue: "Overdue" };
 
-function heading(k: string): string {
-  return k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+type Row = Record<string, unknown>;
+interface Col { key: string; label: string; right?: boolean; text: (r: Row, owner: (id: unknown) => string) => string; show?: (r: Row, owner: (id: unknown) => string) => React.ReactNode }
+
+/** Where a record opens: leads have a page; deals open their brief. */
+function recordHref(r: Row): string | undefined {
+  const ref = r.record as { type?: string; id?: string } | undefined;
+  if (!ref?.id) return undefined;
+  return ref.type === "lead" ? `/leads/${ref.id}` : ref.type === "opportunity" ? `/brief/opportunity/${ref.id}` : undefined;
 }
+const recordKind = (r: Row) => ((r.record as { type?: string } | undefined)?.type === "opportunity" ? "Deal" : "Lead");
+const BASE: Col[] = [
+  { key: "record", label: "Record", text: (r) => recordKind(r), show: (r) => { const h = recordHref(r); return h ? <a className="text-primary hover:underline" href={h}>{recordKind(r)}</a> : recordKind(r); } },
+  { key: "name", label: "Name", text: (r) => String(r.name ?? "—"), show: (r) => { const h = recordHref(r); return h ? <a className="font-medium hover:underline" href={h}>{String(r.name ?? "—")}</a> : String(r.name ?? "—"); } },
+  { key: "owner", label: "Owner", text: (r, o) => o(r.ownerId) },
+];
+const STALE_COLS: Col[] = [...BASE,
+  { key: "days", label: "Days since activity", right: true, text: (r) => (typeof r.daysSinceActivity === "number" ? String(Math.round(r.daysSinceActivity)) : "—") },
+  { key: "level", label: "Level", text: (r) => cap(r.level) }];
+const OVERDUE_COLS: Col[] = [...BASE,
+  { key: "problem", label: "Problem", text: (r) => VIOLATION[String(r.violation)] ?? cap(r.violation) },
+  { key: "hours", label: "Overdue by", right: true, text: (r) => (typeof r.overdueHours === "number" ? `${Math.round(r.overdueHours)} h` : "—") }];
 
 const rowHead = "text-sm font-medium normal-case tracking-normal text-foreground";
 const num = "text-right tabular-nums whitespace-nowrap";
 
-function RowsTable({ rows, caption }: { rows: Array<Record<string, unknown>>; caption: string }) {
-  const cols = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).slice(0, 6);
-  const st = useSort(rows, Object.fromEntries(cols.map((c) => [c, (r: Record<string, unknown>) => { const v = r[c]; return typeof v === "number" || typeof v === "string" || typeof v === "boolean" ? v : v == null ? undefined : JSON.stringify(v); }])));
+function RowsTable({ rows, caption, cols, owner }: { rows: Row[]; caption: string; cols: Col[]; owner: (id: unknown) => string }) {
+  const st = useSort(rows, Object.fromEntries(cols.map((c) => [c.key, (r: Row) => { const v = c.text(r, owner); return c.right && v !== "—" ? parseFloat(v) : v === "—" ? undefined : v; }])));
   if (!rows.length) return <Empty>None.</Empty>;
+  const view = (c: Col, r: Row) => (c.show ?? c.text)(r, owner);
   return (
     <>
     {/* Phones: one card per row instead of a wide table. */}
     <ul className="space-y-2 sm:hidden" aria-label={caption}>
-      {rows.map((r, i) => (
+      {st.sorted.map((r, i) => (
         <li key={i} className="rounded-lg border p-3 text-sm">
-          {cols.map((c) => <div key={c} className="flex justify-between gap-3"><span className="text-muted-foreground">{heading(c)}</span><span className="min-w-0 text-right">{cell(r[c])}</span></div>)}
+          {cols.map((c) => <div key={c.key} className="flex justify-between gap-3"><span className="text-muted-foreground">{c.label}</span><span className="min-w-0 break-words text-right">{view(c, r)}</span></div>)}
         </li>
       ))}
     </ul>
     <div className="hidden sm:block">
     <Table>
       <TableCaption className="sr-only">{caption}</TableCaption>
-      <TableHeader><TableRow>{cols.map((c) => <SortHead key={c} k={c} label={heading(c)} sort={st.sort} onSort={st.toggle} />)}</TableRow></TableHeader>
+      <TableHeader><TableRow>{cols.map((c) => <SortHead key={c.key} k={c.key} label={c.label} sort={st.sort} onSort={st.toggle} className={c.right ? "text-right" : undefined} align={c.right ? "right" : undefined} />)}</TableRow></TableHeader>
       <TableBody>
-        {st.sorted.map((r, i) => <TableRow key={i}>{cols.map((c) => <TableCell key={c} className="whitespace-nowrap">{cell(r[c])}</TableCell>)}</TableRow>)}
+        {st.sorted.map((r, i) => <TableRow key={i}>{cols.map((c) => <TableCell key={c.key} className={c.right ? num : "whitespace-nowrap"}>{view(c, r)}</TableCell>)}</TableRow>)}
       </TableBody>
     </Table>
     </div>
@@ -68,7 +77,14 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 
 export function ManagerPage() {
   const o = useAsync(() => api.managerOverview(), []);
+  const people = useAsync(() => Promise.all([api.leadOwners().catch(() => []), alloc.config().then((c) => c.reps).catch(() => [])]), []);
   const d = o.data;
+  // Owner ids are Zoho user ids (or a rep key): show the person's name.
+  const owner = (id: unknown): string => {
+    if (typeof id !== "string" || !id) return "—";
+    const [zoho, reps] = people.data ?? [[], []];
+    return zoho.find((u) => u.id === id)?.name ?? reps.find((r) => r.zohoUserId === id || r.key === id)?.name ?? id;
+  };
   return (
     <section aria-labelledby="mgr-h">
       <PageHeader id="mgr-h" title="Manager overview">
@@ -76,8 +92,8 @@ export function ManagerPage() {
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <ErrorBox error={o.error} />
-      {o.loading && !d ? <Loading rows={8} /> : d && (
+      <ErrorBox error={o.error} onRetry={o.reload} />
+      {o.loading && !d ? <Loading variant="stats" /> : d && (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Lead coverage" value={pct(d.nextActionCoverage.leads)} />
@@ -85,7 +101,7 @@ export function ManagerPage() {
             <Stat label="Stale" value={d.stale.length} />
             <Stat label="Overdue" value={d.overdue.length} />
           </div>
-          <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+          <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             <Card aria-labelledby="cov-h" role="region">
               <CardHeader>
                 <CardTitle id="cov-h">Next-action coverage</CardTitle>
@@ -158,11 +174,11 @@ export function ManagerPage() {
 
             <Card className="lg:col-span-2" aria-labelledby="stale-h" role="region">
               <CardHeader><CardTitle id="stale-h">Stale ({d.stale.length})</CardTitle></CardHeader>
-              <CardContent><RowsTable rows={d.stale} caption="Stale records" /></CardContent>
+              <CardContent><RowsTable rows={d.stale} caption="Stale records" cols={STALE_COLS} owner={owner} /></CardContent>
             </Card>
             <Card className="lg:col-span-2" aria-labelledby="od-h" role="region">
               <CardHeader><CardTitle id="od-h">Overdue ({d.overdue.length})</CardTitle></CardHeader>
-              <CardContent><RowsTable rows={d.overdue} caption="Overdue next actions" /></CardContent>
+              <CardContent><RowsTable rows={d.overdue} caption="Overdue next actions" cols={OVERDUE_COLS} owner={owner} /></CardContent>
             </Card>
           </div>
         </>

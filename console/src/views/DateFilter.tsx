@@ -34,14 +34,14 @@ export function DateFilter({ from, to, presets, onChange }: {
       </span>
       <Popover.Portal>
         <Popover.Content align="start" sideOffset={6}
-          className="z-50 flex max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg sm:flex-row">
-          <div className="flex flex-wrap gap-1 sm:w-32 sm:flex-col sm:flex-nowrap sm:border-r sm:pr-2">
+          className="z-50 flex w-[calc(100vw-2rem)] flex-col gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-lg sm:w-auto sm:flex-row">
+          <div className="grid grid-cols-3 gap-1 sm:flex sm:w-32 sm:flex-col sm:border-r sm:pr-2">
             {presets.map((p) => (
               <button key={p.key} type="button" onClick={() => { onChange(p.from, p.to); setOpen(false); }}
                 className={`rounded-md px-2 py-1 text-left text-sm hover:bg-accent ${preset?.key === p.key ? "bg-accent font-medium" : ""}`}>{p.label}</button>
             ))}
           </div>
-          <DayPicker mode="range" selected={range} defaultMonth={toDate(from)} disabled={{ after: new Date() }} weekStartsOn={1}
+          <div className="flex justify-center sm:block"><DayPicker mode="range" selected={range} defaultMonth={toDate(from)} disabled={{ after: new Date() }} weekStartsOn={1}
             onSelect={(r) => onChange(toDay(r?.from), toDay(r?.to ?? r?.from))}
             className="text-sm"
             classNames={{ selected: "font-medium", today: "font-semibold text-primary", chevron: "fill-muted-foreground" }}
@@ -51,7 +51,7 @@ export function DateFilter({ from, to, presets, onChange }: {
               ["--rdp-range_start-date-background-color" as string]: "hsl(var(--primary))", ["--rdp-range_end-date-background-color" as string]: "hsl(var(--primary))",
               ["--rdp-day-height" as string]: "34px", ["--rdp-day-width" as string]: "34px", ["--rdp-day_button-height" as string]: "32px", ["--rdp-day_button-width" as string]: "32px",
               ["--rdp-selected-border" as string]: "0", ["--rdp-today-color" as string]: "hsl(var(--primary))",
-            }} />
+            }} /></div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
