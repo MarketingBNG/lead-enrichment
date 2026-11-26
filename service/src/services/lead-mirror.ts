@@ -2,7 +2,7 @@
  * Lead mirror: a local copy of the Zoho leads (table zoho_leads) so the Leads page lists, filters and counts from Postgres
  * (tens of ms) instead of reading Zoho live (about 0.5 s per 200 leads). Zoho stays read-only: this only READS it.
  *
- * leadMirrorSync (every minute, job of the same name):
+ * leadMirrorSync (every 20 seconds, job of the same name):
  *  1. First run: full load, oldest lead first, in windows (resumable after a restart). The mirror is "ready" once it completes;
  *     until then the Leads page keeps reading Zoho live.
  *  2. After that: incremental. Leads modified since the newest Modified_Time already copied (minus a few minutes of overlap).
