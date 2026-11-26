@@ -151,6 +151,14 @@ export function isOffService(lead: { leadSource?: string | null }, cfg: AppConfi
   return cfg.enrichment.gate.offServiceSources.some((p) => { try { return new RegExp(p, "i").test(src); } catch { return false; } });
 }
 
+/** "Not our service" no longer holds a lead a person asked to research, or one that already passed (someone judged it worth a call). */
+export function waiveOffService(t: Tier0Result): Tier0Result {
+  return t.holdReasons.includes("off_service") ? { ...t, holdReasons: t.holdReasons.filter((r) => r !== "off_service") } : t;
+}
+/** The lead's history has a finished pass (form-only or researched). */
+export const everPassed = (rows: Array<{ status: string; gate?: { outcome: string } | null }>) =>
+  rows.some((r) => r.status !== "requested" && r.status !== "failed" && r.gate?.outcome === "pass");
+
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const g = cfg.enrichment.gate;
   const holdReasons: string[] = [];

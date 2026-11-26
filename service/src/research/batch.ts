@@ -36,19 +36,36 @@ function client(deps: Deps): BatchesClient | null {
 export const batchModel = (deps: Deps) => deps.env.RESEARCH_LLM_MODEL || deps.env.LLM_MODEL;
 
 /** Submit one batch: held leads whose latest research is older than the current prompt (or Tier 0 only), up to `limit`. */
+/**
+ * Lead ids (of `ids`) from trademark / hiring campaigns. Lead source comes from the local copy of Zoho leads; ids the
+ * copy does not have are read from Zoho (fails closed: an unreadable lead counts as off-service, so no money is spent on it).
+ */
+export async function offServiceIds(deps: Deps, ids: string[]): Promise<Set<string>> {
+  const off = new Set<string>();
+  const seen = new Set<string>();
+  if (deps.stores.leadMirror) {
+    for (let i = 0; i < ids.length; i += 1000) {
+      const r = await deps.stores.leadMirror.query({ ids: ids.slice(i, i + 1000), limit: 1000 });
+      for (const l of r.items) { seen.add(l.id); if (isOffService(l as { leadSource?: string }, deps.config)) off.add(l.id); }
+    }
+  }
+  const rest = ids.filter((id) => !seen.has(id));
+  for (let i = 0; i < rest.length; i += 50) {
+    const chunk = rest.slice(i, i + 50);
+    const r = await deps.crm.listLeads({ ids: chunk, limit: 200 }).catch(() => null);
+    if (!r) { chunk.forEach((id) => off.add(id)); continue; }
+    for (const l of r.items) { seen.add(l.id); if (isOffService(l as { leadSource?: string }, deps.config)) off.add(l.id); }
+  }
+  return off;
+}
+
 export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
   const c = client(deps);
   if (!c) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
   // Trademark / hiring-campaign leads are not our service: never sent for paid research in bulk.
-  const off = new Set<string>();
-  if (!onlyIds?.length && deps.stores.leadMirror) {
-    for (let i = 0; i < held.length; i += 1000) {
-      const r = await deps.stores.leadMirror.query({ ids: held.slice(i, i + 1000), limit: 1000 });
-      for (const l of r.items) if (isOffService(l as { leadSource?: string }, deps.config)) off.add(l.id);
-    }
-  }
+  const off = onlyIds?.length ? new Set<string>() : await offServiceIds(deps, held);
   const latest = await deps.stores.research.forLeads(held);
   const ids = held.filter((id) => {
     if (onlyIds?.length) return true; // explicit retry list

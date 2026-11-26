@@ -226,6 +226,8 @@ export interface LeadRow {
   servicesRequired?: string; description?: string; leadSource?: string; clientCategory?: string;
   form?: LeadForm;
   referralPartner?: boolean;
+  /** From a trademark / hiring campaign (a service we do not sell). */
+  offService?: boolean;
   followUp?: { calls: number; lastCallAt: string | null; due: boolean };
   [k: string]: unknown;
 }

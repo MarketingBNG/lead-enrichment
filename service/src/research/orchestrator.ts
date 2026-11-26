@@ -13,7 +13,7 @@
 import type { Deps } from "../deps.js";
 import type { EnrichmentReason, ListedLead, ResearchRecord } from "../ports/index.js";
 import type { Lead } from "../schemas/canonical.js";
-import { decideGate, triage, type GateResult } from "../core/gate.js";
+import { decideGate, triage, type GateResult, everPassed, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment, isExcluded, utcDay, type EnqueueResult, type EnrichDeps } from "../enrichment/orchestrator.js";
 import { makeEvent } from "../util/envelope.js";
 
@@ -117,7 +117,8 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
 
   const requestKey = slot ? `${chain}:retry${slot}` : chain;
   const base = { zohoLeadId, requestKey, reason: opts.reason, day, ...(opts.requestedBy ? { requestedBy: opts.requestedBy } : {}) };
-  const tier0 = triage(lead, deps.config);
+  const tier0Raw = triage(lead, deps.config);
+  const tier0 = opts.reason === "on_demand" || everPassed(history) ? waiveOffService(tier0Raw) : tier0Raw;
   // A person asking for research overrides a title-only "not decision maker" hold (titles can be wrong);
   // so does "not our service" (trademark / hiring campaign). No company/domain and job seekers stay held.
   const holds = opts.reason === "on_demand" ? tier0.holdReasons.filter((r) => r !== "not_decision_maker" && r !== "off_service") : tier0.holdReasons;

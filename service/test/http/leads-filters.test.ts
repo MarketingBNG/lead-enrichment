@@ -126,3 +126,31 @@ describe("Not our service tab", () => {
     expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=todo", cookies: mgr }))).toEqual(["N1"]);
   });
 });
+
+describe("Not our service: overrides and bulk lists", () => {
+  const GATED = { config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never };
+  it("a person asking for research is not blocked by the campaign source; bulk research skips the lead", async () => {
+    const t = setup(GATED);
+    t.crm.addLead({ id: "T2", lastName: "Mark", firstName: "Tina", title: "CEO", company: "Acme Corp", website: "acme.com", email: "tina@acme.com", leadSource: "Trademark Google Ads" } as never);
+    const { evaluateLead } = await import("../../src/research/orchestrator.js");
+    const auto = await evaluateLead(t.deps, "T2", { reason: "backfill" });
+    expect(auto.status).toBe("held");
+    expect(auto.gate?.reasons).toContain("off_service");
+    const manual = await evaluateLead(t.deps, "T2", { reason: "on_demand" });
+    expect(manual.status).toBe("queued");
+    await t.drain();
+    const latest = (await t.deps.stores.research.forLead("T2", 1))[0]!;
+    expect(latest.gate?.reasons ?? []).not.toContain("off_service");
+    const { offServiceIds } = await import("../../src/research/batch.js");
+    expect([...(await offServiceIds(t.deps, ["T2", "D1"]))]).toEqual(["T2"]);
+  });
+  it("a lead that already passed keeps passing on a refresh", async () => {
+    const t = setup(GATED);
+    t.crm.addLead({ id: "T3", lastName: "Hire", firstName: "Hal", title: "CEO", company: "Beta Corp", website: "beta.com", email: "hal@beta.com", leadSource: "Hiring LinkedIn Ads" } as never);
+    const { everPassed, waiveOffService, triage } = await import("../../src/core/gate.js");
+    expect(everPassed([{ status: "done", gate: { outcome: "pass" } }])).toBe(true);
+    expect(everPassed([{ status: "requested", gate: { outcome: "pass" } }, { status: "skipped", gate: { outcome: "hold" } }])).toBe(false);
+    const lead = await t.deps.crm.getLead("T3");
+    expect(waiveOffService(triage(lead!, t.deps.config)).holdReasons).not.toContain("off_service");
+  });
+});

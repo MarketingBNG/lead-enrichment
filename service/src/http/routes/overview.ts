@@ -17,7 +17,7 @@ import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
 import { regateHeld } from "../../research/regate.js";
 import { researchPromptFor } from "../../research/handler.js";
 import { importResearch } from "../../research/import.js";
-import { batchStatus, collectBatch, submitHeldBatch } from "../../research/batch.js";
+import { batchStatus, collectBatch, offServiceIds, submitHeldBatch } from "../../research/batch.js";
 import { ResearchLlmOutput } from "../../schemas/research.js";
 import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
 import { utcDay } from "../../enrichment/orchestrator.js";
@@ -82,7 +82,8 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       const cur = latest.get(r.zohoLeadId);
       if (!cur || r.requestedAt > cur.at) latest.set(r.zohoLeadId, { id: r.id, at: r.requestedAt, hold: r.gate?.outcome === "hold", v: r.promptVersion ?? "" });
     }
-    const ids = [...latest].filter(([, r]) => r.hold && r.v < RESEARCH_PROMPT_VERSION).map(([id]) => id).slice(0, limit);
+    const off = await offServiceIds(deps, [...latest].filter(([, r]) => r.hold).map(([id]) => id));
+    const ids = [...latest].filter(([id, r]) => r.hold && r.v < RESEARCH_PROMPT_VERSION && !off.has(id)).map(([id]) => id).slice(0, limit);
     const out = { eligible: ids.length, queued: 0, skipped: 0, capped: false };
     for (const id of ids) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: false, dailyCapOverride: 10_000 });
@@ -96,7 +97,9 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   /** Held leads (latest research is a hold, incl. Tier 0), best score first. */
   api.get("/research/held-ids", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
-    return { ids: await deps.stores.research.leadIdsByGate({ gate: "hold" }) };
+    const held = await deps.stores.research.leadIdsByGate({ gate: "hold" });
+    const off = await offServiceIds(deps, held);
+    return { ids: held.filter((id) => !off.has(id)) };
   });
   /** The exact prompt the app would send for each lead, plus the answer schema. Reads Zoho and the lead's site; no AI call. */
   api.post<{ Body: { ids?: string[] } }>("/research/import-prep", async (req) => {

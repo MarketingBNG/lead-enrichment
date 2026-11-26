@@ -4,7 +4,7 @@
  * A lead that now passes gets its gate updated and is queued for enrichment like any pass (Apollo caps apply).
  */
 import type { Deps } from "../deps.js";
-import { decideGate, GATE_RULES_VERSION, triage } from "../core/gate.js";
+import { decideGate, GATE_RULES_VERSION, triage, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
 import { readCompanySite, siteWorthOpening } from "./website.js";
@@ -33,7 +33,8 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
     if (!lead) continue;
     out.checked++;
-    const gate = decideGate({ lead, tier0: triage(lead, deps.config), research: rec.data, cfg: deps.config, now: deps.clock.now() });
+    const t0 = triage(lead, deps.config);
+    const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
     if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found", "bank_account_only", "visa_only", "wealth_management_only", "non_profit_or_course", "no_contact", "generic_company", "domain_mismatch", "website_not_live", "company_mismatch", "local_india_only"].includes(x))) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
     // Still passed, held now only for a softer reason: keep it passed but apply the new tier rules.
@@ -61,7 +62,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     const lead = await deps.crm.getLead(id).catch(() => null);
     if (!lead) continue;
     out.checked++;
-    const gate = decideGate({ lead, tier0: triage(lead, deps.config), cfg: deps.config, now: deps.clock.now() });
+    const gate = decideGate({ lead, tier0: waiveOffService(triage(lead, deps.config)), cfg: deps.config, now: deps.clock.now() });
     if (gate.outcome === "hold") { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
     if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }
   }

@@ -8,7 +8,7 @@
 import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage } from "../core/gate.js";
+import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { checkSite } from "./site-check.js";
@@ -39,7 +39,9 @@ export const handle: Handler = async (deps, event) => {
 
   const cfg = deps.config;
   const r = cfg.enrichment.research;
-  const { tier0, unreadable, p } = await researchPromptFor(deps, lead);
+  const prompt = await researchPromptFor(deps, lead);
+  const { unreadable, p } = prompt;
+  const tier0 = rec.reason === "on_demand" || everPassed(await deps.stores.research.forLead(rec.zohoLeadId, 10)) ? waiveOffService(prompt.tier0) : prompt.tier0;
   const imported = event.data.importedOutput;
 
   let usage: LlmUsage | undefined;

@@ -408,7 +408,7 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
 }
 
 /** One plain word for where the lead stands. */
-export function Verdict({ research }: { research?: ResearchSummary }) {
+export function Verdict({ research, offService = false }: { research?: ResearchSummary; offService?: boolean }) {
   if (!research || research.status === "none") return <span className="text-sm text-muted-foreground">Not researched</span>;
   if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
   if (research.gate === "pass") {
@@ -416,6 +416,7 @@ export function Verdict({ research }: { research?: ResearchSummary }) {
     const b = <Badge tone="ok" className="whitespace-nowrap">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
     return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
   }
+  if (research.gate === "hold" && offService && research.status !== "failed") return <TapTip tip="Came from a trademark or hiring campaign (a service we do not sell)"><Badge tone="neutral" className="whitespace-nowrap">Not our service</Badge></TapTip>;
   if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"} className="whitespace-nowrap">{research.reviewed === "reject" ? "Held · rejected" : "Held"}</Badge>;
   if (research.status === "failed") return <Badge tone="danger">Research failed</Badge>;
   return <span className="text-sm text-muted-foreground">—</span>;
@@ -852,7 +853,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <ZohoStatus lead={l} />
-                      <Verdict research={l.research} />
+                      <Verdict research={l.research} offService={!!l.offService} />
                       {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
                       {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}
                       {l.stale && l.research?.gate === "pass" && <Badge tone="neutral">Stale</Badge>}
