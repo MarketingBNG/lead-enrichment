@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-27 | 2676958 | Some new leads still over 1 min: waited 51 s for a worker busy with backfill; Leads list refreshed only every 60 s | Own queue + 2 workers for new/on-demand work; Leads list sync every 20 s |
 | 2026-11-26 | 2f035ae | New leads still ~1 min to research | New-lead check every 20 s (was 60 s) |
 | 2026-11-26 | ff7691f | New leads took ~3 min typical, 13+ min worst before research finished (5-min check; queued behind backfill) | New-lead check every 1 min; new and on-demand research jump ahead of backfill in the queue |
 | 2026-11-26 | ad4fcfb | Leftover UI flaws: phone table and decision makers cut off, tab outline after click, gaps on Research tab, pale loader, Leads error without Try again | Phone cards, keyboard-only focus ring, column layout, darker header skeleton, Try again |
