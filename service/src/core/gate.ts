@@ -144,6 +144,13 @@ const NON_PROFIT_OR_COURSE = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|foundat
 
 const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
 
+/** The lead came from a campaign for a service we do not sell (config gate.offServiceSources on Zoho Lead_Source). */
+export function isOffService(lead: { leadSource?: string | null }, cfg: AppConfig): boolean {
+  const src = (lead.leadSource ?? "").trim();
+  if (!src) return false;
+  return cfg.enrichment.gate.offServiceSources.some((p) => { try { return new RegExp(p, "i").test(src); } catch { return false; } });
+}
+
 export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const g = cfg.enrichment.gate;
   const holdReasons: string[] = [];
@@ -166,6 +173,7 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   if (bankAccountOnly(lead, form, companyDomain)) holdReasons.push("bank_account_only");
   if (onlyAsk(lead, form, VISA_ASK)) holdReasons.push("visa_only");
   if (onlyAsk(lead, form, WEALTH_ASK)) holdReasons.push("wealth_management_only");
+  if (isOffService(lead as { leadSource?: string }, cfg)) holdReasons.push("off_service");
   if (NON_PROFIT_OR_COURSE.test(`${lead.company ?? ""}\n${lead.description ?? ""}`)) holdReasons.push("non_profit_or_course");
   if (individual) { const i = holdReasons.indexOf("not_decision_maker"); if (i >= 0) holdReasons.splice(i, 1); }
   return {

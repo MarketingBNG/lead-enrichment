@@ -12,6 +12,7 @@ import { ResearchLlmOutput } from "../schemas/research.js";
 import { RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { researchPromptFor } from "./handler.js";
 import { importResearch } from "./import.js";
+import { isOffService } from "../core/gate.js";
 
 const KEY = "research:batch:current";
 const TOOL = "submit_output";
@@ -40,9 +41,18 @@ export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: strin
   if (!c) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
+  // Trademark / hiring-campaign leads are not our service: never sent for paid research in bulk.
+  const off = new Set<string>();
+  if (!onlyIds?.length && deps.stores.leadMirror) {
+    for (let i = 0; i < held.length; i += 1000) {
+      const r = await deps.stores.leadMirror.query({ ids: held.slice(i, i + 1000), limit: 1000 });
+      for (const l of r.items) if (isOffService(l as { leadSource?: string }, deps.config)) off.add(l.id);
+    }
+  }
   const latest = await deps.stores.research.forLeads(held);
   const ids = held.filter((id) => {
     if (onlyIds?.length) return true; // explicit retry list
+    if (off.has(id)) return false;
     const r = latest[id]?.[0];
     return !r || r.status === "skipped" || (r.promptVersion ?? "") < RESEARCH_PROMPT_VERSION;
   }).slice(0, Math.max(1, Math.min(limit, 1000)));

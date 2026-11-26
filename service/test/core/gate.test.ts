@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
-import { classifyTitle, isJunkCompany, combineDm, companyDomainOf, decideGate, isFreeMail, triage } from "../../src/core/gate.js";
+import { classifyTitle, isJunkCompany, combineDm, companyDomainOf, decideGate, isFreeMail, isOffService, triage } from "../../src/core/gate.js";
 import type { ResearchData } from "../../src/schemas/research.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
@@ -232,5 +232,20 @@ describe("US link", () => {
     const r = research({ dm: "yes", us: "unknown" });
     r.company.crossBorderEvidence = [];
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: r, cfg, now }).reasons).not.toContain("no_us_link");
+  });
+});
+
+describe("not our service (trademark / hiring campaigns)", () => {
+  it("holds trademark and hiring-ad leads before research, not other sources", () => {
+    for (const src of ["Trademark Google Ads", "Trademark - Landingpage", "Hiring LinkedIn Ads"]) {
+      const t = triage({ ...lead({ company: "Acme Corp", website: "acme.com", title: "CEO" }), leadSource: src } as never, cfg);
+      expect(t.holdReasons, src).toContain("off_service");
+      expect(isOffService({ leadSource: src }, cfg)).toBe(true);
+    }
+    for (const src of ["Landing Page", "Incorporation LinkdIn", "WhatsApp", undefined]) {
+      expect(isOffService({ leadSource: src }, cfg), String(src)).toBe(false);
+      const t = triage({ ...lead({ company: "Acme Corp", website: "acme.com", title: "CEO" }), leadSource: src } as never, cfg);
+      expect(t.holdReasons).not.toContain("off_service");
+    }
   });
 });

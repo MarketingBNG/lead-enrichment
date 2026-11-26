@@ -25,7 +25,7 @@ import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../en
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
-import { classifyTitle, companyDomainOf, isReferralPartner } from "../../core/gate.js";
+import { classifyTitle, companyDomainOf, isOffService, isReferralPartner } from "../../core/gate.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
@@ -212,6 +212,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
       if ((gate === "pass" || gate === "hold" || gate === "stale") && i.research.gate !== (gate === "stale" ? "pass" : gate)) return false;
+      // Held leads from trademark / hiring campaigns have their own tab ("Not our service"), not Held / Needs review.
+      if (gate === "offservice" && !(i.research.gate === "hold" && i.offService)) return false;
+      if ((gate === "hold" || gate === "review" || gate === "todo") && i.offService) return false;
       if (gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
       if (gate === "stale" && !i.stale) return false;
       if (gate === "pending" && i.research.status !== "requested") return false;
@@ -267,6 +270,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           titleRole: titleRole(l.title),
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
+          offService: isOffService(l as { leadSource?: string }, deps.config),
           followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
           enrichment: {
             status: h[0]?.status ?? "none",
@@ -302,7 +306,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       return value;
     }
     async function countTabs() {
-      const tabs = ["pass", "stale", "hold", "review", "pending", "none", ""] as const;
+      const tabs = ["pass", "stale", "hold", "offservice", "review", "pending", "none", ""] as const;
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
@@ -340,7 +344,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
     // Tier / score / timer order needs Sales OS data, so those sorts list researched leads from Sales OS (any gate when no tab).
     const dbSort = q.sort === "tier" || q.sort === "score" || q.sort === "timer";
-    const dbGate = q.gate === "stale" ? "pass" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
+    const dbGate = q.gate === "stale" ? "pass" : q.gate === "offservice" ? "hold" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
     if ((dbGate || tierP || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
       const f: { gate?: "hold" | "pass" | "pending" | "review" | "todo"; priority?: string } = { ...(dbGate ? { gate: dbGate as "pass" } : {}), ...(tierP ? { priority: tierP } : {}) };
       const byScore = await deps.stores.research.leadIdsByGate(f);

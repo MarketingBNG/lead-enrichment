@@ -4,8 +4,8 @@ import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 
-function setup() {
-  const t = setupEnrichment({});
+function setup(opts: Parameters<typeof setupEnrichment>[0] = {}) {
+  const t = setupEnrichment(opts);
   // Created 16 Nov 23:00 IST (= 17:30 UTC), 17 Nov 10:00 IST, 18 Nov 09:00 IST.
   t.crm.addLead({ id: "D1", lastName: "One", company: "A", ownerId: "rep_1", createdAt: "2026-11-16T17:30:00.000Z" } as never);
   t.crm.addLead({ id: "D2", lastName: "Two", company: "B", ownerId: "rep_2", createdAt: "2026-11-17T04:30:00.000Z" } as never);
@@ -106,5 +106,23 @@ describe("leads list: title role for the Why card", () => {
     expect(dm("T2")).not.toBe("decision_maker");
     expect(dm("T3")).not.toBe("decision_maker");
     expect(items.find((i) => i.id === "D1")?.titleRole).toBeNull();
+  });
+});
+
+describe("Not our service tab", () => {
+  it("held trademark / hiring leads leave Held and get their own tab", async () => {
+    const t = setup({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never });
+    t.crm.addLead({ id: "T1", lastName: "Mark", email: "tm@gmail.com", leadSource: "Trademark Google Ads", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    t.crm.addLead({ id: "H1", lastName: "Hire", email: "h@gmail.com", leadSource: "Hiring LinkedIn Ads", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    t.crm.addLead({ id: "N1", lastName: "None", email: "n@gmail.com", leadSource: "Landing Page", createdAt: "2026-11-18T03:30:00.000Z" } as never);
+    const { evaluateLead } = await import("../../src/research/orchestrator.js");
+    for (const id of ["T1", "H1", "N1"]) { const r = await evaluateLead(t.deps, id, { reason: "backfill" }); expect([id, r.status, r.gate?.reasons]).toEqual([id, "held", expect.anything()]); }
+    const mgr = await t.login("mgr_1");
+    const counts = (await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts;
+    expect(counts.hold).toBe(1);
+    expect(counts.offservice).toBe(2);
+    expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=hold", cookies: mgr }))).toEqual(["N1"]);
+    expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=offservice", cookies: mgr }))).toEqual(["H1", "T1"]);
+    expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=todo", cookies: mgr }))).toEqual(["N1"]);
   });
 });

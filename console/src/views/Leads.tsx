@@ -191,6 +191,7 @@ export const REASON_LABEL: Record<string, string> = {
   dm_unknown: "role unknown",
   influencer: "influencer, not the buyer",
   insufficient_data: "no company or domain",
+  off_service: "came from a trademark or hiring campaign (a service we do not sell)",
   job_seeker: "job seeker or student",
   pre_score_below_min: "low fit score",
   company_not_found: "company not found",
@@ -235,7 +236,7 @@ export const SOURCE_LABEL: Record<string, string> = {
 /** 1–3 word tag for table cells; the full REASON_LABEL shows on hover. */
 const REASON_SHORT: Record<string, string> = {
   not_decision_maker: "Not decision maker", dm_unknown: "Role unknown", influencer: "Not the buyer",
-  insufficient_data: "Missing company", job_seeker: "Job seeker", "gate:not_job_seeker": "Job seeker",
+  insufficient_data: "Missing company", off_service: "Not our service", job_seeker: "Job seeker", "gate:not_job_seeker": "Job seeker",
   pre_score_below_min: "Low fit", company_not_found: "Company not found", research_failed: "Research failed",
   apollo_title_conflict: "Check role", too_large: "Too large", public_company: "Public company",
   no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
@@ -563,7 +564,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   );
 }
 
-type GateFilter = "pass" | "stale" | "hold" | "review" | "pending" | "none";
+type GateFilter = "pass" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
@@ -609,7 +610,7 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   return <span title={`Zoho status: ${raw}`}><Badge tone={s.tone} className="whitespace-nowrap">{s.label}</Badge></span>;
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "pending", label: "Researching" },
+  { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
@@ -671,7 +672,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "stale", "hold", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
   const [open, setOpen] = useState<string | null>(query.get("lead"));

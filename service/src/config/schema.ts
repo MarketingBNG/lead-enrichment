@@ -199,6 +199,9 @@ export const EnrichmentConfig = z.object({
       { pattern: "trademark|bng us incorp", points: -10 }, // 0-0.2%
       { pattern: "incorporation linke?d ?in|^whatsapp - usaindiacfo$", points: -5 }, // ~1-1.4%
     ]),
+    /** Zoho Lead_Source patterns (regex, case-insensitive) for services we do not sell (trademark filings, job applicants
+     *  from hiring ads): held as "Not our service" before any paid research, shown in their own tab, not under Held. */
+    offServiceSources: z.array(z.string()).default(["trademark", "^hiring"]),
     /** Leads that asked for a US company / US market pass without the score and company-found checks (no auto enrichment). */
     incorporationTrack: z.boolean().default(true),
     /** Hold a proprietorship/partnership that sells only in India with no US link or US plans (local shop, clinic, travel agent). */
