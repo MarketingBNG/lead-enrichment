@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { signOut } from "next-auth/react";
-import { GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
+import { BarChart3, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { Me, Role } from "./types";
@@ -18,6 +18,7 @@ import { OverviewPage } from "./views/Overview";
 import { LeadDetailPage } from "./views/LeadDetail";
 import { CallsPage } from "./views/Calls";
 import { AllocationPage } from "./views/Allocation";
+import { SalesReportPage } from "./views/SalesReport";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle, DialogTrigger, SheetContent } from "@/components/ui/dialog";
@@ -61,6 +62,7 @@ const NAV: NavItem[] = [
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
   { path: "/manager", label: "Manager", roles: ["manager", "ops_admin"], icon: LayoutDashboard },
   { path: "/allocation", label: "Allocation", roles: ["manager", "ops_admin"], icon: GitBranch },
+  { path: "/sales-report", label: "Sales report", roles: ["manager", "ops_admin"], icon: BarChart3 },
   { path: "/ops", label: "Ops", roles: ["ops_admin"], icon: Server },
   { path: "/users", label: "Users", roles: ["ops_admin"], icon: Users },
 ];
@@ -122,6 +124,8 @@ export function App() {
     case "calls": page = <CallsPage />; break;
     case "allocation":
       page = allowed(["manager", "ops_admin"]) ? <AllocationPage /> : <Forbidden />; break;
+    case "sales-report":
+      page = allowed(["manager", "ops_admin"]) ? <SalesReportPage /> : <Forbidden />; break;
     case "held": page = <HeldPage />; break;
     case "reviews": page = <ReviewsPage me={me} route={route} />; break;
     case "brief": page = <BriefPage type={route.path[1] ?? ""} id={route.path[2] ?? ""} />; break;

@@ -23,7 +23,7 @@ let chain: Promise<unknown> = Promise.resolve();
 /** Ready leads that passed before the auto-assign window: checked once per process, never auto-assigned. */
 const tooOld = new Set<string>();
 /** Same rule as the Leads list: the newest finished row decides (a running/failed re-research does not). */
-const effective = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
+export const effective = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
 /** One writer at a time (single service instance): read-modify-write of the kv blobs. */
 function locked<T>(fn: () => Promise<T>): Promise<T> {
   const run = chain.then(fn, fn);

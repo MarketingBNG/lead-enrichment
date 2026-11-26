@@ -1,5 +1,6 @@
 /** Fastify 5 server for the Sales OS API (docs/api-contract.md). */
 import { registerAllocation, registerDialerWebhook } from "./routes/allocation.js";
+import { registerSalesReport } from "./routes/sales-report.js";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import type { Deps } from "../deps.js";
@@ -92,6 +93,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerOps(api, ctx);
     registerAdmin(api, ctx);
     registerAllocation(api, ctx);
+    registerSalesReport(api, ctx);
   }, { prefix: "/api" });
 
   // The console UI is served by Next.js (console/); the service only answers API, auth, webhooks and probes.

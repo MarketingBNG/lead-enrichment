@@ -1,0 +1,176 @@
+"use client";
+/** Sales report (managers): conversion by tier, rep ranking and a skill matrix for one month (India time). */
+import { useMemo, useState } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type ServiceKey, type TierKey } from "../sales-report";
+import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SortHead, useSort } from "@/components/ui/sort-head";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+
+const TIER_LABEL: Record<TierKey, string> = { A: "Tier A", B: "Tier B", C: "Tier C", none: "No tier yet" };
+const TIER_COLS: TierKey[] = ["A", "B", "C", "none"];
+
+/** Last 12 months, this month first (India time). */
+function monthOptions(): Array<{ value: string; label: string }> {
+  const ist = new Date(Date.now() + 5.5 * 3_600_000);
+  let y = ist.getUTCFullYear(), m = ist.getUTCMonth();
+  return Array.from({ length: 12 }, () => {
+    const value = `${y}-${String(m + 1).padStart(2, "0")}`;
+    const label = new Date(Date.UTC(y, m, 1)).toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+    if (--m < 0) { m = 11; y--; }
+    return { value, label };
+  });
+}
+const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
+const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
+
+function Hint({ children }: { children: React.ReactNode }) {
+  return <p className="mt-2 text-xs text-muted-foreground">{children}</p>;
+}
+
+function Matrix({ title, cols, label, pick, rows, min }: {
+  title: string; cols: string[]; label: (c: string) => string; pick: (r: RepRow, c: string) => Cell; rows: RepRow[]; min: number;
+}) {
+  return (
+    <div className="mt-4">
+      <h3 className="mb-1 text-sm font-medium">{title}</h3>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Rep</TableHead>
+              {cols.map((c) => <TableHead key={c} scope="col" className="text-right">{label(c)}</TableHead>)}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.rep}>
+                <TableCell className="font-medium">{r.name}</TableCell>
+                {cols.map((c) => {
+                  const x = pick(r, c);
+                  const small = x.leads < min;
+                  return (
+                    <TableCell key={c} className={cn("text-right tabular-nums", small && "text-muted-foreground")}
+                      title={small ? `Under ${min} leads: too few to compare` : undefined}>
+                      {x.leads === 0 ? "—" : small ? <span className="text-muted-foreground">{x.converted}/{x.leads}</span> : <>{PCT(x.pct)}<span className="block text-xs text-muted-foreground">{x.converted}/{x.leads}</span></>}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+export function SalesReportPage() {
+  const months = useMemo(monthOptions, []);
+  const [month, setMonth] = useState(months[0]!.value);
+  const [fresh, setFresh] = useState(false);
+  const q = useAsync(() => salesReportApi.get(month, fresh), [month, fresh]);
+  const d = q.data;
+  const reps = useSort<RepRow>(d?.reps, {
+    name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
+    sla: (r) => r.pctWithinSla, misses: (r) => r.misses,
+  });
+
+  return (
+    <section aria-labelledby="sales-report-h">
+      <PageHeader id="sales-report-h" title="Sales report">
+        <Select value={month} onValueChange={(v) => { setFresh(false); setMonth(v); }}>
+          <SelectTrigger className="w-44" aria-label="Month"><SelectValue /></SelectTrigger>
+          <SelectContent>{months.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={() => { if (fresh) q.reload(); else setFresh(true); }}>
+          <RefreshCw className={cn("h-4 w-4", q.loading && "animate-spin")} />
+        </Button>
+      </PageHeader>
+
+      <ErrorBox error={q.error} />
+      {q.loading && !d && <Loading label="Loading report" />}
+      {d && (
+        <div className={cn("space-y-4", q.loading && "opacity-60")}>
+          {d.capped && <p className="text-sm text-warning">Very large month: only the first leads were counted.</p>}
+          {d.totalLeads === 0 ? <Empty>No leads created this month.</Empty> : (
+            <>
+              <Card className="p-4">
+                <h2 className="mb-2 text-base font-semibold">Deals by tier</h2>
+                {d.tierFlag && (
+                  <p className="mb-3 flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />{d.tierFlag}
+                  </p>
+                )}
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead scope="col">Tier</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
+                      <TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Conversion</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {d.tiers.map((t) => (
+                        <TableRow key={t.tier}>
+                          <TableCell><Badge tone={t.tier === "A" ? "danger" : t.tier === "B" ? "warn" : "neutral"}>{TIER_LABEL[t.tier]}</Badge></TableCell>
+                          <TableCell className="text-right tabular-nums">{t.leads}</TableCell>
+                          <TableCell className="text-right tabular-nums">{t.converted}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{PCT(t.pct)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <Hint>{d.hints.deals}</Hint>
+                {d.hints.tiers && <Hint>{d.hints.tiers}</Hint>}
+              </Card>
+
+              <Card className="p-4">
+                <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead scope="col" className="w-8">#</TableHead>
+                      <SortHead label="Rep" k="name" sort={reps.sort} onSort={reps.toggle} />
+                      <SortHead label="Leads" k="leads" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
+                      <SortHead label="Deals" k="converted" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
+                      <SortHead label="Conversion" k="pct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
+                      <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
+                      <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
+                      <SortHead label="Missed" k="misses" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Timer ran out and the lead moved on" />
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {reps.sorted.map((r) => (
+                        <TableRow key={r.rep}>
+                          <TableCell className="text-muted-foreground tabular-nums">{d.reps.indexOf(r) + 1}</TableCell>
+                          <TableCell className="font-medium">{r.name}</TableCell>
+                          <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
+                          <TableCell className="text-right tabular-nums">{r.converted}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{PCT(r.pct)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{r.assigned || r.misses ? r.misses : "—"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <Hint>Ranked by conversion, then speed. {d.hints.calls}</Hint>
+              </Card>
+
+              <Card className="p-4">
+                <h2 className="mb-1 text-base font-semibold">Skill matrix</h2>
+                <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show only the count.</p>
+                <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={d.reps} min={d.minLeads} />
+                <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={d.reps} min={d.minLeads} />
+              </Card>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
