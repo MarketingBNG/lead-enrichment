@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-26 | ad4fcfb | Leftover UI flaws: phone table and decision makers cut off, tab outline after click, gaps on Research tab, pale loader, Leads error without Try again | Phone cards, keyboard-only focus ring, column layout, darker header skeleton, Try again |
 | 2026-11-26 | 41aaf87 | Many small UI flaws (text cut off on phone, cramped bulk bar, empty tabs with no hint, browser confirm popups, errors shown over 'all clear' empty states, no checks on allocation rules) | Browser audit of every page; wrapped/stacked layouts, in-app dialogs, Try again on errors, field checks + unsaved state |
 | 26 Nov | e61f639 | No report of deals by tier or how each rep performs | New Sales report page: deals by tier, rep ranking, skill matrix |
 | 25 Nov | 803db17 | Lots of empty space on wide screens; "Ready · Tier B" split over two lines | Page uses full width (up to 1920px); short badges stay on one line |
