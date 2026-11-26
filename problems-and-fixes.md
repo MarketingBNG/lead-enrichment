@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-26 | 2f035ae | New leads still ~1 min to research | New-lead check every 20 s (was 60 s) |
 | 2026-11-26 | ff7691f | New leads took ~3 min typical, 13+ min worst before research finished (5-min check; queued behind backfill) | New-lead check every 1 min; new and on-demand research jump ahead of backfill in the queue |
 | 2026-11-26 | ad4fcfb | Leftover UI flaws: phone table and decision makers cut off, tab outline after click, gaps on Research tab, pale loader, Leads error without Try again | Phone cards, keyboard-only focus ring, column layout, darker header skeleton, Try again |
 | 2026-11-26 | 41aaf87 | Many small UI flaws (text cut off on phone, cramped bulk bar, empty tabs with no hint, browser confirm popups, errors shown over 'all clear' empty states, no checks on allocation rules) | Browser audit of every page; wrapped/stacked layouts, in-app dialogs, Try again on errors, field checks + unsaved state |
