@@ -1,6 +1,6 @@
 import { failStuckResearch } from "../../src/jobs/enrichment.js";
 import { regateHeld } from "../../src/research/regate.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setupEnrichment, ZOHO_WRITE_METHODS } from "../enrichment/helpers.js";
 import { evaluateLead, monthRange } from "../../src/research/orchestrator.js";
 import { enqueueEnrichment } from "../../src/enrichment/index.js";
@@ -402,5 +402,28 @@ describe("individual track", () => {
     expect(r.enrichment).toBeUndefined();
     expect(r.gate?.matchedSignals).toContain("individual_track");
     expect(await enrichRows(t, "I1")).toEqual([]);
+  });
+});
+
+describe("pre-call brief after research", () => {
+  const stored = async (t: ReturnType<typeof setupEnrichment>, id: string) => (await t.deps.stores.kv.get(`brief:lead:${id}`)) ?? "";
+  it("rebuilds and stores the brief when no enrichment follows", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1", noEnrich: true });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]?.gate?.outcome).toBe("pass");
+    await vi.waitFor(async () => { expect(await stored(t, "L1")).not.toBe(""); });
+    expect(t.llm.callsFor("brief").length).toBe(1);
+  });
+  it("does not pay for a brief that enrichment would throw away", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "on_demand", requestedBy: "rep_1" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]?.gate?.outcome).toBe("pass");
+    expect((await enrichRows(t, "L1")).length).toBeGreaterThan(0);
+    expect(t.llm.callsFor("brief")).toHaveLength(0);
+    expect(await stored(t, "L1")).toBe("");
   });
 });

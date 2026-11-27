@@ -66,14 +66,20 @@ function RowsTable({ rows, caption, cols, owner }: { rows: Row[]; caption: strin
   );
 }
 
-function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+function Stat({ label, value, note }: { label: string; value: React.ReactNode; note?: string }) {
   return (
     <Card className="p-4">
       <div className="text-2xl font-bold tabular-nums">{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
+      {note && <div className="mt-0.5 text-xs text-muted-foreground">{note}</div>}
     </Card>
   );
 }
+
+/** A share of records that were checked. Nothing to check = "Not measured" (never 100%). */
+const measuredPct = (m: { covered: number; of: number } | undefined, fallback: number) => (m ? (m.of === 0 ? "Not measured" : pct(fallback)) : pct(fallback));
+const measuredNote = (m: { covered: number; of: number } | undefined) => (m && m.of > 0 ? `${m.covered} of ${m.of} measured` : undefined);
+const nf = (n: number) => n.toLocaleString("en-IN");
 
 export function ManagerPage() {
   const o = useAsync(() => api.managerOverview(), []);
@@ -95,13 +101,46 @@ export function ManagerPage() {
       <ErrorBox error={o.error} onRetry={o.reload} />
       {o.loading && !d ? <Loading variant="stats" /> : d && (
         <>
+          {d.leads ? (
+            <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat label="Open leads" value={nf(d.leads.open)} note={`of ${nf(d.leads.total)} leads (${nf(d.leads.converted)} converted, ${nf(d.leads.closed)} closed)`} />
+              <Stat label="Untouched" value={nf(d.leads.untouched)} note={d.leads.measured.n < d.leads.measured.of ? `${nf(d.leads.measured.n)} of ${nf(d.leads.measured.of)} measured` : undefined} />
+              <Stat label="No owner" value={nf(d.leads.unassigned)} />
+              <Stat label="Owners with open leads" value={d.leads.byOwner.filter((o) => o.ownerId).length} />
+            </div>
+          ) : (
+            <div className="mb-4"><Empty>Lead numbers are not ready yet. They appear when the lead copy has finished loading.</Empty></div>
+          )}
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Lead coverage" value={pct(d.nextActionCoverage.leads)} />
-            <Stat label="Deal coverage" value={pct(d.nextActionCoverage.opportunities)} />
-            <Stat label="Stale" value={d.stale.length} />
-            <Stat label="Overdue" value={d.overdue.length} />
+            <Stat label="Lead coverage" value={measuredPct(d.nextActionMeasured?.leads, d.nextActionCoverage.leads)} note={measuredNote(d.nextActionMeasured?.leads)} />
+            <Stat label="Deal coverage" value={measuredPct(d.nextActionMeasured?.opportunities, d.nextActionCoverage.opportunities)} note={measuredNote(d.nextActionMeasured?.opportunities)} />
+            <Stat label="Stale" value={d.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0 ? "Not measured" : d.stale.length} />
+            <Stat label="Overdue" value={d.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0 ? "Not measured" : d.overdue.length} />
           </div>
           <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+            {d.leads && d.leads.byOwner.length > 0 && (
+              <Card className="lg:col-span-2" aria-labelledby="own-h" role="region">
+                <CardHeader>
+                  <CardTitle id="own-h">Open leads by owner</CardTitle>
+                  <CardDescription>Leads that are not converted and not closed (Dead, Lost, Junk, Looking for job).</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Table>
+                    <TableCaption className="sr-only">Open and untouched leads per owner</TableCaption>
+                    <TableHeader><TableRow><TableHead scope="col">Owner</TableHead><TableHead scope="col" className="text-right">Open</TableHead><TableHead scope="col" className="text-right">Untouched</TableHead></TableRow></TableHeader>
+                    <TableBody>
+                      {d.leads.byOwner.map((r) => (
+                        <TableRow key={r.ownerId ?? "none"}>
+                          <TableHead scope="row" className={rowHead}>{r.ownerId ? owner(r.ownerId) : "No owner"}</TableHead>
+                          <TableCell className={num}>{nf(r.open)}</TableCell>
+                          <TableCell className={num}>{nf(r.untouched)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            )}
             <Card aria-labelledby="cov-h" role="region">
               <CardHeader>
                 <CardTitle id="cov-h">Next-action coverage</CardTitle>
@@ -114,8 +153,8 @@ export function ManagerPage() {
                     {(["leads", "opportunities"] as const).map((k) => (
                       <TableRow key={k}>
                         <TableHead scope="row" className={rowHead}>{k === "leads" ? "Leads" : "Opportunities"}</TableHead>
-                        <TableCell className={num}>{pct(d.nextActionCoverage[k])}</TableCell>
-                        <TableCell className="hidden sm:table-cell w-[40%] align-middle"><Bar value={d.nextActionCoverage[k]} max={1} label={`${pct(d.nextActionCoverage[k])} coverage`} /></TableCell>
+                        <TableCell className={num}>{measuredPct(d.nextActionMeasured?.[k], d.nextActionCoverage[k])}{measuredNote(d.nextActionMeasured?.[k]) ? <span className="block text-xs font-normal text-muted-foreground">{measuredNote(d.nextActionMeasured?.[k])}</span> : null}</TableCell>
+                        <TableCell className="hidden sm:table-cell w-[40%] align-middle">{d.nextActionMeasured?.[k].of === 0 ? null : <Bar value={d.nextActionCoverage[k]} max={1} label={`${pct(d.nextActionCoverage[k])} coverage`} />}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -129,7 +168,7 @@ export function ManagerPage() {
                 {(() => {
                   const keys = [...FUNNEL_ORDER.filter((k) => k in d.funnel), ...Object.keys(d.funnel).filter((k) => !FUNNEL_ORDER.includes(k))];
                   const max = Math.max(1, ...keys.map((k) => d.funnel[k] ?? 0));
-                  return keys.length === 0 ? <Empty>No funnel data.</Empty> : (
+                  return keys.length === 0 || keys.every((k) => !d.funnel[k]) ? <Empty>No funnel data yet.</Empty> : (
                     <Table>
                       <TableCaption className="sr-only">Funnel counts</TableCaption>
                       <TableBody>

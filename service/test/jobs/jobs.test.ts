@@ -63,6 +63,20 @@ describe("jobs", () => {
     expect(published[0]!.data).toMatchObject({ ref: { type: "lead", id: lead.id }, level: "manager" });
   });
 
+  it("staleScan: a recent Zoho call or dialer-free contact keeps a lead fresh; Zoho Last_Activity_Time and scheduled calls do not", async () => {
+    const { t, deps, published } = capture();
+    const old = "2026-02-01T00:00:00.000Z";
+    const mk = (over: object) => t.crm.addLead({ lastName: "A", company: "Co", status: "contacted", salesOsManaged: true, ownerId: "rep_1", lastContactedAt: old, modifiedAt: old, ...over });
+    const called = mk({});
+    const taskBump = mk({ lastActivityAt: "2026-03-01T00:00:00.000Z" }); // Zoho bumps this for Sales OS's own tasks
+    const future = mk({});
+    await t.crm.logActivity({ type: "call", linked: { type: "lead", id: called.id }, timestamp: "2026-03-01T00:00:00.000Z" } as never);
+    await t.crm.logActivity({ type: "call", linked: { type: "lead", id: future.id }, timestamp: "2026-03-20T00:00:00.000Z" } as never);
+    await staleScan(deps);
+    const ids = published.map((e) => (e.data as { ref: { id: string } }).ref.id).sort();
+    expect(ids).toEqual([taskBump.id, future.id].sort());
+  });
+
   it("reconciliation reports gaps, repairs missing next actions and stores the report", async () => {
     const { t, deps } = capture();
     const a = t.crm.addLead({ lastName: "A", company: "Co", email: "dup@co.io", status: "assigned", salesOsManaged: true, ownerId: "rep_1" });
@@ -84,7 +98,7 @@ describe("jobs", () => {
     let cleared = 0;
     t.apollo.failNext(new Error("apollo down"));
     const s = startScheduler(t.deps, t.bus as MemoryBus, {
-      intervals: { apolloPoll: 1000, firefliesPoll: 0, followupScan: 0, staleScan: 0, reconciliation: 0, sendSweep: 0, researchAudit: 0, allocationSweep: 0, leadMirrorSync: 0 },
+      intervals: { apolloPoll: 1000, firefliesPoll: 0, followupScan: 0, staleScan: 0, reconciliation: 0, sendSweep: 0, researchAudit: 0, allocationSweep: 0, leadMirrorSync: 0, creditRetry: 0 },
       setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
       clearInterval: () => { cleared++; },
     });

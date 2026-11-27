@@ -154,3 +154,40 @@ describe("Not our service: overrides and bulk lists", () => {
     expect(waiveOffService(triage(lead!, t.deps.config)).holdReasons).not.toContain("off_service");
   });
 });
+
+describe("Needs action tab", () => {
+  it("lists Untouched, Not Reachable (2+ days) and Follow-up (7+ days) leads, oldest first, own leads only for reps", async () => {
+    const t = setup();
+    const now = t.deps.clock.now().getTime();
+    const ago = (d: number) => new Date(now - d * 86_400_000).toISOString();
+    t.crm.addLead({ id: "A1", lastName: "Fresh", company: "A", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(0.1) } as never);
+    t.crm.addLead({ id: "A2", lastName: "Old", company: "B", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(5) } as never);
+    t.crm.addLead({ id: "A3", lastName: "Cnr", company: "C", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(3) } as never);
+    t.crm.addLead({ id: "A4", lastName: "CnrRecent", company: "D", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(1) } as never);
+    t.crm.addLead({ id: "A5", lastName: "Fu", company: "E", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(10) } as never);
+    t.crm.addLead({ id: "A6", lastName: "FuRecent", company: "F", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(4) } as never);
+    const mgr = await t.login("mgr_1");
+    const list = (await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: mgr })).json();
+    expect(list.items.map((i: { id: string }) => i.id)).toEqual(["A5", "A2", "A3", "A1"]); // longest wait first
+    expect(list.items.find((i: { id: string }) => i.id === "A2").action).toMatchObject({ kind: "untouched", days: 5, urgent: true });
+    expect(list.items.find((i: { id: string }) => i.id === "A1").action.urgent).toBe(false);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts.action).toBe(4);
+    const rep = await t.login("rep_1");
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: rep })).json().items.map((i: { id: string }) => i.id)).toEqual(["A2", "A3", "A1"]);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: rep })).json().counts.action).toBe(3);
+  });
+});
+
+describe("lead card: form and last contact", () => {
+  it("GET /leads/:id carries the parsed form and the latest contact time", async () => {
+    const t = setup();
+    const last = new Date(t.deps.clock.now().getTime() - 2 * 86_400_000).toISOString();
+    t.crm.addLead({ id: "F1", lastName: "Form", company: "F", ownerId: "rep_1", servicesRequired: "India CFO Services", description: "Service: India CFO Services", createdAt: "2026-11-10T04:30:00.000Z", lastActivityAt: last } as never);
+    const mgr = await t.login("mgr_1");
+    const r = (await t.app.inject({ method: "GET", url: "/api/leads/F1", cookies: mgr })).json();
+    expect(r.lead.form.services).toContain("cfo");
+    expect(r.lead.lastActivityAt).toBe(last);
+    const none = (await t.app.inject({ method: "GET", url: "/api/leads/D1", cookies: mgr })).json();
+    expect(none.lead.form.services).toEqual([]);
+  });
+});

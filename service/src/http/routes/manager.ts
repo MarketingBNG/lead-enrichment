@@ -1,6 +1,7 @@
 /** GET /api/manager/overview: manager and ops_admin only. */
 import type { FastifyInstance } from "fastify";
-import { computeOverview, recordKey } from "../../core/index.js";
+import { computeLeadSummary, computeOverview, recordKey } from "../../core/index.js";
+import { mirrorReady } from "../../services/lead-mirror.js";
 import type { CrmPort } from "../../ports/index.js";
 import type { Lead, NextAction, Opportunity, RecordRef } from "../../schemas/canonical.js";
 import { requireRole } from "../auth.js";
@@ -37,6 +38,11 @@ export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
       overview.funnel = computeOverview({ leads: all.leads, opportunities: all.opportunities, tasksByRecord: {}, now, sla: deps.config.sla }).funnel;
     } else {
       deps.log.warn({}, "manager overview: CRM adapter cannot list closed records; funnel counts active records only");
+    }
+    // Real lead numbers from the lead mirror (Zoho leads). Without a ready mirror the page says so instead of showing zeros.
+    if (deps.stores.leadMirror && (await mirrorReady(deps))) {
+      try { overview.leads = computeLeadSummary(await deps.stores.leadMirror.statusOwnerCounts(), deps.config.enrichment.excludedStatuses); }
+      catch (e) { deps.log.warn({ err: String(e) }, "manager overview: lead summary failed"); }
     }
     return overview;
   });

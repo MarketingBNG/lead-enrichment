@@ -99,6 +99,9 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
     async stuckRequested(beforeIso) {
       return (await db.lead_research.findMany({ where: { status: "requested", requested_at: { lt: new Date(beforeIso) } }, orderBy: { requested_at: "asc" }, take: 200 })).map(toRecord);
     },
+    async failedSince(sinceIso, limit = 2000) {
+      return (await db.lead_research.findMany({ where: { status: "failed", completed_at: { gte: new Date(sinceIso) } }, orderBy: { completed_at: "desc" }, take: limit })).map(toRecord);
+    },
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       for (const x of await db.lead_research.groupBy({ by: ["status"], _count: { _all: true } })) out[x.status as ResearchStatus] = x._count._all;

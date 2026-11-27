@@ -62,6 +62,16 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       if (!want.size) return [];
       return [...rows.values()].filter((r) => want.has(last10(r.lead.phone ?? ""))).map((r) => clone(r.lead)).slice(0, 20);
     },
+    async statusOwnerCounts() {
+      const m = new Map<string, { status: string | null; ownerId: string | null; converted: boolean; n: number }>();
+      for (const r of rows.values()) {
+        const k = JSON.stringify([r.cols.status, r.cols.ownerId, r.cols.converted]);
+        const e = m.get(k) ?? { status: r.cols.status, ownerId: r.cols.ownerId, converted: r.cols.converted, n: 0 };
+        e.n++;
+        m.set(k, e);
+      }
+      return [...m.values()];
+    },
     async countConverted() { return [...rows.values()].filter((r) => r.cols.converted).length; },
     async countStale(beforeIso) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).length; },
     async staleIds(beforeIso, limit) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).map((r) => r.cols.id).sort().slice(0, limit); },

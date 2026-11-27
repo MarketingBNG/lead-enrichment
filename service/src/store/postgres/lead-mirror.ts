@@ -79,6 +79,10 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       return got.map((r) => r.data as ListedLead);
     },
     async count() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads"))[0]!.n); },
+    async statusOwnerCounts() {
+      return (await rows<Row>("SELECT status, owner_id, converted, count(*)::int AS n FROM zoho_leads GROUP BY status, owner_id, converted"))
+        .map((r) => ({ status: (r.status as string | null) ?? null, ownerId: (r.owner_id as string | null) ?? null, converted: r.converted === true, n: Number(r.n) }));
+    },
     async countConverted() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE converted = true"))[0]!.n); },
     async countStale(beforeIso) { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso))[0]!.n); },
     async staleIds(beforeIso, limit) {

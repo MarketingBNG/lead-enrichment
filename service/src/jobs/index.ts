@@ -4,7 +4,8 @@
  */
 import type { Deps } from "../deps.js";
 import type { RecordRef } from "../schemas/canonical.js";
-import { findStaleLeads, findStaleOpportunities } from "../core/index.js";
+import { findStaleLeads, findStaleOpportunities, latestIso } from "../core/index.js";
+import { loadAll as loadAllocations } from "../services/allocation.js";
 import { ensureNextAction, type EnsureNextActionResult } from "../services/next-action.js";
 import { sequenceStepOf } from "../services/outreach.js";
 import { makeEvent } from "../util/envelope.js";
@@ -74,11 +75,29 @@ export async function followupScan(deps: JobDeps): Promise<{ published: number }
   return { published };
 }
 
+/** Newest contact time: Last_Contacted_At, dialer calls and Zoho Calls; times after `nowMs` (scheduled) are ignored. */
+export function mergeContactTimes(own: string | undefined, nowMs: number, ...lists: string[][]): string | null {
+  return latestIso(own, ...lists.flat().filter((t) => Date.parse(t) <= nowMs));
+}
+
 /** Stale active records -> record.stale (key stale:{type}:{id}:{yyyy-mm-dd}). */
 export async function staleScan(deps: JobDeps): Promise<{ published: number }> {
   const now = deps.clock.now();
   const day = now.toISOString().slice(0, 10);
-  const [leads, opps] = await Promise.all([deps.crm.listActiveLeads(), deps.crm.listActiveOpportunities()]);
+  const [leads0, opps] = await Promise.all([deps.crm.listActiveLeads(), deps.crm.listActiveOpportunities()]);
+  // Extra contact sources: dialer call logs and real Zoho Calls that already happened. Zoho Last_Activity_Time is not used
+  // (it may move when Sales OS creates its own tasks). Merged into lastContactedAt; a failed read just means no extra data.
+  const alloc = await loadAllocations(deps).catch(() => ({}) as Awaited<ReturnType<typeof loadAllocations>>);
+  const zohoCalls: Record<string, string[]> = {};
+  if (deps.crm.callTimesForLeads) {
+    for (let i = 0; i < leads0.length; i += 50) {
+      try { Object.assign(zohoCalls, await deps.crm.callTimesForLeads(leads0.slice(i, i + 50).map((l) => l.id))); } catch { /* no call data for this chunk */ }
+    }
+  }
+  const leads = leads0.map((l) => {
+    const t = mergeContactTimes(l.lastContactedAt, now.getTime(), (alloc[l.id]?.calls ?? []).map((c) => c.at), zohoCalls[l.id] ?? []);
+    return t ? { ...l, lastContactedAt: t } : l;
+  });
   const items = [
     ...findStaleLeads(leads, now, deps.config.sla).map((r) => ({ ref: { type: "lead" as const, id: r.record.id }, r })),
     ...findStaleOpportunities(opps, now, deps.config.sla).map((r) => ({ ref: { type: "opportunity" as const, id: r.record.id }, r })),

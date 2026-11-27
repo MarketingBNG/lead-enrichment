@@ -7,12 +7,13 @@ import type { EventBus } from "../ports/index.js";
 import { apolloPoll, firefliesPoll, followupScan, reconciliation, staleScan } from "./index.js";
 import { sweepSends } from "../services/send.js";
 import { enrichmentBackfill, newLeadsSync } from "./enrichment.js";
+import { retryCreditFailures } from "../research/credit-retry.js";
 import { activeEnrichers } from "../enrichment/orchestrator.js";
 import { researchAudit } from "../research/audit.js";
 import { allocationSweep } from "../services/allocation.js";
 import { leadMirrorSync } from "../services/lead-mirror.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -25,6 +26,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   researchAudit: (d) => researchAudit(d),
   allocationSweep: (d) => allocationSweep(d),
   leadMirrorSync: (d) => leadMirrorSync(d),
+  creditRetry: (d) => retryCreditFailures(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -44,6 +46,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   // Local copy of the Zoho leads (read-only): first run loads everything, then only what changed; a full pass daily.
   // Every 20 seconds (one cheap read when nothing changed; runs never overlap) so a new Zoho lead shows on the Leads page within ~20 s.
   leadMirrorSync: 20_000,
+  // Every 10 minutes: re-run research that failed for lack of AI credit once a key works again (cheap check when nothing waits).
+  creditRetry: 10 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
@@ -53,6 +57,7 @@ export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "leadMirrorSync" && (!deps.config.enrichment.leadMirror.enabled || !deps.stores.leadMirror)) return 0;
   if (name === "researchAudit" && (!deps.config.enrichment.research.enabled || deps.llm.available === false
     || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
+  if (name === "creditRetry" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
   return DEFAULT_INTERVALS_MS[name];
 }
 

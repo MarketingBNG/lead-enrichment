@@ -20,6 +20,8 @@ import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, Ov
 import { isoOrNull } from "../store/lead-mirror-shared.js";
 
 export const MIRROR_STATE_KEY = "leadMirror:state";
+/** Bump when the copy needs a field it did not hold before: the next sync runs a full pass (once) to fill it. 2 = Last_Activity_Time (lastActivityAt). */
+export const MIRROR_DATA_VERSION = 2;
 
 export interface MirrorState {
   /** When the first full load finished. Unset = the mirror is not usable yet. */
@@ -35,6 +37,8 @@ export interface MirrorState {
   /** Last time a full pass was started (successful or not): a failing pass is retried after reconcileRetryMinutes, not every tick. */
   lastReconcileAttemptAt?: string;
   lastReconcileDeleted?: number;
+  /** Version of the data in the copy (see MIRROR_DATA_VERSION). Unset = 1 (before lastActivityAt was copied). */
+  dataVersion?: number;
   lastError?: string;
   /** Newest Modified_Time copied by the converted-leads pass (Zoho hides converted leads from the normal read). Unset = never run. */
   convertedCursor?: string;
@@ -203,6 +207,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       state.fullLoadCompletedAt = nowIso();
       state.lastSyncAt = startedAt;
       state.modifiedCursor = state.fullLoadStartedAt;
+      state.dataVersion = MIRROR_DATA_VERSION;
       // The first verification pass runs soon (not a day later): leads that shared a page boundary with others on one second, or
       // that moved while the load ran, are read again, and anything Zoho no longer has is removed.
       const firstPassHours = Math.min(1, cfg.reconcileHours);
@@ -235,7 +240,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);
     // a pass that fails is retried after reconcileRetryMinutes, not at every tick (it re-reads every lead).
-    const due = !state.lastReconcileAt || ageMs(state.lastReconcileAt) >= cfg.reconcileHours * 3_600_000 || !!state.incomplete;
+    const due = !state.lastReconcileAt || ageMs(state.lastReconcileAt) >= cfg.reconcileHours * 3_600_000 || !!state.incomplete || (state.dataVersion ?? 1) < MIRROR_DATA_VERSION;
     const retryOk = !state.lastReconcileAttemptAt || ageMs(state.lastReconcileAttemptAt) >= cfg.reconcileRetryMinutes * 60_000;
     if (due && retryOk) {
       const passStart = nowIso();
@@ -275,6 +280,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       } else delete state.incomplete;
       if (await store.countConverted() === 0) deps.log.warn({ total }, "lead mirror: no converted leads after a full pass (conversion numbers are not available)");
       state.lastReconcileAt = nowIso();
+      state.dataVersion = MIRROR_DATA_VERSION;
       state.lastReconcileDeleted = deleted;
       reconciled = true;
       await writeState(deps, state);

@@ -1,6 +1,7 @@
 import { ACTIVE_STAGES, type Lead, type NextAction, type Opportunity, type OpportunityStage, type RecordRef } from "../schemas/canonical.js";
 import type { SlaConfig } from "../config/schema.js";
 import { checkNextAction, isActiveLead, isActiveOpportunity } from "./nextAction.js";
+import type { LeadSummary } from "./lead-summary.js";
 import { findStaleLeads, findStaleOpportunities } from "./stale.js";
 
 /** Safe ratio: 0 when the denominator is 0. Rounded to 4 decimals. */
@@ -23,7 +24,11 @@ export interface ManagerOverview {
   overdue: OverdueItem[];
   stageAging: StageAging[];
   nextActionCoverage: { leads: number; opportunities: number };
+  /** How many records the coverage above was measured on (covered of active). 0 of 0 = nothing to measure: show "not measured", never 100%. */
+  nextActionMeasured: { leads: { covered: number; of: number }; opportunities: { covered: number; of: number } };
   funnel: Funnel;
+  /** Real lead numbers from the lead mirror (open, untouched, unassigned, per owner). Null = the mirror is not ready. Set by the route. */
+  leads: LeadSummary | null;
 }
 
 export interface OverviewInput {
@@ -100,6 +105,8 @@ export function computeOverview(input: OverviewInput): ManagerOverview {
     overdue,
     stageAging,
     nextActionCoverage: { leads: coverage(leadsCovered, activeLeads.length), opportunities: coverage(oppsCovered, activeOpps.length) },
+    nextActionMeasured: { leads: { covered: leadsCovered, of: activeLeads.length }, opportunities: { covered: oppsCovered, of: activeOpps.length } },
     funnel,
+    leads: null,
   };
 }

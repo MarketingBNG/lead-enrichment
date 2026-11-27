@@ -52,6 +52,16 @@ export function OpsPage() {
       {s.data?.leadMirrorConverted && !s.data.leadMirrorConverted.ok && (
         <Alert variant="destructive" className="mb-4"><AlertDescription>{s.data.leadMirrorConverted.message}</AlertDescription></Alert>
       )}
+      {!!s.data?.creditFailedResearch && (
+        <Alert className="mb-4"><AlertDescription>
+          {s.data.creditFailedResearch} {s.data.creditFailedResearch === 1 ? "lead's" : "leads'"} research failed because the AI account ran out of credit. It will run again by itself once a key works.
+        </AlertDescription></Alert>
+      )}
+      {!!s.data?.researchCutShort && (
+        <Alert className="mb-4"><AlertDescription>
+          In the last 7 days the AI cut its research answer short {s.data.researchCutShort} {s.data.researchCutShort === 1 ? "time" : "times"} because it ran out of room. The app asks again for a shorter answer. If this keeps growing, tell the developer.
+        </AlertDescription></Alert>
+      )}
       {s.data && (
         <Card className="mb-4" aria-labelledby="ebs-h" role="region">
           <CardHeader><CardTitle id="ebs-h">Events by status</CardTitle></CardHeader>

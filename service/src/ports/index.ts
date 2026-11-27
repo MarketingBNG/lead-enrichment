@@ -190,6 +190,8 @@ export interface LlmPort {
     task: string; system: string; prompt: string; schema: z.ZodType<T>; maxTokens?: number;
     /** Adds Anthropic's server-side web search tool (bounded by maxUses). */
     webSearch?: WebSearchOptions;
+    /** If the answer is cut short (max_tokens) throw LlmTruncatedError straight away instead of the built-in retry, so the caller can ask for a shorter answer. */
+    failOnTruncate?: boolean;
     /** Called once on success with the summed usage of every request made. */
     onUsage?: (u: LlmUsage) => void;
   }): Promise<T>;
@@ -376,6 +378,8 @@ export interface LeadMirrorStore {
   count(): Promise<number>;
   /** Leads whose phone ends with the same last 10 digits as any of `digits` (digits only, at least 10 long). Newest first, at most 20. */
   byPhoneDigits(digits: string[]): Promise<ListedLead[]>;
+  /** Lead counts per (raw status, owner, converted), for the manager overview. */
+  statusOwnerCounts(): Promise<{ status: string | null; ownerId: string | null; converted: boolean; n: number }[]>;
   /** Rows marked converted (0 = the converted pass has not brought any in). */
   countConverted(): Promise<number>;
   /** Rows not touched by any sync since `beforeIso`: candidates for "deleted in Zoho" (the caller confirms each one in Zoho). */
@@ -512,6 +516,8 @@ export interface ResearchStore {
   countByStatus(): Promise<Record<ResearchStatus, number>>;
   /** Research still "requested" that was requested before this time (stuck: e.g. the service restarted mid-call). */
   stuckRequested(beforeIso: string): Promise<ResearchRecord[]>;
+  /** Failed research completed at or after this time, newest first (credit-failure re-run and the Ops count). */
+  failedSince(sinceIso: string, limit?: number): Promise<ResearchRecord[]>;
   /** Lead ids whose latest research matches (gate outcome / review / researching, optional priority), best score first. */
   leadIdsByGate(f: { gate?: "pass" | "hold" | "review" | "pending" | "todo"; priority?: string }): Promise<string[]>;
   /** Replaces a completed record's gate (re-check of held leads under new rules). */

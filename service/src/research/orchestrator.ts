@@ -54,9 +54,20 @@ export function researchAvailable(deps: Pick<Deps, "config" | "llm">): boolean {
 export const INTERRUPTED_ERROR = "interrupted by a server restart; run Research again";
 export const isInterrupted = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && (r.error ?? "").startsWith("interrupted by a server restart");
 
+/**
+ * Research that failed because the AI account had no credit (a timed-out run is re-run too). Not the lead's fault: it never
+ * counts as a failed try, and the credit-retry job re-runs it once a key works again (research/credit-retry.ts).
+ */
+export const CREDIT_ERROR_RE = /out of credit|credit balance|no credit|billing|usage limits?/i;
+export const isCreditFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && CREDIT_ERROR_RE.test(r.error ?? "");
+/** Failures the credit-retry job re-runs: no credit, or a run that timed out waiting for a result. */
+export const isRerunnableFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => isCreditFailure(r) || (r.status === "failed" && /^timed out/i.test(r.error ?? ""));
+/** Failures that count against the lead (not restarts, not missing credit). */
+const countsAsFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && !isInterrupted(r) && !isCreditFailure(r);
+
 export function recentlyResearched(history: ResearchRecord[], now: Date, refreshDays: number): boolean {
   const t = now.getTime();
-  const recentFailures = history.filter((r) => r.status === "failed" && !isInterrupted(r) && t - Date.parse(r.completedAt ?? r.requestedAt) < 3 * 86_400_000).length;
+  const recentFailures = history.filter((r) => countsAsFailure(r) && t - Date.parse(r.completedAt ?? r.requestedAt) < 3 * 86_400_000).length;
   if (recentFailures >= MAX_RESEARCH_FAILURES) return true;
   return history.some((r) => {
     if (r.status === "requested") return t - Date.parse(r.requestedAt) < RESEARCH_IN_FLIGHT_TTL_MS;
@@ -108,7 +119,7 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   // runs cut off by a restart do not count (bounded by MAX_RESEARCH_KEYS so a restart loop cannot run up costs).
   let slot = 0, realFailures = 0;
   while (existing?.status === "failed" && slot < MAX_RESEARCH_KEYS) {
-    if (!isInterrupted(existing)) realFailures++;
+    if (countsAsFailure(existing)) realFailures++;
     if (realFailures >= MAX_RESEARCH_FAILURES) break;
     slot++;
     existing = await deps.stores.research.byRequestKey(`${chain}:retry${slot}`);

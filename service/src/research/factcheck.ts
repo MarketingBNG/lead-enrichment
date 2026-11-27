@@ -12,6 +12,15 @@ import type { AppConfig } from "../config/schema.js";
 import type { LlmPort, LlmUsage } from "../ports/index.js";
 import type { ResearchData } from "../schemas/research.js";
 import { block, INJECTION_GUARD } from "../adapters/llm/prompts.js";
+import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
+
+export function sumUsage(a: LlmUsage, b: LlmUsage): LlmUsage {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens, cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens, outputTokens: a.outputTokens + b.outputTokens,
+    webSearches: a.webSearches + b.webSearches, requests: a.requests + b.requests, ...(a.model ? { model: a.model } : {}), ...(a.key ? { key: a.key } : {}),
+  };
+}
 
 export const FACTCHECK_PROMPT_VERSION = "2026-11-11.1";
 
@@ -95,6 +104,25 @@ export function applyFactCheck(data: ResearchData, r: Omit<FactCheckResult, "cor
     next = { ...next, poc: { ...next.poc, linkedinUrl: null, linkedinFound: false } };
     corrections.push("LinkedIn link removed (not this person)");
   }
+  // Unverified is not confirmed: an unverified role cannot give Tier A, an unverified trigger is not a strong reason.
+  const unverified = new Set(r.claims.filter((c) => c.verdict === "unverified").map((c) => c.id));
+  if (unverified.has("poc") && !bad.has("poc")) {
+    next = { ...next, poc: { ...next.poc, ...(next.poc.decisionMaker === "yes" ? { decisionMaker: "likely" as const } : {}) },
+      ...(next.verification ? { verification: { ...next.verification, pocRoleSources: [] } } : {}) };
+    corrections.push("contact's role could not be checked (not counted as confirmed)");
+  }
+  if (next.triggers?.length) {
+    // `next.triggers` was filtered above, so map back to the original index through the kept ones.
+    let n = 0;
+    const orig = data.triggers ?? [];
+    const out = next.triggers.map((t) => {
+      while (n < orig.length && orig[n] !== t) n++;
+      const idx = n++;
+      return unverified.has(`t${idx}`) && t.type !== "other" ? { ...t, type: "other" as const } : t;
+    });
+    const changed = out.filter((t, i) => t !== next.triggers![i]).length;
+    if (changed) { next = { ...next, triggers: out }; corrections.push(`${changed} trigger(s) could not be checked (not counted as strong)`); }
+  }
   const failed = bad.has("company") || bad.has("registry");
   if (failed) corrections.push("company or registry facts contradicted");
   return { data: next, corrections, failed };
@@ -112,11 +140,13 @@ export async function factCheck(
   const f = cfg.enrichment.research.factCheck;
   const p = buildFactCheckPrompt(ctx.company, ctx.domain, claims, f.maxWebSearches);
   let usage: LlmUsage | undefined;
-  const out = await llm.structured({
+  const call = () => llm.structured({
     task, system: p.system, prompt: p.prompt, schema: FactCheckLlmOutput, maxTokens: 4000,
     webSearch: { maxUses: f.maxWebSearches, toolType: cfg.enrichment.research.webSearchTool, blockedDomains: cfg.enrichment.research.blockedDomains },
-    onUsage: (u) => { usage = u; },
+    onUsage: (u) => { usage = usage ? sumUsage(usage, u) : u; },
   });
+  // One retry for a bad or failed answer; a rate limit is not retried here (the job queue retries it later).
+  const out = await call().catch((err) => { if (isRejectedBeforeProcessing(err)) throw err; return call(); });
   const byId = new Map(out.results.map((x) => [x.id, x]));
   const checked = claims.map((c) => {
     const v = byId.get(c.id);

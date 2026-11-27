@@ -15,6 +15,7 @@
  * back UNCHANGED (search results carry encrypted content) with the same tools, at most maxContinuations times.
  * Usage (tokens + web searches) is summed across every request and reported once through onUsage.
  */
+import { LlmTruncatedError } from "./truncated.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { TransientError, type LlmPort, type LlmUsage, type Logger } from "../../ports/index.js";
@@ -144,6 +145,10 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         }
         const call = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME);
         if (!call) {
+          if (args.failOnTruncate && res.stop_reason === "max_tokens") {
+            opts.log.warn({ task: args.task, attempt, outputTokens: res.usage?.output_tokens }, "llm: answer cut short (max_tokens)");
+            throw new LlmTruncatedError(`${args.task}: answer cut short (max_tokens)`, args.task);
+          }
           lastIssues = [res.stop_reason === "max_tokens" ? "output truncated (max_tokens)" : "no tool call returned"];
           opts.log.warn({ task: args.task, attempt, stop: res.stop_reason }, "llm: no structured tool call");
           messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
@@ -157,6 +162,10 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         if (parsed.success) { args.onUsage?.(usage); return parsed.data; }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         // Diagnostics: why it stopped, how much it wrote, and the start of what it sent (to tell a cut-off answer from a bad one).
+        if (args.failOnTruncate && res.stop_reason === "max_tokens") {
+          opts.log.warn({ task: args.task, attempt, outputTokens: res.usage?.output_tokens }, "llm: answer cut short (max_tokens)");
+          throw new LlmTruncatedError(`${args.task}: answer cut short (max_tokens)`, args.task);
+        }
         lastStop = String(res.stop_reason);
         lastRaw = JSON.stringify(call.input ?? null).slice(0, 2000);
         opts.log.warn({ task: args.task, attempt, issues: lastIssues, stop: res.stop_reason, outputTokens: res.usage?.output_tokens, raw: lastRaw }, "llm: structured output failed validation");

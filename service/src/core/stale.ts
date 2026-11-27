@@ -39,6 +39,12 @@ export function stableLastActivity(r: ActivityStamps): number | null {
   return latest(r.lastContactedAt, r.lastActivityAt) ?? latest(r.enrichedAt, r.stageEnteredAt);
 }
 
+/** Newest of several ISO times (e.g. Zoho Last_Activity_Time, lead.lastContactedAt, dialer call times); null when none is valid. */
+export function latestIso(...isos: (string | null | undefined)[]): string | null {
+  const t = latest(...isos.map((s) => s ?? undefined));
+  return t === null ? null : new Date(t).toISOString();
+}
+
 export function lastHumanActivity(r: ActivityStamps): number | null {
   return stableLastActivity(r) ?? latest(r.modifiedAt);
 }
@@ -47,7 +53,8 @@ export function lastHumanActivity(r: ActivityStamps): number | null {
 export function findStaleLeads(leads: Lead[], now: Date, sla: SlaConfig): StaleResult<Lead>[] {
   return leads
     .filter(isActiveLead)
-    .map((l) => evaluate(l, lastHumanActivity(l), sla.staleDays.lead, now, sla))
+    // Leads: Zoho Last_Activity_Time is NOT counted (Zoho may bump it for Sales OS's own tasks/calls); real contact is lastContactedAt (callers merge dialer + Zoho Calls into it).
+    .map((l) => evaluate(l, lastHumanActivity({ ...l, lastActivityAt: undefined }), sla.staleDays.lead, now, sla))
     .filter((r): r is StaleResult<Lead> => r !== null);
 }
 

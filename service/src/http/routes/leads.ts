@@ -26,6 +26,9 @@ import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, isOffService, isReferralPartner } from "../../core/gate.js";
+import { latestIso } from "../../core/stale.js";
+import { mergeContactTimes } from "../../jobs/index.js";
+import { ACTION_STATUSES, needsAction } from "../../core/needs-action.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
@@ -35,6 +38,7 @@ const BULK_MAX = 50;
 const BULK_CONCURRENCY = 3;
 /** Tab counts are a full scan: reuse a result for the same filters for this long. */
 const COUNT_TTL_MS = 60_000;
+const actionCaches = new WeakMap<object, Map<string, { at: number; ids: string[] }>>();
 const countCaches = new WeakMap<object, Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>>();
 /** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
 export const STALE_DAYS = 30;
@@ -204,6 +208,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const needForm = !!(q.service || q.source);
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
+    /** Last contact: newest of Zoho Last_Activity_Time, Last_Contacted_At, dialer call logs and (when read) Zoho Calls that already happened. */
+    const lastContact = (l: ListedLead, zohoCalls: string[] = []) =>
+      mergeContactTimes(undefined, deps.clock.now().getTime(), [l.lastActivityAt, l.lastContactedAt, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
     const assignment = (id: string) => {
       const a = allocAll[id];
       return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt } : null;
@@ -224,6 +231,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if ((gate === "hold" || gate === "review" || gate === "todo") && i.offService) return false;
       if (gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
       if (gate === "stale" && !i.stale) return false;
+      if (gate === "action" && !i.action) return false;
       if (gate === "pending" && i.research.status !== "requested") return false;
       if (gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
       if (gate === "none" && i.research.status !== "none") return false;
@@ -265,11 +273,17 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const booked = allCalls.some((t) => Date.parse(t) > now.getTime());
         const h = hist[l.id] ?? [];
         const done = lastDone(h);
+        const lastAt = lastContact(l, ct) ?? undefined;
+        const closed = isExcluded(deps, l);
+        const offService = isOffService(l as { leadSource?: string }, deps.config);
         return {
           ...l,
+          lastActivityAt: lastAt,
+          /** Needs the rep's action now (Untouched, Not Reachable 2+ days, Follow-up 7+ days without contact); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
+          action: l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt }, now),
           assignment: assignment(l.id),
           /** Closed / lost / converted in Zoho since research: no longer one to call. */
-          closedInZoho: isExcluded(deps, l),
+          closedInZoho: closed,
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
@@ -277,7 +291,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           titleRole: titleRole(l.title),
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
-          offService: isOffService(l as { leadSource?: string }, deps.config),
+          offService,
           followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
           enrichment: {
             status: h[0]?.status ?? "none",
@@ -296,7 +310,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const all = calls[r.id] ?? [];
         const ct = all.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
         const booked = all.some((t) => Date.parse(t) > now.getTime());
-        return { ...r, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
+        return { ...r, lastActivityAt: latestIso(r.lastActivityAt, ct[ct.length - 1]) ?? undefined, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
       });
     }
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
@@ -312,8 +326,21 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (countCache.size > 500) countCache.delete(countCache.keys().next().value!);
       return value;
     }
+    /** Counts for the pills. "Needs action" and "Stale" are not about when a lead was added, so (while another tab is open) they ignore
+     *  the date range: clicking either tab clears the range, and the number must be the one the list will show. */
     async function countTabs() {
-      const tabs = ["pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", ""] as const;
+      const r = await countScan(base, ["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", ""]);
+      if (base.createdAfter || base.createdBefore) {
+        const { createdAfter: _a, createdBefore: _b, ...open } = base;
+        const wide = (["action", "stale"] as const).filter((t) => t !== q.gate);
+        if (wide.length) {
+          const w = await countScan(open, wide);
+          for (const t of wide) r.counts[t] = w.counts[t]!;
+        }
+      }
+      return r;
+    }
+    async function countScan(sb: typeof base, tabs: readonly string[]) {
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
@@ -324,7 +351,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const omit = needForm ? [] : ["description"];
         let offset = 0, scanned = 0, more = true;
         while (more && scanned < cap) {
-          const got = await Promise.all(Array.from({ length: par }, (_, i) => listLeads({ ...base, cursor: String(offset + i * chunk), limit: chunk, omit })));
+          const got = await Promise.all(Array.from({ length: par }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * chunk), limit: chunk, omit })));
           for (const r of got) {
             scanned += r.items.length;
             for (const row of await decorate(r.items, !!q.followup, true)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
@@ -337,7 +364,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       let offset = 0, more = true, pages = 0;
       while (more && pages < COUNT_MAX_PAGES) {
         const offsets = Array.from({ length: Math.min(4, COUNT_MAX_PAGES - pages) }, (_, i) => offset + i * 200);
-        const got = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...base, cursor: String(o), limit: 200 })));
+        const got = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...sb, cursor: String(o), limit: 200 })));
         for (const r of got) {
           pages++;
           for (const row of await decorate(r.items)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
@@ -346,6 +373,46 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         offset += offsets.length * 200;
       }
       return { counts, capped: more };
+    }
+    // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, oldest wait first. The three statuses are
+    // read one at a time (so only those leads are scanned), sorted by when the wait started, and paged with cursor "act:<n>".
+    if (q.gate === "action") {
+      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
+      const cache = actionCaches.get(deps) ?? actionCaches.set(deps, new Map()).get(deps)!;
+      let list = cache.get(ck);
+      // The 60 s cache serves the first page too: rebuilding (a scan of every Untouched / CNR / Follow-up lead) on each first-page load is slow.
+      // Calls logged in the meantime still take a lead off the page (Zoho Calls are read for the page rows below).
+      if (!list || Date.now() - list.at >= COUNT_TTL_MS) {
+        const found: Array<{ id: string; at: number }> = [];
+        const omit = needForm ? [] : ["description"];
+        for (const status of ACTION_STATUSES) {
+          const sb = { ...base, status };
+          let offset = 0, more = true, pages = 0;
+          while (more && (useMirror || pages < COUNT_MAX_PAGES)) {
+            const size = useMirror ? MIRROR_COUNT_CHUNK : 200;
+            const got = await Promise.all(Array.from({ length: useMirror ? 3 : 4 }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * size), limit: size, ...(useMirror ? { omit } : {}) })));
+            for (const r of got) {
+              pages++;
+              for (const row of await decorate(r.items, false, true)) if (row.action && keepFor(row, "action")) found.push({ id: row.id, at: row.action.sinceAt ? Date.parse(row.action.sinceAt) : Infinity });
+              if (!r.nextCursor) { more = false; break; }
+            }
+            offset += got.length * size;
+          }
+        }
+        found.sort((a, b) => a.at - b.at);
+        list = { at: Date.now(), ids: found.map((f) => f.id) };
+        cache.set(ck, list);
+        if (cache.size > 200) cache.delete(cache.keys().next().value!);
+      }
+      const pos = q.cursor?.startsWith("act:") ? parseInt(q.cursor.slice(4), 10) || 0 : 0;
+      const ids = list.ids.slice(pos, pos + PAGE);
+      const nextCursor = pos + PAGE < list.ids.length ? `act:${pos + PAGE}` : null;
+      if (!ids.length) return { items: [], nextCursor: null };
+      const full = (await listLeads({ ...base, ids, limit: ids.length })).items;
+      const order = new Map(ids.map((id, i) => [id, i]));
+      full.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      // Zoho Calls are read for just this page: a call logged since the scan takes the lead off the list.
+      return { items: (await decorate(full, true)).filter((r) => r.action), nextCursor };
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
@@ -445,9 +512,19 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       revealedContacts(deps, req.params.id),
       deps.stores.kv.get(linkedinKey(req.params.id)),
     ]);
+    // Last contact for the lead card: Zoho times, dialer call logs and Zoho Calls already held. Never fails the page.
+    const lastActivityAt = await (async () => {
+      try {
+        const now = deps.clock.now().getTime();
+        const zc = (await deps.crm.callTimesForLeads?.([req.params.id]))?.[req.params.id] ?? [];
+        const dialer = ((await loadAllocations(deps))[req.params.id]?.calls ?? []).map((c) => c.at);
+        const l = lead as { lastActivityAt?: string; lastContactedAt?: string };
+        return mergeContactTimes(undefined, now, [l.lastActivityAt, l.lastContactedAt, ...dialer, ...zc].filter((x): x is string => !!x)) ?? undefined;
+      } catch { return (lead as { lastActivityAt?: string }).lastActivityAt; }
+    })();
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, research: researchSummary(research, (lead as { company?: string }).company), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,

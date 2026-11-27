@@ -74,6 +74,9 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
     async stuckRequested(beforeIso) {
       return [...rows.values()].filter((r) => r.status === "requested" && r.requestedAt < beforeIso).map(clone);
     },
+    async failedSince(sinceIso, limit = 2000) {
+      return [...rows.values()].filter((r) => r.status === "failed" && !!r.completedAt && r.completedAt >= sinceIso).sort(newestFirst).slice(0, limit).map(clone);
+    },
     async countByStatus() {
       const out: Record<ResearchStatus, number> = { requested: 0, done: 0, failed: 0, skipped: 0 };
       for (const r of rows.values()) out[r.status]++;

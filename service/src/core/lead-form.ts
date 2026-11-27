@@ -94,9 +94,9 @@ export function parseLeadForm(lead: Partial<FormFields>): LeadForm {
   };
 }
 
-/** Exactly one call, older than 7 days, and nothing after it: the rep owes a follow-up. */
+/** The latest call is older than `days` (default 7) and nothing came after it: the rep owes a follow-up. Any number of calls. */
 export function followUpDue(callTimes: string[], now: Date, days = 7): boolean {
   const ts = callTimes.map((t) => Date.parse(t)).filter((n) => Number.isFinite(n));
-  if (ts.length !== 1) return false;
-  return now.getTime() - ts[0]! > days * 86_400_000;
+  if (ts.length === 0) return false;
+  return now.getTime() - Math.max(...ts) > days * 86_400_000;
 }

@@ -1,3 +1,4 @@
+import { BeforeYouCall } from "./BeforeYouCall";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
@@ -9,7 +10,7 @@ import {
   reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
-import { bestContact, ContactActions } from "../contact";
+import { agoText } from "../lastContact";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -608,7 +609,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
-      <div className="mb-4"><ContactActions {...bestContact(lead, profile.fields)} /></div>
+      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">
@@ -632,6 +633,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                       <TableCell className="break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
                     </TableRow>
                   ))}
+                  <TableRow><TableHead scope="row" className={rowHead}>Last contact</TableHead><TableCell>{lead.lastActivityAt ? `${agoText(lead.lastActivityAt)} (${fmtDate(lead.lastActivityAt)})` : "No contact recorded"}</TableCell></TableRow>
                   <TableRow><TableHead scope="row" className={rowHead}>Created</TableHead><TableCell>{lead.createdAt ? fmtDate(lead.createdAt) : "—"}</TableCell></TableRow>
                 </TableBody></Table>
               </CardContent>

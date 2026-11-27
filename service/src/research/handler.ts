@@ -17,7 +17,10 @@ import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
 import { apolloDecisionMakers, findPocHit, mergeDecisionMakers } from "./contacts.js";
 import { applyTwoSourceRule } from "./verify.js";
-import { factCheck } from "./factcheck.js";
+import { factCheck, sumUsage } from "./factcheck.js";
+import { buildPreCallBrief } from "../services/brief.js";
+import { isTruncated } from "../adapters/llm/truncated.js";
+import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
 
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.researchId ?? "");
@@ -55,11 +58,21 @@ export const handle: Handler = async (deps, event) => {
     }
     llmOut = parsed.data;
   } else try {
-    llmOut = await deps.llm.structured({
-      task: "lead_research", system: p.system, prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
+    const ask = (extra: string) => deps.llm.structured({
+      task: "lead_research", system: p.system, prompt: p.prompt + extra, schema: ResearchLlmOutput, maxTokens: RESEARCH_MAX_TOKENS, failOnTruncate: true,
       webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
-      onUsage: (u) => { usage = u; },
+      onUsage: (u) => { usage = usage ? sumUsage(usage, u) : u; },
     });
+    try { llmOut = await ask(""); } catch (first) {
+      if (!isTruncated(first)) throw first;
+      // The answer ran out of room: count it, then ask once more for a shorter one.
+      await recordTruncation(deps);
+      deps.log.warn({ researchId: rec.id }, "research answer cut short (max_tokens); retrying once with a shorter-answer instruction");
+      try { llmOut = await ask(SHORTER_ANSWER_NOTE); } catch (second) {
+        if (isTruncated(second)) await recordTruncation(deps);
+        throw second;
+      }
+    }
   } catch (err) {
     if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
     // Only real title/company holds plus research_failed: no-research guesses (dm_unknown, low score) would hide the failure.
@@ -149,7 +162,14 @@ async function finish(
     ...(importedModel ? { model: importedModel } : {}),
   });
   if (!done) return;
-  await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, ""); // the brief uses research context
+  // The brief uses research context. Clear the old one now; rebuild below only where no enrichment follows (enrichment clears it again when it finishes).
+  await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, "");
+  const rebuildBrief = (): void => {
+    if (gate.outcome !== "pass" || importedModel) return;
+    // Not awaited: a slow or failing brief call must not delay research completion; a failure only leaves the brief blank until first open.
+    void buildPreCallBrief(deps, { type: "lead", id: rec.zohoLeadId }, { refresh: true })
+      .catch((err) => deps.log.warn({ researchId: rec.id, err: String(err) }, "pre-call brief not rebuilt after research"));
+  };
   // Save credits: a lead that gave a work email on the company's own domain (and its own phone) needs nothing Apollo sells.
   const hasWorkEmail = !!tier0.companyDomain && !!lead.email && !isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains)
     && lead.email.toLowerCase().endsWith(`@${tier0.companyDomain}`);
@@ -157,21 +177,17 @@ async function finish(
   const nothingToBuy = !!lead.email && isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains) && data.apolloPoc?.hasEmail === false;
   if (gate.outcome === "pass" && event.data.force !== true && ((hasWorkEmail && cfg.enrichment.skipWhenWorkEmail) || nothingToBuy)) {
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, nothingToBuy }, "research passed; enrichment skipped to save credits (data already known)");
+    rebuildBrief();
   } else if (gate.outcome === "pass" && event.data.force !== true && gate.matchedSignals.includes("incorporation_track")) {
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "research passed (incorporation track); no automatic enrichment");
+    rebuildBrief();
   } else if (gate.outcome === "pass" && event.data.noEnrich !== true) {
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
       reason: rec.reason, lead, force: event.data.force === true, includeExcluded: event.data.includeExcluded === true,
       ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
     });
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "research passed the gate");
-  }
+    if (res.status !== "queued") rebuildBrief(); // nothing will run enrichment, so nothing will clear or rebuild it later
+  } else rebuildBrief();
 };
 
-function sumUsage(a: LlmUsage, b: LlmUsage): LlmUsage {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens, cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens, outputTokens: a.outputTokens + b.outputTokens,
-    webSearches: a.webSearches + b.webSearches, requests: a.requests + b.requests, ...(a.model ? { model: a.model } : {}), ...(a.key ? { key: a.key } : {}),
-  };
-}

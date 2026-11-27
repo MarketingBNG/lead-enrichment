@@ -28,6 +28,7 @@ leadFields:
   emailOptOut: Email_Opt_Out
   converted: Converted__s
   modifiedAt: Modified_Time
+  lastActivityAt: Last_Activity_Time # Zoho system field, read only (any logged call / task / email)
   domain: Website
   servicesRequired: Services_Required  # "Selling in USA/Service" form answer (read only)
   description: Description           # form answers / website message (read only)

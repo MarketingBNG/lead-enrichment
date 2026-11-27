@@ -120,6 +120,8 @@ export const Lead = z.object({
   salesOsManaged: z.boolean().default(false),
   enrichedAt: IsoDateTime.optional(),
   lastContactedAt: IsoDateTime.optional(),
+  /** Zoho Last_Activity_Time (read only): last call / task / email logged in Zoho. */
+  lastActivityAt: IsoDateTime.optional(),
   nextAction: z.string().optional(),
   nextActionAt: IsoDateTime.optional(),
   disqualificationReason: z.string().optional(),

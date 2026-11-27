@@ -77,3 +77,19 @@ describe("anthropic structured() with web search", () => {
     expect(s.calls[1]!.system).not.toContain("web_search");
   });
 });
+
+describe("anthropic structured() failOnTruncate", () => {
+  it("throws LlmTruncatedError at once (no built-in retry) when the answer stops at max_tokens", async () => {
+    const s = scripted([msg("max_tokens", [{ type: "text", text: "partial" }]), msg("tool_use", [submit])]);
+    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-sonnet-5-5", log: testLogger(), clientFactory: s.factory as never });
+    await expect(llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, maxTokens: 16000, failOnTruncate: true })).rejects.toMatchObject({ truncated: true });
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]!.max_tokens).toBe(16000);
+  });
+
+  it("an invalid half-written tool call at max_tokens is also a truncation", async () => {
+    const s = scripted([msg("max_tokens", [{ type: "tool_use", id: "t1", name: "submit_output", input: {} }])]);
+    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-sonnet-5-5", log: testLogger(), clientFactory: s.factory as never });
+    await expect(llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, failOnTruncate: true })).rejects.toMatchObject({ truncated: true });
+  });
+});

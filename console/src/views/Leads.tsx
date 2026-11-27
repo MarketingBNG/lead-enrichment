@@ -16,8 +16,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { bestContact, ContactActions, telNumber } from "../contact";
+import { telNumber } from "../contact";
+import { lastContactLabel } from "../lastContact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
+import { BeforeYouCall } from "./BeforeYouCall";
 import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -569,7 +571,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-4"><ContactActions {...bestContact(lead, d.data.profile?.fields)} /></div>
+        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} /></div>
         <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
@@ -594,7 +596,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   );
 }
 
-type GateFilter = "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
+type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
@@ -629,6 +631,13 @@ const fmtTime = (iso?: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 };
+/** Needs-action tab: how long the lead has waited. Red for Untouched 1+ day; amber for CNR / Follow-up. */
+function ActionBadge({ a }: { a?: LeadRow["action"] }) {
+  if (!a) return null;
+  const d = a.days === null ? "" : a.days === 0 ? "today" : a.days === 1 ? "1 day" : `${a.days} days`;
+  const text = a.kind === "untouched" ? (d ? (d === "today" ? "Untouched today" : `Untouched ${d}`) : "Untouched") : d ? (d === "today" ? "No call today" : `No call for ${d}`) : "No call yet";
+  return <span title={a.kind === "untouched" ? "Added to Zoho and not contacted yet" : "Days since the last call or contact"}><Badge tone={a.urgent ? "danger" : "warn"} className="whitespace-nowrap max-sm:whitespace-normal">{text}</Badge></span>;
+}
 /** Zoho lead status as sales calls it: Untouched / CNR / Dead (others shown as Zoho names them). */
 const ZOHO_STATUS: Record<string, { label: string; tone: "info" | "warn" | "neutral" }> = {
   "Untouched Lead": { label: "Untouched", tone: "info" }, "Not Reachable": { label: "CNR", tone: "warn" }, "Dead Lead": { label: "Dead", tone: "neutral" },
@@ -640,7 +649,7 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   return <span title={`Zoho status: ${raw}`} className="inline-flex min-w-0 max-w-full"><Badge tone={s.tone} className="max-sm:whitespace-normal max-sm:break-words">{s.label}</Badge></span>;
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
+  { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
@@ -717,7 +726,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
   const [open, setOpen] = useState<string | null>(query.get("lead"));
@@ -798,7 +807,7 @@ export function LeadsPage({ me }: { me: Me }) {
     if (k === "added") { setColSort(null); set({ ...applied, sort: applied.sort === "oldest" ? undefined : "oldest" }); return; }
     colToggle(k);
   };
-  const addedSort: SortState = !applied.sort || applied.sort === "newest" ? (colSort ? null : { key: "added", dir: "desc" }) : applied.sort === "oldest" ? { key: "added", dir: "asc" } : null;
+  const addedSort: SortState = tab === "action" ? null : !applied.sort || applied.sort === "newest" ? (colSort ? null : { key: "added", dir: "desc" }) : applied.sort === "oldest" ? { key: "added", dir: "asc" } : null;
   const shownSort = colSort ?? addedSort;
   useEffect(() => { setColSort(null); }, [applied.sort, setColSort]);
   const next = leads.data?.nextCursor ?? null;
@@ -808,7 +817,7 @@ export function LeadsPage({ me }: { me: Me }) {
     for (const t of TABS) {
       if (t.key === tab) continue;
       const n = counts.data.counts[(t.key || "all") as keyof typeof counts.data.counts];
-      if (typeof n === "number" && n > 0 && t.key !== "stale") return { key: t.key, label: t.label, n };
+      if (typeof n === "number" && n > 0 && t.key !== "stale" && t.key !== "action") return { key: t.key, label: t.label, n };
     }
     return undefined;
   })();
@@ -841,7 +850,7 @@ export function LeadsPage({ me }: { me: Me }) {
           // "Not our service" only shows when it has leads (or is the open tab).
           if (t.key === "offservice" && !active && !c) return null;
           return (
-            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale") setRange("all"); set(t.key === "stale" ? { ...without("from", "to"), gate: "stale" } : { ...applied, gate: t.key || undefined }); }}
+            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale" || t.key === "action") setRange("all"); set(t.key === "stale" || t.key === "action" ? { ...without("from", "to"), gate: t.key } : { ...applied, gate: t.key || undefined }); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
               {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
                 : counts.loading ? <span className="ml-1.5 inline-block h-3 w-6 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
@@ -873,6 +882,12 @@ export function LeadsPage({ me }: { me: Me }) {
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
         )}
         <div className="ml-auto">
+          {tab === "action" ? (
+            // The Needs action list is always longest wait first; the other sorts do not apply here.
+            <span title="This list is always sorted by how long each lead has waited" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-sm text-muted-foreground">
+              <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" /><span>Longest wait first</span>
+            </span>
+          ) : (
           <Select value={applied.sort ?? "newest"} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
             <SelectTrigger aria-label="Sort leads" title="Sort" className="h-8 w-auto gap-1.5 rounded-full px-3 text-sm [&>svg:last-child]:hidden">
               <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
@@ -880,6 +895,7 @@ export function LeadsPage({ me }: { me: Me }) {
             </SelectTrigger>
             <SelectContent align="end">{SORTS.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
           </Select>
+          )}
         </div>
       </form>
 
@@ -932,6 +948,7 @@ export function LeadsPage({ me }: { me: Me }) {
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
                         <div className="truncate text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
+                        <div className="truncate text-xs text-muted-foreground" title={l.lastActivityAt ? `Last contact ${fmtDay(l.lastActivityAt)}` : undefined}>{lastContactLabel(l.lastActivityAt)}</div>
                         {l.createdAt && <div className="truncate text-xs tabular-nums text-muted-foreground sm:hidden">{new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}, {fmtTime(l.createdAt)}</div>}
                       </div>
                     </div>
@@ -949,6 +966,7 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell className="max-w-[7.5rem] sm:max-w-none">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <ZohoStatus lead={l} />
+                      <ActionBadge a={l.action} />
                       <Verdict research={l.research} offService={!!l.offService} />
                       {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
                       {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}

@@ -4,6 +4,8 @@ import { rate } from "../../core/index.js";
 import { keysForTask, KeyState, llmKeyDefs } from "../../adapters/llm/keys.js";
 import type { Deps } from "../../deps.js";
 import { EventStatus } from "../../schemas/events.js";
+import { creditFailedLeadIds } from "../../research/credit-retry.js";
+import { truncationCount } from "../../research/truncation.js";
 import { convertedMirrorCheck } from "../../services/lead-mirror.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
@@ -57,6 +59,10 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
       errorRate: rate(byStatus.failed + byStatus.dead_lettered, total),
       /** Flags a lead mirror that holds no converted leads (conversion numbers would read 0%). */
       leadMirrorConverted: await convertedMirrorCheck(deps),
+      /** Leads whose research failed for lack of AI credit in the last 3 days and are still waiting for an automatic re-run (re-run leads are not counted). */
+      creditFailedResearch: (await creditFailedLeadIds(deps)).length,
+      /** Research answers the AI cut short (ran out of room) in the last 7 days. */
+      researchCutShort: await truncationCount(deps, 7),
     };
   });
 }

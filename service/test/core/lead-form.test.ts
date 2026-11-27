@@ -176,10 +176,11 @@ describe("gate: Apollo fills a blank role", () => {
 });
 
 describe("followUpDue", () => {
-  it("one call older than 7 days, nothing since", () => {
+  it("latest call older than 7 days, nothing since (any number of calls)", () => {
     expect(followUpDue(["2026-11-01T10:00:00Z"], now)).toBe(true);
     expect(followUpDue(["2026-11-18T10:00:00Z"], now)).toBe(false);
-    expect(followUpDue(["2026-11-01T10:00:00Z", "2026-11-05T10:00:00Z"], now)).toBe(false);
+    expect(followUpDue(["2026-11-01T10:00:00Z", "2026-11-05T10:00:00Z"], now)).toBe(true);
+    expect(followUpDue(["2026-11-01T10:00:00Z", "2026-11-18T10:00:00Z"], now)).toBe(false);
     expect(followUpDue([], now)).toBe(false);
   });
 });

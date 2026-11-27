@@ -9,4 +9,5 @@ export * from "./stageRules.js";
 export * from "./extractionPolicy.js";
 export * from "./stale.js";
 export * from "./metrics.js";
+export * from "./lead-summary.js";
 export * from "./mapping.js";

@@ -168,7 +168,20 @@ export interface ManagerOverview {
   overdue: Array<Record<string, unknown>>;
   stageAging: { stage: string; count: number; avgDays: number }[];
   nextActionCoverage: { leads: number; opportunities: number };
+  nextActionMeasured?: { leads: { covered: number; of: number }; opportunities: { covered: number; of: number } };
   funnel: Record<string, number>;
+  /** Real lead numbers from the lead mirror; null = not ready. */
+  leads?: LeadSummary | null;
+}
+export interface LeadSummary {
+  total: number;
+  converted: number;
+  closed: number;
+  open: number;
+  untouched: number;
+  unassigned: number;
+  measured: { n: number; of: number };
+  byOwner: { ownerId: string | null; open: number; untouched: number }[];
 }
 
 export interface EventEnvelope {
@@ -194,6 +207,8 @@ export interface OpsSummary {
   backlog: number;
   duplicateRate: number;
   errorRate: number;
+  creditFailedResearch?: number;
+  researchCutShort?: number;
   leadMirrorConverted?: { ok: boolean; mirrorReady: boolean; converted: number; total: number; message: string | null };
 }
 
@@ -234,7 +249,11 @@ export interface LeadRow {
   referralPartner?: boolean;
   /** From a trademark / hiring campaign (a service we do not sell). */
   offService?: boolean;
+  /** Needs the rep's action now (Untouched; Not Reachable 2+ days or Follow-up 7+ days without contact). */
+  action?: { kind: "untouched" | "cnr" | "followup"; days: number | null; urgent: boolean; sinceAt: string | null } | null;
   followUp?: { calls: number; lastCallAt: string | null; due: boolean };
+  /** Last contact: newest of Zoho activity time, calls (Zoho + dialer) and last contacted. Absent when nothing is logged. */
+  lastActivityAt?: string;
   [k: string]: unknown;
 }
 

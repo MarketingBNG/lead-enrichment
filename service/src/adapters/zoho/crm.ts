@@ -562,7 +562,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
      */
     async listLeads(o: ListLeadsOptions): Promise<ListLeadsResult> {
       const READ_KEYS = ["company", "firstName", "lastName", "title", "email", "phone", "mobile", "linkedinUrl", "industry",
-        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "domain",
+        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "lastActivityAt", "domain",
         "servicesRequired", "description", "leadSource", "clientCategory"];
       const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v && present(M.lead, v))])];
       const statusF = req(lf, "status");
