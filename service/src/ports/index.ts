@@ -174,7 +174,7 @@ export interface ResearchOverview {
   /** Best passed leads, highest pre-score first. */
   topPassed: ResearchRecord[];
 }
-export interface LlmUsage { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string }
+export interface LlmUsage { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; webSearches: number; requests: number; model?: string; key?: string }
 export interface WebSearchOptions { maxUses: number; toolType?: string; blockedDomains?: string[] }
 export interface LlmPort {
   /** Returns schema-validated structured output; throws on validation failure after retries. */

@@ -27,12 +27,14 @@ export interface MessagesClient {
 
 export interface AnthropicLlmOptions {
   apiKey: string;
+  /** Sent as the `anthropic-workspace-id` header on every request (org-scoped keys). */
+  workspaceId?: string;
   model: string;
   log: Logger;
   /** SDK-level HTTP retries (429/5xx). Default 2. */
   maxRetries?: number;
   /** Override for tests. */
-  clientFactory?: (o: { apiKey: string; maxRetries: number }) => MessagesClient;
+  clientFactory?: (o: { apiKey: string; maxRetries: number; defaultHeaders?: Record<string, string> }) => MessagesClient;
   /** Override auto-detection of whether forced tool_choice is allowed for the model. */
   forceToolChoice?: boolean;
   /** Per-task model override, e.g. { lead_research: "claude-opus-5-5" }. */
@@ -64,12 +66,19 @@ function addUsage(u: LlmUsage, r: Anthropic.Message["usage"] | undefined): void 
   u.webSearches += r.server_tool_use?.web_search_requests ?? 0;
 }
 
+/** Extra headers for every Anthropic request: the workspace id when configured. */
+export function anthropicHeaders(workspaceId?: string): Record<string, string> | undefined {
+  const w = workspaceId?.trim();
+  return w ? { "anthropic-workspace-id": w } : undefined;
+}
+
 export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
   const maxRetries = opts.maxRetries ?? 2;
   const maxContinuations = opts.maxContinuations ?? 3;
+  const defaultHeaders = anthropicHeaders(opts.workspaceId);
   const client: MessagesClient = opts.clientFactory
-    ? opts.clientFactory({ apiKey: opts.apiKey, maxRetries })
-    : (new Anthropic({ apiKey: opts.apiKey, maxRetries }) as unknown as MessagesClient);
+    ? opts.clientFactory({ apiKey: opts.apiKey, maxRetries, ...(defaultHeaders ? { defaultHeaders } : {}) })
+    : (new Anthropic({ apiKey: opts.apiKey, maxRetries, ...(defaultHeaders ? { defaultHeaders } : {}) }) as unknown as MessagesClient);
 
   return {
     available: true,

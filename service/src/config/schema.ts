@@ -352,6 +352,11 @@ export const EnvConfig = z.object({
   FIREFLIES_API_URL: z.string().default("https://api.fireflies.ai/graphql"),
   FIREFLIES_WEBHOOK_SECRET: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
+  /** Sent as the `anthropic-workspace-id` header on every Anthropic request (needed for org-scoped keys). */
+  ANTHROPIC_WORKSPACE_ID: z.string().optional(),
+  /** Fallback Anthropic key (used when the primary runs out of credit) and its workspace id. */
+  ANTHROPIC_API_KEY_2: z.string().optional(),
+  ANTHROPIC_WORKSPACE_ID_2: z.string().optional(),
   LLM_MODEL: z.string().default("claude-sonnet-5-5"),
   /** Model for the per-lead research task (web search). Defaults to LLM_MODEL. */
   RESEARCH_LLM_MODEL: z.string().optional(),

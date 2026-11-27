@@ -169,6 +169,6 @@ function sumUsage(a: LlmUsage, b: LlmUsage): LlmUsage {
   return {
     inputTokens: a.inputTokens + b.inputTokens, cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens, outputTokens: a.outputTokens + b.outputTokens,
-    webSearches: a.webSearches + b.webSearches, requests: a.requests + b.requests, ...(a.model ? { model: a.model } : {}),
+    webSearches: a.webSearches + b.webSearches, requests: a.requests + b.requests, ...(a.model ? { model: a.model } : {}), ...(a.key ? { key: a.key } : {}),
   };
 }

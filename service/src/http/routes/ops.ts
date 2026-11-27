@@ -1,6 +1,7 @@
 /** Ops routes (ops_admin): dead letters, replay, event summary. */
 import type { FastifyInstance } from "fastify";
 import { rate } from "../../core/index.js";
+import { keysForTask, KeyState, llmKeyDefs } from "../../adapters/llm/keys.js";
 import type { Deps } from "../../deps.js";
 import { EventStatus } from "../../schemas/events.js";
 import { requireRole } from "../auth.js";
@@ -28,6 +29,20 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
     deps.log.info({ deadLetterId: dl.id, eventId: dl.eventId, by: req.user?.id }, "dead letter replay requested");
     const outcome = await dispatcher.replay(dl.id);
     return { outcome };
+  });
+
+  /** Which LLM API key is serving now, and which are out of credit (and until when they are skipped). Labels only, never keys. */
+  api.get("/ops/llm-keys", { preHandler: requireRole("ops_admin", "manager") }, async () => {
+    const defs = llmKeyDefs(deps.env);
+    const status = await new KeyState(() => deps.stores.kv, deps.clock, defs.map((d) => d.label)).status();
+    const usable = (task: string) => keysForTask(defs, task).find((k) => {
+      const s = status.find((x) => x.label === k.label);
+      return !s?.exhaustedAt || new Date(s.nextProbeAt!).getTime() <= deps.clock.now().getTime();
+    })?.label ?? null;
+    return {
+      activeResearch: usable("lead_research"), activeOther: usable("other"),
+      keys: status,
+    };
   });
 
   api.get("/ops/summary", ops, async () => {

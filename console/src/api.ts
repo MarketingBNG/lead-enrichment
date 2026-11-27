@@ -1,7 +1,7 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
   AdminUser, Role,
-  Channel, DeadLetter, ManagerOverview, Me, OpsSummary, PreCallBrief, QueueItem,
+  Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
 
@@ -76,6 +76,7 @@ export const api = {
   managerOverview: () => request<ManagerOverview>("GET", "/sapi/manager/overview"),
   deadLetters: () => request<DeadLetter[]>("GET", "/sapi/ops/dead-letters"),
   replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
+  llmKeys: () => request<LlmKeysStatus>("GET", "/sapi/ops/llm-keys"),
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),

@@ -7,7 +7,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import type { Deps } from "../deps.js";
 import { zodToJsonSchema } from "../adapters/llm/zod-to-json.js";
-import { trimTooBig, unquoteStrings } from "../adapters/llm/anthropic.js";
+import { AllKeysExhaustedError, runWithKeys } from "../adapters/llm/failover.js";
+import { KeyState, llmKeyDefs, makeSwitchAlert, type LlmKeyDef } from "../adapters/llm/keys.js";
+import { anthropicHeaders, trimTooBig, unquoteStrings } from "../adapters/llm/anthropic.js";
 import { ResearchLlmOutput } from "../schemas/research.js";
 import { RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { researchPromptFor } from "./handler.js";
@@ -17,7 +19,7 @@ import { isOffService } from "../core/gate.js";
 const KEY = "research:batch:current";
 const TOOL = "submit_output";
 
-export interface BatchState { batchId: string; model: string; ids: string[]; submittedAt: string }
+export interface BatchState { batchId: string; model: string; ids: string[]; submittedAt: string; /** Label of the key the batch was submitted with (results must be read with the same key). */ key?: string }
 
 /** Minimal client surface (injected in tests). */
 export interface BatchesClient {
@@ -26,12 +28,20 @@ export interface BatchesClient {
   results(id: string): Promise<AsyncIterable<{ custom_id: string; result: { type: string; message?: { stop_reason?: string; content: Array<{ type: string; name?: string; input?: unknown }> } } }>>;
 }
 
-function client(deps: Deps): BatchesClient | null {
+/** Anthropic keys (the Batch API is Anthropic-only). A test-injected deps.batches stands in for key "anthropic-1" when none is configured. */
+function batchKeys(deps: Deps): LlmKeyDef[] {
+  const defs = llmKeyDefs(deps.env);
+  return defs.length || !deps.batches ? defs : [{ label: "anthropic-1", apiKey: "" }];
+}
+function clientFor(deps: Deps, k: LlmKeyDef): BatchesClient {
+  if (deps.batchClientFactory) return deps.batchClientFactory(k);
   if (deps.batches) return deps.batches;
-  if (!deps.env.ANTHROPIC_API_KEY) return null;
-  const c = new Anthropic({ apiKey: deps.env.ANTHROPIC_API_KEY });
+  const headers = anthropicHeaders(k.workspaceId);
+  const c = new Anthropic({ apiKey: k.apiKey, ...(headers ? { defaultHeaders: headers } : {}) });
   return c.messages.batches as unknown as BatchesClient;
 }
+const keyState = (deps: Deps, keys: LlmKeyDef[]) => new KeyState(() => deps.stores.kv, deps.clock, keys.map((k) => k.label));
+const switchAlert = (deps: Deps) => makeSwitchAlert({ crm: () => deps.crm, notifier: () => deps.notifier, stores: () => deps.stores, log: deps.log, env: deps.env });
 
 export const batchModel = (deps: Deps) => deps.env.RESEARCH_LLM_MODEL || deps.env.LLM_MODEL;
 
@@ -60,8 +70,8 @@ export async function offServiceIds(deps: Deps, ids: string[]): Promise<Set<stri
 }
 
 export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
-  const c = client(deps);
-  if (!c) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
+  const keys = batchKeys(deps);
+  if (!keys.length) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
   // Trademark / hiring-campaign leads are not our service: never sent for paid research in bulk.
@@ -90,8 +100,18 @@ export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: strin
     requests.push({ custom_id: id, params: { model, max_tokens: 8000, system, tools, tool_choice: { type: "auto" }, messages: [{ role: "user", content: p.prompt }] } });
   }
   if (!requests.length) return { submitted: 0, reason: "leads not found in Zoho" };
-  const b = await c.create({ requests });
-  const state: BatchState = { batchId: b.id, model, ids: requests.map((x) => x.custom_id), submittedAt: deps.clock.now().toISOString() };
+  let b: { id: string }, keyLabel: string;
+  try {
+    // A credit error on one key switches to the next and resubmits the same batch.
+    // A single key keeps the plain behaviour (errors propagate, no exhausted mark that would block later submits).
+    if (keys.length === 1) { const k = keys[0]!; b = await clientFor(deps, k).create({ requests }); keyLabel = k.label; }
+    else ({ b, keyLabel } = await runWithKeys({ keys, state: keyState(deps, keys), task: "lead_research_batch", onSwitch: switchAlert(deps) },
+      async (k) => ({ b: await clientFor(deps, k).create({ requests }), keyLabel: k.label })));
+  } catch (err) {
+    if (err instanceof AllKeysExhaustedError) return { submitted: 0, reason: err.message };
+    throw err;
+  }
+  const state: BatchState = { batchId: b.id, model, ids: requests.map((x) => x.custom_id), submittedAt: deps.clock.now().toISOString(), key: keyLabel };
   await deps.stores.kv.set(KEY, JSON.stringify(state));
   deps.log.info({ batchId: b.id, leads: requests.length, model }, "research batch submitted");
   return { submitted: requests.length, batchId: b.id };
@@ -101,9 +121,11 @@ export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: strin
 export async function collectBatch(deps: Deps): Promise<{ status: string; imported?: number; pass?: number; failed?: number }> {
   const raw = await deps.stores.kv.get(KEY);
   if (!raw) return { status: "none" };
-  const c = client(deps);
-  if (!c) return { status: "no client" };
+  const keys = batchKeys(deps);
   const state = JSON.parse(raw) as BatchState;
+  const kd = state.key ? keys.find((k) => k.label === state.key) : keys[0];
+  if (!kd) return { status: state.key ? "batch key missing" : "no client" };
+  const c = clientFor(deps, kd);
   const b = await c.retrieve(state.batchId);
   if (b.processing_status !== "ended") return { status: b.processing_status };
   const out = { status: "imported", imported: 0, pass: 0, failed: 0 };

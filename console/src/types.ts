@@ -183,6 +183,11 @@ export interface EventEnvelope {
   data: Record<string, unknown>;
 }
 export interface DeadLetter { id: string; eventId: string; event: EventEnvelope; reason: string; createdAt: string; replayedAt?: string }
+export interface LlmKeysStatus {
+  activeResearch: string | null;
+  activeOther: string | null;
+  keys: Array<{ label: string; exhaustedAt: string | null; nextProbeAt: string | null }>;
+}
 export interface OpsSummary {
   eventsByStatus: Record<string, number>;
   deadLetterCount: number;

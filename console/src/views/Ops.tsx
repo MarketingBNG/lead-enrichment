@@ -11,6 +11,7 @@ import { SortHead, useSort } from "@/components/ui/sort-head";
 export function OpsPage() {
   const s = useAsync(() => api.opsSummary(), []);
   const dl = useAsync(() => api.deadLetters(), []);
+  const keys = useAsync(() => api.llmKeys(), []);
   const ds = useSort(dl.data, { event: (d) => d.event.event_type, object: (d) => `${d.event.object_type} ${d.event.object_id}`, reason: (d) => d.reason, created: (d) => d.createdAt });
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string>();
@@ -33,7 +34,7 @@ export function OpsPage() {
   return (
     <section aria-labelledby="ops-h">
       <PageHeader id="ops-h" title="Ops">
-        <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { setErr(undefined); setMsg(undefined); s.reload(); dl.reload(); }}>
+        <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { setErr(undefined); setMsg(undefined); s.reload(); dl.reload(); keys.reload(); }}>
           <RefreshCw className={s.loading || dl.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
@@ -68,6 +69,32 @@ export function OpsPage() {
           </CardContent>
         </Card>
       )}
+
+      <Card className="mb-4" aria-labelledby="keys-h" role="region">
+        <CardHeader><CardTitle id="keys-h">AI keys</CardTitle></CardHeader>
+        <CardContent>
+          <ErrorBox error={keys.error} onRetry={keys.reload} />
+          {keys.loading && !keys.data ? <Loading rows={2} /> : keys.data && (
+            keys.data.keys.length === 0 ? <Empty>No AI key is configured.</Empty> : (
+              <>
+                <p className="mb-3 text-sm">
+                  Research is using <strong>{keys.data.activeResearch ?? "no key (all are out of credit)"}</strong>
+                  {keys.data.activeOther !== keys.data.activeResearch && <>; other AI tasks use <strong>{keys.data.activeOther ?? "no key"}</strong></>}.
+                </p>
+                <ul className="space-y-2" aria-label="AI keys">
+                  {keys.data.keys.map((k) => (
+                    <li key={k.label} className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+                      <code className="font-mono text-xs">{k.label}</code>
+                      {k.exhaustedAt ? <Badge tone="danger">Out of credit since <time dateTime={k.exhaustedAt}>{fmtDate(k.exhaustedAt)}</time></Badge> : <Badge tone="ok">OK</Badge>}
+                      {k.nextProbeAt && <span className="text-xs text-muted-foreground">Tried again after <time dateTime={k.nextProbeAt}>{fmtDate(k.nextProbeAt)}</time>; all marks reset on the 1st of the month.</span>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )
+          )}
+        </CardContent>
+      </Card>
 
       <Card aria-labelledby="dl-h" role="region">
         <CardHeader><CardTitle id="dl-h">Dead letters</CardTitle></CardHeader>

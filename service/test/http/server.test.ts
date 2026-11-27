@@ -228,6 +228,19 @@ describe("role gates", () => {
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ deadLetterCount: 0, backlog: 0 });
   });
+
+  it("llm-keys status is for ops_admin and manager, shows labels only", async () => {
+    const t = setup();
+    (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY = "sk-secret-1";
+    (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY_2 = "sk-secret-2";
+    await t.deps.stores.kv.set("llmkeys:month", t.deps.clock.now().toISOString().slice(0, 7));
+    await t.deps.stores.kv.set("llmkeys:out:anthropic-1", t.deps.clock.now().toISOString());
+    expect((await t.app.inject({ method: "GET", url: "/api/ops/llm-keys", cookies: await t.login("rep_1") })).statusCode).toBe(403);
+    const r = await t.app.inject({ method: "GET", url: "/api/ops/llm-keys", cookies: await t.login("mgr_1") });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ activeResearch: "anthropic-2", keys: [{ label: "anthropic-1" }, { label: "anthropic-2", exhaustedAt: null }] });
+    expect(r.body).not.toContain("sk-secret");
+  });
 });
 
 describe("clay webhook", () => {

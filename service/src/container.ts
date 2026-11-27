@@ -14,7 +14,7 @@ import { createZohoCrm } from "./adapters/zoho/index.js";
 import { createApollo, createApolloEnricher } from "./adapters/apollo/index.js";
 import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
-import { createAnthropicLlm } from "./adapters/llm/index.js";
+import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitchAlert } from "./adapters/llm/index.js";
 import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
 import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
@@ -81,13 +81,28 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   else { log.warn("[sales-os] FIREFLIES_API_KEY missing: using FakeFireflies (no call intelligence)."); fireflies = new FakeFireflies(); }
 
   let llm: LlmPort;
+  let failover = false;
+  const taskModels = {
+    ...(has(env.RESEARCH_LLM_MODEL) ? { lead_research: env.RESEARCH_LLM_MODEL!, lead_factcheck: env.RESEARCH_LLM_MODEL! } : {}),
+    lead_factcheck_strong: has(env.VERIFY_LLM_MODEL) ? env.VERIFY_LLM_MODEL! : "claude-sonnet-5-5",
+  };
+  const keyDefs = llmKeyDefs(env);
   if (overrides.llm) llm = overrides.llm;
+  else if (llmOk && keyDefs.length > 1) {
+    // Several keys: use them in order; a credit/quota error on one moves to the next (see adapters/llm/failover.ts).
+    failover = true;
+    const adapters = Object.fromEntries(keyDefs.map((k) => [k.label, createAnthropicLlm({ apiKey: k.apiKey, ...(k.workspaceId ? { workspaceId: k.workspaceId } : {}), model: env.LLM_MODEL, log, taskModels })]));
+    llm = createFailoverLlm({
+      keys: keyDefs, adapters,
+      state: new KeyState(() => stores.kv, clock, keyDefs.map((k) => k.label)),
+      onSwitch: makeSwitchAlert({ crm: () => crm, notifier: () => notifier, stores: () => stores, log, env }),
+    });
+    log.info({ keys: keyDefs.map((k) => k.label) }, "[sales-os] LLM key failover enabled");
+  }
   else if (llmOk) llm = createAnthropicLlm({
     apiKey: env.ANTHROPIC_API_KEY!, model: env.LLM_MODEL, log,
-    taskModels: {
-      ...(has(env.RESEARCH_LLM_MODEL) ? { lead_research: env.RESEARCH_LLM_MODEL!, lead_factcheck: env.RESEARCH_LLM_MODEL! } : {}),
-      lead_factcheck_strong: has(env.VERIFY_LLM_MODEL) ? env.VERIFY_LLM_MODEL! : "claude-sonnet-5-5",
-    },
+    ...(has(env.ANTHROPIC_WORKSPACE_ID) ? { workspaceId: env.ANTHROPIC_WORKSPACE_ID! } : {}),
+    taskModels,
   });
   else if (prod) {
     // Optional in production: AI drafts, briefs and extraction are off; everything else runs.
