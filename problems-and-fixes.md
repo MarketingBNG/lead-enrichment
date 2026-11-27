@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-27 | 6d53c76 | Research failed for every new lead since midnight: Anthropic credit ran out | Automatic switch to a second Anthropic key when credit runs out (daily re-try, monthly reset, alert, Ops page shows active key) |
 | 2026-11-27 | 2676958 | Some new leads still over 1 min: waited 51 s for a worker busy with backfill; Leads list refreshed only every 60 s | Own queue + 2 workers for new/on-demand work; Leads list sync every 20 s |
 | 2026-11-26 | 2f035ae | New leads still ~1 min to research | New-lead check every 20 s (was 60 s) |
 | 2026-11-26 | ff7691f | New leads took ~3 min typical, 13+ min worst before research finished (5-min check; queued behind backfill) | New-lead check every 1 min; new and on-demand research jump ahead of backfill in the queue |
