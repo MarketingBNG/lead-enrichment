@@ -56,7 +56,7 @@ const NO_FORM: LeadForm = { services: [], source: "unknown", spam: false, indivi
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 /** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
 export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
-function researchSummary(rows: ResearchRecord[] = []) {
+function researchSummary(rows: ResearchRecord[] = [], company?: string | null) {
   const r = effectiveRow(rows);
   const latest = rows[0];
   const done = rows.find((x) => x.status === "done");
@@ -212,6 +212,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup);
     /** Same rule for the list and for the tab counts (counts call it once per tab). */
     const keepFor = (i: Row, gate: string | undefined): boolean => {
+      // "formonly" = Ready leads whose research was skipped (judged from the form alone): the same rules as Ready, only these leads.
+      if (gate === "formonly") { if (!i.research.formOnly) return false; gate = "pass"; }
       if (q.enriched === "yes" && i.enrichment.lastEnrichedAt === null) return false;
       if (q.enriched === "no" && i.enrichment.lastEnrichedAt !== null) return false;
       if ((gate === "pass" || gate === "hold" || gate === "stale") && i.research.gate !== (gate === "stale" ? "pass" : gate)) return false;
@@ -269,7 +271,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
-          research: researchSummary(rhist[l.id]),
+          research: researchSummary(rhist[l.id], (l as { company?: string }).company),
           titleRole: titleRole(l.title),
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
@@ -309,7 +311,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       return value;
     }
     async function countTabs() {
-      const tabs = ["pass", "stale", "hold", "offservice", "review", "pending", "none", ""] as const;
+      const tabs = ["pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", ""] as const;
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
@@ -347,7 +349,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
     // Tier / score / timer order needs Sales OS data, so those sorts list researched leads from Sales OS (any gate when no tab).
     const dbSort = q.sort === "tier" || q.sort === "score" || q.sort === "timer";
-    const dbGate = q.gate === "stale" ? "pass" : q.gate === "offservice" ? "hold" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
+    const dbGate = q.gate === "stale" || q.gate === "formonly" ? "pass" : q.gate === "offservice" ? "hold" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
     if ((dbGate || tierP || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
       const f: { gate?: "hold" | "pass" | "pending" | "review" | "todo"; priority?: string } = { ...(dbGate ? { gate: dbGate as "pass" } : {}), ...(tierP ? { priority: tierP } : {}) };
       const byScore = await deps.stores.research.leadIdsByGate(f);
@@ -443,7 +445,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     ]);
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, research: researchSummary(research), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map(({ data: _d, ...h }) => h), revealedContacts: contacts,
+      lead: { ...lead, research: researchSummary(research, (lead as { company?: string }).company), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,

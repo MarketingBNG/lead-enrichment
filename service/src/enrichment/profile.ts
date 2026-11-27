@@ -16,10 +16,11 @@ export type EnrichedProfile = {
   lastEnrichedAt: string | null;
 };
 
-const empty = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+const empty = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
 
 /** A provider result only counts as "enriched" when it gave a way to reach the person (email or phone). */
-export const hasContact = (r: EnrichmentRecord): boolean => r.status === "done" && !!r.data && (!empty(r.data.personalEmail) || !empty(r.data.email) || !empty(r.data.phone));
+export const dataHasContact = (d: Partial<EnrichmentData> | null | undefined): boolean => !!d && (!empty(d.personalEmail) || !empty(d.email) || !empty(d.phone));
+export const hasContact = (r: EnrichmentRecord): boolean => r.status === "done" && dataHasContact(r.data);
 
 export function mergeProfile(zohoLeadId: string, history: EnrichmentRecord[]): EnrichedProfile {
   const done = history.filter((r) => r.status === "done" && r.data)

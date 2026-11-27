@@ -7,6 +7,7 @@ import { ApiError } from "../api";
 import { alloc, OUTCOME_LABEL, STATUS_LABEL, timeLeft, type Assignment, type CallOutcome, type RepStatus } from "../allocation";
 import { href } from "../router";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -29,7 +30,7 @@ function useNewLeadAlerts(open: Assignment[] | undefined) {
     const ids = new Set(open.map((a) => a.leadId));
     if (seen.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
       for (const a of open) if (!seen.current.has(a.leadId)) {
-        try { new Notification(`New Tier ${a.tier} lead: ${a.leadName ?? a.leadId}`, { body: `${a.company ?? ""}${a.tierReason ? ` · ${a.tierReason}` : ""}`, tag: a.leadId }); } catch { /* not supported */ }
+        try { new Notification(`New Tier ${a.tier} lead: ${a.leadName ?? a.leadId}${a.formOnly ? " (research skipped)" : ""}`, { body: `${a.company ?? ""}${a.formOnly ? ` · ${SKIP_TITLE}` : ""}${a.tierReason ? ` · ${a.tierReason}` : ""}`, tag: a.leadId }); } catch { /* not supported */ }
       }
     }
     seen.current = ids;
@@ -139,6 +140,7 @@ export function CallsPage() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
+                            {a.formOnly && <span title="No AI research was run. The tier comes from the form answers only."><Badge tone="warn" className="whitespace-normal">{SKIP_SHORT}</Badge></span>}
                             <a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
                             {a.company && <span className="text-sm text-muted-foreground">{a.company}</span>}
                           </div>

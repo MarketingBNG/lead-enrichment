@@ -167,6 +167,8 @@ export interface MeetingIntelPort {
 export interface ResearchOverview {
   /** Counts by outcome: passed / held (incl. free Tier-0 holds) / failed / researching (still running). */
   passed: number; held: number; failed: number; researching: number;
+  /** Of passed / held: judged from the form alone (research skipped, no AI run). */
+  passedFormOnly: number; heldFormOnly: number;
   /** Hold reasons with counts (a lead held for two reasons counts in both). */
   reasons: Record<string, number>;
   /** Summed LLM usage per model (cost is computed by the caller from list prices). */

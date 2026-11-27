@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { linksOf, ResearchPanel } from "./LeadDetail";
+import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Re-runs `reload` every `ms` while `active` (research or enrichment still running), so the page updates itself. */
@@ -162,7 +163,8 @@ export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
 export function EnrichmentBadge({ status, lastEnrichedAt }: { status?: string; lastEnrichedAt?: string | null }) {
   if (status === "requested") return <Badge tone="info">Pending</Badge>;
   if (lastEnrichedAt) return <Badge tone="ok">Enriched {fmtDate(lastEnrichedAt)}</Badge>;
-  if (status === "done" || status === "not_found") return <Badge>No contact found</Badge>;
+  if (status === "done") return <Badge tone="warn">{NO_CONTACT_LABEL}</Badge>;
+  if (status === "not_found") return <Badge>No contact found</Badge>;
   return <Badge>Not enriched</Badge>;
 }
 
@@ -278,16 +280,19 @@ export function SignalChips({ research }: { research?: ResearchSummary }) {
 export function GateBadge({ research }: { research?: ResearchSummary }) {
   if (!research || research.status === "none") return <span className="text-xs text-muted-foreground">Not researched</span>;
   if (research.status === "requested" && !research.gate) return <Badge tone="info" className="whitespace-nowrap">Researching…</Badge>;
+  const skip = researchSkip(research);
+  if (research.gate === "pass" && skip) {
+    const tier = tierOf(research.priority);
+    return <TapTip tip={`No AI research was run: ${skip.reason}.\nTier${tier ? ` ${tier}` : ""} and fit score come from the form answers only.`}><Badge tone="warn" className="whitespace-normal">{tier ? `Tier ${tier} · ` : ""}{SKIP_SHORT}</Badge></TapTip>;
+  }
   if (research.gate === "pass") {
     const tier = tierOf(research.priority);
-    // Form-only leads (no company researched): nothing confirms the role, so no "DM" claim.
-    const formOnly = research.formOnly || research.individual;
-    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{formOnly ? " · Form only" : research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
+    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
   }
   if (research.gate === "hold") {
     const first = research.reasons[0];
     return (
-      <WithTip tip={`Held before spending credits:\n${uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
+      <WithTip tip={`${skip ? "No AI research was run (held on the form answers).\n" : ""}Held before spending credits:\n${uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
         <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held: {first ? reasonLabel(first) : "gate"}</Badge>
       </WithTip>
     );
@@ -415,6 +420,11 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
 export function Verdict({ research, offService = false }: { research?: ResearchSummary; offService?: boolean }) {
   if (!research || research.status === "none") return <span className="text-sm text-muted-foreground">Not researched</span>;
   if (research.status === "requested") return <Badge tone="info">Researching…</Badge>;
+  const skip = researchSkip(research);
+  if (research.gate === "pass" && skip) {
+    const t = tierOf(research.priority);
+    return <TapTip tip={`No AI research was run: ${skip.reason}.`}><Badge tone="warn" className="whitespace-normal">{t ? `Tier ${t} · ` : ""}{SKIP_SHORT}</Badge></TapTip>;
+  }
   if (research.gate === "pass") {
     const t = tierOf(research.priority);
     const b = <Badge tone="ok" className="whitespace-nowrap">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
@@ -436,12 +446,13 @@ export function whyFactors(r: ResearchSummary, role?: TitleRole): Factors {
   const good: string[] = [], bad: string[] = [], unknown: string[] = [];
   const passed = r.gate === "pass";
   const t = tierOf(r.priority);
-  const headline = passed
+  const skip = researchSkip(r);
+  const headline = passed && skip ? SKIP_TITLE : passed
     ? `Ready${t ? ` · Tier ${t}` : ""}${t === "A" ? ": call first" : ""}`
     : r.reviewed === "reject" ? "Held: rejected by a person" : "Held: not worth calling yet";
   if (r.reviewed === "approve") good.push(`Approved by ${r.reviewedBy ?? "a person"}`);
   if (r.reviewed === "reject") bad.push(`Rejected by ${r.reviewedBy ?? "a person"}`);
-  if (r.dm === "decision_maker") good.push("Decision maker confirmed");
+  if (r.dm === "decision_maker") good.push(skip ? "Decision maker by title or form (research did not check)" : "Decision maker confirmed");
   else if (r.dm === "influencer") unknown.push("Influencer, not the final decision maker");
   else if (r.dm === "not_decision_maker") bad.push("Not a decision maker");
   else if (role?.dm === "decision_maker") good.push(`Decision maker by title: ${role.title}`);
@@ -457,7 +468,8 @@ export function whyFactors(r: ResearchSummary, role?: TitleRole): Factors {
   if (r.reviewed === "approve") for (const x of r.heldFor ?? []) unknown.push(`Was held for: ${reasonLabel(x)}`);
   if (passed && !(r.triggers ?? []).length && !r.noFinanceHead) unknown.push("No buying signal found");
   const uniq = (a: string[]) => [...new Set(a)];
-  return { headline, rule: r.tierReason ?? undefined, good: uniq(good), bad: uniq(bad.filter((b) => !good.includes(b))), unknown: uniq(unknown) };
+  const rule = skip ? [`No AI research was run: ${skip.reason}.`, passed && t ? `Tier ${t} is judged from the form answers only.` : "", r.tierReason ?? ""].filter(Boolean).join(" ") : r.tierReason ?? undefined;
+  return { headline, rule, good: uniq(good), bad: uniq(bad.filter((b) => !good.includes(b))), unknown: uniq(unknown) };
 }
 
 const factorTip = (f: Factors) => [f.headline, f.rule, ...f.good.map((x) => `✓ ${x}`), ...f.bad.map((x) => `✗ ${x}`), ...f.unknown.map((x) => `? ${x}`)].filter(Boolean).join(String.fromCharCode(10));
@@ -471,6 +483,7 @@ export function Why({ research, role, offService = false }: { research?: Researc
   if (!research || research.status === "none" || (research.status === "requested" && !research.gate)) return <span className="text-muted-foreground">—</span>;
   if (!research.gate) return <span className="text-muted-foreground">—</span>;
   const f = withOffService(whyFactors(research, role), research, offService);
+  if (research.gate === "pass" && researchSkip(research)) return <TapTip tip={factorTip(f)}><span className="text-amber-700 dark:text-amber-400">{SKIP_TITLE}</span></TapTip>;
   const lead = research.gate === "pass" ? (f.good[0] ? { ok: true, text: f.good[0] } : null) : (f.bad[0] ? { ok: false, text: f.bad[0] } : null);
   const moreGood = f.good.length - (lead?.ok ? 1 : 0), moreBad = f.bad.length - (lead && !lead.ok ? 1 : 0);
   return (
@@ -503,10 +516,11 @@ export function WhyCard({ research, role, offService = false }: { research?: Res
   if (!research.gate) return <Verdict research={research} />;
   const f = withOffService(whyFactors(research, role), research, offService);
   const passed = research.gate === "pass";
+  const skipped = passed && !!researchSkip(research);
   const ok = <FactorList title="Helps" items={f.good} mark="✓" tone="text-emerald-600 dark:text-emerald-400" />;
   const no = <FactorList title="Hurts" items={f.bad} mark="✗" tone="text-red-600 dark:text-red-400" />;
   return (
-    <section aria-label="Why this lead" className={`rounded-lg border p-4 ${passed ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/40 bg-amber-500/5"}`}>
+    <section aria-label="Why this lead" className={`rounded-lg border p-4 ${passed && !skipped ? "border-emerald-500/40 bg-emerald-500/5" : "border-amber-500/40 bg-amber-500/5"}`}>
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Why this lead</p>
       <p className="mt-1 text-base font-bold">{f.headline}</p>
       {f.rule && <p className="text-sm text-muted-foreground">{f.rule}</p>}
@@ -520,13 +534,15 @@ export function WhyCard({ research, role, offService = false }: { research?: Res
 
 function ContactCell({ lead }: { lead: LeadRow }) {
   if (lead.enrichment?.status === "requested") return <span className="text-xs text-muted-foreground">Looking…</span>;
-  const found = !!lead.enrichment?.lastEnrichedAt;
+  const found = enrichmentState(lead.enrichment) === "contact";
+  const noContact = enrichmentState(lead.enrichment) === "no_contact";
   return (
     <span className="inline-flex items-center gap-2 text-muted-foreground">
       <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
       <Phone className={`h-4 w-4 ${lead.phone ? "text-foreground" : "opacity-30"}`} aria-label={lead.phone ? "Has phone" : "No phone"} />
       {found && <Badge tone="ok" className="hidden sm:inline-flex">Enriched</Badge>}
-      {!found && (lead.enrichment?.status === "done" || lead.enrichment?.status === "not_found") && <span className="hidden text-xs sm:inline">No contact found</span>}
+      {noContact && <Badge tone="warn" className="hidden sm:inline-flex">{NO_CONTACT_LABEL}</Badge>}
+      {enrichmentState(lead.enrichment) === "not_found" && <span className="hidden text-xs sm:inline">No contact found</span>}
     </span>
   );
 }
@@ -573,7 +589,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   );
 }
 
-type GateFilter = "pass" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
+type GateFilter = "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
@@ -619,7 +635,7 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   return <span title={`Zoho status: ${raw}`} className="inline-flex min-w-0 max-w-full"><Badge tone={s.tone} className="max-sm:whitespace-normal max-sm:break-words">{s.label}</Badge></span>;
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "pass", label: "Ready to call" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
+  { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 
@@ -681,7 +697,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const initialGate: "" | GateFilter = q === "all" ? "" : (["pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
   const [open, setOpen] = useState<string | null>(query.get("lead"));

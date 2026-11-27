@@ -54,7 +54,7 @@ async function tell(deps: Deps, cfg: AllocConfig, repKey: string | null, msg: st
 }
 
 /** Assign a Ready lead (idempotent: an open assignment is kept; a tier change is logged). */
-export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }): Promise<Assignment | null> {
+export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }, formOnly = false): Promise<Assignment | null> {
   const tier = tierOfPriority(gate.priority ?? null) as Tier | null;
   if (!tier) return null;
   const lead = await deps.crm.getLead(leadId).catch(() => null);
@@ -75,7 +75,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     const now = deps.clock.now();
     const a: Assignment = {
       leadId, leadName: [lead.firstName, lead.lastName].filter(Boolean).join(" "), ...(lead.company ? { company: lead.company } : {}),
-      tier, ...(gate.tierReason ? { tierReason: gate.tierReason } : {}), leadType: type, rowId: row?.id ?? null, rep: pick.rep,
+      tier, ...(gate.tierReason ? { tierReason: gate.tierReason } : {}), ...(formOnly ? { formOnly: true } : {}), leadType: type, rowId: row?.id ?? null, rep: pick.rep,
       ...((lead as { createdAt?: string }).createdAt ? { createdAt: (lead as { createdAt?: string }).createdAt } : {}),
       assignedAt: now.toISOString(), ...timers(row, now), missedBy: [], warned: {}, overrides: 0, calls: [],
       log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped })],
@@ -110,7 +110,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (r?.gate?.outcome !== "pass") continue;
       const at = Date.parse(r.gate.review?.at ?? r.completedAt ?? r.requestedAt);
       if (at < cutoff) { tooOld.add(id); continue; }
-      if (await allocateLead(deps, id, r.gate)) out.assigned++;
+      if (await allocateLead(deps, id, r.gate, r.status === "skipped")) out.assigned++;
     }
   }
   // Open assignments follow the lead: new tier is applied, and a lead that is no longer Ready leaves the queue.
@@ -124,6 +124,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (a.closed || !states.has(a.leadId)) continue;
       const g = states.get(a.leadId)?.gate;
       if (g?.outcome !== "pass") { a.closed = true; a.log.push(ev(deps, { kind: "tier_change", detail: "no longer Ready", ...(g?.reasons?.length ? { reason: g.reasons.join(", ") } : {}) })); continue; }
+      if (states.get(a.leadId)?.status === "skipped") a.formOnly = true; else delete a.formOnly;
       const tier = tierOfPriority(g.priority ?? null) as Tier | null;
       if (tier && tier !== a.tier) { a.log.push(ev(deps, { kind: "tier_change", detail: `${a.tier} → ${tier}`, ...(g.tierReason ? { reason: g.tierReason } : {}) })); a.tier = tier; if (g.tierReason) a.tierReason = g.tierReason; }
     }

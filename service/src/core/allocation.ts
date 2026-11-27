@@ -50,6 +50,8 @@ export interface Assignment {
   company?: string;
   tier: Tier;
   tierReason?: string;
+  /** Tier comes from the form alone: no AI research was run. */
+  formOnly?: boolean;
   leadType: LeadType;
   rowId: string | null;
   /** null = manager queue (everyone in the row was skipped). */

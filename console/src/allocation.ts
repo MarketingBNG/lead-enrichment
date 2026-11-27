@@ -9,7 +9,7 @@ export interface AllocRow { id: string; label: string; tiers: Tier[]; types: str
 export interface AllocConfig { version: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number> }
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }
 export interface Assignment {
-  leadId: string; leadName?: string; company?: string; tier: Tier; tierReason?: string; leadType: string; rowId: string | null; rep: string | null;
+  leadId: string; leadName?: string; company?: string; tier: Tier; tierReason?: string; formOnly?: boolean; leadType: string; rowId: string | null; rep: string | null;
   createdAt?: string; assignedAt: string; slaDueAt: string; reassignAt: string; firstCallAt?: string; outcomePending?: boolean; outcome?: CallOutcome;
   callbackAt?: string; closed?: boolean; missedBy: string[]; overrides: number; zohoOwnerSynced?: string; log: AllocEvent[];
   calls: Array<{ id: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: string }>;

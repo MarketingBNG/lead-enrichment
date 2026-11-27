@@ -3,6 +3,8 @@ import type {
   Clock, CreditProvider, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
 } from "../../ports/index.js";
 
+import { dataHasContact } from "../../enrichment/profile.js";
+
 const clone = <T>(v: T): T => structuredClone(v);
 const newestFirst = (a: EnrichmentRecord, b: EnrichmentRecord) => b.requestedAt.localeCompare(a.requestedAt) || b.id.localeCompare(a.id);
 
@@ -90,7 +92,7 @@ export function createMemoryEnrichmentStore(clock: Clock, ids: IdGen): Enrichmen
       return out;
     },
     async leadsEnrichedInRange(fromIso, toIso) {
-      return new Set([...rows.values()].filter((r) => r.status === "done" && r.completedAt && r.completedAt >= fromIso && r.completedAt < toIso).map((r) => r.zohoLeadId)).size;
+      return new Set([...rows.values()].filter((r) => r.status === "done" && dataHasContact(r.data) && r.completedAt && r.completedAt >= fromIso && r.completedAt < toIso).map((r) => r.zohoLeadId)).size;
     },
     async countByStatus() {
       const out: Record<EnrichmentStatus, number> = { requested: 0, done: 0, not_found: 0, failed: 0 };

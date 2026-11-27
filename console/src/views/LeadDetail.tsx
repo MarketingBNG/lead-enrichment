@@ -8,6 +8,7 @@ import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
   reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
+import { NO_CONTACT_LABEL } from "../researchState";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -427,8 +428,8 @@ function LinkedinRow({ leadId, links, reload }: { leadId: string; links: Linkedi
 /** Why there is no research: passed or held from the form alone (no company to research, or a clear hold). */
 export function noResearchText(latest?: ResearchRecord | null): string {
   if (latest?.status === "skipped" && latest.gate?.outcome === "pass") return latest.gate.matchedSignals?.includes("individual_track")
-    ? "No AI research: there is no company to research. This lead is ready from the form answers only."
-    : "No AI research: ready from the form answers only.";
+    ? "Research skipped: not enough info (no company or website to research). This lead is ready from the form answers only; nothing was researched."
+    : "Research skipped: not enough info. This lead is ready from the form answers only; nothing was researched.";
   if (latest?.status === "skipped" && latest.gate?.outcome === "hold") return "No AI research: held on the form answers (see the reason above), so no credit was spent.";
   if (latest?.status === "requested") return "AI research is running…";
   return "No AI research yet for this lead.";
@@ -557,8 +558,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
     <section aria-labelledby="lead-h">
       <PageHeader id="lead-h" before={back} title={<>{leadName(lead)} <span className="font-normal text-muted-foreground">· {lead.company}</span></>}>
         <UsageWidget usage={usage.data} />
-        {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped" } : undefined)} />}
-        <EnrichmentBadge status={history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
+        {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}
+        <EnrichmentBadge status={history[0]?.status === "requested" ? "requested" : history.some((h) => h.status === "done") ? "done" : history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
         {gateOn && (
           <Button size="sm" variant={gate ? "outline" : "default"} disabled={busy !== null || researching} onClick={() => act("research")}>
             {icon("research", Telescope)}{researching ? "Researching…" : gate ? "Research again" : "Research now"}
@@ -631,7 +632,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               <CardDescription>From Apollo and Clay. Stored in Sales OS, never written to Zoho.</CardDescription>
             </CardHeader>
             <CardContent>
-              {fields.length === 0 ? <Empty>Not enriched yet.</Empty> : (
+              {fields.length === 0 ? <Empty>{history.some((h) => h.status === "done") ? NO_CONTACT_LABEL + ": the providers returned no email, phone or other details." : "Not enriched yet."}</Empty> : (<>
+                {!profile.lastEnrichedAt && <p className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">{NO_CONTACT_LABEL}: the providers gave some details below but no email or phone.</p>}
                 <Table><TableBody>
                   {fields.map(([k, f]) => (
                     <TableRow key={k}>
@@ -645,7 +647,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                     </TableRow>
                   ))}
                 </TableBody></Table>
-              )}
+              </>)}
             </CardContent>
           </Card>
         </TabsContent>
@@ -665,7 +667,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                         <TableCell>{h.reason.replace("_", "-")}</TableCell>
                         <TableCell>
                           <Badge tone={h.status === "done" ? "ok" : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
-                            {h.status === "skipped" ? "title only" : h.status}
+                            {h.status === "skipped" ? "research skipped" : h.status}
                           </Badge>
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                         </TableCell>
@@ -696,8 +698,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                         <TableCell>{PROVIDER_LABEL[h.provider] ?? h.provider}</TableCell>
                         <TableCell>{h.reason.replace("_", "-")}</TableCell>
                         <TableCell>
-                          <Badge tone={h.status === "done" ? "ok" : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
-                            {h.status.replace("_", " ")}
+                          <Badge tone={h.status === "done" ? (h.hasContact === false ? "warn" : "ok") : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
+                            {h.status === "done" && h.hasContact === false ? NO_CONTACT_LABEL : h.status.replace("_", " ")}
                           </Badge>
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                         </TableCell>

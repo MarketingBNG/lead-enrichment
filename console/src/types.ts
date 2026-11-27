@@ -258,6 +258,8 @@ export interface ResearchSummary {
   heldFor?: string[];
   companyDoubt?: boolean;
   individual?: boolean;
+  /** The lead has no company name at all. */
+  noCompany?: boolean;
   dm: DmClass | null; reasons: string[]; researchedAt: string | null; reviewed?: "approve" | "reject" | null;
   triggers?: TriggerType[]; noFinanceHead?: boolean; decisionMakers?: number;
 }
@@ -270,6 +272,8 @@ export type Presence = "yes" | "likely" | "no" | "unknown";
 export interface Overview {
   month: string;
   researched: number; passed: number; held: number; failed: number; researching: number; enrichedLeads: number;
+  /** Of passed / held: judged from the form alone (research skipped, no AI run). */
+  passedFormOnly?: number; heldFormOnly?: number;
   reasons: Array<{ reason: string; count: number }>;
   spend: { aiUsd: number; budgetUsd: number; researchCalls: number; researchCap: number; apolloCredits: number; clayCredits: number };
   accuracy: { pct: number; at: string; sampled: number; wrong: number; checked: number } | null;
@@ -337,6 +341,8 @@ export interface EnrichedField { value: unknown; source: EnrichmentProvider; at:
 export interface EnrichmentHistoryItem {
   id: string; provider: EnrichmentProvider; status: Exclude<EnrichmentStatus, "none">;
   reason: "new" | "backfill" | "on_demand"; requestedBy?: string; requestedAt: string; completedAt?: string; error?: string;
+  /** A finished run that gave an email or phone. A "done" run without one found nothing to call. */
+  hasContact?: boolean;
 }
 export interface LeadDetail {
   lead: LeadRow;

@@ -172,7 +172,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     return {
       month: fromDay.slice(0, 7),
       researched: o.passed + o.held + o.failed,
-      passed: o.passed, held: o.held, failed: o.failed, researching: o.researching,
+      passed: o.passed, passedFormOnly: o.passedFormOnly, held: o.held, heldFormOnly: o.heldFormOnly, failed: o.failed, researching: o.researching,
       enrichedLeads,
       reasons: Object.entries(o.reasons).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
       spend: {

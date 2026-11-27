@@ -5,6 +5,7 @@ import { href } from "../router";
 import type { LeadRow } from "../types";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { leadName, reasonTitle, tierOf, uniqReasons } from "./Leads";
+import { researchSkip, SKIP_SHORT } from "../researchState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -61,6 +62,7 @@ export function HeldPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <a className="font-medium hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
                   {tierOf(l.research?.priority) && <Badge>Tier {tierOf(l.research?.priority)}</Badge>}
+                  {researchSkip(l.research) && <span title={`No AI research was run: ${researchSkip(l.research)!.reason}.`}><Badge tone="warn" className="whitespace-normal">{SKIP_SHORT}</Badge></span>}
                 </div>
                 <div className="break-words text-sm text-muted-foreground">{[l.company || "No company", l.title].filter(Boolean).join(" · ")}</div>
                 <div className="mt-1 flex flex-wrap gap-1.5">

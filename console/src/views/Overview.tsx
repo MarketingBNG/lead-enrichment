@@ -125,6 +125,10 @@ export function OverviewPage({ me }: { me: Me }) {
     tier: (r) => r.tier, company: (r) => r.company, contact: (r) => r.name, dm: (r) => r.decisionMaker?.name,
     why: (r) => (r.trigger ? TRIGGER_LABEL[r.trigger.type] ?? r.trigger.type : undefined),
   });
+  // Leads judged from the form alone had no AI research: they are counted apart so "Researched" and "Ready for sales" only mean researched leads.
+  const skippedReady = d?.passedFormOnly ?? 0, skippedHeld = d?.heldFormOnly ?? 0;
+  const researchedOnly = Math.max(0, (d?.researched ?? 0) - skippedReady - skippedHeld);
+  const passedResearched = Math.max(0, (d?.passed ?? 0) - skippedReady);
   const funnelMax = Math.max(1, d?.researched ?? 0);
   // Codes with the same label (job_seeker, gate:not_job_seeker) are the same leads: show once.
   const reasons = (() => { const m = new Map<string, { reason: string; count: number }>();
@@ -146,9 +150,9 @@ export function OverviewPage({ me }: { me: Me }) {
       {o.loading && !d ? <Loading variant="stats" /> : d && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <BigNumber value={n(d.researched)} label="Researched" hint={d.researching ? `${d.researching} in progress` : "this month"} />
-            <BigNumber value={n(d.passed)} label="Ready for sales" hint="passed every check" tone="ok" />
-            <BigNumber value={n(d.held)} label="Held" hint="no Apollo credits spent" tone="warn" />
+            <BigNumber value={n(researchedOnly)} label="Researched" hint={d.researching ? `${d.researching} in progress` : "this month"} />
+            <BigNumber value={n(passedResearched)} label="Ready for sales" hint={skippedReady ? `researched and fact-checked · ${n(skippedReady)} more ready with research skipped` : "researched and fact-checked"} tone="ok" />
+            <BigNumber value={n(d.held)} label="Held" hint={skippedHeld ? `no Apollo credits spent · ${n(skippedHeld)} held without research` : "no Apollo credits spent"} tone="warn" />
             <BigNumber value={n(d.enrichedLeads)} label="Contacts found" hint="email or phone from Apollo" />
           </div>
 
@@ -158,7 +162,7 @@ export function OverviewPage({ me }: { me: Me }) {
                 Ready to call
                 <Button size="sm" variant="ghost" onClick={() => navigate("/leads", { gate: "pass" })}>View all <ArrowRight /></Button>
               </CardTitle>
-              <CardDescription>Best leads this month that passed research and the fact check. Click one to see everything we found.</CardDescription>
+              <CardDescription>Best researched leads this month that passed research and the fact check. Leads with research skipped are not listed here. Click one to see everything we found.</CardDescription>
             </CardHeader>
             <CardContent>
               {d.ready.length === 0 ? <Empty>No leads have passed yet this month.</Empty> : (
@@ -198,10 +202,11 @@ export function OverviewPage({ me }: { me: Me }) {
               </CardHeader>
               <CardContent>
                 <Table><TableBody>
-                  <FunnelRow label="Researched" value={d.researched} max={funnelMax} note="company and contact checked" />
-                  <FunnelRow label="Ready for sales" value={d.passed} max={funnelMax} note="passed and fact-checked" />
+                  <FunnelRow label="Researched" value={researchedOnly} max={funnelMax} note="company and contact checked" />
+                  <FunnelRow label="Ready for sales" value={passedResearched} max={funnelMax} note="researched, passed and fact-checked" />
+                  {skippedReady > 0 && <FunnelRow label="Ready, research skipped" value={skippedReady} max={funnelMax} note="not enough info to research; judged from the form only" />}
                   <FunnelRow label="Contacts found" value={d.enrichedLeads} max={funnelMax} note="Apollo returned details" />
-                  <FunnelRow label="Held" value={d.held} max={funnelMax} note="see reasons" />
+                  <FunnelRow label="Held" value={d.held} max={funnelMax} note={skippedHeld ? `see reasons · ${n(skippedHeld)} held without research` : "see reasons"} />
                 </TableBody></Table>
               </CardContent>
             </Card>

@@ -94,7 +94,7 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
     },
     async overview(fromIso, toIso, topLimit) {
       const inRange = [...rows.values()].filter((r) => r.requestedAt >= fromIso && r.requestedAt < toIso);
-      const out = { passed: 0, held: 0, failed: 0, researching: 0, reasons: {} as Record<string, number>, usage: [] as Array<import("../../ports/index.js").LlmUsage & { model: string }>, topPassed: [] as ResearchRecord[] };
+      const out = { passed: 0, held: 0, failed: 0, researching: 0, passedFormOnly: 0, heldFormOnly: 0, reasons: {} as Record<string, number>, usage: [] as Array<import("../../ports/index.js").LlmUsage & { model: string }>, topPassed: [] as ResearchRecord[] };
       const byModel = new Map<string, import("../../ports/index.js").LlmUsage & { model: string }>();
       const latest = new Map<string, ResearchRecord>();
       for (const r of inRange) { const p = latest.get(r.zohoLeadId); if (!p || r.requestedAt >= p.requestedAt) latest.set(r.zohoLeadId, r); }
@@ -102,8 +102,8 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
         const isLatest = latest.get(r.zohoLeadId) === r; // a re-run must not count a lead twice; usage still counts every run
         if (!isLatest) { /* counts skip older runs */ }
         else if (r.status === "requested") out.researching++;
-        else if (r.gate?.outcome === "pass") out.passed++;
-        else if (r.gate?.outcome === "hold") { out.held++; for (const x of r.gate.reasons) out.reasons[x] = (out.reasons[x] ?? 0) + 1; }
+        else if (r.gate?.outcome === "pass") { out.passed++; if (r.status === "skipped") out.passedFormOnly++; }
+        else if (r.gate?.outcome === "hold") { out.held++; if (r.status === "skipped") out.heldFormOnly++; for (const x of r.gate.reasons) out.reasons[x] = (out.reasons[x] ?? 0) + 1; }
         else if (r.status === "failed") out.failed++;
         if (r.usage) {
           const m = r.usage.model ?? r.model ?? "unknown";

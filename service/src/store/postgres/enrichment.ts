@@ -3,6 +3,8 @@ import type {
   Clock, CreditProvider, EnrichmentProvider, EnrichmentReason, EnrichmentRecord, EnrichmentStatus, EnrichmentStore, IdGen,
 } from "../../ports/index.js";
 import { iso } from "../shared.js";
+import { dataHasContact } from "../../enrichment/profile.js";
+import type { EnrichmentData } from "../../ports/index.js";
 import { j, raw, type Db, type Row } from "./pool.js";
 
 function toRecord(r: Row): EnrichmentRecord {
@@ -94,10 +96,11 @@ export function createPgEnrichmentStore(db: Db, clock: Clock, ids: IdGen): Enric
       return out;
     },
     async leadsEnrichedInRange(fromIso, toIso) {
+      // Only runs that gave an email or phone count as "contacts found" (a done run with nothing to call is not).
       const r = await db.enrichments.findMany({
-        where: { status: "done", completed_at: { gte: new Date(fromIso), lt: new Date(toIso) } }, distinct: ["zoho_lead_id"], select: { zoho_lead_id: true },
+        where: { status: "done", completed_at: { gte: new Date(fromIso), lt: new Date(toIso) } }, select: { zoho_lead_id: true, data: true },
       });
-      return r.length;
+      return new Set(r.filter((x) => dataHasContact(x.data as Partial<EnrichmentData> | null)).map((x) => x.zoho_lead_id)).size;
     },
     async countByStatus() {
       const out: Record<EnrichmentStatus, number> = { requested: 0, done: 0, not_found: 0, failed: 0 };
