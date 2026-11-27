@@ -183,6 +183,20 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         return r ? toReview(r) : null;
       },
       async supersede(id) { await db.review_items.updateMany({ where: { id, status: "pending" }, data: { status: "superseded" } }); },
+      async countByKind(f) {
+        const g = await db.review_items.groupBy({
+          by: ["kind"], _count: { _all: true },
+          where: { ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : {}) },
+        });
+        return Object.fromEntries(g.map((x) => [x.kind, x._count._all]));
+      },
+      async dismissUnlinkedCalls(d) {
+        return exec(
+          `UPDATE review_items SET status = 'rejected', decided_at = $1::timestamptz, decided_by = $2, decision_note = $3
+            WHERE status = 'pending' AND kind = 'lead_quality' AND record_type = 'conversation' AND title LIKE 'Unlinked call%'
+              AND (payload->'candidates' IS NULL OR payload->'candidates' = '[]'::jsonb)`,
+          now().toISOString(), d.by, d.note ?? null);
+      },
     },
 
     sends: {

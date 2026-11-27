@@ -49,6 +49,9 @@ export function OpsPage() {
           ))}
         </div>
       )}
+      {s.data?.leadMirrorConverted && !s.data.leadMirrorConverted.ok && (
+        <Alert variant="destructive" className="mb-4"><AlertDescription>{s.data.leadMirrorConverted.message}</AlertDescription></Alert>
+      )}
       {s.data && (
         <Card className="mb-4" aria-labelledby="ebs-h" role="region">
           <CardHeader><CardTitle id="ebs-h">Events by status</CardTitle></CardHeader>

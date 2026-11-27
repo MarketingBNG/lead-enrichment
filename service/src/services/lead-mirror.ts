@@ -7,6 +7,8 @@
  *     until then the Leads page keeps reading Zoho live.
  *  2. After that: incremental. Leads modified since the newest Modified_Time already copied (minus a few minutes of overlap).
  *  3. Once a day (reconcileHours): a full pass that re-reads every lead and removes the copies that Zoho no longer has.
+ *  Zoho COQL hides converted leads unless Converted__s is in the where clause, so every pass above is followed by a second read for
+ *  Converted__s = true (paged by Modified_Time; incremental, and from the start in the full pass). It upserts them with converted=true.
  *
  * Safe with two instances: upserts are idempotent, an older read never overwrites a newer one (modifiedAt guard), and a full
  * pass only removes a row that no sync touched since the pass began AND that Zoho no longer returns when asked for it by id
@@ -34,6 +36,10 @@ export interface MirrorState {
   lastReconcileAttemptAt?: string;
   lastReconcileDeleted?: number;
   lastError?: string;
+  /** Newest Modified_Time copied by the converted-leads pass (Zoho hides converted leads from the normal read). Unset = never run. */
+  convertedCursor?: string;
+  /** Set when the converted-leads pass failed last time; cleared by the next success. */
+  convertedError?: string;
   /**
    * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
    * Leads page reads Zoho live until a full pass completes without that problem.
@@ -90,7 +96,7 @@ type Key = "created" | "modified";
  */
 async function readAll(
   deps: MirrorDeps & Pick<Deps, "crm">, key: Key, after: string | undefined,
-  onBatch: (items: ListedLead[]) => Promise<void>, onWindow?: (after: string) => Promise<void>,
+  onBatch: (items: ListedLead[]) => Promise<void>, onWindow?: (after: string) => Promise<void>, extra: Partial<ListLeadsOptions> = {},
 ): Promise<{ read: number; newestModified: string | null; forcedSteps: number }> {
   const cfg = deps.config.enrichment.leadMirror;
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
@@ -108,7 +114,7 @@ async function readAll(
     for (let page = 0; page < cfg.windowPages; page++) {
       const r = await list({
         order: key === "created" ? "created_asc" : "modified_asc", cursor: String(offset), limit: cfg.pageSize,
-        ...(after ? (key === "created" ? { createdAfter: after } : { modifiedAfter: after }) : {}),
+        ...extra, ...(after ? (key === "created" ? { createdAfter: after } : { modifiedAfter: after }) : {}),
       });
       if (r.items.length) {
         await onBatch(r.items);
@@ -132,6 +138,46 @@ async function readAll(
     after = next;
     await onWindow?.(after);
   }
+}
+
+/**
+ * Brings converted leads into the copy (read-only: a COQL read with Converted__s = true). Incremental from convertedCursor, or from
+ * the start when `full` or when it has never run. Returns false when it failed (recorded in state.convertedError; the caller decides
+ * what that blocks).
+ */
+async function convertedPass(
+  deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorState, upsert: (items: ListedLead[]) => Promise<void>, full: boolean,
+): Promise<{ ok: boolean; read: number; forcedSteps: number }> {
+  const cfg = deps.config.enrichment.leadMirror;
+  try {
+    const from = !full && state.convertedCursor
+      ? new Date(Date.parse(state.convertedCursor) - cfg.overlapMinutes * 60_000).toISOString() : undefined;
+    const r = await readAll(deps, "modified", from, upsert, undefined, { onlyConverted: true });
+    if (r.newestModified && (!state.convertedCursor || r.newestModified > state.convertedCursor)) state.convertedCursor = r.newestModified;
+    // Nothing converted at all: still mark the pass as done (an empty cursor would re-read from the start every tick).
+    state.convertedCursor ??= deps.clock.now().toISOString();
+    delete state.convertedError;
+    return { ok: true, read: r.read, forcedSteps: r.forcedSteps };
+  } catch (err) {
+    state.convertedError = err instanceof Error ? err.message : String(err);
+    deps.log.error({ err: state.convertedError }, "lead mirror: converted-leads pass failed");
+    return { ok: false, read: 0, forcedSteps: 0 };
+  }
+}
+
+export interface ConvertedCheck { ok: boolean; mirrorReady: boolean; converted: number; total: number; message: string | null }
+
+/** Ops check: the lead mirror is in use but holds no converted lead, so conversion numbers cannot be trusted. */
+export async function convertedMirrorCheck(deps: MirrorDeps): Promise<ConvertedCheck> {
+  const store = deps.stores.leadMirror;
+  if (!deps.config.enrichment.leadMirror.enabled || !store) return { ok: true, mirrorReady: false, converted: 0, total: 0, message: null };
+  const s = await readMirrorState(deps);
+  const [converted, total] = [await store.countConverted(), await store.count()];
+  if (!s.fullLoadCompletedAt || total === 0) return { ok: true, mirrorReady: false, converted, total, message: null };
+  if (converted === 0) {
+    return { ok: false, mirrorReady: true, converted, total, message: `Lead mirror has 0 converted leads out of ${total}: the converted-leads read is not bringing any in${s.convertedError ? ` (${s.convertedError})` : ""}.` };
+  }
+  return { ok: !s.convertedError, mirrorReady: true, converted, total, message: s.convertedError ? `Converted-leads read failed: ${s.convertedError}` : null };
 }
 
 export interface MirrorSyncResult { mode: "disabled" | "initial" | "incremental"; read: number; reconciled: boolean; deleted: number }
@@ -163,9 +209,12 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       state.lastReconcileAt = new Date(deps.clock.now().getTime() - (cfg.reconcileHours - firstPassHours) * 3_600_000).toISOString();
       if (r.forcedSteps > 0) state.incomplete = FORCED(r.forcedSteps); else delete state.incomplete;
       delete state.lastError;
+      // Converted leads right away (not at the next tick), so the Ops check does not flag a mirror that is simply new.
+      const conv = await convertedPass(deps, state, upsert, true);
+      if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
       await writeState(deps, state);
-      deps.log.info({ leads: r.read }, "lead mirror: first full load complete");
-      return { mode: "initial", read: r.read, reconciled: false, deleted: 0 };
+      deps.log.info({ leads: r.read, converted: conv.read }, "lead mirror: first full load complete");
+      return { mode: "initial", read: r.read + conv.read, reconciled: false, deleted: 0 };
     }
 
     // Incremental: everything modified since the newest Modified_Time copied (minus the overlap).
@@ -178,6 +227,11 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     if (inc.forcedSteps > 0) state.incomplete = FORCED(inc.forcedSteps);
     await writeState(deps, state);
     let read = inc.read, deleted = 0, reconciled = false;
+    // Converted leads (hidden from the reads above). A failure here is recorded but does not stop the rest of the sync.
+    const conv = await convertedPass(deps, state, upsert, false);
+    read += conv.read;
+    if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
+    await writeState(deps, state);
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);
     // a pass that fails is retried after reconcileRetryMinutes, not at every tick (it re-reads every lead).
@@ -189,6 +243,11 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       await writeState(deps, state);
       const full = await readAll(deps, "created", undefined, upsert);
       read += full.read;
+      // Converted leads too, from the start: they are never returned by the read above, so without this they would look "stale" here.
+      const convFull = await convertedPass(deps, state, upsert, true);
+      read += convFull.read;
+      if (!convFull.ok) throw new Error(`full pass stopped before removing anything: converted-leads read failed (${state.convertedError})`);
+      full.forcedSteps += convFull.forcedSteps;
       const stale = await store.countStale(passStart);
       const total = await store.count();
       if (stale > Math.max(25, total * cfg.maxDeleteShare)) {
@@ -214,6 +273,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
         state.lastError = `full pass: ${state.incomplete}`;
         deps.log.error({ forcedSteps: full.forcedSteps }, "lead mirror: the Leads page reads Zoho live because some leads cannot be read in time order (too many on one second)");
       } else delete state.incomplete;
+      if (await store.countConverted() === 0) deps.log.warn({ total }, "lead mirror: no converted leads after a full pass (conversion numbers are not available)");
       state.lastReconcileAt = nowIso();
       state.lastReconcileDeleted = deleted;
       reconciled = true;

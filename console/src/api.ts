@@ -51,6 +51,11 @@ export const api = {
   setUserRole: (email: string, role: Role) => request<unknown>("PUT", `/sapi/admin/users/${enc(email)}`, { role }),
   removeUser: (email: string) => request<unknown>("DELETE", `/sapi/admin/users/${enc(email)}`),
 
+  /** Exact pending counts (no 500 cap): total and per kind. */
+  reviewCounts: (q: { mine?: boolean } = {}) =>
+    request<{ count: number; byKind: Partial<Record<ReviewKind, number>> }>("GET", `/sapi/reviews/count?status=pending${q.mine ? "&mine=1" : ""}`),
+  /** Manager / ops: reject every pending "Unlinked call" with no candidate record. */
+  dismissUnlinkedCalls: () => request<{ dismissed: number }>("POST", "/sapi/reviews/dismiss-unlinked"),
   listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number } = {}) => {
     const p = new URLSearchParams();
     if (q.kind) p.set("kind", q.kind);

@@ -2,7 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { currentMonthIst, monthBounds, salesReport } from "../../services/sales-report.js";
+import { currentMonthIst, monthBounds, ownerWorkload, salesReport } from "../../services/sales-report.js";
 
 export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -11,4 +11,6 @@ export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
     if (!monthBounds(month)) throw new HttpError(400, "invalid_month", { message: "Month must look like 2026-11." });
     return salesReport(deps, month, req.query.fresh === "1");
   });
+  /** Open leads per owner from the lead mirror (managers and ops admins only). */
+  api.get<{ Querystring: { fresh?: string } }>("/owner-workload", { preHandler: requireRole("manager", "ops_admin") }, async (req) => ownerWorkload(deps, req.query.fresh === "1"));
 }

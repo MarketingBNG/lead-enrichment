@@ -49,6 +49,8 @@ export function leadMirrorContract(name: string, make: MakeStores): void {
       expect((await ids({ excludeStatuses: ["Dead Lead", "Not Reachable"] })).sort()).toEqual(["A", "C"]);
       expect((await ids({ includeStatuses: ["Untouched Lead"] })).sort()).toEqual(["A", "C"]);
       expect((await ids({ excludeConverted: true })).sort()).toEqual(["A", "B", "D"]);
+      expect(await ids({ onlyConverted: true })).toEqual(["C"]);
+      expect(await s.leadMirror!.countConverted()).toBe(1);
       expect((await ids({ ownerId: "u1" })).sort()).toEqual(["A", "C"]);
       expect((await ids({ ids: ["A", "D", "nope"] })).sort()).toEqual(["A", "D"]);
       expect(await ids({ ids: [] })).toEqual([]);

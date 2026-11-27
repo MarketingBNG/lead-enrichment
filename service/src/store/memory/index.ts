@@ -130,6 +130,26 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         const r = reviews.get(id);
         if (r && r.status === "pending") r.status = "superseded";
       },
+      async countByKind(f) {
+        const out: Record<string, number> = {};
+        for (const r of reviews.values()) {
+          if ((f.status !== undefined && r.status !== f.status) || (f.assigneeId !== undefined && r.assigneeId !== f.assigneeId)) continue;
+          out[r.kind] = (out[r.kind] ?? 0) + 1;
+        }
+        return out;
+      },
+      async dismissUnlinkedCalls(d) {
+        let n = 0;
+        for (const r of reviews.values()) {
+          const cands = (r.payload as { candidates?: unknown }).candidates;
+          if (r.status !== "pending" || r.kind !== "lead_quality" || r.record.type !== "conversation" || !r.title.startsWith("Unlinked call")) continue;
+          if (Array.isArray(cands) && cands.length > 0) continue;
+          r.status = "rejected"; r.decidedAt = now(); r.decidedBy = d.by;
+          if (d.note !== undefined) r.decisionNote = d.note;
+          n++;
+        }
+        return n;
+      },
     },
 
     sends: {

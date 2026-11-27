@@ -76,8 +76,8 @@ function usePendingCount(me: Me | null | undefined, section: string): number | u
   useEffect(() => {
     if (!me) return;
     let live = true;
-    api.listReviews({ status: "pending", mine: me.role === "salesperson", limit: 500 })
-      .then((r) => { if (live) setN(r.length); }, () => { if (live) setN(undefined); });
+    api.reviewCounts({ mine: me.role === "salesperson" })
+      .then((r) => { if (live) setN(r.count); }, () => { if (live) setN(undefined); });
     return () => { live = false; };
   }, [me, section]);
   return n;

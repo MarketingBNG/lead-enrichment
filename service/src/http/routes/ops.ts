@@ -4,6 +4,7 @@ import { rate } from "../../core/index.js";
 import { keysForTask, KeyState, llmKeyDefs } from "../../adapters/llm/keys.js";
 import type { Deps } from "../../deps.js";
 import { EventStatus } from "../../schemas/events.js";
+import { convertedMirrorCheck } from "../../services/lead-mirror.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 
@@ -54,6 +55,8 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
       backlog: byStatus.received + byStatus.processing + byStatus.failed,
       duplicateRate: rate(byStatus.skipped_duplicate, total),
       errorRate: rate(byStatus.failed + byStatus.dead_lettered, total),
+      /** Flags a lead mirror that holds no converted leads (conversion numbers would read 0%). */
+      leadMirrorConverted: await convertedMirrorCheck(deps),
     };
   });
 }

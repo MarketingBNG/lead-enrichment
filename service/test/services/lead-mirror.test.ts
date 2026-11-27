@@ -6,7 +6,7 @@ import { SESSION_COOKIE } from "../../src/http/session.js";
 import { OverlayCrm } from "../../src/adapters/overlay/index.js";
 import type { GateResult } from "../../src/core/gate.js";
 import type { Deps } from "../../src/deps.js";
-import { leadMirrorSync, mirrorReady, readMirrorState } from "../../src/services/lead-mirror.js";
+import { convertedMirrorCheck, leadMirrorSync, mirrorReady, readMirrorState } from "../../src/services/lead-mirror.js";
 
 const HOUR = 3_600_000;
 const BASE = Date.parse("2026-03-01T00:00:00Z");
@@ -302,6 +302,7 @@ describe("Leads route: mirror vs live Zoho", () => {
   it("lists give the same leads in the same order for every filter, sort and tab", async () => {
     const t = await dataset();
     await leadMirrorSync(t.deps);
+    t.crm.hideConverted = true; // live Zoho hides converted leads; the mirror holds them but the Leads page must hide them too
     const queries = [
       "", "?sort=oldest", "?search=acme", "?search=P01", "?search=GMAIL", "?status=Not%20Reachable", "?owner=rep_1", "?from=2026-01-10&to=2026-01-20",
       "?gate=pass", "?gate=hold", "?gate=none", "?gate=stale", "?gate=pending", "?gate=todo", "?gate=review", "?tier=A", "?tier=B&gate=pass", "?tier=C",
@@ -326,6 +327,7 @@ describe("Leads route: mirror vs live Zoho", () => {
   it("tab counts are identical for the same filters", async () => {
     const t = await dataset();
     await leadMirrorSync(t.deps);
+    t.crm.hideConverted = true; // live Zoho hides converted leads; the mirror holds them but the Leads page must hide them too
     for (const qs of ["", "&from=2026-01-10&to=2026-02-20", "&owner=rep_1", "&search=acme", "&status=Not%20Reachable", "&service=tax_accounting",
       "&source=referral", "&tier=A", "&enriched=yes", "&enriched=no", "&followup=due", "&gate=pass"]) {
       const live = await t.get(t.liveApp, `?counts=1${qs}`);
@@ -333,7 +335,7 @@ describe("Leads route: mirror vs live Zoho", () => {
       expect(mirror, qs).toEqual(live);
     }
     const c = (await t.get(t.mirrorApp, "?counts=1")).counts;
-    expect(c.all).toBe(N);
+    expect(c.all).toBe(N - Math.ceil(N / 11)); // converted leads (every 11th) are hidden
     expect(c.pass + c.hold + c.pending + c.none).toBeGreaterThan(0);
   });
 
@@ -402,5 +404,60 @@ describe("Leads route: mirror vs live Zoho", () => {
     // a lead patched locally is excluded when ONLY the patch says converted: the pass tab drops it
     await overlay.updateLead("B", { converted: true });
     expect((await app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts.pass).toBe(0);
+  });
+});
+
+describe("converted leads in the mirror", () => {
+  it("copies converted leads (hidden from the normal Zoho read) incrementally and in the full pass, and never removes them as stale", async () => {
+    const t = setup({ mirror: { pageSize: 2, windowPages: 2 } });
+    t.crm.hideConverted = true; // like Zoho COQL
+    t.lead("A"); t.lead("B"); t.lead("C", { converted: true });
+    await leadMirrorSync(t.deps); // first load: the normal read does not see C, the converted read brings it in
+    expect(await t.mirrorIds()).toEqual(["A", "B", "C"]);
+    expect(await t.deps.stores.leadMirror!.countConverted()).toBe(1);
+    expect((await t.deps.stores.leadMirror!.query({ limit: 5, onlyConverted: true })).items.map((l) => l.id)).toEqual(["C"]);
+    // A converts in Zoho (Modified_Time moves): the incremental converted read brings the flag in
+    t.clock.advance(5 * 60_000);
+    t.crm.leads.set("A", { ...t.crm.leads.get("A")!, converted: true, modifiedAt: t.clock.now().toISOString() });
+    await leadMirrorSync(t.deps);
+    expect(await t.deps.stores.leadMirror!.countConverted()).toBe(2);
+    // the daily full pass keeps converted leads (they are not "stale")
+    t.clock.advance(25 * HOUR);
+    const r = await leadMirrorSync(t.deps);
+    expect(r).toMatchObject({ reconciled: true, deleted: 0 });
+    expect(await t.mirrorIds()).toEqual(["A", "B", "C"]);
+    expect(await t.deps.stores.leadMirror!.countConverted()).toBe(2);
+    expect(await convertedMirrorCheck(t.deps)).toMatchObject({ ok: true, converted: 2 });
+  });
+
+  it("a failing converted read is recorded and does not stop the normal sync; the full pass removes nothing until it works", async () => {
+    const t = setup();
+    t.lead("A"); t.lead("B");
+    await leadMirrorSync(t.deps);
+    const real = t.crm.listLeads.bind(t.crm);
+    t.crm.listLeads = async (o) => { if (o.onlyConverted) throw new Error("coql converted down"); return real(o); };
+    t.crm.leads.delete("B");
+    t.clock.advance(25 * HOUR);
+    await expect(leadMirrorSync(t.deps)).rejects.toThrow(/converted-leads read failed/);
+    expect(await t.mirrorIds()).toEqual(["A", "B"]);
+    expect((await readMirrorState(t.deps)).convertedError).toMatch(/coql converted down/);
+    t.crm.listLeads = real;
+    t.clock.advance(65 * 60_000);
+    expect(await leadMirrorSync(t.deps)).toMatchObject({ reconciled: true, deleted: 1 });
+    expect((await readMirrorState(t.deps)).convertedError).toBeUndefined();
+  });
+
+  it("Ops check flags a ready mirror with zero converted leads", async () => {
+    const t = setup();
+    t.lead("A"); t.lead("B");
+    expect(await convertedMirrorCheck(t.deps)).toMatchObject({ ok: true, mirrorReady: false });
+    await leadMirrorSync(t.deps);
+    const c = await convertedMirrorCheck(t.deps);
+    expect(c).toMatchObject({ ok: false, mirrorReady: true, converted: 0, total: 2 });
+    expect(c.message).toMatch(/0 converted leads out of 2/);
+    t.lead("C", { converted: true, modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(20_000);
+    await leadMirrorSync(t.deps);
+    expect((await convertedMirrorCheck(t.deps)).ok).toBe(true);
   });
 });

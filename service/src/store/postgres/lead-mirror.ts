@@ -42,6 +42,7 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       if (o.excludeStatuses?.length) where.push(`(status IS NULL OR status <> ALL(${list(o.excludeStatuses)}))`);
       if (o.includeStatuses?.length) where.push(`(status IS NULL OR status = ANY(${list(o.includeStatuses)}))`);
       if (o.excludeConverted) where.push("converted = false");
+      if (o.onlyConverted) where.push("converted = true");
       if (o.ownerId) where.push(`owner_id = ${p(o.ownerId)}`);
       if (o.ids) where.push(`id = ANY(${list(o.ids)})`);
       if (o.createdAfter) where.push(`created_at > ${p(new Date(o.createdAfter).toISOString(), "::timestamptz")}`);
@@ -68,7 +69,17 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       return { items: (more ? got.slice(0, limit) : got).map((r) => r.data as ListedLead), nextCursor: more ? String(offset + limit) : null };
     },
 
+    async byPhoneDigits(digits) {
+      const want = [...new Set(digits.map((d) => d.replace(/\D/g, "").slice(-10)).filter((d) => d.length === 10))];
+      if (!want.length) return [];
+      const got = await rows<Row>(
+        `SELECT data FROM zoho_leads
+          WHERE right(regexp_replace(coalesce(data->>'phone', ''), '[^0-9]', '', 'g'), 10) = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))
+          ORDER BY created_at DESC NULLS LAST LIMIT 20`, JSON.stringify(want));
+      return got.map((r) => r.data as ListedLead);
+    },
     async count() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads"))[0]!.n); },
+    async countConverted() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE converted = true"))[0]!.n); },
     async countStale(beforeIso) { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads WHERE synced_at < $1::timestamptz", beforeIso))[0]!.n); },
     async staleIds(beforeIso, limit) {
       return (await rows<Row>("SELECT id FROM zoho_leads WHERE synced_at < $1::timestamptz ORDER BY id LIMIT $2::int", beforeIso, Math.max(Math.trunc(limit) || 1, 1))).map((r) => String(r.id));

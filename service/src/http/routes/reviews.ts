@@ -2,6 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import { ReviewKind, ReviewStatus, type ReviewItem } from "../../schemas/review.js";
 import type { Deps } from "../../deps.js";
+import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { assertReviewAccess, isSalesperson, loadRecord, ownerKey, user } from "./access.js";
 
@@ -46,6 +47,25 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
     const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, limit });
     return items.map((i) => redactTranscript(deps, user(req).role, i));
+  });
+
+  /** Exact counts (no 500 cap) for the nav badge and tab counts. Same scope as the list: salespeople see only their own. */
+  api.get<{ Querystring: ListQuery }>("/reviews/count", async (req) => {
+    const q = req.query;
+    const status = ReviewStatus.safeParse(q.status ?? "pending");
+    if (!status.success) throw new HttpError(400, "invalid status");
+    const mine = q.mine === "1" || q.mine === "true";
+    const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
+    const byKind = await deps.stores.reviews.countByKind({ status: status.data, assigneeId });
+    return { count: Object.values(byKind).reduce<number>((a, n) => a + (n ?? 0), 0), byKind };
+  });
+
+  /** Managers / ops: reject every pending "Unlinked call" item that has no candidate record. A user action, never run automatically. */
+  api.post("/reviews/dismiss-unlinked", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const u = user(req);
+    const dismissed = await deps.stores.reviews.dismissUnlinkedCalls({ by: ownerKey(u), note: "Dismissed in bulk: unlinked call" });
+    deps.log.info({ by: ownerKey(u), dismissed }, "dismissed unlinked call reviews");
+    return { dismissed };
   });
 
   api.get<{ Params: { id: string } }>("/reviews/:id", async (req) => {

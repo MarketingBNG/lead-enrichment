@@ -88,6 +88,70 @@ describe("sales report", () => {
     await t.deps.stores.kv.set("alloc:assignments", "{}");
     const nocalls = (await t.app.inject({ method: "GET", url: "/api/sales-report?month=2026-03&fresh=1", cookies: await t.login("mgr_1") })).json();
     expect(nocalls.reps.every((x: { avgMinToFirstCall: number | null }) => x.avgMinToFirstCall === null)).toBe(true);
-    expect(nocalls.hints.calls).toMatch(/No calls/);
+    expect(nocalls.allocationEnabled).toBe(false); // off: the page explains it with a banner instead of "No calls"
+    expect(nocalls.hints.calls).toBeNull();
+    const { loadConfig, saveConfig } = await import("../../src/services/allocation.js");
+    await saveConfig(t.deps, { ...(await loadConfig(t.deps)), enabled: true });
+    const on = (await t.app.inject({ method: "GET", url: "/api/sales-report?month=2026-03&fresh=1", cookies: await t.login("mgr_1") })).json();
+    expect(on.allocationEnabled).toBe(true);
+    expect(on.hints.calls).toMatch(/No calls/);
+  });
+
+  it("owner workload: open, untouched, untouched over 7 days and follow-ups due per owner (managers only)", async () => {
+    const t = await setup();
+    const day = 86_400_000, now = t.deps.clock.now().getTime();
+    const ago = (d: number) => new Date(now - d * day).toISOString();
+    const add = (id: string, o: { owner?: string; status: string; at: string; converted?: boolean; next?: string }) =>
+      t.crm.addLead({ id, lastName: id, company: id, ownerId: o.owner, rawStatus: o.status, createdAt: o.at, converted: o.converted ?? false, nextActionAt: o.next, modifiedAt: "2026-03-11T00:00:00.000Z" } as never);
+    add("W1", { owner: "rep_1", status: "Untouched Lead", at: ago(10) });
+    add("W2", { owner: "rep_1", status: "Untouched Lead", at: ago(2) });
+    add("W3", { owner: "rep_1", status: "Follow-up", at: ago(20), next: ago(1) });
+    add("W4", { owner: "rep_1", status: "Follow-up", at: ago(20), next: new Date(now + 3 * day).toISOString() }); // not due yet
+    add("W5", { owner: "rep_1", status: "Dead Lead", at: ago(30) }); // closed: not counted
+    add("W6", { owner: "rep_2", status: "Untouched Lead", at: ago(9), converted: true }); // converted: not counted
+    add("W7", { status: "Not Reachable", at: ago(5) }); // no owner
+    const mgr = await t.login("mgr_1");
+    expect((await t.app.inject({ method: "GET", url: "/api/owner-workload", cookies: await t.login("rep_1") })).statusCode).toBe(403);
+    // Mirror not ready yet: nothing to count, and no totals pretending otherwise.
+    const before = (await t.app.inject({ method: "GET", url: "/api/owner-workload?fresh=1", cookies: mgr })).json();
+    expect(before).toMatchObject({ available: false, rows: [], allocationEnabled: false });
+    const { leadMirrorSync } = await import("../../src/services/lead-mirror.js");
+    await leadMirrorSync(t.deps);
+    const r = (await t.app.inject({ method: "GET", url: "/api/owner-workload?fresh=1", cookies: mgr })).json();
+    expect(r.available).toBe(true);
+    const one = r.rows.find((x: { owner: string }) => x.owner === "rep_1");
+    expect(one).toMatchObject({ name: "Riya Rep", untouched: 2, untouchedOver7d: 1, followUpsDue: 1 });
+    expect(one.open).toBeGreaterThanOrEqual(4);
+    expect(r.rows.find((x: { owner: string }) => x.owner === "unassigned")).toMatchObject({ name: "No owner", open: 1 });
+    expect(r.rows[0].owner).toBe("rep_1"); // most untouched-over-7-days first
+  });
+
+  it("says conversion data is not available (not 0%) while no converted lead has been copied", async () => {
+    const t = await setup();
+    const { leadMirrorSync } = await import("../../src/services/lead-mirror.js");
+    for (const l of [...t.crm.leads.values()]) t.crm.leads.set(l.id, { ...l, converted: false });
+    await leadMirrorSync(t.deps); // mirror ready, zero converted
+    const get = async () => (await t.app.inject({ method: "GET", url: "/api/sales-report?month=2026-03&fresh=1", cookies: await t.login("mgr_1") })).json();
+    const r = await get();
+    expect(r.source).toBe("mirror");
+    expect(r.conversionAvailable).toBe(false);
+    expect(r.tierFlag).toBeNull();
+    expect(r.hints.deals).toMatch(/not available yet/i);
+    t.crm.leads.set("A0", { ...t.crm.leads.get("A0")!, converted: true, modifiedAt: "2026-03-11T00:00:00.000Z" });
+    t.clock.advance(20_000);
+    await leadMirrorSync(t.deps);
+    expect((await get()).conversionAvailable).toBe(true);
+  });
+
+  it("the Leads list and tab counts hide converted leads even when the mirror holds them", async () => {
+    const t = await setup();
+    const { leadMirrorSync } = await import("../../src/services/lead-mirror.js");
+    await leadMirrorSync(t.deps);
+    const cookies = await t.login("mgr_1");
+    const list = (await t.app.inject({ method: "GET", url: "/api/leads", cookies })).json();
+    const ids = list.items.map((i: { id: string }) => i.id);
+    expect(ids).toContain("A1");
+    for (const c of ["A0", "B0", "B1", "B2", "OLD"]) expect(ids).not.toContain(c);
+    expect(await t.deps.stores.leadMirror!.countConverted()).toBeGreaterThan(0); // the mirror still holds them (the sales report needs them)
   });
 });

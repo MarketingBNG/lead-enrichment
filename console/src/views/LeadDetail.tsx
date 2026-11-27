@@ -9,6 +9,7 @@ import {
   reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
+import { bestContact, ContactActions } from "../contact";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +17,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort } from "@/components/ui/sort-head";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+/** Plain words for what the decision-maker verdict rests on (gate.dmBasis). */
+const DM_BASIS: Record<NonNullable<GateResult["dmBasis"]>, string> = {
+  title: "Job title in Zoho is a decision-maker title",
+  research: "Web research found they own or lead the company",
+  both: "Job title and web research agree",
+  apollo_title: "Apollo's title for this person is a decision-maker title",
+  own_domain_email: "Writes from a personal mailbox on the company's own domain, at a small company (size known)",
+  individual: "The person is the buyer (no company)",
+  referral_partner: "Referral partner: no decision-maker check needed",
+  influencer: "Role is clear: an influencer, not the final buyer",
+  not_decision_maker: "Role is clear: not a decision maker",
+  unverified: "Not confirmed as a decision maker (title missing or unclear, and research could not confirm it)",
+};
 
 const ZOHO_FIELDS: [string, string][] = [
   ["company", "Company"], ["title", "Title"], ["email", "Email"], ["phone", "Phone"], ["linkedinUrl", "LinkedIn"],
@@ -65,6 +80,12 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
               <TableHead scope="row" className={rowHead}>Contact</TableHead>
               <TableCell>{gate.matchedSignals.includes("individual_track") ? "The person is the buyer (no company)" : <>{DM_LABEL[gate.dm]} <span className="text-xs text-muted-foreground">(from {gate.dmSource === "both" ? "title and research" : gate.dmSource})</span></>}</TableCell>
             </TableRow>
+            {gate.dmBasis && (
+              <TableRow>
+                <TableHead scope="row" className={rowHead}>{gate.outcome === "pass" ? "Why it passed" : "Role check"}</TableHead>
+                <TableCell className="text-sm">{DM_BASIS[gate.dmBasis]}</TableCell>
+              </TableRow>
+            )}
             <TableRow>
               <TableHead scope="row" className={rowHead}>Fit score</TableHead>
               <TableCell>
@@ -587,6 +608,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
+      <div className="mb-4"><ContactActions {...bestContact(lead, profile.fields)} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">

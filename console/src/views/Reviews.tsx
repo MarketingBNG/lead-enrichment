@@ -3,7 +3,8 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, type Route } from "../router";
 import { KIND_LABELS, REVIEW_KINDS, type Me, type ReviewKind } from "../types";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ReviewDetailView } from "../reviews/ReviewDetail";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -13,6 +14,19 @@ import { cn } from "@/lib/utils";
 export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const list = useAsync(() => api.listReviews({ status: "pending", mine: me.role === "salesperson", limit: 500 }), [me.role]);
   const items = list.data ?? [];
+  // Exact counts: the list above stops at 500 items, the counts do not.
+  const exact = useAsync(() => api.reviewCounts({ mine: me.role === "salesperson" }), [me.role]);
+  const [confirmDismiss, setConfirmDismiss] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const canDismiss = me.role !== "salesperson";
+  const dismissUnlinked = async () => {
+    setDismissing(true);
+    try {
+      const r = await api.dismissUnlinkedCalls();
+      toastOk(`Dismissed ${r.dismissed} unlinked call${r.dismissed === 1 ? "" : "s"}`);
+      list.reload(); exact.reload();
+    } catch (e) { toastError(e); } finally { setDismissing(false); }
+  };
   // Names for the lead each item is about (shown instead of the internal id); only the visible tab's leads.
   const [names, setNames] = useState<Record<string, string>>({});
   const leadIds = [...new Set(items.filter((i) => i.record.type === "lead").map((i) => i.record.id))].filter((id) => !(id in names)).slice(0, 50);
@@ -29,7 +43,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   }, [leadIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   const recordLabel = (r: { type: string; id: string }) =>
     r.type === "lead" ? names[r.id] || "Lead" : r.type.charAt(0).toUpperCase() + r.type.slice(1);
-  const counts = Object.fromEntries(REVIEW_KINDS.map((k) => [k, items.filter((i) => i.kind === k).length])) as Record<ReviewKind, number>;
+  const counts = Object.fromEntries(REVIEW_KINDS.map((k) => [k, exact.data?.byKind[k] ?? items.filter((i) => i.kind === k).length])) as Record<ReviewKind, number>;
 
   const kindParam = route.query.get("kind");
   const kind: ReviewKind = (REVIEW_KINDS as readonly string[]).includes(kindParam ?? "")
@@ -46,7 +60,10 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   return (
     <section aria-labelledby="reviews-h">
       <PageHeader id="reviews-h" title="Reviews">
-        <Button size="sm" variant="outline" onClick={list.reload} disabled={list.loading}>
+        {canDismiss && kind === "lead_quality" && items.some((i) => i.title.startsWith("Unlinked call")) && (
+          <Button size="sm" variant="outline" onClick={() => setConfirmDismiss(true)} disabled={dismissing}>Dismiss all unlinked</Button>
+        )}
+        <Button size="sm" variant="outline" onClick={() => { list.reload(); exact.reload(); }} disabled={list.loading}>
           <RefreshCw className={list.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
@@ -118,6 +135,9 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
           </div>
         </TabsContent>
       </Tabs>
+      <ConfirmDialog open={confirmDismiss} onOpenChange={setConfirmDismiss} title="Dismiss all unlinked calls?" confirmLabel="Dismiss all"
+        description="This clears every pending Unlinked call that has no possible match. Calls with a possible contact stay in the list. The calls are not deleted."
+        onConfirm={() => void dismissUnlinked()} />
     </section>
   );
 }

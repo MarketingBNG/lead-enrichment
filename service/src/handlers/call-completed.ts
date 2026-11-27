@@ -10,7 +10,7 @@ import { DiscoveryExtractionLlmOutput } from "../schemas/llm.js";
 import type { RecordRef } from "../schemas/canonical.js";
 import { flagForValidation, type RawExtractedField } from "../core/index.js";
 import { buildDiscoveryExtractionPrompt, PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { resolveByEmails } from "../review/resolve.js";
+import { resolveByEmails, type Resolution } from "../review/resolve.js";
 import { firstManagerId, notifySafe, reviewUrl } from "../review/common.js";
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
@@ -30,6 +30,27 @@ export function verifyEvidence(fields: RawExtractedField[], sentences: Transcrip
     kept.push({ ...f, evidence });
   }
   return { kept, dropped };
+}
+
+/** "27 Nov, 2:05 pm" in the business time zone, plus "12 min" when the length is known. */
+export function callWhen(timezone: string, meetingTime: string, durationSeconds?: number): string {
+  const d = new Date(meetingTime);
+  let when = "time unknown";
+  if (!Number.isNaN(d.getTime()) && d.getTime() > 0) {
+    try {
+      when = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(d);
+    } catch { when = d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
+  }
+  const mins = durationSeconds && durationSeconds > 0 ? Math.max(1, Math.round(durationSeconds / 60)) : 0;
+  return mins ? `${when}, ${mins} min` : when;
+}
+
+/** Leads whose phone matches an attendee phone (last 10 digits), open leads first. */
+async function leadsByPhone(deps: Deps, phones: string[] | undefined) {
+  const digits = (phones ?? []).map((p) => p.replace(/\D/g, "")).filter((d) => d.length >= 10);
+  if (!digits.length) return [];
+  const found = (await deps.stores.leadMirror?.byPhoneDigits(digits)) ?? [];
+  return found.sort((a, b) => Number(!!a.converted) - Number(!!b.converted) || Number(b.salesOsManaged) - Number(a.salesOsManaged));
 }
 
 async function unmatched(deps: Deps, providerRef: string, detail: string, input: unknown, candidates: RecordRef[] = [], reason: "ambiguous_match" | "existing_customer_contact" = "ambiguous_match") {
@@ -53,17 +74,34 @@ export const handle: Handler = async (deps, event) => {
     throw new TransientError(`call.completed: transcript ${providerRef} not ready`, 5 * 60_000);
   }
 
-  const res = await resolveByEmails(deps, meeting.attendeeEmails);
-  const meetingInfo = { providerRef, title: meeting.title, meetingTime: meeting.meetingTime, attendeeEmails: meeting.attendeeEmails };
-  if (res.kind === "unmatched") return unmatched(deps, providerRef, meeting.title, meetingInfo);
+  let res: Resolution = await resolveByEmails(deps, meeting.attendeeEmails);
+  // Phone calls rarely carry an email: match by phone number (digits only) to an open lead before giving up.
+  if (res.kind === "unmatched") {
+    const byPhone = (await leadsByPhone(deps, meeting.attendeePhones)).find((l) => !l.converted);
+    if (byPhone) res = { kind: "lead", ref: { type: "lead", id: byPhone.id }, lead: byPhone };
+  }
+  const meetingInfo = {
+    providerRef, title: meeting.title, meetingTime: meeting.meetingTime, attendeeEmails: meeting.attendeeEmails,
+    ...(meeting.durationSeconds ? { durationSeconds: meeting.durationSeconds } : {}),
+  };
+  const when = callWhen(deps.config.sla.timezone, meeting.meetingTime, meeting.durationSeconds);
+  if (res.kind === "unmatched") {
+    // No outside attendee and no candidate record: nobody could act on a review, so none is made.
+    if (res.externalEmails.length === 0) {
+      deps.log.info({ providerRef, title: meeting.title }, "call.completed: no attendee email and no phone match, no review created");
+      return;
+    }
+    return unmatched(deps, providerRef, when, meetingInfo);
+  }
   if (res.kind === "contact_only") {
-    return unmatched(deps, providerRef, `${meeting.title} (existing contact, no open deal)`, meetingInfo,
+    return unmatched(deps, providerRef, `${when} (existing contact, no open deal)`, meetingInfo,
       res.contacts.map((c) => ({ type: "contact" as const, id: c.id })), "existing_customer_contact");
   }
 
-  const isLead = res.kind === "lead";
-  const ownerId = isLead ? res.lead.ownerId : res.opportunity.ownerId;
-  const knownFacts = isLead ? {} : res.opportunity.discovery;
+  const resolved = res;
+  const isLead = resolved.kind === "lead";
+  const ownerId = resolved.kind === "lead" ? resolved.lead.ownerId : resolved.opportunity.ownerId;
+  const knownFacts = resolved.kind === "lead" ? {} : resolved.opportunity.discovery;
 
   const p = buildDiscoveryExtractionPrompt({
     meetingTitle: meeting.title, meetingTime: meeting.meetingTime, attendees: meeting.attendeeEmails,

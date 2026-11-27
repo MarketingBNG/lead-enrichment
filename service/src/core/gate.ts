@@ -15,6 +15,7 @@ import { normalizeCountry, normalizeDomain } from "./normalize.js";
 import { parseLeadForm, type LeadForm } from "./lead-form.js";
 
 export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
+export type DmBasis = "title" | "research" | "both" | "apollo_title" | "own_domain_email" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
 export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
@@ -24,6 +25,8 @@ export interface GateResult {
   reasons: string[];
   dm: DmClass;
   dmSource: "title" | "research" | "both";
+  /** What the decision-maker verdict rests on (shown as "why it passed"). "unverified" = role still unknown. */
+  dmBasis: DmBasis;
   preScore: number | null;
   priority?: Priority;
   /** Plain words for which tier rule was met (or why Tier A was capped). */
@@ -269,7 +272,7 @@ export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|woun
 const GENERIC_MAILBOX = /^(info|contact|contactus|hello|hi|hr|careers?|jobs|sales|support|admin|office|enquir(y|ies)|inquir(y|ies)|reservations?|bookings?|accounts?|billing|team|mail|marketing|pr|media|help|service|services|noreply|no-reply|webmaster|director|ceo|founder)$/i;
 /**
  * The contact writes from a personal mailbox on the company's own domain (arun@mygolftours.com, not info@ or gmail)
- * at a company of at most 200 people. At small Indian companies that person is almost always an owner or director,
+ * at a company of at most 200 people (size known). At small Indian companies that person is almost always an owner or director,
  * even when the web shows no title, so an "unknown" decision-maker verdict should not hold them.
  */
 export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData | undefined, companyDomain: string | undefined): boolean {
@@ -281,11 +284,12 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
   if (!d || (d !== companyDomain && d !== site)) return false;
   if (GENERIC_MAILBOX.test(local.replace(/[^a-z-]/g, ""))) return false;
   const size = lead.employeeCount ?? employeeCountFromRange(research.company.employeeRange);
-  return size === undefined || size <= 200;
+  // Company size must be known: with no size the "small company" assumption is a guess, so a person checks instead.
+  return size !== undefined && size <= 200;
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-24.tier-reason-lines";
+export const GATE_RULES_VERSION = "2026-11-27.unknown-dm-review";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -319,12 +323,16 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // and a junior Apollo title against a guessed ("likely") web verdict sends the lead to a person.
   const apolloDm = a.research?.apolloPoc?.title ? classifyTitle(a.research.apolloPoc.title, a.cfg.icp.decisionMaker) : "unknown";
   const apolloConfirms = apolloDm === "decision_maker" && (combined.dm === "decision_maker" || combined.dm === "unknown");
-  if (combined.dm === "unknown" && apolloDm !== "unknown") combined = { dm: apolloDm, source: "research" };
+  const fromApollo = combined.dm === "unknown" && apolloDm !== "unknown";
+  if (fromApollo) combined = { dm: apolloDm, source: "research" };
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
   const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
+  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? "own_domain_email" : fromApollo ? "apollo_title"
+    : partner ? "referral_partner" : dm === "decision_maker" ? source
+    : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
   if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
   if (g.requireDecisionMaker && !partner) {
     if (dm === "not_decision_maker") reasons.push("not_decision_maker");
@@ -467,14 +475,16 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
   else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)
     && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !companyMismatch(a.research))) reasons.push("domain_mismatch", "needs_review");
-  // Strong company, only the contact's role is unknown: a person decides (seconds) instead of losing the lead.
-  if (g.reviewUnknownRoleAtScore > 0 && icp.score >= g.reviewUnknownRoleAtScore && reasons.length === 1 && reasons[0] === "dm_unknown") reasons.push("needs_review");
+  // Strong company, role still unknown (whether the setting holds it or would pass it): a person decides (seconds)
+  // instead of the lead passing on an unverified contact. Needs no dm_unknown reason; skipped when anything else holds it.
+  if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && icp.score >= g.reviewUnknownRoleAtScore
+    && !reasons.some((r) => r !== "dm_unknown")) reasons.push("dm_unknown", "needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   // Incorporation track spends no credits automatically, so low confidence does not need a person first.
   if (!reasons.length && g.reviewLowConfidence && !usAsk && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];
   return {
-    outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source,
+    outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source, dmBasis,
     preScore: icp.score, priority: icp.priority, tierReason, matchedSignals: icp.matchedSignals,
     failedGates: icp.failedGates.map((f) => f.name),
     basis: a.research ? "research" : "tier0", evaluatedAt: a.now.toISOString(), gateVersion: a.cfg.icp.version,

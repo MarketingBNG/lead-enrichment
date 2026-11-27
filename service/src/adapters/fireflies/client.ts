@@ -16,6 +16,15 @@ const TRANSCRIPT_QUERY = `query Transcript($id: String!) {
     summary { overview action_items }
   }
 }`;
+// Same plus the call length (minutes) and the attendees' phone numbers; falls back to TRANSCRIPT_QUERY if Fireflies rejects a field. // VERIFY
+const TRANSCRIPT_QUERY_RICH = `query Transcript($id: String!) {
+  transcript(id: $id) {
+    id title date duration participants organizer_email transcript_url
+    meeting_attendees { email phoneNumber }
+    sentences { speaker_name text start_time }
+    summary { overview action_items }
+  }
+}`;
 // fromDate takes an ISO 8601 DateTime. // VERIFY
 const LIST_QUERY = `query Transcripts($fromDate: DateTime, $limit: Int, $skip: Int) {
   transcripts(fromDate: $fromDate, limit: $limit, skip: $skip) { id date }
@@ -37,6 +46,14 @@ export function mapFirefliesTranscript(t: Raw): MeetingIntel {
       if (e.includes("@")) emails.add(e);
     }
   }
+  const phones = new Set<string>();
+  for (const a of Array.isArray(t.meeting_attendees) ? (t.meeting_attendees as unknown[]) : []) {
+    if (!a || typeof a !== "object") continue;
+    const e = (a as Raw).email, ph = (a as Raw).phoneNumber;
+    if (typeof e === "string" && e.includes("@")) emails.add(e.trim().toLowerCase());
+    if (typeof ph === "string" && ph.replace(/\D/g, "").length >= 10) phones.add(ph.trim());
+  }
+  const minutes = typeof t.duration === "number" ? t.duration : Number(t.duration);
   const summary = (t.summary ?? {}) as Raw;
   const ai = summary.action_items;
   const actionItems = Array.isArray(ai)
@@ -56,6 +73,8 @@ export function mapFirefliesTranscript(t: Raw): MeetingIntel {
     title: typeof t.title === "string" ? t.title : "",
     meetingTime: d && !Number.isNaN(d.getTime()) ? d.toISOString() : new Date(0).toISOString(),
     attendeeEmails: [...emails],
+    ...(phones.size ? { attendeePhones: [...phones] } : {}),
+    ...(Number.isFinite(minutes) && minutes > 0 ? { durationSeconds: Math.round(minutes * 60) } : {}),
     organizerEmail: typeof t.organizer_email === "string" ? t.organizer_email.toLowerCase() : undefined,
     summary: typeof summary.overview === "string" ? summary.overview : "",
     actionItems,
@@ -81,7 +100,13 @@ export function createFireflies(opts: FirefliesOptions): MeetingIntelPort {
   }
   return {
     async getMeeting(providerRef) {
-      const data = await gql(TRANSCRIPT_QUERY, { id: providerRef });
+      let data: Raw;
+      try {
+        data = await gql(TRANSCRIPT_QUERY_RICH, { id: providerRef });
+      } catch (e) {
+        if (e instanceof TransientError) throw e;
+        data = await gql(TRANSCRIPT_QUERY, { id: providerRef }); // a field Fireflies does not know: plain query
+      }
       const t = data.transcript as Raw | null | undefined;
       return t ? mapFirefliesTranscript(t) : null;
     },

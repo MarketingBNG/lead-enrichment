@@ -337,6 +337,9 @@ export class FakeCrm implements CrmPort {
     });
   }
 
+  /** Like Zoho COQL: converted leads are hidden from listLeads unless onlyConverted is asked for. */
+  hideConverted = false;
+
   /** Read-only paged listing. createdAt = modifiedAt (fake); rawStatus = legacyStatus or the canonical Zoho value. */
   async listLeads(opts: import("../../ports/index.js").ListLeadsOptions): Promise<import("../../ports/index.js").ListLeadsResult> {
     this.enter("listLeads", [opts]);
@@ -349,6 +352,8 @@ export class FakeCrm implements CrmPort {
       && (!opts.excludeStatuses?.length || rawStatus(l) === undefined || !opts.excludeStatuses.includes(rawStatus(l)!))
       && (!opts.includeStatuses?.length || rawStatus(l) === undefined || opts.includeStatuses.includes(rawStatus(l)!))
       && (!opts.excludeConverted || !l.converted)
+      && (!opts.onlyConverted || l.converted)
+      && (!this.hideConverted || opts.onlyConverted || !l.converted)
       && (!opts.ownerId || l.ownerId === opts.ownerId)
       && (!opts.ids || opts.ids.includes(l.id))
       && (!opts.createdAfter || Date.parse(created(l)) > Date.parse(opts.createdAfter))

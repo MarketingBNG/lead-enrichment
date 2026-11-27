@@ -32,9 +32,13 @@ export interface SalesReport {
   /** "mirror" | "zoho" | "none" (mirror not ready and no leads read). */
   source: "mirror" | "zoho" | "none";
   capped: boolean;
+  /** False while the lead mirror holds no converted lead (Zoho hides them until the converted read has run): show "not available yet", not 0%. */
+  conversionAvailable: boolean;
   totalLeads: number;
   tiers: Array<{ tier: TierKey } & Cell>;
   tierFlag: string | null;
+  /** False while allocation is switched off: speed, on-time and missed columns stay empty until it is on. */
+  allocationEnabled: boolean;
   reps: RepRow[];
   minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
@@ -90,6 +94,8 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const [{ leads, source, capped }, cfg, assignments, users] = await Promise.all([
     monthLeads(deps, b.from, b.to), loadConfig(deps), loadAll(deps), deps.crm.listUsers().catch(() => []),
   ]);
+  // Zoho hides converted leads from a read unless asked for: with none in the mirror (or none in a live read) 0% would be wrong.
+  const conversionAvailable = source === "mirror" ? (await deps.stores.leadMirror!.countConverted()) > 0 : leads.some((l) => l.converted === true);
   const tierOf = await tiersFor(deps, leads.map((l) => l.id));
   const ids = new Set(leads.map((l) => l.id));
   const keyOfOwner = (owner?: string) => cfg.reps.find((r) => r.zohoUserId && r.zohoUserId === owner)?.key ?? owner ?? "unassigned";
@@ -151,15 +157,15 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
 
   const tierList = TIER_KEYS.map((t) => { const c = tiers.get(t)!; finish(c); return { tier: t, ...c }; });
   const A = tierList[0]!, B = tierList[1]!;
-  const tierFlag = A.leads >= MIN_LEADS && B.leads >= MIN_LEADS && (A.pct ?? 0) <= (B.pct ?? 0)
+  const tierFlag = conversionAvailable && A.leads >= MIN_LEADS && B.leads >= MIN_LEADS && (A.pct ?? 0) <= (B.pct ?? 0)
     ? "Tier A converts no better than Tier B: tier rules need review." : null;
   const anyCall = rows.some((r) => r.called > 0);
   return {
-    month, from: b.from, to: b.to, generatedAt: deps.clock.now().toISOString(), source, capped, totalLeads: leads.length,
-    tiers: tierList, tierFlag, reps: rows, minLeads: MIN_LEADS,
+    month, from: b.from, to: b.to, generatedAt: deps.clock.now().toISOString(), source, capped, conversionAvailable, totalLeads: leads.length,
+    tiers: tierList, tierFlag, allocationEnabled: cfg.enabled, reps: rows, minLeads: MIN_LEADS,
     hints: {
-      deals: "Deals = Zoho leads marked converted. Won deals and amounts are not on the lead, so they are not shown.",
-      calls: anyCall ? null : "No calls logged yet for these leads (allocation or dialer). Speed and SLA show once reps call from Sales OS.",
+      deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : "Deals = Zoho leads marked converted. Won deals and amounts are not on the lead, so they are not shown.",
+      calls: anyCall || !cfg.enabled ? null : "No calls logged yet for these leads (allocation or dialer). Speed and SLA show once reps call from Sales OS.",
       tiers: tierList[3]!.leads === leads.length && leads.length ? "No lead in this month has a research tier yet." : null,
     },
   };
@@ -174,5 +180,73 @@ export async function salesReport(deps: Deps, month: string, fresh = false): Pro
   if (hit && !fresh && now - hit.at < TTL_MS) return hit.data;
   const data = await buildSalesReport(deps, month);
   m.set(month, { at: now, data });
+  return data;
+}
+
+// ---------------------------------------------------------------- owner workload (lead mirror)
+export interface OwnerWorkloadRow {
+  owner: string; name: string;
+  /** Not converted and not in a closed status (Dead, Lost, ...). */
+  open: number;
+  /** Open leads still in Zoho status "Untouched Lead". */
+  untouched: number;
+  /** Untouched and created more than 7 days ago. */
+  untouchedOver7d: number;
+  /** Open leads in status "Follow-up" with no date, or a date that has passed. */
+  followUpsDue: number;
+}
+export interface OwnerWorkload {
+  /** False while the lead mirror is not ready: there is nothing to count yet. */
+  available: boolean;
+  generatedAt: string;
+  allocationEnabled: boolean;
+  capped: boolean;
+  rows: OwnerWorkloadRow[];
+  totals: { open: number; untouched: number; untouchedOver7d: number; followUpsDue: number };
+}
+
+const DAY_MS = 86_400_000;
+const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
+export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWorkload> {
+  const hit = wcache.get(deps.stores);
+  const nowMs = deps.clock.now().getTime();
+  if (hit && !fresh && nowMs - hit.at < TTL_MS) return { ...hit.data, allocationEnabled: (await loadConfig(deps)).enabled };
+  const cfg = await loadConfig(deps);
+  const empty = { open: 0, untouched: 0, untouchedOver7d: 0, followUpsDue: 0 };
+  let data: OwnerWorkload;
+  if (!(await mirrorReady(deps))) {
+    data = { available: false, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: false, rows: [], totals: empty };
+  } else {
+    const users = await deps.crm.listUsers().catch(() => []);
+    const byOwner = new Map<string, OwnerWorkloadRow>();
+    let cursor: string | null = "0";
+    let seen = 0;
+    while (cursor !== null && seen < 50_000) {
+      const r: ListLeadsResult = await deps.stores.leadMirror!.query({
+        excludeConverted: true, excludeStatuses: deps.config.enrichment.excludedStatuses, order: "created_asc", limit: 2000, cursor,
+        omit: ["description", "servicesRequired", "clientCategory", "consent"],
+      });
+      seen += r.items.length;
+      cursor = r.nextCursor;
+      for (const l of r.items) {
+        const owner = cfg.reps.find((x) => x.zohoUserId && x.zohoUserId === l.ownerId)?.key ?? l.ownerId ?? "unassigned";
+        let row = byOwner.get(owner);
+        if (!row) {
+          const name = cfg.reps.find((x) => x.key === owner)?.name ?? users.find((u) => u.id === owner)?.name ?? (owner === "unassigned" ? "No owner" : owner);
+          byOwner.set(owner, row = { owner, name, open: 0, untouched: 0, untouchedOver7d: 0, followUpsDue: 0 });
+        }
+        row.open++;
+        const status = l.rawStatus ?? l.legacyStatus ?? "";
+        if (status === "Untouched Lead") {
+          row.untouched++;
+          if (l.createdAt && nowMs - Date.parse(l.createdAt) > 7 * DAY_MS) row.untouchedOver7d++;
+        } else if (status === "Follow-up" && (!l.nextActionAt || Date.parse(l.nextActionAt) <= nowMs)) row.followUpsDue++;
+      }
+    }
+    const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);
+    const totals = rows.reduce((t, r) => ({ open: t.open + r.open, untouched: t.untouched + r.untouched, untouchedOver7d: t.untouchedOver7d + r.untouchedOver7d, followUpsDue: t.followUpsDue + r.followUpsDue }), empty);
+    data = { available: true, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: cursor !== null, rows, totals };
+  }
+  wcache.set(deps.stores, { at: nowMs, data });
   return data;
 }

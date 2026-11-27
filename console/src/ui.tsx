@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, Inbox } from "lucide-react";
 import { ApiError } from "./api";
 import type { Confidence } from "./types";
@@ -9,23 +9,27 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
 
-export interface Async<T> { data?: T; error?: unknown; loading: boolean; reload: () => void }
+export interface Async<T> { data?: T; error?: unknown; loading: boolean; reload: () => void; /** Reload in the background: no loader, keeps the data if it fails. */ refresh: () => void }
 
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): Async<T> {
   const [state, setState] = useState<{ data?: T; error?: unknown; loading: boolean }>({ loading: true });
   const [tick, setTick] = useState(0);
+  const quietRef = useRef(false);
   useEffect(() => {
     let alive = true;
-    setState((s) => ({ ...s, loading: true, error: undefined }));
+    const quiet = quietRef.current; // a background refresh: no loader, and a failed try keeps the data on screen
+    quietRef.current = false;
+    if (!quiet) setState((s) => ({ ...s, loading: true, error: undefined }));
     fn().then(
       (data) => alive && setState({ data, loading: false }),
-      (error) => alive && setState({ error, loading: false }),
+      (error) => alive && setState((s) => (quiet && s.data !== undefined ? s : { error, loading: false })),
     );
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { ...state, reload };
+  const refresh = useCallback(() => { quietRef.current = true; setTick((t) => t + 1); }, []);
+  return { ...state, reload, refresh };
 }
 
 export function errorText(e: unknown): string {

@@ -118,11 +118,41 @@ describe("decideGate", () => {
     expect(g.preScore).toBeGreaterThanOrEqual(70);
     expect(g.reasons).toEqual(["dm_unknown", "needs_review"]);
   });
-  it("shipped config: an unknown role alone does not hold the lead", () => {
+  it("shipped config: an unknown role at a strong score goes to review, not an automatic pass", () => {
     const x = lead({ title: "", email: "info@acme.com", country: "US", employeeCount: 50, industry: "Software" });
     const g = decideGate({ lead: x, tier0: triage(x, shipped), research: research({ dm: "unknown" }), cfg: shipped, now });
-    expect(g.outcome).toBe("pass");
     expect(g.dm).toBe("unknown");
+    expect(g.outcome).toBe("hold");
+    expect(g.reasons).toEqual(["dm_unknown", "needs_review"]);
+    expect(g.dmBasis).toBe("unverified");
+  });
+  it("shipped config: an unknown role below the review score still passes; threshold 0 turns the review off", () => {
+    const x = lead({ title: "", email: "info@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    const high = { ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, reviewUnknownRoleAtScore: 100 } } };
+    const low = decideGate({ lead: x, tier0: triage(x, high), research: research({ dm: "unknown" }), cfg: high, now });
+    expect(low.outcome).toBe("pass");
+    const off = { ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, reviewUnknownRoleAtScore: 0 } } };
+    expect(decideGate({ lead: x, tier0: triage(x, off), research: research({ dm: "unknown" }), cfg: off, now }).outcome).toBe("pass");
+  });
+  it("own-domain rule needs a known company size", () => {
+    const x = lead({ email: "arun@acme.com", country: "US" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown", range: "unknown" }), cfg, now });
+    expect(g.reasons).toContain("dm_unknown");
+    expect(g.matchedSignals).not.toContain("own_domain_email");
+    const known = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown", range: "11-50" }), cfg, now });
+    expect(known.dmBasis).toBe("own_domain_email");
+  });
+  it("dmBasis says what the decision-maker verdict rests on", () => {
+    const basis = (t: string, dm: ResearchData["poc"]["decisionMaker"]) => {
+      const x = lead({ title: t, email: "a@acme.com", country: "US" });
+      return decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm }), cfg, now }).dmBasis;
+    };
+    expect(basis("CEO", "unknown")).toBe("title");
+    expect(basis("CEO", "yes")).toBe("both");
+    expect(basis("", "yes")).toBe("research");
+    const x = lead({ email: "ravi.rao@gmail.com", country: "US" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" } }, cfg, now });
+    expect(g.dmBasis).toBe("apollo_title");
   });
   it("holds an unknown role when set to hold", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });

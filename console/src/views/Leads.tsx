@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { bestContact, ContactActions, telNumber } from "../contact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
 import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -207,7 +208,7 @@ export const REASON_LABEL: Record<string, string> = {
   junk_lead: "junk lead (test record, fake email, city or placeholder as company, or a business name as the person)",
   company_inactive: "company closed per registry (struck off / dissolved)",
   fact_check_failed: "fact check found the company facts wrong",
-  needs_review: "needs human check (facts not verified by 2 sources)",
+  needs_review: "needs a person to check (details could not be confirmed)",
   name_unreadable: "name unreadable in Zoho: check who this person is",
   "gate:not_job_seeker": "job seeker or student",
   bank_account_only: "not a fit: only wants a US bank account, no India link",
@@ -250,7 +251,8 @@ const REASON_SHORT: Record<string, string> = {
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
 /** Reason codes with the same label shown once (e.g. job_seeker and gate:not_job_seeker). */
-export const uniqReasons = (rs: string[] = []) => { const seen = new Set<string>(); return rs.filter((r) => { const k = reasonLabel(r); if (seen.has(k)) return false; seen.add(k); return true; }); };
+export const uniqReasons = (rs: string[] = []) => { const seen = new Set<string>(); return rs.filter((r) => {
+  if (r === "needs_review" && rs.includes("dm_unknown")) return false; /* "Role unknown" already says a person checks it */ const k = reasonLabel(r); if (seen.has(k)) return false; seen.add(k); return true; }); };
 /** Same, starting with a capital letter (table cells and lists). */
 export const reasonTitle = (r: string) => { const s = reasonLabel(r); return s.charAt(0).toUpperCase() + s.slice(1); };
 export const DM_LABEL: Record<DmClass, string> = {
@@ -539,7 +541,9 @@ function ContactCell({ lead }: { lead: LeadRow }) {
   return (
     <span className="inline-flex items-center gap-2 text-muted-foreground">
       <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
-      <Phone className={`h-4 w-4 ${lead.phone ? "text-foreground" : "opacity-30"}`} aria-label={lead.phone ? "Has phone" : "No phone"} />
+      {lead.phone && telNumber(lead.phone)
+        ? <a href={`tel:${telNumber(lead.phone)}`} onClick={(e) => e.stopPropagation()} title={`Call ${lead.phone}`} aria-label={`Call ${lead.phone}`} className="-m-2 inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground hover:bg-accent hover:text-primary sm:m-0 sm:h-6 sm:w-6"><Phone className="h-4 w-4" /></a>
+        : <Phone className="h-4 w-4 opacity-30" aria-label="No phone" />}
       {found && <Badge tone="ok" className="hidden sm:inline-flex">Enriched</Badge>}
       {noContact && <Badge tone="warn" className="hidden sm:inline-flex">{NO_CONTACT_LABEL}</Badge>}
       {enrichmentState(lead.enrichment) === "not_found" && <span className="hidden text-xs sm:inline">No contact found</span>}
@@ -554,8 +558,8 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   const Title = inline ? "h2" : DialogTitle;
   const Desc = inline ? "p" : DialogDescription;
   const d = useAsync(() => api.getLead(id), [id]);
-  const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
-  usePollWhile(!!running, d.reload);
+  const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested" || row?.research?.status === "requested";
+  usePollWhile(!!running, d.refresh); // quiet: the open panel keeps its scroll and shows the result when research finishes
   if (!d.data) return <div className="p-6"><Title className="sr-only">Lead</Title>{d.error ? <ErrorBox error={d.error} /> : <Loading rows={6} />}</div>;
   const { research } = d.data;
   const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
@@ -565,6 +569,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
+        <div className="mt-4"><ContactActions {...bestContact(lead, d.data.profile?.fields)} /></div>
         <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
@@ -691,6 +696,21 @@ export function bulkSummary(r: BulkResult): string {
   return label.filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`).join(", ") || "Nothing to do";
 }
 
+/** Small status next to Refresh: when the list last updated, and how many new leads came in while it was open. */
+function UpdatedHint({ at, newCount, auto }: { at: number | null; newCount: number; auto: boolean }) {
+  const [, setNow] = useState(0);
+  useEffect(() => { const t = setInterval(() => setNow((n) => n + 1), 20_000); return () => clearInterval(t); }, []);
+  if (at === null) return null;
+  const mins = Math.floor((Date.now() - at) / 60_000);
+  const when = mins < 1 ? "just now" : `${mins} min ago`;
+  return (
+    <span className="text-xs text-muted-foreground" role="status" aria-live="polite" title={auto ? "This list refreshes by itself every 15 seconds" : "Auto-refresh is paused on this view (page 2+ or search)"}>
+      {newCount > 0 && <span className="mr-2 font-semibold text-emerald-700 dark:text-emerald-400">{newCount} new lead{newCount === 1 ? "" : "s"}</span>}
+      Updated {when}
+    </span>
+  );
+}
+
 export function LeadsPage({ me }: { me: Me }) {
   // Opens on this month (matches the tab counts); the date pill's x shows every month.
   const [range, setRange] = useState<Range>("month");
@@ -715,8 +735,39 @@ export function LeadsPage({ me }: { me: Me }) {
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
   // While research runs, poll the page and credits only; the tab counts (a full scan) refresh every 30 s at most.
   const lastCounts = useRef(0);
-  usePollWhile(running, () => { leads.reload(); usage.reload(); if (Date.now() - lastCounts.current > 30_000) { lastCounts.current = Date.now(); counts.reload(); } });
-  const set = (f: Filters) => { setCursors([]); setApplied(f); };
+  usePollWhile(running, () => { leads.refresh(); usage.refresh(); if (Date.now() - lastCounts.current > 30_000) { lastCounts.current = Date.now(); counts.refresh(); } });
+  // Quiet auto-refresh: every 15 s and when the tab comes back, only on page 1 with no search and no bulk job running.
+  const autoOn = cursors.length === 0 && !applied.search && !bulkBusy;
+  const autoRefresh = () => {
+    if (document.visibilityState !== "visible") return;
+    leads.refresh();
+    if (Date.now() - lastCounts.current > 30_000) { lastCounts.current = Date.now(); counts.refresh(); }
+  };
+  const autoRef = useRef(autoRefresh);
+  autoRef.current = autoRefresh;
+  useEffect(() => {
+    if (!autoOn) return;
+    const t = setInterval(() => autoRef.current(), 15_000);
+    const onVis = () => { if (document.visibilityState === "visible") autoRef.current(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, [autoOn]);
+  // "Updated just now" / "N new leads": watch which lead ids this view has already shown.
+  const seen = useRef<{ key: string; ids: Set<string> }>({ key: "", ids: new Set() });
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [newCount, setNewCount] = useState(0);
+  useEffect(() => {
+    if (!leads.data || leads.loading) return; // wait for the data that matches the current filters
+    const key = JSON.stringify(applied) + (cursor ?? "");
+    const ids = leads.data.items.map((l) => l.id);
+    if (seen.current.key !== key) { seen.current = { key, ids: new Set(ids) }; setNewCount(0); }
+    else {
+      const fresh = ids.filter((i) => !seen.current.ids.has(i));
+      if (fresh.length) { fresh.forEach((i) => seen.current.ids.add(i)); setNewCount((c) => c + fresh.length); }
+    }
+    setUpdatedAt(Date.now());
+  }, [leads.data, leads.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set =(f: Filters) => { setCursors([]); setApplied(f); };
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
   const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts
@@ -778,6 +829,7 @@ export function LeadsPage({ me }: { me: Me }) {
     <section aria-labelledby="leads-h" className={picked.size > 0 ? "pb-20" : undefined}>
       <PageHeader id="leads-h" title="Leads">
         <span className="hidden text-sm text-muted-foreground sm:inline">Researched by AI, fact-checked, then enriched with Apollo.</span>
+        <UpdatedHint at={updatedAt} newCount={newCount} auto={autoOn} />
         <Button size="sm" variant="outline" onClick={reloadAll} disabled={leads.loading}>
           <RefreshCw className={leads.loading ? "animate-spin" : undefined} /> Refresh
         </Button>

@@ -571,6 +571,11 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (o.excludeStatuses?.length) where.push(`(${statusF} not in (${o.excludeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.includeStatuses?.length) where.push(`(${statusF} in (${o.includeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.excludeConverted && lf.converted) where.push(`${lf.converted} = false`);
+      // Zoho hides converted leads from COQL unless the converted field is in the where clause.
+      if (o.onlyConverted) {
+        if (!lf.converted) return { items: [], nextCursor: null };
+        where.push(`${lf.converted} = true`);
+      }
       if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
       if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");
       if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);

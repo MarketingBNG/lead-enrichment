@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type ServiceKey, type TierKey } from "../sales-report";
+import { AllocationOff } from "./Allocation";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -25,6 +26,7 @@ function monthOptions(): Array<{ value: string; label: string }> {
     return { value, label };
   });
 }
+const NA = "Not available yet";
 const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
 const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
 
@@ -32,8 +34,8 @@ function Hint({ children }: { children: React.ReactNode }) {
   return <p className="mt-2 text-xs text-muted-foreground">{children}</p>;
 }
 
-function Matrix({ title, cols, label, pick, rows, min }: {
-  title: string; cols: string[]; label: (c: string) => string; pick: (r: RepRow, c: string) => Cell; rows: RepRow[]; min: number;
+function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
+  title: string; cols: string[]; label: (c: string) => string; pick: (r: RepRow, c: string) => Cell; rows: RepRow[]; min: number; hasConv: boolean;
 }) {
   return (
     <div className="mt-4">
@@ -56,7 +58,7 @@ function Matrix({ title, cols, label, pick, rows, min }: {
                   return (
                     <TableCell key={c} className={cn("text-right tabular-nums", small && "text-muted-foreground")}
                       title={small ? `Under ${min} leads: too few to compare` : undefined}>
-                      {x.leads === 0 ? "—" : small ? <span className="text-muted-foreground">{x.converted}/{x.leads}</span> : <>{PCT(x.pct)}<span className="block text-xs text-muted-foreground">{x.converted}/{x.leads}</span></>}
+                      {x.leads === 0 || !hasConv ? "—" : small ? <span className="text-muted-foreground">{x.converted}/{x.leads}</span> : <>{PCT(x.pct)}<span className="block text-xs text-muted-foreground">{x.converted}/{x.leads}</span></>}
                     </TableCell>
                   );
                 })}
@@ -76,6 +78,8 @@ export function SalesReportPage() {
   const [fresh, setFresh] = useState(false);
   const q = useAsync(() => salesReportApi.get(month, fresh), [month, fresh]);
   const d = q.data;
+  // Zoho hides converted leads until the mirror has copied them: with none copied, 0% would be wrong, so say so instead.
+  const conv = d?.conversionAvailable !== false;
   // Leads with no owner are a bucket, not a person: never ranked, shown under the tables.
   const people = useMemo(() => (d?.reps ?? []).filter((r) => r.rep !== "unassigned"), [d]);
   const unassigned = d?.reps.find((r) => r.rep === "unassigned");
@@ -101,6 +105,11 @@ export function SalesReportPage() {
       {d && (
         <div className={cn("space-y-4", q.loading && "opacity-60")}>
           {d.capped && <p className="text-sm text-warning">Very large month: only the first leads were counted.</p>}
+          {!conv && (
+            <p className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />Conversion data not available yet. Converted leads have not been copied from Zoho.
+            </p>
+          )}
           {d.totalLeads === 0 ? <Empty>No leads created this month.</Empty> : (
             <>
               <Card className="p-4">
@@ -121,8 +130,8 @@ export function SalesReportPage() {
                         <TableRow key={t.tier}>
                           <TableCell><Badge tone={t.tier === "A" ? "danger" : t.tier === "B" ? "warn" : "neutral"}>{TIER_LABEL[t.tier]}</Badge></TableCell>
                           <TableCell className="text-right tabular-nums">{t.leads}</TableCell>
-                          <TableCell className="text-right tabular-nums">{t.converted}</TableCell>
-                          <TableCell className="text-right font-medium tabular-nums">{PCT(t.pct)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{conv ? t.converted : "—"}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(t.pct) : <span className="text-xs font-normal text-muted-foreground">{NA}</span>}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -134,12 +143,13 @@ export function SalesReportPage() {
 
               <Card className="p-4">
                 <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
+                {d.allocationEnabled === false && <div className="mb-3"><AllocationOff /></div>}
                 <ul className="space-y-2 sm:hidden">
                   {reps.sorted.map((r) => (
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", String(r.converted)], ["Conversion", PCT(r.pct)], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : NA], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -164,8 +174,8 @@ export function SalesReportPage() {
                           <TableCell className="text-muted-foreground tabular-nums">{people.indexOf(r) + 1}</TableCell>
                           <TableCell className="whitespace-nowrap font-medium">{r.name}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
-                          <TableCell className="text-right tabular-nums">{r.converted}</TableCell>
-                          <TableCell className="text-right font-medium tabular-nums">{PCT(r.pct)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : <span className="text-xs font-normal text-muted-foreground">{NA}</span>}</TableCell>
                           <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
                           <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.assigned || r.misses ? r.misses : "—"}</TableCell>
@@ -174,15 +184,15 @@ export function SalesReportPage() {
                     </TableBody>
                   </Table>
                 </div>
-                <Hint>Ranked by conversion, then speed. {d.hints.calls}</Hint>
-                {unassigned && unassigned.leads > 0 && <Hint>Not ranked: {unassigned.leads} lead{unassigned.leads === 1 ? "" : "s"} with no owner{unassigned.converted ? `, ${unassigned.converted} deal${unassigned.converted === 1 ? "" : "s"}` : ""}.</Hint>}
+                <Hint>{conv ? "Ranked by conversion, then speed." : "Ranked by speed until conversion data is available."} {d.hints.calls}</Hint>
+                {unassigned && unassigned.leads > 0 && <Hint>Not ranked: {unassigned.leads} lead{unassigned.leads === 1 ? "" : "s"} with no owner{conv && unassigned.converted ? `, ${unassigned.converted} deal${unassigned.converted === 1 ? "" : "s"}` : ""}.</Hint>}
               </Card>
 
               <Card className="p-4">
                 <h2 className="mb-1 text-base font-semibold">Skill matrix</h2>
                 <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show only the count.</p>
-                <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={people} min={d.minLeads} />
-                <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={people} min={d.minLeads} />
+                <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={people} min={d.minLeads} hasConv={conv} />
+                <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={people} min={d.minLeads} hasConv={conv} />
               </Card>
             </>
           )}

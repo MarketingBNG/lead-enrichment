@@ -186,16 +186,18 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
     const from = q.from && day.test(q.from) ? new Date(Date.parse(`${q.from}T00:00:00+05:30`) - 1000).toISOString() : undefined;
     const to = q.to && day.test(q.to) ? new Date(Date.parse(`${q.to}T00:00:00+05:30`) + 86_400_000).toISOString() : undefined;
+    // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
+    const useMirror = await mirrorReady(deps);
     const base = {
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
       ...(q.status ? { status: String(q.status) } : {}),
       ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
       ...(from ? { createdAfter: from } : {}),
       ...(to ? { createdBefore: to } : {}),
+      // The mirror also holds converted leads (for the sales report); the Leads page hides them, like live Zoho does.
+      ...(useMirror ? { excludeConverted: true } : {}),
       order: (q.sort === "oldest" ? "created_asc" : "created_desc") as "created_desc" | "created_asc",
     };
-    // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
-    const useMirror = await mirrorReady(deps);
     // The local overlay patches are read once per request and applied to every chunk read from the copy.
     const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
     const listLeads = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));

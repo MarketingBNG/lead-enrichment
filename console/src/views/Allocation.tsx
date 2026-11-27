@@ -1,7 +1,8 @@
 "use client";
 /** Allocation (managers): live board, reassign with a reason, the rules (rows, reps, limits, timers) and the speed reports. */
 import { useEffect, useId, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { salesReportApi } from "../sales-report";
 import { alloc, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
 import { href } from "../router";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync, type Async } from "../ui";
@@ -86,7 +87,64 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
   );
 }
 
-function BoardTab({ b }: { b: Async<Board> }) {
+/** Shown where allocation-driven sections are empty because the switch in Rules is off. */
+export function AllocationOff({ onRules }: { onRules?: () => void }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
+      <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+      <span>Allocation is off. Turn it on in Allocation → Rules.</span>
+      {onRules && <Button size="sm" variant="outline" className="h-7" onClick={onRules}>Open Rules</Button>}
+    </p>
+  );
+}
+
+/** Open leads per owner, from the copy of Zoho leads. Works with allocation on or off. */
+function WorkloadSection() {
+  const w = useAsync(() => salesReportApi.workload(), []);
+  const d = w.data;
+  const s = useSort(d?.rows, { owner: (r) => r.name, open: (r) => r.open, untouched: (r) => r.untouched, old: (r) => r.untouchedOver7d, due: (r) => r.followUpsDue });
+  const R = "text-right tabular-nums";
+  return (
+    <section aria-labelledby="b-work">
+      <h2 id="b-work" className="mb-2 text-sm font-semibold">Owner workload</h2>
+      <ErrorBox error={w.error} onRetry={w.reload} />
+      {w.error ? null : w.loading && !d ? <Loading variant="cards" /> : !d?.available ? <Empty>Not available yet. The copy of Zoho leads is still loading.</Empty> : d.rows.length === 0 ? <Empty>No open leads.</Empty> : (
+        <>
+          <Table className={mdTable}>
+            <TableHeader><TableRow>
+              <SortHead k="owner" label="Owner" sort={s.sort} onSort={s.toggle} />
+              <SortHead k="open" label="Open leads" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+              <SortHead k="untouched" label="Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+              <SortHead k="old" label="Untouched 7+ days" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+              <SortHead k="due" label="In Follow-up" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+            </TableRow></TableHeader>
+            <TableBody>
+              {s.sorted.map((r) => (
+                <TableRow key={r.owner} className={cn(mdRow, "max-md:grid-cols-2")}>
+                  <TableCell className="font-medium max-md:col-span-2 max-md:p-0">{r.name}</TableCell>
+                  <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}>{r.open}</TableCell>
+                  <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}>{r.untouched}</TableCell>
+                  <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left", r.untouchedOver7d > 0 && "font-semibold text-destructive")}>{r.untouchedOver7d}</TableCell>
+                  <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}>{r.followUpsDue}</TableCell>
+                </TableRow>
+              ))}
+              <TableRow className={cn(mdRow, "max-md:grid-cols-2 font-medium")}>
+                <TableCell className="max-md:col-span-2 max-md:p-0">Total</TableCell>
+                <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.open}</TableCell>
+                <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.untouched}</TableCell>
+                <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.untouchedOver7d}</TableCell>
+                <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.followUpsDue}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. In Follow-up = leads in Follow-up status with no date or a date that has passed (Zoho follow-up dates are not copied yet).{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules: () => void }) {
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const reps = b.data?.reps ?? [];
@@ -94,6 +152,8 @@ function BoardTab({ b }: { b: Async<Board> }) {
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
+      {off && <AllocationOff onRules={onRules} />}
+      <WorkloadSection />
       <ErrorBox error={b.error} onRetry={b.reload} />
       {b.error ? null : b.loading && !b.data ? <Loading variant="cards" /> : (
         <>
@@ -127,7 +187,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WHOLE = /^\d+$/;
 const Err = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-xs text-destructive" role="alert">{children}</p>;
 
-function RulesTab({ onDirty }: { onDirty: (dirty: boolean) => void }) {
+function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onSaved?: () => void }) {
   const c = useAsync(() => alloc.config(), []);
   const [draft, setDraft] = useState<AllocConfig | null>(null);
   // What the person typed, kept as text so a typo or a blank is shown instead of silently turned into something else.
@@ -149,7 +209,7 @@ function RulesTab({ onDirty }: { onDirty: (dirty: boolean) => void }) {
   const upd = (f: (d: AllocConfig) => void) => setDraft((d) => { const n = structuredClone(d!); f(n); return n; });
   const save = async () => {
     setBusy(true);
-    try { await alloc.saveConfig(draft); toastOk("Rules saved"); c.reload(); } catch (e) { toastError(e, "Could not save"); } finally { setBusy(false); }
+    try { await alloc.saveConfig(draft); toastOk("Rules saved"); c.reload(); onSaved?.(); } catch (e) { toastError(e, "Could not save"); } finally { setBusy(false); }
   };
   const lookup = (n: string) => draft.reps.find((x) => x.name.toLowerCase() === n.toLowerCase() || x.key === n.toLowerCase().replace(/\s+/g, ""));
   const nameText = (r: AllocConfig["rows"][number]) => names[r.id] ?? r.reps.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(", ");
@@ -266,7 +326,7 @@ function AddRep({ onAdd }: { onAdd: (name: string) => boolean }) {
 const capital = (k: string) => (k ? k[0]!.toUpperCase() + k.slice(1) : k);
 const fmtWeek = (w: string) => { const d = new Date(`${w}T12:00:00`); return Number.isNaN(d.getTime()) ? w : d.toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
 
-function ReportsTab() {
+function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void }) {
   const [days, setDays] = useState(30);
   const r = useAsync(() => alloc.report(days), [days]);
   const cfg = useAsync(() => alloc.config(), []);
@@ -285,8 +345,9 @@ function ReportsTab() {
           <SelectContent>{[7, 30, 90].map((n) => <SelectItem key={n} value={String(n)}>{n} days</SelectItem>)}</SelectContent>
         </Select>
       </div>
+      {off && <AllocationOff onRules={onRules} />}
       <ErrorBox error={r.error} onRetry={r.reload} />
-      {r.error ? null : r.loading && !d ? <Loading variant="cards" /> : !d || d.byRepTier.length === 0 ? <Empty>No assigned leads in this period yet.</Empty> : (
+      {r.error ? null : r.loading && !d ? <Loading variant="cards" /> : !d || d.byRepTier.length === 0 ? <Empty>{off ? "No assigned leads, because allocation is off." : "No assigned leads in this period yet."}</Empty> : (
         <>
           <section>
             <h2 className="mb-2 text-sm font-semibold">Speed to lead</h2>
@@ -337,6 +398,9 @@ export function AllocationPage() {
   const [tab, setTab] = useState("board");
   const [dirty, setDirty] = useState(false);
   const b = useAsync(() => alloc.board(), []);
+  const cfg = useAsync(() => alloc.config(), []);
+  const off = cfg.data?.enabled === false;
+  const toRules = () => setTab("rules");
   return (
     <section aria-labelledby="alloc-h">
       <PageHeader id="alloc-h" title="Allocation" />
@@ -349,10 +413,10 @@ export function AllocationPage() {
           </TabsList>
           {tab === "board" && <Button size="sm" variant="outline" onClick={b.reload} disabled={b.loading}><RefreshCw className={b.loading ? "animate-spin" : undefined} /> Refresh</Button>}
         </div>
-        <TabsContent value="board" className="mt-0"><BoardTab b={b} /></TabsContent>
+        <TabsContent value="board" className="mt-0"><BoardTab b={b} off={off} onRules={toRules} /></TabsContent>
         {/* Kept mounted so edits survive a switch to another tab. */}
-        <TabsContent value="rules" forceMount className="mt-0 data-[state=inactive]:hidden"><RulesTab onDirty={setDirty} /></TabsContent>
-        <TabsContent value="reports" className="mt-0"><ReportsTab /></TabsContent>
+        <TabsContent value="rules" forceMount className="mt-0 data-[state=inactive]:hidden"><RulesTab onDirty={setDirty} onSaved={cfg.reload} /></TabsContent>
+        <TabsContent value="reports" className="mt-0"><ReportsTab off={off} onRules={toRules} /></TabsContent>
       </Tabs>
     </section>
   );

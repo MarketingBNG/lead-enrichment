@@ -2,6 +2,7 @@
 import type { LeadMirrorQuery, LeadMirrorStore, ListedLead } from "../../ports/index.js";
 import { isFresh, mirrorColumns, searchWords, type MirrorColumns } from "../lead-mirror-shared.js";
 
+const last10 = (v: string) => v.replace(/\D/g, "").slice(-10);
 const clone = <T>(v: T): T => structuredClone(v);
 interface Row { lead: ListedLead; cols: MirrorColumns; syncedAt: string }
 
@@ -11,6 +12,7 @@ function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
     && (!o.excludeStatuses?.length || c.status === null || !o.excludeStatuses.includes(c.status))
     && (!o.includeStatuses?.length || c.status === null || o.includeStatuses.includes(c.status))
     && (!o.excludeConverted || !c.converted)
+    && (!o.onlyConverted || c.converted)
     && (!o.ownerId || c.ownerId === o.ownerId)
     && (!o.ids || o.ids.includes(c.id))
     && (!o.createdAfter || (c.createdAt !== null && c.createdAt > t(o.createdAfter)))
@@ -55,6 +57,12 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       return { items, nextCursor: offset + limit < list.length ? String(offset + limit) : null };
     },
     async count() { return rows.size; },
+    async byPhoneDigits(digits) {
+      const want = new Set(digits.map(last10).filter((d) => d.length === 10));
+      if (!want.size) return [];
+      return [...rows.values()].filter((r) => want.has(last10(r.lead.phone ?? ""))).map((r) => clone(r.lead)).slice(0, 20);
+    },
+    async countConverted() { return [...rows.values()].filter((r) => r.cols.converted).length; },
     async countStale(beforeIso) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).length; },
     async staleIds(beforeIso, limit) { return [...rows.values()].filter((r) => r.syncedAt < beforeIso).map((r) => r.cols.id).sort().slice(0, limit); },
     async deleteStaleIds(ids, beforeIso) {

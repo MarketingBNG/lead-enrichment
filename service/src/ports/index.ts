@@ -75,6 +75,8 @@ export interface ListLeadsOptions {
   /** Only these raw Zoho Lead_Status values (or no status). */
   includeStatuses?: string[];
   excludeConverted?: boolean;
+  /** Only converted leads. Zoho COQL hides converted leads unless Converted__s is in the where clause, so the lead mirror asks for them separately. */
+  onlyConverted?: boolean;
   ownerId?: string;
   /** Only these lead ids (at most 50). */
   ids?: string[];
@@ -153,6 +155,10 @@ export interface MeetingIntel {
   title: string;
   meetingTime: string;
   attendeeEmails: string[];
+  /** Phone numbers of the attendees as the provider has them (any format); used to match a phone call to a lead. */
+  attendeePhones?: string[];
+  /** Call length in seconds, when the provider says. */
+  durationSeconds?: number;
   organizerEmail?: string;
   summary: string;
   actionItems: string[];
@@ -246,6 +252,13 @@ export interface ReviewStore {
   /** Compare-and-set from pending; returns null if not pending (prevents double approval). */
   decide(id: string, d: { status: "approved" | "rejected"; by: string; note?: string; edits?: Record<string, unknown> }): Promise<ReviewItem | null>;
   supersede(id: string): Promise<void>;
+  /** Exact number of items per kind for the filter (no row limit): the nav badge and the tab counts. */
+  countByKind(filter: { status?: ReviewStatus; assigneeId?: string }): Promise<Partial<Record<ReviewKind, number>>>;
+  /**
+   * Bulk "dismiss all unlinked": rejects every PENDING "Unlinked call" item that has no candidate record, in one step.
+   * Items with candidates (an existing contact the call might belong to) are left for a person to look at. Returns how many.
+   */
+  dismissUnlinkedCalls(d: { by: string; note?: string }): Promise<number>;
 }
 
 export type SendState = "attempting" | "sent" | "unknown" | "failed_before_send";
@@ -361,6 +374,10 @@ export interface LeadMirrorStore {
   /** Same filters, order and result shape as CrmPort.listLeads (search matches last/first name, company, email, case-insensitively). */
   query(o: LeadMirrorQuery): Promise<ListLeadsResult>;
   count(): Promise<number>;
+  /** Leads whose phone ends with the same last 10 digits as any of `digits` (digits only, at least 10 long). Newest first, at most 20. */
+  byPhoneDigits(digits: string[]): Promise<ListedLead[]>;
+  /** Rows marked converted (0 = the converted pass has not brought any in). */
+  countConverted(): Promise<number>;
   /** Rows not touched by any sync since `beforeIso`: candidates for "deleted in Zoho" (the caller confirms each one in Zoho). */
   countStale(beforeIso: string): Promise<number>;
   staleIds(beforeIso: string, limit: number): Promise<string[]>;
