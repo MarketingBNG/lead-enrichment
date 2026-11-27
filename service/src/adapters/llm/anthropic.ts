@@ -46,7 +46,7 @@ export interface AnthropicLlmOptions {
 }
 
 export class LlmValidationError extends Error {
-  constructor(message: string, public readonly task: string, public readonly issues: string[]) {
+  constructor(message: string, public readonly task: string, public readonly issues: string[], public readonly raw?: string) {
     super(message);
     this.name = "LlmValidationError";
   }
@@ -106,6 +106,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
       const messages: Anthropic.MessageParam[] = [{ role: "user", content: args.prompt }];
       const usage = zeroUsage(model);
       let lastIssues: string[] = [];
+      let lastStop = "", lastRaw: string | undefined;
 
       const send = async (): Promise<Anthropic.Message> => {
         try {
@@ -155,7 +156,10 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         if (!parsed.success && parsed.error.issues.every(isTooBig)) parsed = args.schema.safeParse(trimTooBig(input, parsed.error.issues));
         if (parsed.success) { args.onUsage?.(usage); return parsed.data; }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
-        opts.log.warn({ task: args.task, attempt, issues: lastIssues }, "llm: structured output failed validation");
+        // Diagnostics: why it stopped, how much it wrote, and the start of what it sent (to tell a cut-off answer from a bad one).
+        lastStop = String(res.stop_reason);
+        lastRaw = JSON.stringify(call.input ?? null).slice(0, 2000);
+        opts.log.warn({ task: args.task, attempt, issues: lastIssues, stop: res.stop_reason, outputTokens: res.usage?.output_tokens, raw: lastRaw }, "llm: structured output failed validation");
         messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
         messages.push({
           role: "user",
@@ -167,7 +171,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           }],
         });
       }
-      throw new LlmValidationError(`LLM output for ${args.task} failed validation after retry`, args.task, lastIssues);
+      throw new LlmValidationError(`LLM output for ${args.task} failed validation after retry (stop: ${lastStop}; ${lastIssues.slice(0, 3).join("; ")})`, args.task, lastIssues, lastRaw);
     },
   };
 }
