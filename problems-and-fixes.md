@@ -4,6 +4,7 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-27 | 6750d42 | Audit: 0 converted leads mirrored (conversion 0%), no call button on lead card, Leads page never refreshed, 374 unknown-role leads auto-passed, empty manager view with allocation off, 1,586 junk unlinked-call reviews | Converted-lead sync, contact buttons, auto-refresh, unknown roles to review, owner workload table, unlinked-call cleanup |
 | 2026-11-27 | e5e327e | 179 no-company leads showed 'Ready · Tier C' as if researched; 73 leads showed 'Enriched' with no phone/email found | 'Research skipped · not enough info' and 'Enriched · no contact found' labels; counts fixed |
 | 2026-11-27 | 6d53c76 | Research failed for every new lead since midnight: Anthropic credit ran out | Automatic switch to a second Anthropic key when credit runs out (daily re-try, monthly reset, alert, Ops page shows active key) |
 | 2026-11-27 | 2676958 | Some new leads still over 1 min: waited 51 s for a worker busy with backfill; Leads list refreshed only every 60 s | Own queue + 2 workers for new/on-demand work; Leads list sync every 20 s |
