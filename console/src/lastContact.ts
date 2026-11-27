@@ -1,4 +1,4 @@
-/** "today" / "yesterday" / "3 days ago" / "2 months ago" for the last time anyone contacted a lead. Empty when unknown. */
+/** "Today" / "yesterday" / "3 days ago" / "2 months ago" for the last time anyone contacted a lead. Empty when unknown. */
 export function agoText(iso?: string | null, now: number = Date.now()): string {
   const t = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(t)) return "";
@@ -6,7 +6,7 @@ export function agoText(iso?: string | null, now: number = Date.now()): string {
   // Calendar days in India time (the team's day), not 24h blocks.
   const day = (ms: number) => Math.floor((ms + 19_800_000) / 86_400_000);
   const days = day(now) - day(t);
-  if (days < 1) return "today";
+  if (days < 1) return "Today";
   if (days === 1) return "yesterday";
   if (days < 60) return `${days} days ago`;
   const months = Math.floor(days / 30);

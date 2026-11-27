@@ -79,7 +79,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
           <Table><TableBody>
             <TableRow>
               <TableHead scope="row" className={rowHead}>Contact</TableHead>
-              <TableCell>{gate.matchedSignals.includes("individual_track") ? "The person is the buyer (no company)" : <>{DM_LABEL[gate.dm]} <span className="text-xs text-muted-foreground">(from {gate.dmSource === "both" ? "title and research" : gate.dmSource})</span></>}</TableCell>
+              <TableCell>{gate.matchedSignals.includes("individual_track") ? "The person is the buyer (no company)" : gate.dm === "unknown" || !gate.dmSource ? "Not confirmed" : <>{DM_LABEL[gate.dm]} <span className="text-xs text-muted-foreground">(from {gate.dmSource === "both" ? "title and research" : gate.dmSource})</span></>}</TableCell>
             </TableRow>
             {gate.dmBasis && (
               <TableRow>
@@ -107,7 +107,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
             )}
             {gate.reasons.length > 0 && (
               <TableRow>
-                <TableHead scope="row" className={rowHead}>Why held</TableHead>
+                <TableHead scope="row" className={rowHead}>{gate.outcome === "pass" ? "Note" : "Why held"}</TableHead>
                 <TableCell><ul className="list-disc pl-4 text-sm">{uniqReasons(gate.reasons).map((r) => <li key={r}>{reasonTitle(r)}</li>)}</ul></TableCell>
               </TableRow>
             )}
@@ -534,6 +534,10 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
   );
 }
 
+function GateChip({ g }: { g: { outcome: string; reasons: string[] } }) {
+  return <Badge tone={g.outcome === "pass" ? "ok" : "warn"} className="max-w-full whitespace-normal text-left">{g.outcome === "pass" ? "passed" : `held: ${uniqReasons(g.reasons).map(reasonLabel).join(", ")}`}</Badge>;
+}
+
 export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const tab = useRoute().query.get("tab");
   const d = useAsync(() => api.getLead(id), [id]);
@@ -578,7 +582,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
 
   return (
     <section aria-labelledby="lead-h">
-      <PageHeader id="lead-h" before={back} title={<>{leadName(lead)} <span className="font-normal text-muted-foreground">· {lead.company}</span></>}>
+      <PageHeader id="lead-h" before={back} title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
         <UsageWidget usage={usage.data} />
         {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}
         <EnrichmentBadge status={history[0]?.status === "requested" ? "requested" : history.some((h) => h.status === "done") ? "done" : history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
@@ -682,24 +686,25 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               {!research?.history.length ? <Empty>No research yet.</Empty> : (
                 <Table>
                   <TableHeader>
-                    <TableRow>{([["req", "Requested"], ["reason", "Reason"], ["status", "Status"], ["gate", "Gate"], ["searches", "Searches"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={rh.sort} onSort={rh.toggle} />)}</TableRow>
+                    <TableRow>{([["req", "Requested"], ["reason", "Reason"], ["status", "Status"], ["gate", "Gate"], ["searches", "Searches"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={rh.sort} onSort={rh.toggle} className={k === "reason" || k === "gate" || k === "searches" || k === "by" ? "max-sm:hidden" : undefined} />)}</TableRow>
                   </TableHeader>
                   <TableBody>
                     {rh.sorted.map((h) => (
                       <TableRow key={h.id}>
-                        <TableCell className="whitespace-nowrap">{fmtDate(h.requestedAt)}</TableCell>
-                        <TableCell>{h.reason.replace("_", "-")}</TableCell>
+                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{h.reason.replace("_", "-")}</div></TableCell>
+                        <TableCell className="max-sm:hidden">{h.reason.replace("_", "-")}</TableCell>
                         <TableCell>
                           <Badge tone={h.status === "done" ? "ok" : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
                             {h.status === "skipped" ? "research skipped" : h.status}
                           </Badge>
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
+                          {h.gate && <div className="mt-1 sm:hidden"><GateChip g={h.gate} /></div>}
                         </TableCell>
-                        <TableCell>
-                          {h.gate ? <Badge tone={h.gate.outcome === "pass" ? "ok" : "warn"} className="whitespace-normal">{h.gate.outcome === "pass" ? "passed" : `held: ${uniqReasons(h.gate.reasons).map(reasonLabel).join(", ")}`}</Badge> : "—"}
+                        <TableCell className="max-sm:hidden">
+                          {h.gate ? <GateChip g={h.gate} /> : "—"}
                         </TableCell>
-                        <TableCell>{h.usage?.webSearches ?? "—"}</TableCell>
-                        <TableCell className="text-xs">{h.requestedBy ?? "system"}</TableCell>
+                        <TableCell className="max-sm:hidden">{h.usage?.webSearches ?? "—"}</TableCell>
+                        <TableCell className="text-xs max-sm:hidden">{h.requestedBy ?? "system"}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -713,22 +718,22 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               {history.length === 0 ? <Empty>No enrichment requests yet.</Empty> : (
                 <Table>
                   <TableHeader>
-                    <TableRow>{([["req", "Requested"], ["provider", "Provider"], ["reason", "Reason"], ["status", "Status"], ["done", "Completed"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={eh.sort} onSort={eh.toggle} />)}</TableRow>
+                    <TableRow>{([["req", "Requested"], ["provider", "Provider"], ["reason", "Reason"], ["status", "Status"], ["done", "Completed"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={eh.sort} onSort={eh.toggle} className={k === "reason" || k === "done" || k === "by" ? "max-sm:hidden" : undefined} />)}</TableRow>
                   </TableHeader>
                   <TableBody>
                     {eh.sorted.map((h) => (
                       <TableRow key={h.id}>
-                        <TableCell className="whitespace-nowrap">{fmtDate(h.requestedAt)}</TableCell>
+                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{h.reason.replace("_", "-")}</div></TableCell>
                         <TableCell>{PROVIDER_LABEL[h.provider] ?? h.provider}</TableCell>
-                        <TableCell>{h.reason.replace("_", "-")}</TableCell>
+                        <TableCell className="max-sm:hidden">{h.reason.replace("_", "-")}</TableCell>
                         <TableCell>
-                          <Badge tone={h.status === "done" ? (h.hasContact === false ? "warn" : "ok") : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
+                          <Badge className="max-w-full whitespace-normal text-left" tone={h.status === "done" ? (h.hasContact === false ? "warn" : "ok") : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
                             {h.status === "done" && h.hasContact === false ? NO_CONTACT_LABEL : h.status.replace("_", " ")}
                           </Badge>
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">{h.completedAt ? fmtDate(h.completedAt) : "—"}</TableCell>
-                        <TableCell className="text-xs">{h.requestedBy ?? "system"}</TableCell>
+                        <TableCell className="whitespace-nowrap max-sm:hidden">{h.completedAt ? fmtDate(h.completedAt) : "—"}</TableCell>
+                        <TableCell className="text-xs max-sm:hidden">{h.requestedBy ?? "system"}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

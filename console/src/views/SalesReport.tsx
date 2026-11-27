@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type ServiceKey, type TierKey } from "../sales-report";
 import { AllocationOff } from "./Allocation";
+import { navigate } from "../router";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,7 +27,6 @@ function monthOptions(): Array<{ value: string; label: string }> {
     return { value, label };
   });
 }
-const NA = "Not available yet";
 const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
 const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
 
@@ -37,10 +37,21 @@ function Hint({ children }: { children: React.ReactNode }) {
 function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
   title: string; cols: string[]; label: (c: string) => string; pick: (r: RepRow, c: string) => Cell; rows: RepRow[]; min: number; hasConv: boolean;
 }) {
+  const show = (x: Cell) => x.leads === 0 || !hasConv ? "—" : x.leads < min ? `${x.converted}/${x.leads}` : `${PCT(x.pct)} (${x.converted}/${x.leads})`;
   return (
     <div className="mt-4">
       <h3 className="mb-1 text-sm font-medium">{title}</h3>
-      <div className="overflow-x-auto">
+      <ul className="space-y-2 sm:hidden">
+        {rows.map((r) => (
+          <li key={r.rep} className="rounded-md border p-3">
+            <div className="mb-2 font-medium">{r.name}</div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+              {cols.map((c) => <div key={c}><dt className="text-xs text-muted-foreground">{label(c)}</dt><dd className="tabular-nums">{show(pick(r, c))}</dd></div>)}
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto sm:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -67,7 +78,6 @@ function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
           </TableBody>
         </Table>
       </div>
-      <p className="mt-1 text-xs text-muted-foreground sm:hidden">Swipe sideways to see every column.</p>
     </div>
   );
 }
@@ -131,7 +141,7 @@ export function SalesReportPage() {
                           <TableCell><Badge tone={t.tier === "A" ? "danger" : t.tier === "B" ? "warn" : "neutral"}>{TIER_LABEL[t.tier]}</Badge></TableCell>
                           <TableCell className="text-right tabular-nums">{t.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{conv ? t.converted : "—"}</TableCell>
-                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(t.pct) : <span className="text-xs font-normal text-muted-foreground">{NA}</span>}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(t.pct) : "—"}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -143,13 +153,13 @@ export function SalesReportPage() {
 
               <Card className="p-4">
                 <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
-                {d.allocationEnabled === false && <div className="mb-3"><AllocationOff /></div>}
+                {d.allocationEnabled === false && <div className="mb-3"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
                 <ul className="space-y-2 sm:hidden">
                   {reps.sorted.map((r) => (
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : NA], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -175,7 +185,7 @@ export function SalesReportPage() {
                           <TableCell className="whitespace-nowrap font-medium">{r.name}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
-                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : <span className="text-xs font-normal text-muted-foreground">{NA}</span>}</TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
                           <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
                           <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.assigned || r.misses ? r.misses : "—"}</TableCell>

@@ -135,7 +135,7 @@ export function PageHeader({ id, title, children, before }: { id: string; title:
         {before}
         <h1 id={id} className="text-2xl font-semibold tracking-tight">{title}</h1>
       </div>
-      {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
   );
 }

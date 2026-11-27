@@ -454,7 +454,7 @@ describe("converted leads in the mirror", () => {
     await leadMirrorSync(t.deps);
     const c = await convertedMirrorCheck(t.deps);
     expect(c).toMatchObject({ ok: false, mirrorReady: true, converted: 0, total: 2 });
-    expect(c.message).toMatch(/0 converted leads out of 2/);
+    expect(c.message).toMatch(/0 of 2 copied leads/);
     t.lead("C", { converted: true, modifiedAt: t.clock.now().toISOString() });
     t.clock.advance(20_000);
     await leadMirrorSync(t.deps);

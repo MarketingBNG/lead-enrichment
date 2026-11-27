@@ -179,9 +179,9 @@ export async function convertedMirrorCheck(deps: MirrorDeps): Promise<ConvertedC
   const [converted, total] = [await store.countConverted(), await store.count()];
   if (!s.fullLoadCompletedAt || total === 0) return { ok: true, mirrorReady: false, converted, total, message: null };
   if (converted === 0) {
-    return { ok: false, mirrorReady: true, converted, total, message: `Lead mirror has 0 converted leads out of ${total}: the converted-leads read is not bringing any in${s.convertedError ? ` (${s.convertedError})` : ""}.` };
+    return { ok: false, mirrorReady: true, converted, total, message: `No converted leads have been copied from Zoho yet (0 of ${total} copied leads), so deal and conversion numbers may be wrong${s.convertedError ? `. Zoho said: ${s.convertedError}` : ""}.` };
   }
-  return { ok: !s.convertedError, mirrorReady: true, converted, total, message: s.convertedError ? `Converted-leads read failed: ${s.convertedError}` : null };
+  return { ok: !s.convertedError, mirrorReady: true, converted, total, message: s.convertedError ? `Converted leads could not be copied from Zoho, so deal numbers may be out of date. Zoho said: ${s.convertedError}` : null };
 }
 
 export interface MirrorSyncResult { mode: "disabled" | "initial" | "incremental"; read: number; reconciled: boolean; deleted: number }

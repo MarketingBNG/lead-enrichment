@@ -297,7 +297,7 @@ export function GateBadge({ research }: { research?: ResearchSummary }) {
     const first = research.reasons[0];
     return (
       <WithTip tip={`${skip ? "No AI research was run (held on the form answers).\n" : ""}Held before spending credits:\n${uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
-        <Badge tone={research.status === "failed" ? "danger" : "warn"}>Held: {first ? reasonLabel(first) : "gate"}</Badge>
+        <Badge tone={research.status === "failed" ? "danger" : "warn"} className="max-w-full whitespace-normal text-left">Held: {first ? reasonLabel(first) : "gate"}</Badge>
       </WithTip>
     );
   }
@@ -541,14 +541,16 @@ function ContactCell({ lead }: { lead: LeadRow }) {
   const found = enrichmentState(lead.enrichment) === "contact";
   const noContact = enrichmentState(lead.enrichment) === "no_contact";
   return (
-    <span className="inline-flex items-center gap-2 text-muted-foreground">
+    <span className="inline-flex flex-col items-start gap-1 text-muted-foreground">
+     <span className="inline-flex items-center gap-2">
       <Mail className={`h-4 w-4 ${lead.email ? "text-foreground" : "opacity-30"}`} aria-label={lead.email ? "Has email" : "No email"} />
       {lead.phone && telNumber(lead.phone)
         ? <a href={`tel:${telNumber(lead.phone)}`} onClick={(e) => e.stopPropagation()} title={`Call ${lead.phone}`} aria-label={`Call ${lead.phone}`} className="-m-2 inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground hover:bg-accent hover:text-primary sm:m-0 sm:h-6 sm:w-6"><Phone className="h-4 w-4" /></a>
         : <Phone className="h-4 w-4 opacity-30" aria-label="No phone" />}
-      {found && <Badge tone="ok" className="hidden sm:inline-flex">Enriched</Badge>}
-      {noContact && <Badge tone="warn" className="hidden sm:inline-flex">{NO_CONTACT_LABEL}</Badge>}
-      {enrichmentState(lead.enrichment) === "not_found" && <span className="hidden text-xs sm:inline">No contact found</span>}
+     </span>
+      {found && <Badge tone="ok">Enriched</Badge>}
+      {noContact && <Badge tone="warn" className="max-w-[6rem] whitespace-normal text-left leading-tight sm:max-w-[8rem]">{NO_CONTACT_LABEL}</Badge>}
+      {enrichmentState(lead.enrichment) === "not_found" && <span className="text-xs">No contact found</span>}
     </span>
   );
 }
@@ -575,7 +577,9 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
-          <Button size="sm" variant="ghost" asChild>
+        </div>
+        <div className="mt-2">
+          <Button size="sm" variant="outline" asChild>
             <a href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
           </Button>
         </div>
@@ -926,8 +930,8 @@ export function LeadsPage({ me }: { me: Me }) {
                 <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="source" label="Source" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
-                <SortHead k="why" label="Why" className="hidden min-w-[11rem] md:table-cell" sort={shownSort} onSort={onSort} />
-                <SortHead k="contact" label="Contact" className="sm:w-32" sort={shownSort} onSort={onSort} />
+                <SortHead k="why" label="Why" className="hidden min-w-[8rem] md:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="contact" label="Contact" className="sm:w-32 sm:min-w-[8.5rem]" sort={shownSort} onSort={onSort} />
                 <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />
                 <SortHead k="added" label="Added" className="hidden w-28 whitespace-nowrap sm:table-cell" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
               </TableRow>
@@ -942,28 +946,29 @@ export function LeadsPage({ me }: { me: Me }) {
                   )}
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center sm:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
-                      <div className="min-w-0 max-w-[6.5rem] sm:max-w-none">
+                      <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center min-[1400px]:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
+                      <div className="min-w-0 max-sm:min-w-[6.5rem] sm:max-w-none">
                         <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                         {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
-                        <div className="truncate text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
-                        <div className="truncate text-xs text-muted-foreground" title={l.lastActivityAt ? `Last contact ${fmtDay(l.lastActivityAt)}` : undefined}>{lastContactLabel(l.lastActivityAt)}</div>
+                        <div className="break-words text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
+                        <div className="text-xs text-muted-foreground max-sm:break-words sm:truncate" title={l.lastActivityAt ? `Last contact ${fmtDay(l.lastActivityAt)}` : undefined}>{lastContactLabel(l.lastActivityAt)}</div>
                         {l.createdAt && <div className="truncate text-xs tabular-nums text-muted-foreground sm:hidden">{new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}, {fmtTime(l.createdAt)}</div>}
                       </div>
                     </div>
                   </TableCell>
                   <TableCell className="hidden max-w-[18rem] sm:table-cell">
-                    <div className="truncate">{l.company || "—"}</div>
-                    {l.domain && <div className="truncate text-xs text-muted-foreground">{l.domain}</div>}
+                    {/* Width-capped so a long company name wraps instead of pushing Owner/Added off-screen. */}
+                    <div className="max-w-[10rem] break-words xl:max-w-[14rem] 2xl:max-w-[18rem]" title={l.company || undefined}>{l.company || "—"}</div>
+                    {l.domain && <div className="max-w-[10rem] truncate text-xs text-muted-foreground xl:max-w-[14rem] 2xl:max-w-[18rem]" title={l.domain}>{l.domain}</div>}
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">
                     <div className="flex flex-wrap gap-1.5">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">
-                    {l.offService && l.leadSource ? <Badge tone="neutral" className="whitespace-nowrap">{l.leadSource}</Badge> : l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
+                    {l.offService && l.leadSource ? <Badge tone="neutral" className="max-w-[8rem] whitespace-normal">{l.leadSource}</Badge> : l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
                   </TableCell>
-                  <TableCell className="max-w-[7.5rem] sm:max-w-none">
+                  <TableCell className="max-w-[7rem] sm:max-w-none">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <ZohoStatus lead={l} />
                       <ActionBadge a={l.action} />
@@ -971,13 +976,13 @@ export function LeadsPage({ me }: { me: Me }) {
                       {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
                       {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}
                       {l.stale && l.research?.gate === "pass" && <Badge tone="neutral">Stale</Badge>}
-                      {l.closedInZoho && <Badge tone="neutral">Closed in Zoho</Badge>}
+                      {l.closedInZoho && <Badge tone="neutral" className="max-sm:whitespace-normal">Closed in Zoho</Badge>}
                       {l.assignment?.outcome && <Badge tone={l.assignment.closed ? "neutral" : "info"}>{OUTCOME_LABEL[l.assignment.outcome]}</Badge>}
                       {l.referralPartner && <Badge tone="info">Referral partner</Badge>}
                       {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden min-w-[11rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
+                  <TableCell className="hidden min-w-[8rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
                   <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
                     {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>

@@ -8,7 +8,7 @@ const TIMELINE_LABEL: Record<string, string> = { now: "Wants to start now", "30d
 /** Up to three people to ask for, best first (confirmed decision makers before the rest). */
 export function topDecisionMakers(list?: DecisionMakerContact[] | null): DecisionMakerContact[] {
   const rank = (c: DecisionMakerContact) => (c.decisionMaker === "yes" ? 0 : c.decisionMaker === "likely" ? 1 : 2);
-  return [...(list ?? [])].filter((c) => c.name?.trim()).sort((a, b) => rank(a) - rank(b)).slice(0, 3);
+  return [...(list ?? [])].filter((c) => c.name?.trim() && c.decisionMaker !== "unlikely").sort((a, b) => rank(a) - rank(b)).slice(0, 3);
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {

@@ -4,7 +4,7 @@ import { useEffect, useId, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
 import { alloc, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
-import { href } from "../router";
+import { href, useRoute } from "../router";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync, type Async } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -92,7 +92,7 @@ export function AllocationOff({ onRules }: { onRules?: () => void }) {
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
       <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-      <span>Allocation is off. Turn it on in Allocation → Rules.</span>
+      <span>Allocation is off. Turn it on in <span className="whitespace-nowrap">Allocation → Rules.</span></span>
       {onRules && <Button size="sm" variant="outline" className="h-7" onClick={onRules}>Open Rules</Button>}
     </p>
   );
@@ -144,6 +144,8 @@ function WorkloadSection() {
   );
 }
 
+const OFF_EMPTY = "Nothing here, because allocation is off. Leads are not being assigned to people.";
+
 function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules: () => void }) {
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -174,9 +176,9 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
               ))}
             </div>
           </section>
-          <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{list(b.data?.managerQueue ?? [], "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">At risk <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], "No lead is close to missing its call time.", "at risk")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">All open <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], "No open leads.", "all open")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">At risk <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">All open <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
         </>
       )}
     </div>
@@ -395,7 +397,8 @@ function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void }) {
 }
 
 export function AllocationPage() {
-  const [tab, setTab] = useState("board");
+  const route = useRoute();
+  const [tab, setTab] = useState(route.query.get("tab") === "rules" ? "rules" : "board");
   const [dirty, setDirty] = useState(false);
   const b = useAsync(() => alloc.board(), []);
   const cfg = useAsync(() => alloc.config(), []);
