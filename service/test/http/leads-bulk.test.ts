@@ -4,8 +4,8 @@ import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 
-function setup() {
-  const t = setupEnrichment({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never });
+function setup(research: object = {}) {
+  const t = setupEnrichment({ config: { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall", research } } as never });
   t.crm.addLead({ id: "R1", lastName: "One", firstName: "Asha", company: "Acme", title: "CFO", email: "a@acme.com", country: "US", employeeCount: 50, industry: "Software", ownerId: "rep_1" });
   t.crm.addLead({ id: "R2", lastName: "Two", company: "Beta", title: "Sales Executive", email: "b@beta.com", ownerId: "rep_1" });
   const app = buildServer(t.deps, { dispatcher: t.dispatcher, services: {} as HttpServices });
@@ -25,6 +25,17 @@ describe("POST /leads/bulk (research / enrich chosen leads)", () => {
     const rep = await t.login("rep_1");
     expect((await bulk(t, rep, { ids: ["R1"], action: "research" })).statusCode).toBe(403);
     expect((await bulk(t, rep, { ids: ["R1"], action: "enrich" })).statusCode).toBe(403);
+  });
+
+  it("lets only admins research past the daily on-demand limit", async () => {
+    const t = setup({ onDemandDailyCap: 0 });
+    const mgr = await t.login("mgr_1");
+    expect((await bulk(t, mgr, { ids: ["R1"], action: "research", overrideCap: true })).statusCode).toBe(403);
+    expect((await bulk(t, mgr, { ids: ["R1"], action: "research" })).json().counts.capped).toBe(1);
+    const admin = await t.login("ops_1");
+    const r = await bulk(t, admin, { ids: ["R1", "R2"], action: "research", overrideCap: true });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().counts.capped).toBe(0);
   });
 
   it("rejects bad input and more than 50 leads", async () => {

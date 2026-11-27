@@ -136,7 +136,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   };
 
   /** Research or enrich up to 50 chosen leads (managers and admins), whatever their Zoho status. Both spend credits. */
-  api.post<{ Body: { ids?: unknown; action?: unknown } | undefined }>("/leads/bulk", async (req) => {
+  api.post<{ Body: { ids?: unknown; action?: unknown; overrideCap?: unknown } | undefined }>("/leads/bulk", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Bulk actions are for managers and admins only" });
     const action = req.body?.action;
     if (action !== "research" && action !== "enrich") throw new HttpError(400, "invalid", { message: "action must be research or enrich" });
@@ -145,12 +145,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const ids = [...new Set((raw as string[]).map((x) => x.trim()))];
     if (ids.length > BULK_MAX) throw new HttpError(400, "too_many", { message: `Pick at most ${BULK_MAX} leads at a time` });
     const by = user(req).id;
+    // Admins only: research past the daily on-demand limit (e.g. re-running leads that failed while the API had no credit).
+    const overrideCap = req.body?.overrideCap === true;
+    if (overrideCap && user(req).role !== "ops_admin") throw new HttpError(403, "forbidden", { message: "Only admins can go past the daily limit" });
     type Outcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
     const one = async (id: string): Promise<Outcome> => {
       const lead = await deps.crm.getLead(id);
       if (!lead) return "not_found";
       if (action === "research") {
-        const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, force: true, includeExcluded: true, lead: lead as never });
+        const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, force: true, includeExcluded: true, lead: lead as never, ...(overrideCap ? { dailyCapOverride: 10_000 } : {}) });
         return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
           : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
       }
