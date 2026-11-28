@@ -16,3 +16,4 @@ research-eval*.csv
 cost-*.csv
 cost-*.log
 service/src/generated/
+problems-and-fixes.md
