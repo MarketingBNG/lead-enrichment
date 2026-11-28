@@ -11,6 +11,7 @@ import {
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
 import { agoText } from "../lastContact";
+import { bestContact, MobileContactBar } from "../contact";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -253,7 +254,7 @@ const dmTone = (v: string) => (v === "yes" || v === "likely" ? "ok" : v === "unl
 const sameFirst = (a: string, b: string) => a.trim().split(/\s+/)[0]?.toLowerCase() === b.trim().split(/\s+/)[0]?.toLowerCase();
 
 /** Other decision makers at the company (web + free Apollo search). "Reveal" costs 1 Apollo credit. */
-function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void; fb: (p: FeedbackPart) => React.ReactNode }) {
+function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { leadId: string; list: DecisionMakerContact[]; revealed: RevealedContact[]; reload: () => void; fb: (p: FeedbackPart) => React.ReactNode; canSpend: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const dm = useSort(list, { name: (c) => c.name, title: (c) => c.title, dm: (c) => DM_VERDICT[c.decisionMaker], via: (c) => SOURCE_LABEL[c.source] });
   const reveal = async (c: DecisionMakerContact) => {
@@ -275,7 +276,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">Decision makers at this company {fb("decisionMakers")}</CardTitle>
-        <CardDescription>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</CardDescription>
+        <CardDescription>{canSpend ? <>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</> : "People to ask for at this company."}</CardDescription>
       </CardHeader>
       <CardContent>
         {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (<>
@@ -285,7 +286,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
               const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
               const src = safeUrl(c.sourceUrl ?? "");
               const key = c.apolloId ?? c.linkedinUrl ?? c.name;
-              const canReveal = !!(c.apolloId || c.linkedinUrl);
+              const canReveal = canSpend && !!(c.apolloId || c.linkedinUrl);
               return (
                 <li key={key} className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
                   <div className="font-medium [overflow-wrap:anywhere]">
@@ -306,7 +307,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                       <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
                         {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
                       </Button>
-                    ) : <span className="text-xs text-muted-foreground">No Apollo or LinkedIn match</span>}
+                    ) : <span className="text-xs text-muted-foreground">{canSpend ? "No Apollo or LinkedIn match" : "No contact details"}</span>}
                   </div>
                 </li>
               );
@@ -320,7 +321,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                 const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
                 const src = safeUrl(c.sourceUrl ?? "");
                 const key = c.apolloId ?? c.linkedinUrl ?? c.name;
-                const canReveal = !!(c.apolloId || c.linkedinUrl);
+                const canReveal = canSpend && !!(c.apolloId || c.linkedinUrl);
                 return (
                   <TableRow key={key}>
                     <TableCell className="font-medium">
@@ -338,7 +339,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb }: { leadId: string
                         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
                           {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
                         </Button>
-                      ) : <span className="text-xs text-muted-foreground">No Apollo or LinkedIn match</span>}
+                      ) : <span className="text-xs text-muted-foreground">{canSpend ? "No Apollo or LinkedIn match" : "No contact details"}</span>}
                     </TableCell>
                   </TableRow>
                 );
@@ -457,7 +458,7 @@ export function noResearchText(latest?: ResearchRecord | null): string {
   return "No AI research yet for this lead.";
 }
 
-export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = false, links: linkProps = {} }: { rec: ResearchRecord | null | undefined; latest?: ResearchRecord | null; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research"> }) {
+export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = false, links: linkProps = {}, canSpend = true }: { rec: ResearchRecord | null | undefined; latest?: ResearchRecord | null; leadId: string; revealed: RevealedContact[]; reload: () => void; narrow?: boolean; links?: Omit<LinkedinLinks, "research">; /** false for salespeople: no Apollo reveal, no model/search cost line */ canSpend?: boolean }) {
   if (!rec?.data) return (
     <Card><CardContent className="space-y-4 pt-6">
       <Empty>{noResearchText(latest)}</Empty>
@@ -519,7 +520,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
                 })}
               </ul>
             )}
-            <div className="mt-3 text-xs text-muted-foreground">
+            <div className={`mt-3 text-xs text-muted-foreground${canSpend ? "" : " hidden"}`}>
               {[rec.model, rec.promptVersion && `prompt ${rec.promptVersion}`, rec.usage && `${rec.usage.webSearches} searches`, rec.completedAt && fmtDate(rec.completedAt)].filter(Boolean).join(" · ")}
             </div>
           </CardContent>
@@ -529,7 +530,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
       <TriggersCard data={rec.data} fb={fb} />
       <OutreachCard data={rec.data} fb={fb} />
     </div>
-      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} />
+      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} canSpend={canSpend} />
     </div>
   );
 }
@@ -540,6 +541,7 @@ function GateChip({ g }: { g: { outcome: string; reasons: string[] } }) {
 
 export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const tab = useRoute().query.get("tab");
+  const tabs = me.role === "salesperson" ? ["overview", "research", "enriched"] : ["overview", "research", "enriched", "history"];
   const d = useAsync(() => api.getLead(id), [id]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
@@ -548,6 +550,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
   const canForce = me.role === "manager" || me.role === "ops_admin";
+  const isRep = me.role === "salesperson";
 
   const act = async (kind: "research" | "enrich" | "override" | "force") => {
     setBusy(kind); setMsg(undefined); setErr(undefined);
@@ -581,9 +584,9 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const icon = (k: string, I: typeof Sparkles) => (busy === k ? <Loader2 className="animate-spin" /> : <I />);
 
   return (
-    <section aria-labelledby="lead-h">
+    <section aria-labelledby="lead-h" className={isRep ? "max-md:pb-24" : undefined}>
       <PageHeader id="lead-h" before={back} title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
-        <UsageWidget usage={usage.data} />
+        {isRep ? null : <UsageWidget usage={usage.data} />}
         {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}
         <EnrichmentBadge status={history[0]?.status === "requested" ? "requested" : history.some((h) => h.status === "done") ? "done" : history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
         {gateOn && (
@@ -613,15 +616,15 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
-      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} /></div>
+      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
-      <Tabs defaultValue={tab && ["overview", "research", "enriched", "history"].includes(tab) ? tab : "overview"} className="mb-4">
+      <Tabs defaultValue={tab && tabs.includes(tab) ? tab : "overview"} className="mb-4">
         <TabsList className="mb-3 h-auto max-w-full justify-start overflow-x-auto [&>button]:px-2.5 sm:[&>button]:px-3">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="research">Research</TabsTrigger>
           <TabsTrigger value="enriched">Enriched<span className="hidden sm:inline"> profile</span>{fields.length ? ` (${fields.length})` : ""}</TabsTrigger>
-          <TabsTrigger value="history">History</TabsTrigger>
+          {!isRep && <TabsTrigger value="history">History</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
           <div className="grid gap-4 lg:grid-cols-2">
@@ -651,7 +654,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           )}
         </TabsContent>
         <TabsContent value="research">
-          <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} />
+          <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data?.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} canSpend={!isRep} />
         </TabsContent>
         <TabsContent value="enriched">
           <Card>
@@ -679,7 +682,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             </CardContent>
           </Card>
         </TabsContent>
-        <TabsContent value="history" className="space-y-4">
+        {!isRep && <TabsContent value="history" className="space-y-4">
           <Card>
             <CardHeader><CardTitle>Research history</CardTitle></CardHeader>
             <CardContent>
@@ -741,9 +744,10 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               )}
             </CardContent>
           </Card>
-        </TabsContent>
+        </TabsContent>}
       </Tabs>
       <Button variant="link" asChild className="px-0"><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
+      {isRep && <MobileContactBar {...bestContact(lead, profile.fields)} zohoId={lead.id} />}
     </section>
   );
 }

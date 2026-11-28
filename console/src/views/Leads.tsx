@@ -15,8 +15,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { telNumber, whatsappNumber } from "../contact";
+import { BottomSheetContent, Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../contact";
 import { MessageCircle } from "lucide-react";
 import { lastContactLabel } from "../lastContact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
@@ -595,6 +595,37 @@ function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow;
 
 const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
 
+/** "3 of 12" with Previous / Next over the leads in the list as shown (tab, filters, sort, page). j/k or arrow keys on desktop. */
+function LeadNav({ ids, current, onGo }: { ids: string[]; current: string; onGo: (id: string) => void }) {
+  const i = ids.indexOf(current);
+  const prev = i > 0 ? ids[i - 1] : undefined, nextId = i >= 0 && i < ids.length - 1 ? ids[i + 1] : undefined;
+  const go = useRef(onGo); go.current = onGo;
+  const p = useRef<string | undefined>(); p.current = prev;
+  const n = useRef<string | undefined>(); n.current = nextId;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      if (!window.matchMedia("(min-width: 640px)").matches) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('[role="tab"],[role="slider"],[role="listbox"],[role="menu"]'))) return;
+      const k = e.key;
+      const target = k === "j" || k === "ArrowRight" ? n.current : k === "k" || k === "ArrowLeft" ? p.current : undefined;
+      if (target) { e.preventDefault(); go.current(target); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  if (i < 0 || ids.length < 2) return null;
+  return (
+    <nav aria-label="Move between leads" className="flex shrink-0 items-center gap-2 border-b bg-background px-3 py-2 pr-12 max-sm:pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" disabled={!prev} onClick={() => prev && onGo(prev)} title="Previous lead (k or left arrow)"><ChevronLeft /> Previous</Button>
+      <span className="min-w-[4.5rem] text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">{i + 1} of {ids.length}</span>
+      <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" disabled={!nextId} onClick={() => nextId && onGo(nextId)} title="Next lead (j or right arrow)">Next <ChevronRight /></Button>
+      <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">Tip: press j / k</span>
+    </nav>
+  );
+}
+
 /** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
 function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = false }: { id: string; row?: LeadRow; usage?: EnrichmentUsage; onChanged: () => void; inline?: boolean; canManage?: boolean }) {
   const Title = inline ? "h2" : DialogTitle;
@@ -611,14 +642,14 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} /></div>
+        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} /></div>
         <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
         </div>
         <div className="mt-2">
           <Button size="sm" variant="outline" asChild>
-            <a href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
+            <a className="tap-link" href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
           </Button>
         </div>
         <AssignmentCard leadId={id} canManage={canManage} />
@@ -630,16 +661,17 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
             <span className="hidden font-normal text-muted-foreground sm:inline">company, contacts, sources</span>
           </summary>
           <div className="pt-2">
-            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} narrow />
+            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} narrow canSpend={canManage} />
           </div>
         </details>}
       </div>
+      {!canManage && <MobileContactBar mode="sticky" {...bestContact(lead, d.data.profile?.fields)} zohoId={lead.id} />}
     </div>
   );
 }
 
 type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; sort?: SortKey };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
@@ -716,12 +748,12 @@ function OwnerPicker({ owners, value, onChange }: { owners: { id: string; name: 
 }
 
 /** Compact filter: a dashed pill when unset, a filled pill showing the value when set (picking "Any" clears it). */
-function PillSelect({ label, value, options, onChange }: { label: string; value?: string; options: Array<[string, string]>; onChange: (v?: string) => void }) {
+function PillSelect({ label, value, options, onChange, block = false }: { label: string; value?: string; options: Array<[string, string]>; onChange: (v?: string) => void; block?: boolean }) {
   const on = value !== undefined && value !== "";
   return (
     <Select value={on ? value : "__any"} onValueChange={(v) => onChange(v === "__any" ? undefined : v)}>
       <SelectTrigger aria-label={label}
-        className={`h-8 w-auto gap-1 rounded-full px-3 text-sm [&>svg]:h-3.5 [&>svg]:w-3.5 ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground"}`}>
+        className={`h-8 gap-1 rounded-full px-3 text-sm [&>svg]:h-3.5 [&>svg]:w-3.5 ${block ? "w-full justify-between" : "w-auto"} ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground"}`}>
         <span>{on ? options.find(([k]) => k === value)?.[1] ?? value : label}</span>
       </SelectTrigger>
       <SelectContent>
@@ -731,10 +763,10 @@ function PillSelect({ label, value, options, onChange }: { label: string; value?
     </Select>
   );
 }
-function PillToggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+function PillToggle({ on, onClick, children, block = false }: { on: boolean; onClick: () => void; children: React.ReactNode; block?: boolean }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
-      className={`h-8 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground hover:text-foreground"}`}>
+      className={`h-8 rounded-full border px-3 text-sm transition-colors ${block ? "w-full" : ""} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary/40 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground hover:text-foreground"}`}>
       {children}
     </button>
   );
@@ -764,13 +796,32 @@ function UpdatedHint({ at, newCount, auto }: { at: number | null; newCount: numb
 
 export function LeadsPage({ me }: { me: Me }) {
   // Opens on this month (matches the tab counts); the date pill's x shows every month.
-  const [range, setRange] = useState<Range>("month");
-  const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const query = useRoute().query;
   const q = query.get("gate");
-  const initialGate: "" | GateFilter = q === "all" ? "" : (["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const).find((g) => g === q) ?? "pass";
+  const GATES = ["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const;
+  const tabKey = `sos-leads-tab:${me.id}`;
+  const pickGate = (v: string | null | undefined): "" | GateFilter | undefined => (v === "all" ? "" : GATES.find((g) => g === v));
+  // Which tab opens: the link, else the user's last tab, else (below) the first tab that has work.
+  const fromUrl = pickGate(q);
+  const fromStore = (() => { if (fromUrl !== undefined) return undefined; try { return pickGate(localStorage.getItem(tabKey)); } catch { return undefined; } })();
+  // A link that carries any filter (owner, status, open, dates, range) keeps exactly that view: no first-visit pick.
+  const linkHasFilter = ["owner", "status", "open", "from", "to", "range"].some((k) => query.get(k));
+  const [autoPick, setAutoPick] = useState(fromUrl === undefined && fromStore === undefined && !linkHasFilter);
+  const initialGate: "" | GateFilter = fromUrl ?? fromStore ?? "pass";
+  // Filters can come from the link (Manager tiles, owner workload): owner, status, open, range=all or from / to dates.
+  const urlDay = (k: string) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined; };
+  const urlFrom = urlDay("from"), urlTo = urlDay("to");
+  const noDates = !urlFrom && !urlTo && (query.get("range") === "all" || (!autoPick && (initialGate === "action" || initialGate === "stale")));
+  const [range, setRange] = useState<Range>(urlFrom || urlTo ? "custom" : noDates ? "all" : "month");
+  const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   const [search, setSearch] = useState("");
-  const [applied, setApplied] = useState<Filters>({ ...(initialGate ? { gate: initialGate } : {}), ...rangeDates("month") });
+  const [applied, setApplied] = useState<Filters>(() => ({
+    ...(initialGate ? { gate: initialGate } : {}),
+    ...(urlFrom || urlTo ? { ...(urlFrom ? { from: urlFrom } : {}), ...(urlTo ? { to: urlTo } : {}) } : noDates ? {} : rangeDates("month")),
+    ...(me.role !== "salesperson" && query.get("owner") ? { owner: query.get("owner")! } : {}),
+    ...(query.get("status") ? { status: query.get("status")! } : {}),
+    ...(query.get("open") === "1" ? { open: "1" as const } : {}),
+  }));
   const [open, setOpen] = useState<string | null>(query.get("lead"));
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors[cursors.length - 1];
@@ -818,14 +869,46 @@ export function LeadsPage({ me }: { me: Me }) {
     }
     setUpdatedAt(Date.now());
   }, [leads.data, leads.loading]); // eslint-disable-line react-hooks/exhaustive-deps
-  const set =(f: Filters) => { setCursors([]); setApplied(f); };
+  const autoLive = useRef(autoPick);
+  const set = (f: Filters) => {
+    setCursors([]); setApplied(f); setAutoPick(false); autoLive.current = false;
+    if (f.gate !== applied.gate) { try { localStorage.setItem(tabKey, f.gate ?? "all"); } catch { /* remembering the tab is a convenience only */ } }
+  };
+  // First visit (no link, no saved tab): open on the first tab with work: Needs action, Ready to call, Not researched.
+  useEffect(() => {
+    if (!autoPick) return;
+    let dead = false;
+    const month = rangeDates("month");
+    Promise.all([api.leadCounts({}), api.leadCounts(month)]).then(([all, mo]) => {
+      if (dead || !autoLive.current) return;
+      autoLive.current = false; setAutoPick(false);
+      if (all.counts.action > 0) { setRange("all"); setApplied((a) => { const { from: _f, to: _t, ...rest } = a; return { ...rest, gate: "action" }; }); }
+      else if (mo.counts.pass === 0 && mo.counts.none > 0) setApplied((a) => ({ ...a, gate: "none" }));
+    }).catch(() => { if (!dead) setAutoPick(false); });
+    return () => { dead = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Keep the address bar in step with the link-able filters, so a reload or a shared link shows the same view.
+  useEffect(() => {
+    try {
+      const u = new URL(window.location.href);
+      const before = u.search;
+      for (const k of ["owner", "status", "open", "from", "to", "range"]) u.searchParams.delete(k);
+      if (applied.owner) u.searchParams.set("owner", applied.owner);
+      if (applied.status) u.searchParams.set("status", applied.status);
+      if (applied.open) u.searchParams.set("open", "1");
+      const month = rangeDates("month");
+      if (!applied.from && !applied.to) u.searchParams.set("range", "all");
+      else if (applied.from !== month.from || applied.to !== month.to) { if (applied.from) u.searchParams.set("from", applied.from); if (applied.to) u.searchParams.set("to", applied.to); }
+      if (u.search !== before) window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    } catch { /* address bar sync is a convenience only */ }
+  }, [applied.owner, applied.status, applied.open, applied.from, applied.to]);
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
   const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts
   const counts = useAsync(() => api.leadCounts(countFilters), [JSON.stringify(countFilters)]);
   const count = (k: "" | GateFilter): number | undefined => (counts.loading && !counts.data ? undefined : counts.data?.counts[(k || "all") as keyof typeof counts.data.counts]);
 
-  const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? "Owner";
+  const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? leads.data?.items.find((l) => l.ownerId === id)?.ownerName ?? "Unknown owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
   const active: Array<{ key: string; label: string; clear: () => void }> = [
     ...(applied.search ? [{ key: "search", label: `Search: ${applied.search}`, clear: () => { setSearch(""); set(without("search")); } }] : []),
@@ -836,7 +919,48 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
+    ...(applied.status ? [{ key: "status", label: `Status: ${ZOHO_STATUS[applied.status]?.label ?? applied.status}`, clear: () => set(without("status")) }] : []),
+    ...(applied.open ? [{ key: "open", label: "Open leads only", clear: () => set(without("open")) }] : []),
   ];
+  // Phones: filters live in a bottom sheet. The sheet edits a draft; Apply copies it into the real filters.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [draft, setDraft] = useState<Filters>({});
+  const SHEET_KEYS = ["from", "to", "tier", "service", "source", "owner", "status", "enriched", "followup"] as const;
+  const filterChips = active.filter((a) => a.key !== "search");
+  const openSheet = () => { setDraft({ ...applied }); setSheetOpen(true); };
+  const applySheet = () => {
+    const next: Filters = { ...applied };
+    for (const k of SHEET_KEYS) { (next as Record<string, unknown>)[k] = draft[k]; if (draft[k] === undefined) delete next[k]; }
+    if (next.from !== applied.from || next.to !== applied.to) setRange(next.from || next.to ? "custom" : "all");
+    set(next); setSheetOpen(false);
+  };
+  const clearSheet = () => {
+    const next: Filters = { ...applied };
+    for (const k of SHEET_KEYS) delete next[k];
+    setRange("all"); set(next); setSheetOpen(false);
+  };
+  const ownerOptions: Array<[string, string]> = [...(owners.data ?? []).map((o) => [o.id, o.name] as [string, string]), ...(applied.owner && !owners.data?.some((o) => o.id === applied.owner) ? [[applied.owner, ownerName(applied.owner)] as [string, string]] : [])];
+  const showOwner = me.role !== "salesperson" && ((owners.data?.length ?? 0) > 0 || !!applied.owner);
+  const datePresets = (["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }));
+  const sortEl = (
+  <>
+            {tab === "action" ? (
+              // The Needs action list is always longest wait first; the other sorts do not apply here.
+              <span title="This list is always sorted by how long each lead has waited" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-sm text-muted-foreground">
+                <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" /><span>Longest wait first</span>
+              </span>
+            ) : (
+            <Select value={applied.sort ?? "newest"} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
+              <SelectTrigger aria-label="Sort leads" title="Sort" className="h-8 w-auto gap-1.5 rounded-full px-3 text-sm [&>svg:last-child]:hidden">
+                <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="max-sm:max-w-[8.5rem] max-sm:truncate">{SORTS.find(([k]) => k === (applied.sort ?? "newest"))?.[1]}</span>
+              </SelectTrigger>
+              <SelectContent align="end">{SORTS.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+            </Select>
+            )}
+  </>
+  );
+  
   const raw = leads.data?.items ?? [];
   const tierRank = (l: LeadRow) => ({ P1: 1, P2: 2, P3: 3 } as Record<string, number>)[l.research?.priority ?? ""] ?? undefined;
   const { sorted: items, sort: colSort, setSort: setColSort, toggle: colToggle } = useSort(raw, {
@@ -856,13 +980,34 @@ export function LeadsPage({ me }: { me: Me }) {
   // An empty tab points to the tab that does have leads.
   const otherTab = (() => {
     if (leads.loading || items.length > 0 || !counts.data) return undefined;
-    for (const t of TABS) {
-      if (t.key === tab) continue;
+    const order = ["action", "pass", "none"].map((k) => TABS.find((t) => t.key === k)!);
+    for (const t of [...order, ...TABS.filter((x) => !order.includes(x))]) {
+      if (t.key === tab || t.key === "") continue;
       const n = counts.data.counts[(t.key || "all") as keyof typeof counts.data.counts];
-      if (typeof n === "number" && n > 0 && t.key !== "stale" && t.key !== "action") return { key: t.key, label: t.label, n };
+      if (typeof n === "number" && n > 0 && t.key !== "stale") return { key: t.key, label: t.label, n };
     }
     return undefined;
   })();
+  const goTab = (key: "" | GateFilter) => {
+    if (key === "stale" || key === "action") { setRange("all"); set({ ...without("from", "to"), gate: key }); }
+    else set({ ...applied, gate: key || undefined });
+  };
+  // Phone: the tab strip scrolls sideways. Fade the edges that hide more tabs and keep the open tab in view.
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ l: false, r: false });
+  const measureStrip = () => {
+    const el = stripRef.current; if (!el) return;
+    const l = el.scrollLeft > 4, r = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setEdges((e) => (e.l === l && e.r === r ? e : { l, r }));
+  };
+  useEffect(() => {
+    const el = stripRef.current; if (!el) return;
+    const a = el.querySelector<HTMLElement>("[data-active]");
+    if (a && el.scrollWidth > el.clientWidth) el.scrollTo({ left: (a.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft) - (el.clientWidth - a.offsetWidth) / 2, behavior: "smooth" });
+    measureStrip();
+  }, [tab, counts.data]);
+  useEffect(() => { measureStrip(); window.addEventListener("resize", measureStrip); return () => window.removeEventListener("resize", measureStrip); }, []);
+  const stripMask = edges.l || edges.r ? (() => { const m = `linear-gradient(to right, ${edges.l ? "transparent 0, #000 28px" : "#000 0"}, ${edges.r ? "#000 calc(100% - 28px), transparent 100%" : "#000 100%"})`; return { maskImage: m, WebkitMaskImage: m }; })() : undefined;
   const [selectMode, setSelectMode] = useState(false);
   const allPicked = items.length > 0 && items.every((l) => picked.has(l.id));
   const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
@@ -887,13 +1032,13 @@ export function LeadsPage({ me }: { me: Me }) {
         </Button>
       </PageHeader>
 
-      <div role="tablist" aria-label="Lead views" className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none]">
+      <div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {TABS.map((t) => {
           const active = tab === t.key, c = count(t.key);
           // "Not our service" only shows when it has leads (or is the open tab).
           if (t.key === "offservice" && !active && !c) return null;
           return (
-            <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => { if (t.key === "stale" || t.key === "action") setRange("all"); set(t.key === "stale" || t.key === "action" ? { ...without("from", "to"), gate: t.key } : { ...applied, gate: t.key || undefined }); }}
+            <button key={t.label} type="button" role="tab" aria-selected={active} data-active={active || undefined} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => goTab(t.key)}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
               {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
                 : counts.loading ? <span className="ml-1.5 inline-block h-3 w-6 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
@@ -904,52 +1049,83 @@ export function LeadsPage({ me }: { me: Me }) {
 
       <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
-        <div className="relative w-full sm:w-48 xl:w-64">
+        <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none xl:w-64">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
+        <button type="button" onClick={openSheet} aria-haspopup="dialog" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium sm:hidden" style={filterChips.length ? { borderColor: "hsl(var(--primary) / 0.4)", color: "hsl(var(--primary))" } : undefined}>
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />Filters{filterChips.length ? ` (${filterChips.length})` : ""}
+        </button>
+        <div className="contents max-sm:hidden">
         <DateFilter from={applied.from} to={applied.to} onChange={(from, to) => set({ ...applied, from, to })}
           presets={(["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }))} />
         <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
         <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
         <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
-        {me.role !== "salesperson" && (owners.data?.length ?? 0) > 0 && (
-          <PillSelect label="Owner" value={applied.owner} options={(owners.data ?? []).map((o) => [o.id, o.name] as [string, string])} onChange={(v) => set({ ...applied, owner: v })} />
+        {me.role !== "salesperson" && ((owners.data?.length ?? 0) > 0 || applied.owner) && (
+          <PillSelect label="Owner" value={applied.owner} options={[...(owners.data ?? []).map((o) => [o.id, o.name] as [string, string]), ...(applied.owner && !owners.data?.some((o) => o.id === applied.owner) ? [[applied.owner, ownerName(applied.owner)] as [string, string]] : [])]} onChange={(v) => set({ ...applied, owner: v })} />
         )}
+        <PillSelect label="Status" value={applied.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => set({ ...applied, status: v })} />
+        {applied.open && <PillToggle on onClick={() => set(without("open"))}>Open leads only</PillToggle>}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
           <button type="button" className="px-2 text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
         )}
-        <div className="ml-auto">
-          {tab === "action" ? (
-            // The Needs action list is always longest wait first; the other sorts do not apply here.
-            <span title="This list is always sorted by how long each lead has waited" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-sm text-muted-foreground">
-              <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" /><span>Longest wait first</span>
-            </span>
-          ) : (
-          <Select value={applied.sort ?? "newest"} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
-            <SelectTrigger aria-label="Sort leads" title="Sort" className="h-8 w-auto gap-1.5 rounded-full px-3 text-sm [&>svg:last-child]:hidden">
-              <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{SORTS.find(([k]) => k === (applied.sort ?? "newest"))?.[1]}</span>
-            </SelectTrigger>
-            <SelectContent align="end">{SORTS.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
-          </Select>
-          )}
+        </div>
+        <div className="ml-auto max-sm:hidden">{sortEl}</div>
+        <div className="flex w-full min-w-0 items-center gap-2 sm:hidden">
+          <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {filterChips.map((c) => (
+              <button key={c.key} type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 pl-3 pr-2 text-sm font-medium text-primary">
+                <span className="max-w-[11rem] truncate">{c.label}</span><X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+          <div className="shrink-0">{sortEl}</div>
         </div>
       </form>
 
+      <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
+        <BottomSheetContent>
+          <div className="flex items-center justify-between border-b px-4 py-3">
+            <DialogTitle>Filters</DialogTitle>
+            <DialogDescription className="sr-only">Choose filters for the lead list, then tap Apply.</DialogDescription>
+            <button type="button" aria-label="Close filters" onClick={() => setSheetOpen(false)} className="tap-auto -mr-2 rounded-full p-2 text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
+          </div>
+          <div className="grid gap-4 overflow-y-auto px-4 py-4">
+            <div className="grid gap-1.5"><Label>Date added</Label>
+              <div><DateFilter inline from={draft.from} to={draft.to} presets={datePresets} onChange={(from, to) => setDraft((d) => ({ ...d, from, to }))} /></div></div>
+            <div className="grid gap-1.5"><Label>Tier</Label><PillSelect block label="Tier" value={draft.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => setDraft((d) => ({ ...d, tier: v as "A" | "B" | "C" | undefined }))} /></div>
+            <div className="grid gap-1.5"><Label>Service</Label><PillSelect block label="Service" value={draft.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, service: v }))} /></div>
+            <div className="grid gap-1.5"><Label>Source</Label><PillSelect block label="Source" value={draft.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, source: v }))} /></div>
+            {showOwner && <div className="grid gap-1.5"><Label>Owner</Label><PillSelect block label="Owner" value={draft.owner} options={ownerOptions} onChange={(v) => setDraft((d) => ({ ...d, owner: v }))} /></div>}
+            <div className="grid gap-1.5"><Label>Status</Label><PillSelect block label="Status" value={draft.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} /></div>
+            <div className="grid grid-cols-2 gap-2">
+              <PillToggle block on={draft.enriched === "yes"} onClick={() => setDraft((d) => ({ ...d, enriched: d.enriched === "yes" ? undefined : "yes" }))}>Has contact</PillToggle>
+              <PillToggle block on={draft.followup === "due"} onClick={() => setDraft((d) => ({ ...d, followup: d.followup === "due" ? undefined : "due" }))}>Follow-up due</PillToggle>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <Button type="button" variant="outline" onClick={clearSheet}>Clear</Button>
+            <Button type="button" onClick={applySheet}>Apply</Button>
+          </div>
+        </BottomSheetContent>
+      </Dialog>
+
       <ErrorBox error={leads.error ?? usage.error} onRetry={reloadAll} />
-      {leads.loading && (!leads.data || items.length === 0) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
+      {autoPick || (leads.loading && (!leads.data || items.length === 0)) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
         <Empty>
-          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.from || applied.to ? " for these dates" : ""}.
+          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.
           {otherTab && (
-            <div className="mt-1">
-              {otherTab.n.toLocaleString()} lead{otherTab.n === 1 ? " is" : "s are"} under{" "}
-              <button type="button" className="font-medium text-primary underline" onClick={() => set({ ...applied, gate: otherTab.key || undefined })}>{otherTab.label}</button>.
+            <div className="mt-3">
+              <Button type="button" variant="outline" className="h-11" onClick={() => goTab(otherTab.key)}>
+                Go to {otherTab.label} ({otherTab.n.toLocaleString()})
+              </Button>
             </div>
           )}
         </Empty>)
@@ -1062,8 +1238,11 @@ export function LeadsPage({ me }: { me: Me }) {
         </div>
       )}
       <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
-        <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0">
-          {open && <LeadPanel id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={canManage} />}
+        <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0">
+          {open && <>
+            <LeadNav ids={items.map((x) => x.id)} current={open} onGo={setOpen} />
+            <LeadPanel key={open} id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={canManage} />
+          </>}
         </DialogContent>
       </Dialog>
     </section>

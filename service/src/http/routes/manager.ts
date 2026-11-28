@@ -44,6 +44,13 @@ export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
       try { overview.leads = computeLeadSummary(await deps.stores.leadMirror.statusOwnerCounts(), deps.config.enrichment.excludedStatuses); }
       catch (e) { deps.log.warn({ err: String(e) }, "manager overview: lead summary failed"); }
     }
-    return overview;
+    // Owner ids on this page are Zoho user ids: send their names so the page never shows a bare id.
+    const ids = new Set<string>();
+    for (const r of [...overview.stale, ...overview.overdue] as Array<{ ownerId?: string }>) if (r.ownerId) ids.add(r.ownerId);
+    for (const o of overview.leads?.byOwner ?? []) if (o.ownerId) ids.add(o.ownerId);
+    const users = ids.size ? await deps.crm.listUsers().catch(() => []) : [];
+    const ownerNames: Record<string, string> = {};
+    for (const u of users) if (ids.has(u.id) && (u.name || u.email)) ownerNames[u.id] = u.name || u.email!;
+    return { ...overview, ownerNames };
   });
 }

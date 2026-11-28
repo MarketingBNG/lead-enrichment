@@ -184,7 +184,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return { action, total: ids.length, counts, results };
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; open?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -200,6 +200,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       ...(to ? { createdBefore: to } : {}),
       // The mirror also holds converted leads (for the sales report); the Leads page hides them, like live Zoho does.
       ...(useMirror ? { excludeConverted: true } : {}),
+      // open=1 (Manager tiles, owner workload): also hide Dead / Lost / Junk leads, the same "open" rule as those numbers.
+      ...(useMirror && q.open === "1" ? { excludeStatuses: deps.config.enrichment.excludedStatuses } : {}),
       order: (q.sort === "oldest" ? "created_asc" : "created_desc") as "created_desc" | "created_asc",
     };
     // The local overlay patches are read once per request and applied to every chunk read from the copy.
@@ -213,7 +215,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       mergeContactTimes(undefined, deps.clock.now().getTime(), [l.lastActivityAt, l.lastContactedAt, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
     const assignment = (id: string) => {
       const a = allocAll[id];
-      return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt } : null;
+      return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt, callbackAt: a.callbackAt ?? null } : null;
     };
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep

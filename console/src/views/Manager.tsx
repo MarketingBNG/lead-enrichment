@@ -2,6 +2,8 @@ import type React from "react";
 import { RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { alloc } from "../allocation";
+import { InternalLink, leadsHref } from "../leadLinks";
+import { cn } from "@/lib/utils";
 import { STAGE_LABELS, type OpportunityStage } from "../types";
 import { Bar, Empty, ErrorBox, Loading, PageHeader, pct, useAsync } from "../ui";
 import { Button } from "@/components/ui/button";
@@ -25,8 +27,8 @@ function recordHref(r: Row): string | undefined {
 }
 const recordKind = (r: Row) => ((r.record as { type?: string } | undefined)?.type === "opportunity" ? "Deal" : "Lead");
 const BASE: Col[] = [
-  { key: "record", label: "Record", text: (r) => recordKind(r), show: (r) => { const h = recordHref(r); return h ? <a className="text-primary hover:underline" href={h}>{recordKind(r)}</a> : recordKind(r); } },
-  { key: "name", label: "Name", text: (r) => String(r.name ?? "—"), show: (r) => { const h = recordHref(r); return h ? <a className="font-medium hover:underline" href={h}>{String(r.name ?? "—")}</a> : String(r.name ?? "—"); } },
+  { key: "record", label: "Record", text: (r) => recordKind(r), show: (r) => { const h = recordHref(r); return h ? <a className="tap-link text-primary hover:underline" href={h}>{recordKind(r)}</a> : recordKind(r); } },
+  { key: "name", label: "Name", text: (r) => String(r.name ?? "—"), show: (r) => { const h = recordHref(r); return h ? <a className="tap-link font-medium hover:underline" href={h}>{String(r.name ?? "—")}</a> : String(r.name ?? "—"); } },
   { key: "owner", label: "Owner", text: (r, o) => o(r.ownerId) },
 ];
 const STALE_COLS: Col[] = [...BASE,
@@ -66,14 +68,20 @@ function RowsTable({ rows, caption, cols, owner }: { rows: Row[]; caption: strin
   );
 }
 
-function Stat({ label, value, note }: { label: string; value: React.ReactNode; note?: string }) {
-  return (
-    <Card className="p-4">
-      <div className="text-2xl font-bold tabular-nums">{value}</div>
+/** A number tile. `to` makes the whole tile a link; `warn` (count above 0 that needs action) turns it warning-coloured. */
+function Stat({ label, value, note, to, warn, hint }: { label: string; value: React.ReactNode; note?: string; to?: string; warn?: boolean; hint?: string }) {
+  const body = (
+    <Card className={cn("h-full p-4", warn && "border-warning/50 bg-warning/10", to && "transition-colors hover:border-primary/50 hover:bg-accent/40")}>
+      <div className={cn("text-2xl font-bold tabular-nums", warn && "text-warning")}>{value}</div>
       <div className="text-xs text-muted-foreground">{label}</div>
       {note && <div className="mt-0.5 text-xs text-muted-foreground">{note}</div>}
     </Card>
   );
+  if (!to) return body;
+  const cls = "block min-w-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  return to.startsWith("#")
+    ? <a href={to} title={hint} className={cls} onClick={(e) => { e.preventDefault(); document.getElementById(to.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" }); }}>{body}</a>
+    : <InternalLink to={to} title={hint} className={cls}>{body}</InternalLink>;
 }
 
 /** A share of records that were checked. Nothing to check = "Not measured" (never 100%). */
@@ -89,8 +97,12 @@ export function ManagerPage() {
   const owner = (id: unknown): string => {
     if (typeof id !== "string" || !id) return "—";
     const [zoho, reps] = people.data ?? [[], []];
-    return zoho.find((u) => u.id === id)?.name ?? reps.find((r) => r.zohoUserId === id || r.key === id)?.name ?? id;
+    const name = d?.ownerNames?.[id] ?? zoho.find((u) => u.id === id)?.name ?? reps.find((r) => r.zohoUserId === id || r.key === id)?.name;
+    // Never show a bare id: until the names load it says "…"; an owner Zoho no longer lists is "Unknown owner ·1234"
+    // (last 4 of the id) so two unknown owners never look like the same row.
+    return name ?? (people.loading || o.loading ? "…" : `Unknown owner ·${id.slice(-4)}`);
   };
+  const notMeasured = !!d?.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0;
   return (
     <section aria-labelledby="mgr-h">
       <PageHeader id="mgr-h" title="Manager overview">
@@ -103,9 +115,9 @@ export function ManagerPage() {
         <>
           {d.leads ? (
             <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="Open leads" value={nf(d.leads.open)} note={`of ${nf(d.leads.total)} leads (${nf(d.leads.converted)} converted, ${nf(d.leads.closed)} closed)`} />
-              <Stat label="Untouched" value={nf(d.leads.untouched)} note={d.leads.measured.n < d.leads.measured.of ? `${nf(d.leads.measured.n)} of ${nf(d.leads.measured.of)} measured` : undefined} />
-              <Stat label="No owner" value={nf(d.leads.unassigned)} />
+              <Stat to={leadsHref()} hint="Show these leads" label="Open leads" value={nf(d.leads.open)} note={`of ${nf(d.leads.total)} leads (${nf(d.leads.converted)} converted, ${nf(d.leads.closed)} closed)`} />
+              <Stat to={leadsHref({ status: "untouched" })} hint="Show these leads" warn={d.leads.untouched > 0} label="Untouched" value={nf(d.leads.untouched)} note={d.leads.measured.n < d.leads.measured.of ? `${nf(d.leads.measured.n)} of ${nf(d.leads.measured.of)} measured` : undefined} />
+              <Stat warn={d.leads.unassigned > 0} label="No owner" value={nf(d.leads.unassigned)} />
               <Stat label="Owners with open leads" value={d.leads.byOwner.filter((o) => o.ownerId).length} />
             </div>
           ) : (
@@ -114,8 +126,8 @@ export function ManagerPage() {
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Lead coverage" value={measuredPct(d.nextActionMeasured?.leads, d.nextActionCoverage.leads)} note={measuredNote(d.nextActionMeasured?.leads)} />
             <Stat label="Deal coverage" value={measuredPct(d.nextActionMeasured?.opportunities, d.nextActionCoverage.opportunities)} note={measuredNote(d.nextActionMeasured?.opportunities)} />
-            <Stat label="Stale" value={d.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0 ? "Not measured" : d.stale.length} />
-            <Stat label="Overdue" value={d.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0 ? "Not measured" : d.overdue.length} />
+            <Stat to={d.stale.length ? "#stale" : undefined} hint="Jump to the list below" warn={d.stale.length > 0 && !notMeasured} label="Stale" value={notMeasured ? "Not measured" : d.stale.length} />
+            <Stat to={d.overdue.length ? "#overdue" : undefined} hint="Jump to the list below" warn={d.overdue.length > 0 && !notMeasured} label="Overdue" value={notMeasured ? "Not measured" : d.overdue.length} />
           </div>
           <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             {d.leads && d.leads.byOwner.length > 0 && (
@@ -131,9 +143,9 @@ export function ManagerPage() {
                     <TableBody>
                       {d.leads.byOwner.map((r) => (
                         <TableRow key={r.ownerId ?? "none"}>
-                          <TableHead scope="row" className={rowHead}>{r.ownerId ? owner(r.ownerId) : "No owner"}</TableHead>
-                          <TableCell className={num}>{nf(r.open)}</TableCell>
-                          <TableCell className={num}>{nf(r.untouched)}</TableCell>
+                          <TableHead scope="row" className={rowHead}>{r.ownerId ? <InternalLink to={leadsHref({ owner: r.ownerId })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show this person's open leads">{owner(r.ownerId)}</InternalLink> : "No owner"}</TableHead>
+                          <TableCell className={num}>{r.ownerId && r.open > 0 ? <InternalLink to={leadsHref({ owner: r.ownerId })} className="text-primary underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{nf(r.open)}</InternalLink> : nf(r.open)}</TableCell>
+                          <TableCell className={cn(num, r.untouched > 0 && "font-semibold text-warning")}>{r.ownerId && r.untouched > 0 ? <InternalLink to={leadsHref({ owner: r.ownerId, status: "untouched" })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{nf(r.untouched)}</InternalLink> : nf(r.untouched)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -211,11 +223,11 @@ export function ManagerPage() {
               </CardContent>
             </Card>
 
-            <Card className="lg:col-span-2" aria-labelledby="stale-h" role="region">
+            <Card id="stale" className="scroll-mt-4 lg:col-span-2" aria-labelledby="stale-h" role="region">
               <CardHeader><CardTitle id="stale-h">Stale ({d.stale.length})</CardTitle></CardHeader>
               <CardContent><RowsTable rows={d.stale} caption="Stale records" cols={STALE_COLS} owner={owner} /></CardContent>
             </Card>
-            <Card className="lg:col-span-2" aria-labelledby="od-h" role="region">
+            <Card id="overdue" className="scroll-mt-4 lg:col-span-2" aria-labelledby="od-h" role="region">
               <CardHeader><CardTitle id="od-h">Overdue ({d.overdue.length})</CardTitle></CardHeader>
               <CardContent><RowsTable rows={d.overdue} caption="Overdue next actions" cols={OVERDUE_COLS} owner={owner} /></CardContent>
             </Card>

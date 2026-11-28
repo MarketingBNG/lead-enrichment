@@ -177,13 +177,23 @@ export function registerAuth(app: FastifyInstance, deps: Deps): void {
 }
 
 /** GET /api/me (registered inside the authenticated /api scope). */
+/** Zoho CRM web address for the data centre in ZOHO_API_DOMAIN (zohoapis.in -> https://crm.zoho.in). Null for sandbox or unknown. */
+export function zohoCrmBase(apiDomain: string | undefined): string | null {
+  try {
+    const host = new URL(apiDomain ?? "").hostname.toLowerCase();
+    const m = /^(?:www\.)?zohoapis\.([a-z.]+)$/.exec(host);
+    return m ? `https://crm.zoho.${m[1]}` : null;
+  } catch { return null; }
+}
+
 export function registerMe(api: FastifyInstance, deps: Deps): void {
   api.get("/me", async (req, reply) => {
     const u = req.user!;
-    if (u.email) return { id: u.id, email: u.email, name: u.name ?? u.email, role: u.role, zohoUserId: u.zohoUserId ?? null };
+    const zohoCrm = zohoCrmBase(deps.env.ZOHO_API_DOMAIN);
+    if (u.email) return { id: u.id, email: u.email, name: u.name ?? u.email, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm };
     // Dev-login session: the id is a fake CRM user id.
     const user = await findUser(deps, (u) => u.id === req.user!.id);
     if (!user) return reply.code(401).send({ error: "unauthorized" });
-    return { id: user.id, name: user.name, email: user.email, role: user.role };
+    return { id: user.id, name: user.name, email: user.email, role: user.role, zohoCrmBase: zohoCrm };
   });
 }

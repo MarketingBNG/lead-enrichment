@@ -97,3 +97,16 @@
   /* Tabs get focus on click; show their ring only for keyboard users (App sets data-kb on keydown). */
   html:not([data-kb]) [role="tab"]:focus-visible { --tw-ring-shadow: 0 0 #0000; --tw-ring-offset-shadow: 0 0 #0000; }
 }
+
+/* Phone tap targets: every button, tab, filter chip and header control is at least 44px tall (links in tables and the header too). */
+@media (max-width: 639.98px) {
+  button:not([role="checkbox"]):not([role="radio"]):not([role="switch"]):not([role="menuitem"]):not(.tap-auto),
+  [role="tab"],
+  [role="combobox"],
+  [role="option"],
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]),
+  select, textarea { min-height: 44px; }
+  nav[aria-label="Primary"] a { display: flex; align-items: center; min-height: 44px; }
+  button[aria-label="Open navigation"] { min-width: 44px; }
+  header a[href], td a[href], table a[href], .tap-link { display: inline-flex; align-items: center; min-height: 44px; }
+}

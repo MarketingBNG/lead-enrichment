@@ -1,0 +1,187 @@
+"use client";
+/** Today: one list for a rep. Overdue, Due today, Waiting. Snooze to tomorrow is kept in Sales OS only (never Zoho). */
+import { useEffect, useMemo, useState } from "react";
+import { BellOff, MessageCircle, Phone, RefreshCw, Undo2 } from "lucide-react";
+import { api } from "../api";
+import { alloc } from "../allocation";
+import { bestContact, telNumber, whatsappNumber } from "../contact";
+import { InternalLink } from "../leadLinks";
+import { href } from "../router";
+import type { LeadRow } from "../types";
+import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { leadName } from "./Leads";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+
+type Bucket = "overdue" | "today" | "waiting";
+interface Item { lead: LeadRow; bucket: Bucket; why: string; sortKey: number }
+
+const DAY = 86_400_000;
+const IST = 330 * 60_000;
+const istDay = (t: number) => Math.floor((t + IST) / DAY);
+const PAGES = 6;
+
+/** Every page of a lead list (own leads only for reps), stopping at PAGES. */
+async function all(q: Parameters<typeof api.listLeads>[0]): Promise<LeadRow[]> {
+  const out: LeadRow[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < PAGES; i++) {
+    const r = await api.listLeads({ ...q, ...(cursor ? { cursor } : {}) });
+    out.push(...r.items);
+    if (!r.nextCursor) break;
+    cursor = r.nextCursor;
+  }
+  return out;
+}
+
+const dayWord = (d: number | null) => (d === null ? "a while" : d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`);
+
+/** Which group a lead belongs to, and the plain reason shown on the row. Null = nothing to do today. */
+export function classify(l: LeadRow, now = Date.now()): Item | null {
+  if (l.converted || l.closedInZoho || l.assignment?.closed || l.offService) return null;
+  const a = l.action;
+  const cb = l.assignment?.outcome === "callback" ? l.assignment.callbackAt ?? null : null;
+  const cbT = cb ? Date.parse(cb) : NaN;
+  if (cb && !Number.isNaN(cbT)) {
+    if (istDay(cbT) < istDay(now)) return { lead: l, bucket: "overdue", why: "Callback was due earlier", sortKey: cbT };
+    if (istDay(cbT) === istDay(now)) return { lead: l, bucket: "today", why: "Callback due today", sortKey: cbT };
+    // Booked for a later day: the rep already scheduled the call, so it waits (never Overdue).
+    return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT };
+  }
+  if (a) {
+    const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
+    const why = a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
+      : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}` : `Follow-up, no contact for ${dayWord(a.days)}`;
+    return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
+  }
+  if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due (one call, none since)", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };
+  if (cb) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: Number.isNaN(cbT) ? now : cbT };
+  const raw = l.rawStatus ?? l.legacyStatus ?? "";
+  if (raw === "Follow-up" || raw === "Not Reachable") {
+    const last = l.lastActivityAt ? Date.parse(l.lastActivityAt) : NaN;
+    return { lead: l, bucket: "waiting", why: raw === "Follow-up" ? "Follow-up, not due yet" : "Not reachable, trying again later", sortKey: Number.isNaN(last) ? now : last };
+  }
+  return null;
+}
+
+function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => void; onBack?: () => void; snoozed?: boolean }) {
+  const l = it.lead;
+  const { phone } = bestContact(l);
+  const tel = telNumber(phone ?? "");
+  const wa = whatsappNumber(phone ?? "");
+  const btn = "h-11 flex-1 sm:h-9 sm:flex-none";
+  return (
+    <Card className={cn("flex flex-col gap-3 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", it.bucket === "overdue" ? "border-l-destructive" : it.bucket === "today" ? "border-l-amber-500" : "border-l-transparent")}>
+      <div className="min-w-0">
+        <InternalLink to={href(`/leads/${encodeURIComponent(l.id)}`)} className="break-words rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{leadName(l)}</InternalLink>
+        <div className="break-words text-sm text-muted-foreground">{[l.title, l.company].filter(Boolean).join(" · ") || "No company"}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <Badge tone={it.bucket === "overdue" ? "danger" : it.bucket === "today" ? "warn" : "neutral"} className="max-sm:whitespace-normal">{it.why}</Badge>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        {tel
+          ? <Button size="sm" className={btn} asChild><a href={`tel:${tel}`}><Phone />Call</a></Button>
+          : <Button size="sm" className={btn} disabled title="No phone number yet"><Phone />Call</Button>}
+        {wa
+          ? <Button size="sm" variant="outline" className={btn} asChild><a href={`https://wa.me/${wa}`} target="_blank" rel="noopener noreferrer"><MessageCircle />WhatsApp</a></Button>
+          : <Button size="sm" variant="outline" className={btn} disabled title="No phone number yet"><MessageCircle />WhatsApp</Button>}
+        {snoozed
+          ? <Button size="sm" variant="ghost" className={btn} onClick={onBack}><Undo2 />Bring back</Button>
+          : onSnooze && <Button size="sm" variant="ghost" className={btn} onClick={onSnooze} title="Hide until tomorrow"><BellOff />Snooze</Button>}
+      </div>
+    </Card>
+  );
+}
+
+function Group({ title, hint, tone, items, onSnooze, limit }: { title: string; hint: string; tone: "danger" | "warn" | "neutral"; items: Item[]; onSnooze: (id: string) => void; limit?: number }) {
+  const [more, setMore] = useState(false);
+  if (!items.length) return null;
+  const shown = limit && !more ? items.slice(0, limit) : items;
+  return (
+    <section aria-label={title} className="mb-6">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <Badge tone={tone}>{items.length}</Badge>
+        <span className="text-sm text-muted-foreground">{hint}</span>
+      </div>
+      <ul className="flex flex-col gap-2">{shown.map((it) => <li key={it.lead.id}><Row it={it} onSnooze={() => onSnooze(it.lead.id)} /></li>)}</ul>
+      {limit && items.length > limit && <Button size="sm" variant="outline" className="mt-2" onClick={() => setMore((m) => !m)}>{more ? "Show fewer" : `Show all ${items.length}`}</Button>}
+    </section>
+  );
+}
+
+export function TodayPage() {
+  const q = useAsync(async () => {
+    const [act, due, fu, cnr, snz, mine] = await Promise.all([
+      all({ gate: "action", sort: "timer" }),
+      all({ followup: "due" }),
+      all({ status: "Follow-up", open: "1" }),
+      all({ status: "Not Reachable", open: "1" }),
+      api.todaySnoozes().catch(() => ({ snoozed: {} as Record<string, string> })),
+      alloc.mine().catch(() => null),
+    ]);
+    const byId = new Map<string, LeadRow>();
+    for (const l of [...fu, ...cnr, ...due, ...act]) byId.set(l.id, l);
+    // The rep's booked callbacks, whatever the lead's status: add the ones the lists missed, and make sure every one carries its callback time.
+    const cbs = (mine?.callbacks ?? []).filter((a) => a.callbackAt && !a.closed);
+    const missing = cbs.filter((a) => !byId.has(a.leadId)).slice(0, 30);
+    const fetched = await Promise.all(missing.map((a) => api.getLead(a.leadId).then((d) => d.lead).catch(() => null)));
+    for (const l of fetched) if (l) byId.set(l.id, l);
+    for (const a of cbs) {
+      const l = byId.get(a.leadId);
+      if (l) byId.set(l.id, { ...l, assignment: { rep: l.assignment?.rep ?? a.rep, called: l.assignment?.called ?? true, closed: false, outcome: "callback", callbackAt: a.callbackAt } });
+    }
+    return { leads: [...byId.values()], snoozed: snz.snoozed };
+  }, []);
+  const [snoozed, setSnoozed] = useState<Record<string, string>>({});
+  useEffect(() => { if (q.data) setSnoozed(q.data.snoozed); }, [q.data]);
+
+  const items = useMemo(() => (q.data?.leads ?? []).map((l) => classify(l)).filter((x): x is Item => !!x), [q.data]);
+  const live = (it: Item) => !snoozed[it.lead.id];
+  const group = (b: Bucket) => items.filter((i) => i.bucket === b && live(i)).sort((x, y) => x.sortKey - y.sortKey);
+  const overdue = group("overdue"), today = group("today"), waiting = group("waiting");
+  const hidden = items.filter((i) => !live(i));
+
+  const snooze = async (id: string) => {
+    const was = snoozed;
+    setSnoozed({ ...snoozed, [id]: new Date(Date.now() + DAY).toISOString() });
+    try { const r = await api.snoozeLead(id); setSnoozed((s) => ({ ...s, [id]: r.until })); toastOk("Hidden until tomorrow"); }
+    catch (e) { setSnoozed(was); toastError(e, "Could not snooze"); }
+  };
+  const unsnooze = async (id: string) => {
+    const was = snoozed;
+    const { [id]: _drop, ...rest } = snoozed;
+    setSnoozed(rest);
+    try { await api.unsnoozeLead(id); } catch (e) { setSnoozed(was); toastError(e, "Could not bring it back"); }
+  };
+
+  const total = overdue.length + today.length;
+  return (
+    <section aria-labelledby="today-h">
+      <PageHeader id="today-h" title="Today">
+        {total > 0 && <Badge tone={overdue.length ? "danger" : "warn"}>{total} to do</Badge>}
+        <Button size="sm" variant="outline" onClick={q.reload} disabled={q.loading}>
+          <RefreshCw className={q.loading ? "animate-spin" : undefined} /> Refresh
+        </Button>
+      </PageHeader>
+      <ErrorBox error={q.error} onRetry={q.reload} />
+      {q.error ? null : q.loading && !q.data ? <Loading rows={6} /> : (
+        <>
+          {total === 0 && waiting.length === 0 && hidden.length === 0 && <Empty>Nothing to do today. Nice work.</Empty>}
+          {total === 0 && (waiting.length > 0 || hidden.length > 0) && <Empty className="mb-6">Nothing overdue or due today.</Empty>}
+          <Group title="Overdue" hint="Call these first" tone="danger" items={overdue} onSnooze={snooze} />
+          <Group title="Due today" hint="Calls and follow-ups for today" tone="warn" items={today} onSnooze={snooze} />
+          <Group title="Waiting" hint="Callbacks and follow-ups that are not due yet" tone="neutral" items={waiting} onSnooze={snooze} limit={10} />
+          {hidden.length > 0 && (
+            <details className="mb-6 rounded-lg border p-3">
+              <summary className="cursor-pointer text-sm font-medium">Snoozed until tomorrow ({hidden.length})</summary>
+              <ul className="mt-3 flex flex-col gap-2">{hidden.map((it) => <li key={it.lead.id}><Row it={it} snoozed onBack={() => void unsnooze(it.lead.id)} /></li>)}</ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -49,7 +49,7 @@ export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDec
           <p className="text-xs text-muted-foreground">
             <span title={`${item.record.type} ${item.record.id}`}>{recordName(item, record)}</span> · created {fmtDate(item.createdAt)}
             {(item.record.type === "lead" || item.record.type === "opportunity") && (
-              <> · <a className="whitespace-nowrap text-primary hover:underline" href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
+              <> · <a className="tap-link whitespace-nowrap text-primary hover:underline" href={href(`/brief/${item.record.type}/${item.record.id}`)}>Open brief</a></>
             )}
           </p>
         </div>

@@ -70,6 +70,27 @@ const SheetContent = React.forwardRef<
 ));
 SheetContent.displayName = "SheetContent";
 
+/** Bottom sheet for phones (filters): slides up, scrolls inside, stays under the status bar. */
+const BottomSheetContent = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Content>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
+>(({ className, children, ...props }, ref) => (
+  <DialogPortal>
+    <DialogOverlay />
+    <DialogPrimitive.Content
+      ref={ref}
+      className={cn(
+        "fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl border-t bg-background shadow-xl data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom data-[state=closed]:duration-200 data-[state=open]:duration-300",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </DialogPrimitive.Content>
+  </DialogPortal>
+));
+BottomSheetContent.displayName = "BottomSheetContent";
+
 /** Right-hand record panel (lead details beside the list). */
 const SidePanelContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -122,6 +143,6 @@ const DialogDescription = React.forwardRef<
 DialogDescription.displayName = DialogPrimitive.Description.displayName;
 
 export {
-  Dialog, DialogPortal, DialogOverlay, DialogTrigger, DialogClose, DialogContent, SheetContent, SidePanelContent,
+  Dialog, DialogPortal, DialogOverlay, DialogTrigger, DialogClose, DialogContent, SheetContent, BottomSheetContent, SidePanelContent,
   DialogHeader, DialogFooter, DialogTitle, DialogDescription,
 };

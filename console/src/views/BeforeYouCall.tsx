@@ -1,5 +1,6 @@
 import type { DecisionMakerContact, LeadForm, ResearchData, ResearchSummary } from "../types";
 import { bestContact, ContactActions } from "../contact";
+import { OpenInZoho } from "../zoho";
 import { lastContactLabel } from "../lastContact";
 import { SERVICE_LABEL, SOURCE_LABEL, tierOf, whyFactors, type TitleRole } from "./Leads";
 
@@ -21,8 +22,10 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** Everything a rep needs in the first 30 seconds before dialling. Research details stay below this block. */
-export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt }: {
-  lead: { phone?: string; email?: string; form?: LeadForm; leadSource?: string };
+export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false }: {
+  /** True when a fixed bottom bar already gives Call / WhatsApp / Email on phones (hides the duplicate row there). */
+  phoneBar?: boolean;
+  lead: { id?: string; phone?: string; email?: string; form?: LeadForm; leadSource?: string };
   research?: ResearchSummary | null;
   data?: ResearchData | null;
   fields?: Record<string, { value: unknown } | undefined>;
@@ -40,7 +43,10 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   return (
     <section aria-label="Before you call" className="rounded-lg border bg-muted/30 p-4">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Before you call</h3>
-      <div className="mt-3"><ContactActions {...bestContact(lead, fields)} /></div>
+      <div className={`mt-3 flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
+        <ContactActions {...bestContact(lead, fields)} />
+        <OpenInZoho id={lead.id} />
+      </div>
       <div className="mt-4 space-y-3">
         <div className="min-w-0">
           <p className="text-base font-bold">{why ? (research?.gate === "pass" && tier ? `Tier ${tier}${tier === "A" ? ": call first" : ""}` : why.headline) : "Not researched yet"}</p>

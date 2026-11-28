@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
 import { alloc, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
 import { href, useRoute } from "../router";
+import { InternalLink, leadsHref, type LeadsLink } from "../leadLinks";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync, type Async } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -101,7 +102,16 @@ export function AllocationOff({ onRules }: { onRules?: () => void }) {
 /** Open leads per owner, from the copy of Zoho leads. Works with allocation on or off. */
 function WorkloadSection() {
   const w = useAsync(() => salesReportApi.workload(), []);
+  const cfg = useAsync(() => alloc.config().catch(() => null), []);
   const d = w.data;
+  // The row key is a rep key (or a Zoho user id); the Leads page filters by Zoho user id. No owner = no filter to link to.
+  const zohoId = (owner: string) => (owner === "unassigned" ? undefined : cfg.data?.reps.find((r) => r.key === owner)?.zohoUserId ?? owner);
+  /** A count that opens the matching leads. Zero (or no owner) stays plain text. */
+  const N = ({ n, link, owner, tone }: { n: number; link: Omit<LeadsLink, "owner">; owner?: string; tone?: string }) => {
+    const id = owner === undefined ? undefined : zohoId(owner);
+    const linkable = n > 0 && (owner === undefined || !!id);
+    return <span className={cn(n > 0 && tone)}>{linkable ? <InternalLink to={leadsHref({ ...link, ...(id ? { owner: id } : {}) })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{n}</InternalLink> : n}</span>;
+  };
   const s = useSort(d?.rows, { owner: (r) => r.name, open: (r) => r.open, untouched: (r) => r.untouched, old: (r) => r.untouchedOver7d, due: (r) => r.followUpsDue });
   const R = "text-right tabular-nums";
   return (
@@ -121,19 +131,19 @@ function WorkloadSection() {
             <TableBody>
               {s.sorted.map((r) => (
                 <TableRow key={r.owner} className={cn(mdRow, "max-md:grid-cols-2")}>
-                  <TableCell className="font-medium max-md:col-span-2 max-md:p-0">{r.name}</TableCell>
-                  <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}>{r.open}</TableCell>
-                  <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}>{r.untouched}</TableCell>
-                  <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left", r.untouchedOver7d > 0 && "font-semibold text-destructive")}>{r.untouchedOver7d}</TableCell>
-                  <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}>{r.followUpsDue}</TableCell>
+                  <TableCell className="font-medium max-md:col-span-2 max-md:p-0">{zohoId(r.owner) ? <InternalLink to={leadsHref({ owner: zohoId(r.owner) })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show this person's open leads">{r.name}</InternalLink> : r.name}</TableCell>
+                  <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={r.open} link={{}} owner={r.owner} /></TableCell>
+                  <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouched} link={{ status: "untouched" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
+                  <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} owner={r.owner} tone="font-semibold text-destructive" /></TableCell>
+                  <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}><N n={r.followUpsDue} link={{ status: "followup" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                 </TableRow>
               ))}
               <TableRow className={cn(mdRow, "max-md:grid-cols-2 font-medium")}>
                 <TableCell className="max-md:col-span-2 max-md:p-0">Total</TableCell>
-                <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.open}</TableCell>
-                <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.untouched}</TableCell>
-                <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.untouchedOver7d}</TableCell>
-                <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}>{d.totals.followUpsDue}</TableCell>
+                <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.open} link={{}} /></TableCell>
+                <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouched} link={{ status: "untouched" }} tone="font-semibold text-warning" /></TableCell>
+                <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} tone="font-semibold text-destructive" /></TableCell>
+                <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.followUpsDue} link={{ status: "followup" }} tone="font-semibold text-warning" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>

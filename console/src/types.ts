@@ -4,7 +4,7 @@
  */
 
 export type Role = "salesperson" | "manager" | "ops_admin";
-export interface Me { id: string; name: string; email: string; role: Role; zohoUserId: string | null }
+export interface Me { id: string; name: string; email: string; role: Role; zohoUserId: string | null; zohoCrmBase?: string | null }
 export interface AdminUser { email: string; name: string | null; role: Role; source: "env" | "db" | "default"; lastSeenAt: string | null; locked: boolean }
 
 export type RecordType = "lead" | "contact" | "account" | "opportunity" | "task" | "event" | "conversation";
@@ -172,6 +172,8 @@ export interface ManagerOverview {
   funnel: Record<string, number>;
   /** Real lead numbers from the lead mirror; null = not ready. */
   leads?: LeadSummary | null;
+  /** Owner id -> name for the owners on this page (needs the service to be restarted on older builds). */
+  ownerNames?: Record<string, string>;
 }
 export interface LeadSummary {
   total: number;
@@ -237,7 +239,7 @@ export interface LeadRow {
   stale?: boolean;
   closedInZoho?: boolean;
   /** Sales OS assignment: who has it, last call outcome. */
-  assignment?: { rep: string | null; outcome: "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number" | null; closed: boolean; called: boolean } | null;
+  assignment?: { rep: string | null; outcome: "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number" | null; closed: boolean; called: boolean; callbackAt?: string | null } | null;
   status: string | null;
   rawStatus?: string;
   legacyStatus?: string;

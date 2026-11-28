@@ -15,6 +15,7 @@ import { registerOverview } from "./routes/overview.js";
 import { registerOps } from "./routes/ops.js";
 import { registerOutreach } from "./routes/outreach.js";
 import { registerQueue } from "./routes/queue.js";
+import { registerToday } from "./routes/today.js";
 import { registerRecords } from "./routes/records.js";
 import { registerReviews } from "./routes/reviews.js";
 import type { HttpServices, RouteCtx } from "./types.js";
@@ -87,6 +88,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerBriefs(api, ctx);
     registerLeads(api, ctx);
     registerQueue(api, ctx);
+    registerToday(api, ctx);
     registerRecords(api, ctx);
     registerManager(api, ctx);
     registerOverview(api, ctx);

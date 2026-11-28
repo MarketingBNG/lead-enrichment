@@ -126,6 +126,25 @@ describe("sales report", () => {
     expect(r.rows[0].owner).toBe("rep_1"); // most untouched-over-7-days first
   });
 
+  it("Leads list open=1 (Manager and workload links): same open leads, by owner and status, as the workload numbers", async () => {
+    const t = await setup();
+    const day = 86_400_000, now = t.deps.clock.now().getTime();
+    const ago = (d: number) => new Date(now - d * day).toISOString();
+    const add = (id: string, owner: string, status: string) =>
+      t.crm.addLead({ id, lastName: id, company: id, ownerId: owner, rawStatus: status, createdAt: ago(3), converted: false, modifiedAt: "2026-03-11T00:00:00.000Z" } as never);
+    add("L1", "rep_9", "Untouched Lead"); add("L2", "rep_9", "Follow-up"); add("L3", "rep_9", "Dead Lead");
+    const { leadMirrorSync } = await import("../../src/services/lead-mirror.js");
+    await leadMirrorSync(t.deps);
+    const cookies = await t.login("mgr_1");
+    const ids = async (qs: string) => (await t.app.inject({ method: "GET", url: `/api/leads?owner=rep_9${qs}`, cookies })).json().items.map((i: { id: string }) => i.id).sort();
+    expect(await ids("")).toEqual(["L1", "L2", "L3"]); // without open=1 the Dead lead is listed
+    expect(await ids("&open=1")).toEqual(["L1", "L2"]);
+    expect(await ids("&open=1&status=Untouched%20Lead")).toEqual(["L1"]);
+    expect(await ids("&open=1&status=Follow-up")).toEqual(["L2"]);
+    const counts = (await t.app.inject({ method: "GET", url: "/api/leads?counts=1&owner=rep_9&open=1", cookies })).json();
+    expect(counts.counts.all).toBe(2);
+  });
+
   it("says conversion data is not available (not 0%) while no converted lead has been copied", async () => {
     const t = await setup();
     const { leadMirrorSync } = await import("../../src/services/lead-mirror.js");

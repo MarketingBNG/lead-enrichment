@@ -2,12 +2,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { signOut } from "next-auth/react";
-import { BarChart3, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
+import { BarChart3, CalendarCheck, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { Me, Role } from "./types";
 import { ErrorBox, ShellSkeleton, toastError } from "./ui";
 import { QueuePage } from "./views/Queue";
+import { TodayPage } from "./views/Today";
+import { ManagerTodayPage } from "./views/ManagerToday";
 import { ReviewsPage } from "./views/Reviews";
 import { HeldPage } from "./views/Held";
 import { BriefPage } from "./views/Brief";
@@ -55,11 +57,12 @@ function useTheme(): [Theme, (t: Theme) => void] {
 
 interface NavItem { path: string; label: string; roles: Role[]; icon: typeof Inbox }
 const NAV: NavItem[] = [
+  { path: "/today", label: "Today", roles: ["salesperson", "manager", "ops_admin"], icon: CalendarCheck },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
   { path: "/overview", label: "Reports", roles: ["salesperson", "manager", "ops_admin"], icon: Home },
   { path: "/held", label: "Held leads", roles: ["salesperson", "manager", "ops_admin"], icon: PauseCircle },
   { path: "/calls", label: "My calls", roles: ["salesperson", "manager", "ops_admin"], icon: PhoneCall },
-  { path: "/queue", label: "My Queue", roles: ["salesperson", "manager", "ops_admin"], icon: ListTodo },
+  { path: "/queue", label: "My Queue", roles: ["manager", "ops_admin"], icon: ListTodo },
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
   { path: "/manager", label: "Manager", roles: ["manager", "ops_admin"], icon: LayoutDashboard },
   { path: "/allocation", label: "Allocation", roles: ["manager", "ops_admin"], icon: GitBranch },
@@ -83,18 +86,20 @@ function usePendingCount(me: Me | null | undefined, section: string): number | u
   return n;
 }
 
+import { setZohoCrmBase } from "./zoho";
+
 export function App() {
   const route = useRoute();
   const [theme, setTheme] = useTheme();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [meError, setMeError] = useState<unknown>();
   const [menuOpen, setMenuOpen] = useState(false);
-  const section = route.path[0] ?? "leads";
+  const section = route.path[0] ?? (me && me.role !== "salesperson" ? "today" : "leads");
   const pending = usePendingCount(me, `${section}?${route.query.toString()}`);
 
   const loadMe = () => {
     setMeError(undefined);
-    api.me().then(setMe, (e) => {
+    api.me().then((m) => { setZohoCrmBase(m.zohoCrmBase); setMe(m); }, (e) => {
       if (e instanceof ApiError && e.status === 401) setMe(null);
       else { setMe(null); setMeError(e); }
     });
@@ -128,6 +133,7 @@ export function App() {
   switch (section) {
     case "overview": page = <OverviewPage me={me} />; break;
     case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
+    case "today": page = me.role === "salesperson" ? <TodayPage /> : <ManagerTodayPage />; break;
     case "queue": page = <QueuePage />; break;
     case "calls": page = <CallsPage />; break;
     case "allocation":
@@ -250,7 +256,7 @@ export function App() {
                 {nav}
               </SheetContent>
             </Dialog>
-            <Link href={href("/leads")} className="flex items-center gap-2 whitespace-nowrap text-base font-extrabold tracking-tight">
+            <Link href={href(me.role === "salesperson" ? "/leads" : "/today")} className="flex items-center gap-2 whitespace-nowrap text-base font-extrabold tracking-tight">
               <span aria-hidden="true" className="h-6 w-6 rounded-md bg-gradient-to-br from-indigo-600 to-cyan-500" />Sales OS
             </Link>
             <div className="hidden xl:block">{topNav}</div>

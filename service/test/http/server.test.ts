@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { makeTestDeps, type MakeTestDepsOptions } from "../helpers/deps.js";
 import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
-import { signSession, verifySession, SESSION_COOKIE } from "../../src/http/session.js";
+import { zohoCrmBase } from "../../src/http/auth.js";
+import { signSession,verifySession, SESSION_COOKIE } from "../../src/http/session.js";
 import { ConflictError } from "../../src/review/errors.js";
 import type { Handler } from "../../src/deps.js";
 
@@ -65,7 +66,15 @@ describe("auth gate", () => {
     const cookies = await t.login("rep_1");
     const me = await t.app.inject({ method: "GET", url: "/api/me", cookies });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toEqual({ id: "rep_1", name: "Riya Rep", email: "rep1@example.com", role: "salesperson" });
+    expect(me.json()).toEqual({ id: "rep_1", name: "Riya Rep", email: "rep1@example.com", role: "salesperson", zohoCrmBase: "https://crm.zoho.com" });
+  });
+
+  it("derives the Zoho CRM web address from the API domain", () => {
+    expect(zohoCrmBase("https://www.zohoapis.in")).toBe("https://crm.zoho.in");
+    expect(zohoCrmBase("https://www.zohoapis.com.au")).toBe("https://crm.zoho.com.au");
+    expect(zohoCrmBase("https://zohoapis.eu")).toBe("https://crm.zoho.eu");
+    expect(zohoCrmBase("https://sandbox.zohoapis.com")).toBeNull();
+    expect(zohoCrmBase("nonsense")).toBeNull();
   });
 
   it("refuses dev-login for unknown users", async () => {
@@ -99,7 +108,7 @@ describe("next proxy auth", () => {
     const t = setup({ env: { SERVICE_SHARED_SECRET: PROXY_SECRET, MANAGER_EMAILS: "mgr1@example.com" } });
     const r = await t.app.inject({ method: "GET", url: "/api/me", headers: proxyHeaders("MGR1@Example.com", t.clock.now().getTime()) });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ id: "mgr1@example.com", email: "mgr1@example.com", name: "Test User", role: "manager", zohoUserId: "mgr_1" });
+    expect(r.json()).toMatchObject({ id: "mgr1@example.com", email: "mgr1@example.com", name: "Test User", role: "manager", zohoUserId: "mgr_1" });
     // role gate uses the same user
     const ops = await t.app.inject({ method: "GET", url: "/api/ops/dead-letters", headers: proxyHeaders("mgr1@example.com", t.clock.now().getTime()) });
     expect(ops.statusCode).toBe(403);

@@ -47,6 +47,11 @@ describe("AC10 manager visibility", () => {
     expect(res.statusCode, res.body).toBe(200);
     const o = res.json();
 
+    // Every owner id on the page comes with a name.
+    const owned = [...o.stale, ...o.overdue].map((r: { ownerId?: string }) => r.ownerId).filter(Boolean);
+    expect(owned.length).toBeGreaterThan(0);
+    for (const id of owned) expect(typeof o.ownerNames[id]).toBe("string");
+
     const staleIds = o.stale.map((s: { record: { id: string } }) => s.record.id).sort();
     expect(staleIds).toEqual(["l_contacted_stale", "o_prop"]);
     const staleProp = o.stale.find((s: { record: { id: string } }) => s.record.id === "o_prop");
