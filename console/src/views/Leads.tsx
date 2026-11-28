@@ -16,7 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { telNumber } from "../contact";
+import { telNumber, whatsappNumber } from "../contact";
+import { MessageCircle } from "lucide-react";
 import { lastContactLabel } from "../lastContact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
 import { BeforeYouCall } from "./BeforeYouCall";
@@ -555,6 +556,43 @@ function ContactCell({ lead }: { lead: LeadRow }) {
   );
 }
 
+/** Phone view: one big call card per lead. Tap the card to open the lead; Call and WhatsApp work without opening it. */
+function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow; open: boolean; onOpen: () => void; selectMode: boolean; picked: boolean; onPick: () => void }) {
+  const phone = l.phone && telNumber(l.phone) ? l.phone : undefined;
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const why = l.research && l.research.gate ? <Why research={l.research} role={l.titleRole} offService={!!l.offService} /> : null;
+  return (
+    <div role="button" tabIndex={0} aria-label={`Open ${leadName(l)}`} onClick={() => (selectMode ? onPick() : onOpen())}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selectMode ? onPick() : onOpen(); } }}
+      className={`rounded-lg border bg-card p-3 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${open || picked ? "border-primary bg-accent/50" : ""}`}>
+      <div className="flex items-start gap-3">
+        {selectMode && <div className="-m-1 p-1" onClick={stop}><Checkbox aria-label={`Select ${leadName(l)}`} className="h-6 w-6" checked={picked} onCheckedChange={onPick} /></div>}
+        <div className="min-w-0 flex-1">
+          <div className="break-words text-base font-semibold leading-snug">{leadName(l)}</div>
+          <div className="break-words text-sm text-muted-foreground">{l.company || "No company"}{l.title ? ` · ${l.title}` : ""}</div>
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <ZohoStatus lead={l} />
+        <ActionBadge a={l.action} />
+        <Verdict research={l.research} offService={!!l.offService} />
+        {l.followUp?.due && <Badge tone="warn">Follow-up due</Badge>}
+        {l.closedInZoho && <Badge tone="neutral">Closed in Zoho</Badge>}
+      </div>
+      {why && <div className="mt-1.5 text-sm" onClick={stop}>{why}</div>}
+      <div className="mt-1.5 text-xs text-muted-foreground">{lastContactLabel(l.lastActivityAt)}</div>
+      <div className="mt-3 grid grid-cols-2 gap-2" onClick={stop}>
+        {phone ? (
+          <>
+            <Button variant="default" className="h-11 min-h-[44px]" asChild><a href={`tel:${telNumber(phone)}`}><Phone />Call</a></Button>
+            <Button variant="outline" className="h-11 min-h-[44px]" asChild><a href={`https://wa.me/${whatsappNumber(phone)}`} target="_blank" rel="noopener noreferrer"><MessageCircle />WhatsApp</a></Button>
+          </>
+        ) : <p className="col-span-2 text-sm text-muted-foreground">No phone yet. Tap the card to find a contact.</p>}
+      </div>
+    </div>
+  );
+}
+
 const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
 
 /** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
@@ -568,7 +606,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   const { research } = d.data;
   const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
   return (
-    <>
+    <div className={inline ? undefined : "min-h-0 flex-1 overflow-y-auto overscroll-contain"}>
       <div className="border-b p-6">
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
@@ -585,7 +623,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         </div>
         <AssignmentCard leadId={id} canManage={canManage} />
       </div>
-      <div className={inline ? "p-6" : "flex-1 overflow-y-auto p-6"}>
+      <div className="p-6">
         {!research?.lastDone && !research?.latest ? <p className="text-sm text-muted-foreground">Research details appear here once the lead is researched.</p> : <details className="group">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden">
             <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" /><span className="whitespace-nowrap">Research details</span>
@@ -596,7 +634,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </div>
         </details>}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -825,6 +863,7 @@ export function LeadsPage({ me }: { me: Me }) {
     }
     return undefined;
   })();
+  const [selectMode, setSelectMode] = useState(false);
   const allPicked = items.length > 0 && items.every((l) => picked.has(l.id));
   const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   const runBulk = async (action: "research" | "enrich") => {
@@ -882,7 +921,7 @@ export function LeadsPage({ me }: { me: Me }) {
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
         {active.length > 0 && (
-          <button type="button" className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+          <button type="button" className="px-2 text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
         )}
         <div className="ml-auto">
@@ -915,7 +954,18 @@ export function LeadsPage({ me }: { me: Me }) {
           )}
         </Empty>)
       ) : (
-        <div className={`overflow-x-auto transition-opacity ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading}>
+        <>
+        {canManage && (
+          <div className="mb-2 flex items-center justify-between sm:hidden">
+            <span className="text-sm text-muted-foreground">{selectMode ? `${picked.size} selected` : "Tap a lead to open it"}</span>
+            <Button size="sm" variant={selectMode ? "default" : "outline"} className="h-11" aria-pressed={selectMode}
+              onClick={() => { if (selectMode) setPicked(new Set()); setSelectMode(!selectMode); }}>{selectMode ? "Done" : "Select"}</Button>
+          </div>
+        )}
+        <div className={`space-y-3 sm:hidden transition-opacity ${picked.size > 0 ? "pb-20" : ""} ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading} aria-label="Leads">
+          {items.map((l) => <LeadCard key={l.id} l={l} open={open === l.id} onOpen={() => setOpen(l.id)} selectMode={canManage && selectMode} picked={picked.has(l.id)} onPick={() => togglePick(l.id)} />)}
+        </div>
+        <div className={`hidden overflow-x-auto transition-opacity sm:block ${leads.loading ? "opacity-60" : ""}`} aria-busy={leads.loading}>
           <Table>
             <TableHeader>
               <TableRow>
@@ -993,6 +1043,7 @@ export function LeadsPage({ me }: { me: Me }) {
             </TableBody>
           </Table>
         </div>
+        </>
       )}
       {(cursors.length > 0 || next) && <nav className="mt-4 flex items-center gap-2" aria-label="Pagination">
         <Button size="sm" variant="outline" disabled={cursors.length === 0} onClick={() => setCursors((c) => c.slice(0, -1))}><ChevronLeft /> Previous</Button>
