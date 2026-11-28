@@ -4,6 +4,11 @@ From the commit log. Newest first.
 
 | Date | Commit | Problem | Fix |
 |---|---|---|---|
+| 2026-11-28 | c26d601 | Lead popup would not scroll once the top section grew past the screen | Whole popup scrolls as one; close button stays put |
+| 2026-11-26 | 8818d58 | 'Not our service' tab showed even with 0 leads | Tab shows only when it has leads |
+| 2026-11-26 | f7d35c0, 53b4847, 00c786f | 3,000+ leads 'Held'; ~2,200 were trademark/hiring campaign leads (a service we don't sell) | Own 'Not our service' tab; Held shows real holds only; on-demand research and passed leads not blocked; Source shows the campaign |
+| 2026-11-26 | d5f9574 | No Zoho status (Untouched/CNR/Dead) or time the lead came in | Status badge and date + IST time on each lead |
+| 2026-11-24 | 707097a | Sync note said every 5 min | Local copy actually syncs every 1 min (full check daily) |
 | 2026-11-27 | c703f9c | Audit: no last-contact time, no list of leads needing action, call info hidden, manager numbers all 0, unverified roles gave Tier A, credit failures needed manual re-run, ~1% research cut off | Last contact time, Needs action tab, Before you call block, real manager numbers, unverified role capped, auto re-run, longer answers + retry |
 | 2026-11-27 | 6750d42 | Audit: 0 converted leads mirrored (conversion 0%), no call button on lead card, Leads page never refreshed, 374 unknown-role leads auto-passed, empty manager view with allocation off, 1,586 junk unlinked-call reviews | Converted-lead sync, contact buttons, auto-refresh, unknown roles to review, owner workload table, unlinked-call cleanup |
 | 2026-11-27 | e5e327e | 179 no-company leads showed 'Ready · Tier C' as if researched; 73 leads showed 'Enriched' with no phone/email found | 'Research skipped · not enough info' and 'Enriched · no contact found' labels; counts fixed |
