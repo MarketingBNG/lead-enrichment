@@ -15,22 +15,10 @@ import { cn } from "@/lib/utils";
 const TIER_TONE = { A: "danger", B: "warn", C: "neutral" } as const;
 const TIER_ORDER: Record<Tier, number> = { A: 0, B: 1, C: 2 };
 const SHOW = 15;
-const PAGES = 5;
 const nf = (n: number) => n.toLocaleString("en-IN");
 
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
-/** Held leads whose research failed. The service has no count for it, so the first pages of held leads are checked. */
-async function failedResearch(): Promise<{ n: number; more: boolean }> {
-  let n = 0, cursor: string | undefined, more = false;
-  for (let i = 0; i < PAGES; i++) {
-    const r = await api.listLeads({ gate: "hold", ...(cursor ? { cursor } : {}) });
-    n += r.items.filter((l) => l.research?.status === "failed").length;
-    if (!r.nextCursor) return { n, more: false };
-    cursor = r.nextCursor; more = true;
-  }
-  return { n, more };
-}
 
 interface TileData { label: string; n: number | undefined; to: string; hint: string; plus?: boolean; error?: boolean }
 
@@ -77,7 +65,7 @@ export function ManagerTodayPage() {
   const week = useMemo(() => istDay(new Date(Date.now() - 7 * 86_400_000)), []);
   const old = useAsync(() => api.leadCounts({ open: "1", status: "Untouched Lead", to: week }).then((r) => r.counts.all), [week]);
   const held = useAsync(() => api.leadCounts({}).then((r) => r.counts.hold), []);
-  const failed = useAsync(() => failedResearch(), []);
+  const failed = useAsync(() => api.overview().then((o) => ({ n: o.failed, more: false })), []);
   const [now, setNow] = useState(() => Date.now());
   const [all, setAll] = useState(false);
   useEffect(() => { const h = setInterval(() => { setNow(Date.now()); board.refresh(); }, 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -95,7 +83,7 @@ export function ManagerTodayPage() {
     { label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
     { label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
     { label: "Held", n: held.data, error: !!held.error, to: heldTo, hint: "Show held leads" },
-    { label: "Research failed", n: failed.data?.n, plus: !!failed.data?.more && failed.data.n > 0, error: !!failed.error, to: heldTo, hint: "Held leads show a Research failed badge" },
+    { label: "Research failed this month", n: failed.data?.n, plus: !!failed.data?.more && failed.data.n > 0, error: !!failed.error, to: heldTo, hint: "Held leads show a Research failed badge" },
   ];
 
   return (

@@ -217,8 +217,8 @@ export function App() {
             {me.name.split(/\s+/).map((s) => s[0]).join("").slice(0, 2).toUpperCase()}
           </span>
           <span className="hidden min-w-0 flex-1 2xl:block">
-            <span className="block truncate text-sm font-medium">{me.name}</span>
-            <span className="block truncate text-xs text-muted-foreground">{ROLE_LABEL[me.role]}</span>
+            <span className="block truncate text-sm font-medium leading-tight">{me.name}</span>
+            <span className="block truncate text-xs leading-tight text-muted-foreground">{ROLE_LABEL[me.role]}</span>
           </span>
         </Button>
       </DropdownMenuTrigger>
