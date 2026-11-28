@@ -407,7 +407,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
       }
       const pos = q.cursor?.startsWith("act:") ? parseInt(q.cursor.slice(4), 10) || 0 : 0;
-      const ids = list.ids.slice(pos, pos + PAGE);
+      const ordered = q.sort === "shortwait" ? [...list.ids].reverse() : list.ids;
+      const ids = ordered.slice(pos, pos + PAGE);
       const nextCursor = pos + PAGE < list.ids.length ? `act:${pos + PAGE}` : null;
       if (!ids.length) return { items: [], nextCursor: null };
       const full = (await listLeads({ ...base, ids, limit: ids.length })).items;

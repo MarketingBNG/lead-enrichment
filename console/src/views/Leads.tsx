@@ -672,7 +672,8 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 
 type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
-type SortKey = "newest" | "oldest" | "tier" | "score" | "timer";
+type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "shortwait";
+const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Longest wait first"], ["shortwait", "Shortest wait first"]];
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
@@ -944,20 +945,20 @@ export function LeadsPage({ me }: { me: Me }) {
   const datePresets = (["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }));
   const sortEl = (
   <>
-            {tab === "action" ? (
-              // The Needs action list is always longest wait first; the other sorts do not apply here.
-              <span title="This list is always sorted by how long each lead has waited" className="inline-flex h-8 items-center gap-1.5 rounded-full border border-input px-3 text-sm text-muted-foreground">
-                <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" /><span>Longest wait first</span>
-              </span>
-            ) : (
-            <Select value={applied.sort ?? "newest"} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
+            {(() => {
+            // Needs action has its own two orders (by wait time); other tabs use the normal sorts.
+            const opts = tab === "action" ? ACTION_SORTS : SORTS;
+            const cur = opts.some(([k]) => k === applied.sort) ? applied.sort! : "newest";
+            return (
+            <Select value={cur} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
               <SelectTrigger aria-label="Sort leads" title="Sort" className="h-8 w-auto gap-1.5 rounded-full px-3 text-sm [&>svg:last-child]:hidden">
                 <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="max-sm:max-w-[8.5rem] max-sm:truncate">{SORTS.find(([k]) => k === (applied.sort ?? "newest"))?.[1]}</span>
+                <span className="max-sm:max-w-[8.5rem] max-sm:truncate">{opts.find(([k]) => k === cur)?.[1]}</span>
               </SelectTrigger>
-              <SelectContent align="end">{SORTS.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+              <SelectContent align="end">{opts.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
             </Select>
-            )}
+            );
+            })()}
   </>
   );
   
