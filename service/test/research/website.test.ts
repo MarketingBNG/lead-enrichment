@@ -65,3 +65,32 @@ describe("Apollo emails", () => {
     expect(normalizeApolloPerson({ email: "email_not_unlocked@domain.com" }).email).toBeUndefined();
   });
 });
+
+describe("SSRF hardening (bugs 3, 13, 14)", () => {
+  it("treats only 192.0.0.0/24 and 192.0.2.0/24 as reserved; WordPress.com 192.0.78.x is public", () => {
+    expect(isPrivateIp("192.0.78.1")).toBe(false);
+    expect(isPrivateIp("192.0.0.1")).toBe(true);
+    expect(isPrivateIp("192.0.2.1")).toBe(true);
+  });
+  it("blocks IPv4 hidden in hex IPv6 forms, through assertPublicUrl", async () => {
+    for (const u of ["http://[::ffff:169.254.169.254]/", "http://[::ffff:127.0.0.1]/", "http://[::127.0.0.1]/", "http://[64:ff9b::7f00:1]/", "http://[2002:a9fe:a9fe::1]/"]) {
+      await expect(assertPublicUrl(u)).rejects.toThrow(/private/);
+    }
+    expect(isPrivateIp("::ffff:a9fe:a9fe")).toBe(true);
+    expect(isPrivateIp("::ffff:5db8:d822")).toBe(false); // 93.184.216.34
+    expect(isPrivateIp("2606:4700::1111")).toBe(false);
+  });
+  it("blocks a redirect hop to a hex-mapped metadata address", async () => {
+    const hosts: string[] = [];
+    const f = (async (u: string | URL) => {
+      hosts.push(String(u));
+      return ({ ok: false, status: 302, url: String(u), headers: new Headers({ location: "http://[::ffff:a9fe:a9fe]/latest/meta-data/" }), text: async () => "" }) as unknown as Response;
+    }) as typeof fetch;
+    expect(await readCompanySite(f, "shop.example.com", 12_000, pub)).toEqual([]);
+    expect(hosts.some((h) => h.includes("a9fe"))).toBe(false);
+  });
+  it("pinned fetch refuses a host whose lookup answers private at connect time (rebinding)", async () => {
+    const { pinnedFetch } = await import("../../src/research/website.js");
+    await expect(pinnedFetch(async () => ["127.0.0.1"])("http://rebind.example.com/")).rejects.toThrow(/private/);
+  });
+});

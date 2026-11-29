@@ -31,7 +31,7 @@ export function redactTranscript(deps: Pick<Deps, "config">, role: string, item:
   return { ...item, payload: { ...p, transcriptRedacted: true } };
 }
 
-interface ListQuery { kind?: string; status?: string; mine?: string; limit?: string }
+interface ListQuery { kind?: string; status?: string; mine?: string; limit?: string; offset?: string }
 
 export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -43,9 +43,11 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const status = ReviewStatus.safeParse(q.status ?? "pending");
     if (!status.success) throw new HttpError(400, "invalid status");
     const limit = Math.min(Math.max(Number(q.limit) || 100, 1), 500);
+    const offset = Math.min(Math.max(Math.floor(Number(q.offset)) || 0, 0), 1_000_000);
     const mine = q.mine === "1" || q.mine === "true";
     const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
-    const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, limit });
+    // Newest first, so fresh drafts and proposals are never hidden behind an old backlog; page with limit + offset.
+    const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, limit, offset, newestFirst: true });
     return items.map((i) => redactTranscript(deps, user(req).role, i));
   });
 

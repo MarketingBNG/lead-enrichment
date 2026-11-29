@@ -77,6 +77,10 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
 export async function retryNotFoundWithSite(deps: Deps, limit: number): Promise<{ checked: number; queued: number }> {
   const out = { checked: 0, queued: 0 };
   if (!deps.webFetch || limit <= 0) return out;
+  // The scan loads a year of research rows: run it at most once a day (the hourly backfill calls this every run).
+  const guard = `research:notfound-retry:${deps.clock.now().toISOString().slice(0, 10)}`;
+  if (await deps.stores.kv.get(guard)) return out;
+  await deps.stores.kv.set(guard, "1");
   const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
   const latest = new Map<string, Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]>();
   for (const r of await deps.stores.research.sampleDone(since, 20_000)) {

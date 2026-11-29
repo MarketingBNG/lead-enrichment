@@ -220,10 +220,27 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
     const listOwned = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));
     // A rep also sees leads Sales OS assigned to them while Zoho still names another owner (the same leads My calls shows).
-    const assignedExtra: ListedLead[] = isSalesperson(req)
-      ? (await Promise.all((await assignedLeadIds(deps, req).catch(() => [] as string[])).map((id) => deps.crm.getLead(id).catch(() => null))))
-        .filter((l): l is NonNullable<typeof l> => !!l && l.ownerId !== ownerKey(user(req))) as unknown as ListedLead[]
-      : [];
+    const assignedExtra: ListedLead[] = isSalesperson(req) ? await (async () => {
+      const ids = await assignedLeadIds(deps, req).catch(() => [] as string[]);
+      if (!ids.length) return [] as ListedLead[];
+      const mine = ownerKey(user(req));
+      let found: Array<ListedLead | null> = [];
+      if (useMirror) {
+        // One read of the local copy (patches applied) instead of one live Zoho read per assigned lead.
+        const seen = new Map<string, ListedLead>();
+        for (let i = 0; i < ids.length; i += 200) {
+          const r = await mirrorList(deps, { ids: ids.slice(i, i + 200), limit: 200, excludeConverted: true } as LeadMirrorQuery, patches).catch(() => null);
+          for (const l of r?.items ?? []) seen.set(l.id, l);
+        }
+        // A lead missing from the copy (new, or not synced yet) is read live, a few at a time.
+        const missing = ids.filter((id) => !seen.has(id)).slice(0, 10);
+        const live = await Promise.all(missing.map((id) => deps.crm.getLead(id).catch(() => null)));
+        found = [...seen.values(), ...live.map((l) => l as unknown as ListedLead | null)];
+      } else {
+        found = (await Promise.all(ids.map((id) => deps.crm.getLead(id).catch(() => null)))) as unknown as Array<ListedLead | null>;
+      }
+      return found.filter((l): l is ListedLead => !!l && l.ownerId !== mine);
+    })() : [];
     const listLeads = async (o: LeadMirrorQuery): Promise<ListLeadsResult> => {
       if (!assignedExtra.length) return listOwned(o);
       const sw = searchWords(o.search);

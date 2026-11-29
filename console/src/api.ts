@@ -56,12 +56,13 @@ export const api = {
     request<{ count: number; byKind: Partial<Record<ReviewKind, number>>; mine: number; mineByKind: Partial<Record<ReviewKind, number>> }>("GET", `/sapi/reviews/count?status=pending${q.mine ? "&mine=1" : ""}`),
   /** Manager / ops: reject every pending "Unlinked call" with no candidate record. */
   dismissUnlinkedCalls: () => request<{ dismissed: number }>("POST", "/sapi/reviews/dismiss-unlinked"),
-  listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number } = {}) => {
+  listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number; offset?: number } = {}) => {
     const p = new URLSearchParams();
     if (q.kind) p.set("kind", q.kind);
     p.set("status", q.status ?? "pending");
     if (q.mine) p.set("mine", "1");
     if (q.limit) p.set("limit", String(q.limit));
+    if (q.offset) p.set("offset", String(q.offset));
     return request<ReviewItem[]>("GET", `/sapi/reviews?${p}`);
   },
   getReview: (id: string) => request<ReviewDetail>("GET", `/sapi/reviews/${enc(id)}`),

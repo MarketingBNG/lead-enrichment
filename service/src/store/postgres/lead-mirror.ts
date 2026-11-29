@@ -44,6 +44,7 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       if (o.excludeConverted) where.push("converted = false");
       if (o.onlyConverted) where.push("converted = true");
       if (o.ownerId) where.push(`owner_id = ${p(o.ownerId)}`);
+      if (o.dealIds) where.push(`data->>'dealId' = ANY(${list(o.dealIds)})`);
       if (o.ids) where.push(`id = ANY(${list(o.ids)})`);
       if (o.createdAfter) where.push(`created_at > ${p(new Date(o.createdAfter).toISOString(), "::timestamptz")}`);
       if (o.createdBefore) where.push(`created_at < ${p(new Date(o.createdBefore).toISOString(), "::timestamptz")}`);

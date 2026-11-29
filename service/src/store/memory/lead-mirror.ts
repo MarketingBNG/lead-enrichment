@@ -6,7 +6,7 @@ const last10 = (v: string) => v.replace(/\D/g, "").slice(-10);
 const clone = <T>(v: T): T => structuredClone(v);
 interface Row { lead: ListedLead; cols: MirrorColumns; syncedAt: string }
 
-function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
+function matches(lead: ListedLead, c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
   const t = (v: string) => new Date(v).toISOString();
   return (!o.status || c.status === o.status)
     && (!o.excludeStatuses?.length || c.status === null || !o.excludeStatuses.includes(c.status))
@@ -15,6 +15,7 @@ function matches(c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
     && (!o.onlyConverted || c.converted)
     && (!o.ownerId || c.ownerId === o.ownerId)
     && (!o.ids || o.ids.includes(c.id))
+    && (!o.dealIds || (typeof lead.dealId === "string" && o.dealIds.includes(lead.dealId)))
     && (!o.createdAfter || (c.createdAt !== null && c.createdAt > t(o.createdAfter)))
     && (!o.createdBefore || (c.createdAt !== null && c.createdAt < t(o.createdBefore)))
     && (!o.modifiedAfter || (c.modifiedAt !== null && c.modifiedAt > t(o.modifiedAfter)))
@@ -38,7 +39,7 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
     },
     async query(o) {
       const s = searchWords(o.search);
-      const list = [...rows.values()].filter((r) => matches(r.cols, o, s));
+      const list = [...rows.values()].filter((r) => matches(r.lead, r.cols, o, s));
       const dir = o.order === "created_asc" || o.order === "modified_asc" ? 1 : -1;
       const key = (r: Row) => (o.order === "modified_asc" ? r.cols.modifiedAt : r.cols.createdAt);
       // Same order as SQL: ORDER BY <time> <dir>, id <dir> (Postgres default: a missing time sorts as the largest value).

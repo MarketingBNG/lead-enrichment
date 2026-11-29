@@ -244,6 +244,16 @@ describe("evaluateLead: research", () => {
     expect((await evaluateLead(m.t.deps, "L2", { reason: "on_demand" })).status).toBe("research_capped");
   });
 
+  it("monthly reserve: backfill stops short of the ceiling, new and on-demand leads still use it", async () => {
+    const { t, add } = setup({ enrichment: { ...(GATED as { enrichment: object }).enrichment, research: { monthlyCap: 3, monthlyReserveForNew: 2, backfillDailyCap: 10, newLeadDailyCap: 10 } } });
+    add("L1"); add("L2"); add("L3"); add("L4");
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill" })).status).toBe("queued");
+    expect((await evaluateLead(t.deps, "L2", { reason: "backfill" })).status).toBe("research_capped");
+    expect((await evaluateLead(t.deps, "L2", { reason: "new" })).status).toBe("queued");
+    expect((await evaluateLead(t.deps, "L3", { reason: "on_demand" })).status).toBe("queued");
+    expect((await evaluateLead(t.deps, "L4", { reason: "new" })).status).toBe("research_capped");
+  });
+
   it("is idempotent per lead and day and skips recently researched leads", async () => {
     const { t, add } = setup();
     add("L1");

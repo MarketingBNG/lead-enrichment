@@ -492,6 +492,29 @@ describe("lead mirror: converted Deal", () => {
     expect((await readMirrorState(t.deps)).dealError).toBeUndefined();
   });
 
+  it("deal refresh queries the mirror by Deal id (never every converted lead)", async () => {
+    const t = setup();
+    const deals = withDeals(t);
+    deals.set("D1", { id: "D1", stage: "Open", modifiedAt: "2026-02-01T00:00:00.000Z" });
+    t.lead("C1", { converted: true, dealId: "D1" });
+    t.lead("C2", { converted: true, dealId: "D2" });
+    await leadMirrorSync(t.deps);
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    const store = t.deps.stores.leadMirror!;
+    const seen: unknown[] = [];
+    const q = store.query.bind(store);
+    store.query = async (o) => { seen.push(o.dealIds); return q(o); };
+    t.clock.advance(60_000);
+    deals.set("D1", { id: "D1", stage: "Won", modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(20_000);
+    await leadMirrorSync(t.deps);
+    expect(seen).toContainEqual(["D1"]);
+    expect(seen.filter((d) => d !== undefined).every((d) => Array.isArray(d) && !d.includes("D2"))).toBe(true);
+    expect((await copied(t, "C1"))?.deal?.stage).toBe("Won");
+    expect((await store.query({ dealIds: ["D2"], limit: 10 })).items.map((l) => l.id)).toEqual(["C2"]);
+  });
+
   it("a mirror copied before Deals were read gets them on the next full pass (data version bump)", async () => {
     const t = setup();
     t.lead("C1", { converted: true, dealId: "D1" });

@@ -13,6 +13,7 @@ import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
 import { mirrorReady } from "./lead-mirror.js";
+import { isKnownDuplicate } from "./duplicates.js";
 import { removedUsers } from "../http/auth.js";
 import type { GateResult } from "../core/gate.js";
 import type { ListedLead, ResearchRecord } from "../ports/index.js";
@@ -115,6 +116,8 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   if (!tier) return null;
   const lead = await deps.crm.getLead(leadId).catch(() => null);
   if (!lead || closedInCrm(deps, lead)) return null; // converted / Junk / Lost in Zoho: nothing to call
+  // Same person as an already researched open lead (services/duplicates.ts): never allocated twice. Best effort; a failed check allocates as before.
+  if (await isKnownDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone })) return null;
   const q: Note[] = [];
   let cfgOut: AllocConfig | null = null;
   const result = await locked(async () => {
@@ -193,9 +196,16 @@ async function crmClosedIds(deps: Deps, openIds: string[]): Promise<Map<string, 
     checked = true;
     try {
       const byId = new Map<string, ListedLead>();
+      // The mirror holds leads as Zoho sent them: local overlay patches (Junk / Lost / converted saved in Sales OS) are merged in here.
+      const patches = await deps.crm.leadPatchSnapshot?.().catch(() => undefined);
       for (let i = 0; i < openIds.length; i += 50) {
         const r = await deps.stores.leadMirror!.query({ ids: openIds.slice(i, i + 50), limit: 50 });
-        for (const l of r.items) byId.set(l.id, l);
+        const items = deps.crm.applyLeadPatches ? await deps.crm.applyLeadPatches(r.items, patches) : r.items;
+        for (const l of items) {
+          // The mirror's rawStatus wins over a patched status in rawZohoStatus: drop it when a local patch set the status.
+          const p = patches?.get(l.id)?.patch as Record<string, unknown> | undefined;
+          byId.set(l.id, p && ("legacyStatus" in p || "status" in p) ? { ...l, rawStatus: undefined } : l);
+        }
       }
       for (const id of openIds) {
         const l = byId.get(id);
@@ -249,6 +259,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const pcfg = await pickable(deps, cfg);
   await locked(async () => {
     const all = await loadAll(deps);
+    const before = JSON.stringify(all);
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
@@ -279,7 +290,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         out.reassigned++;
       }
     }
-    await saveAll(deps, all); // saved before anything is sent: a crash mid-notify never repeats the reminders
+    if (JSON.stringify(all) !== before) await saveAll(deps, all); // unchanged: no rewrite of the whole blob. Saved before anything is sent: a crash mid-notify never repeats the reminders
   });
   await flush(deps, cfg, q);
   return out;

@@ -15,6 +15,7 @@ import type { EnrichmentReason, ListedLead, ResearchRecord } from "../ports/inde
 import type { Lead } from "../schemas/canonical.js";
 import { decideGate, triage, type GateResult, everPassed, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment, isExcluded, utcDay, type EnqueueResult, type EnrichDeps } from "../enrichment/orchestrator.js";
+import { findResearchedDuplicate } from "../services/duplicates.js";
 import { makeEvent } from "../util/envelope.js";
 
 export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
@@ -147,7 +148,19 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
     return { status: "passed", researchId: record.id, gate, enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
   }
 
-  if (await researchUsedThisMonth(deps) >= cfg.research.monthlyCap) return { status: "research_capped" };
+  // Same person already researched under another open lead: no second paid research (a person asking on demand, or force, overrides).
+  if (!force && opts.reason !== "on_demand") {
+    const dup = await findResearchedDuplicate(deps, { id: zohoLeadId, email: lead.email, phone: lead.phone });
+    if (dup) {
+      const g = decideGate({ lead, tier0, cfg: deps.config, now });
+      const gate: GateResult = { ...g, outcome: "hold", reasons: ["duplicate_lead"], tierReason: dup.reason };
+      const { record } = await deps.stores.research.create({ ...base, status: "skipped", gate });
+      return { status: "held", researchId: record.id, gate };
+    }
+  }
+  // Backfill stops monthlyReserveForNew short of the ceiling; that last slice is for new and on-demand leads only.
+  const monthlyLimit = opts.reason === "backfill" ? Math.max(cfg.research.monthlyCap - cfg.research.monthlyReserveForNew, 0) : cfg.research.monthlyCap;
+  if (await researchUsedThisMonth(deps) >= monthlyLimit) return { status: "research_capped" };
   if (!(await deps.stores.enrichment.reserveCredit("research", day, opts.reason, opts.dailyCapOverride ?? researchCapFor(deps, opts.reason)))) {
     return { status: "research_capped" };
   }

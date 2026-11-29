@@ -19,7 +19,13 @@ async function allocatedAssignee(deps: OutreachDeps, leadId: string, zohoOwnerId
     const a = (await loadAllocations(d))[leadId];
     if (a && allocIsOpen(a)) {
       const rep = (await loadAllocConfig(d)).reps.find((r) => r.key === a.rep);
-      const key = rep?.zohoUserId || rep?.email?.toLowerCase();
+      // A signed-in rep is matched by Zoho user id (ownerKey), so an email-only rep resolves to their CRM id by email.
+      let key = rep?.zohoUserId;
+      if (!key && rep?.email) {
+        const email = rep.email.trim().toLowerCase();
+        key = (await deps.crm.listUsers().catch(() => [])).find((u) => u.active !== false && u.email?.trim().toLowerCase() === email)?.id;
+        key ??= email;
+      }
       if (key) return key;
     }
   } catch { /* fall back to the Zoho owner */ }

@@ -216,8 +216,17 @@ async function dealRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
     }
     let updated = 0;
     if (changed.size) {
-      const converted = (await store.query({ onlyConverted: true, order: "created_asc", limit: 1_000_000 })).items;
-      const hits = converted.filter((l) => l.dealId && changed.has(l.dealId)).map((l) => ({ ...l, deal: changed.get(l.dealId!)! }));
+      // Looked up by Deal id (500 per query), never by loading every converted lead. A lead whose stored Deal snapshot already has
+      // the same modifiedAt is skipped, so the overlap window re-reading the same Deal costs no writes.
+      const hits: ListedLead[] = [];
+      const dealIds = [...changed.keys()];
+      for (let i = 0; i < dealIds.length; i += 500) {
+        const found = (await store.query({ onlyConverted: true, dealIds: dealIds.slice(i, i + 500), order: "created_asc", limit: 1_000_000 })).items;
+        for (const l of found) {
+          const d = l.dealId ? changed.get(l.dealId) : undefined;
+          if (d && !(d.modifiedAt && l.deal?.modifiedAt === d.modifiedAt)) hits.push({ ...l, deal: d });
+        }
+      }
       if (hits.length) await upsert(hits);
       updated = hits.length;
     }

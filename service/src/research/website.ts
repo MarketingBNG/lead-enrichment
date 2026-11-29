@@ -5,6 +5,8 @@
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import http from "node:http";
+import https from "node:https";
 import { isPlatformDomain } from "../core/gate.js";
 
 const JUNK_SITE = /^(na|nil|none|no|nowebsite|notyet|test|abc|xyz|example|anc|alp|domain|website|mail|gmail|yahoo|hotmail|outlook|rediffmail|nse|bse|google|youtube)\.[a-z.]+$/i;
@@ -53,17 +55,49 @@ export type HostLookup = (host: string) => Promise<string[]>;
 const defaultLookup: HostLookup = async (host) => (await dnsLookup(host, { all: true })).map((a) => a.address);
 const MAX_REDIRECTS = 3;
 
-/** True for loopback, private, link-local (incl. cloud metadata 169.254.x), CGNAT, multicast, unspecified and IPv6 unique-local/link-local addresses. */
+/** Parses any IPv6 text (compressed, or with a dotted IPv4 tail) into 8 16-bit groups; null if malformed. */
+function ipv6Groups(v: string): number[] | null {
+  let s = v;
+  const tail = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (tail) {
+    const o = tail.slice(1).map(Number);
+    if (o.some((n) => n > 255)) return null;
+    s = s.slice(0, tail.index) + ((o[0]! << 8) | o[1]!).toString(16) + ":" + ((o[2]! << 8) | o[3]!).toString(16);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = halves.length === 2 ? 8 - head.length - rest.length : 0;
+  if (fill < 0 || (halves.length === 1 && head.length !== 8)) return null;
+  const g = [...head, ...Array<string>(fill).fill("0"), ...rest].map((x) => (/^[0-9a-f]{1,4}$/.test(x) ? parseInt(x, 16) : NaN));
+  return g.length === 8 && g.every((n) => !Number.isNaN(n)) ? g : null;
+}
+
+function isPrivateV4(a: number, b: number, c: number): boolean {
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+    || (a === 192 && b === 0 && (c === 0 || c === 2)) // 192.0.0.0/24 IETF + 192.0.2.0/24 TEST-NET-1 only; 192.0.64.0/18 is public (WordPress.com)
+    || (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113);
+}
+
+/** True for loopback, private, link-local (incl. cloud metadata 169.254.x), CGNAT, multicast, unspecified and IPv6 unique-local/link-local addresses, including IPv4 hidden inside IPv6 (mapped, compatible, NAT64, 6to4). */
 export function isPrivateIp(ip: string): boolean {
   const v = ip.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0]!;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-  if (mapped) return isPrivateIp(mapped[1]!);
-  if (isIP(v) === 4) {
-    const [a, b] = v.split(".").map(Number) as [number, number];
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  if (isIP(v) === 4) { const [a, b, c] = v.split(".").map(Number) as [number, number, number]; return isPrivateV4(a, b, c); }
+  if (isIP(v) === 6) {
+    const g = ipv6Groups(v);
+    if (!g) return true;
+    const v4 = (hi: number, lo: number): boolean => isPrivateV4(hi >> 8, hi & 255, lo >> 8);
+    if (g.slice(0, 5).every((x) => x === 0)) {
+      if (g[5] === 0xffff) return v4(g[6]!, g[7]!); // ::ffff:a.b.c.d (dotted or hex) is judged as its IPv4
+      if (g[5] === 0) return true; // ::/96: unspecified, loopback, IPv4-compatible
+    }
+    if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4(g[6]!, g[7]!); // NAT64
+    if (g[0] === 0x2002) return v4(g[1]!, g[2]!); // 6to4 embeds the IPv4 in groups 1-2
+    if (g[0] === 0x2001 && g[1] === 0) return true; // Teredo
+    return (g[0]! & 0xfe00) === 0xfc00 || (g[0]! & 0xffc0) === 0xfe80 || (g[0]! & 0xff00) === 0xff00;
   }
-  if (isIP(v) === 6) return v === "::" || v === "::1" || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || /^ff/.test(v);
   return true; // not an IP at all: treat as unsafe
 }
 
@@ -80,7 +114,45 @@ export async function assertPublicUrl(raw: string, lookup: HostLookup = defaultL
   return u;
 }
 
-async function getPage(f: typeof fetch, url: string, timeoutMs: number, lookup: HostLookup): Promise<{ url: string; html: string } | null> {
+/**
+ * fetch that connects to the address it validated: the socket's DNS lookup runs here, rejects private answers and hands the
+ * chosen IP to the connection, so a second (rebinding) DNS answer can never reach the socket. Redirects are not followed (the caller does).
+ */
+export function pinnedFetch(lookup: HostLookup = defaultLookup): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+    const u = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+    const mod = u.protocol === "https:" ? https : http;
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((val, k) => { headers[k] = val; });
+    const req = mod.request(u, {
+      method: "GET", headers, signal: init?.signal ?? undefined,
+      lookup: ((host: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
+        lookup(host).then((addrs) => {
+          if (addrs.length === 0 || addrs.some(isPrivateIp)) return cb(new Error("blocked: resolves to a private address"));
+          const address = addrs[0]!;
+          if (opts?.all) cb(null, [{ address, family: isIP(address) }]); else cb(null, address, isIP(address));
+        }, (e: unknown) => cb(e));
+      }) as never,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on("data", (c: Buffer) => { size += c.length; if (size <= MAX_BYTES) chunks.push(c); else res.destroy(); });
+      const done = (): void => {
+        const h = new Headers();
+        for (const [k, val] of Object.entries(res.headers)) if (val !== undefined) h.set(k, Array.isArray(val) ? val.join(", ") : val);
+        const status = res.statusCode ?? 502;
+        resolve(new Response(status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks), { status, headers: h }));
+      };
+      res.on("end", done); res.on("close", done); res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
+  })) as typeof fetch;
+}
+
+async function getPage(f0: typeof fetch, url: string, timeoutMs: number, lookup: HostLookup): Promise<{ url: string; html: string } | null> {
+  // The production fetch is the global one: swap in the pinned one so the checked IP is the connected IP. Injected fetches (tests) are used as given.
+  const f = f0 === globalThis.fetch ? pinnedFetch(lookup) : f0;
   try {
     let cur = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

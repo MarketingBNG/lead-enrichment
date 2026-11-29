@@ -143,7 +143,7 @@ export function OverviewPage({ me }: { me: Me }) {
   const spendPct = d && d.spend.budgetUsd ? d.spend.aiUsd / d.spend.budgetUsd : 0;
   return (
     <section aria-labelledby="ov-h">
-      <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
+      <PageHeader id="ov-h" title={d ? monthName(d.month) : "This month"}>
         {me.role !== "salesperson" && <RerunHeld onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}

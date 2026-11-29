@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, type Route } from "../router";
-import { KIND_LABELS, REVIEW_KINDS, type Me, type ReviewKind } from "../types";
+import { KIND_LABELS, REVIEW_KINDS, type Me, type ReviewItem, type ReviewKind } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ReviewDetailView } from "../reviews/ReviewDetail";
@@ -10,14 +10,34 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
+const PAGE = 50;
+
 export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const isRep = me.role === "salesperson";
   // Managers and ops see only items assigned to them by default; one click shows everyone's.
   const [everyone, setEveryone] = useState(false);
   const mineOnly = isRep || !everyone;
-  const list = useAsync(() => api.listReviews({ status: "pending", mine: mineOnly, limit: 500 }), [mineOnly]);
-  const items = [...(list.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  // Exact counts: the list above stops at 500 items, the counts do not.
+  const kindParam = route.query.get("kind");
+  const kind: ReviewKind | "all" = (REVIEW_KINDS as readonly string[]).includes(kindParam ?? "") ? (kindParam as ReviewKind) : "all";
+  // The server filters by the active type and returns newest first, one page at a time, so a big old backlog never hides new items.
+  const list = useAsync(() => api.listReviews({ status: "pending", mine: mineOnly, ...(kind === "all" ? {} : { kind }), limit: PAGE }), [mineOnly, kind]);
+  const [more, setMore] = useState<ReviewItem[]>([]);
+  const [lastFull, setLastFull] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  useEffect(() => { setMore([]); setLastFull((list.data?.length ?? 0) >= PAGE); }, [list.data]);
+  const items = (() => {
+    const seen = new Set<string>();
+    return [...(list.data ?? []), ...more].filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+  })();
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const page = await api.listReviews({ status: "pending", mine: mineOnly, ...(kind === "all" ? {} : { kind }), limit: PAGE, offset: items.length });
+      setMore((m) => [...m, ...page]);
+      setLastFull(page.length >= PAGE);
+    } catch (e) { toastError(e); } finally { setLoadingMore(false); }
+  };
+  // Exact counts for the type menu (the list is paged).
   const exact = useAsync(() => api.reviewCounts({ mine: mineOnly }), [mineOnly]);
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [dismissing, setDismissing] = useState(false);
@@ -49,15 +69,13 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const counts = Object.fromEntries(REVIEW_KINDS.map((k) => [k, exact.data?.byKind[k] ?? items.filter((i) => i.kind === k).length])) as Record<ReviewKind, number>;
   const total = exact.data?.count ?? items.length;
 
-  const kindParam = route.query.get("kind");
-  const kind: ReviewKind | "all" = (REVIEW_KINDS as readonly string[]).includes(kindParam ?? "") ? (kindParam as ReviewKind) : "all";
   const selectedId = route.query.get("id") ?? undefined;
-  const filtered = kind === "all" ? items : items.filter((i) => i.kind === kind);
+  const filtered = items;
 
   return (
     <section aria-labelledby="reviews-h">
       <PageHeader id="reviews-h" title="Reviews">
-        {canDismiss && (kind === "lead_quality" || kind === "all") && items.some((i) => i.title.startsWith("Unlinked call")) && (
+        {canDismiss && (kind === "lead_quality" || kind === "all") && (counts.lead_quality > 0 || items.some((i) => i.title.startsWith("Unlinked call"))) && (
           <Button size="sm" variant="outline" onClick={() => setConfirmDismiss(true)} disabled={dismissing}>Dismiss all unlinked</Button>
         )}
         <Button size="sm" variant="outline" onClick={() => { list.reload(); exact.reload(); }} disabled={list.loading}>
@@ -112,6 +130,11 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                     );
                   })}
                 </ul>
+              )}
+              {!list.error && lastFull && filtered.length > 0 && (
+                <Button size="sm" variant="outline" className="mt-2 w-full" onClick={() => void loadMore()} disabled={loadingMore}>
+                  {loadingMore ? "Loading..." : "Load more"}
+                </Button>
               )}
             </div>
             <div className={cn("min-w-0", !selectedId && "hidden md:block")}>

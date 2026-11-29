@@ -243,6 +243,8 @@ export const EnrichmentConfig = z.object({
     onDemandDailyCap: z.number().int().min(0).default(10),
     /** Hard ceiling per calendar month (UTC), all reasons together. Sonnet ~$0.12/lead, Opus ~$0.22/lead. */
     monthlyCap: z.number().int().min(0).default(450),
+    /** Part of monthlyCap that only new and on-demand leads may spend: backfill stops at monthlyCap - this, so a backlog cannot starve new leads late in the month. 0 = no reserve. */
+    monthlyReserveForNew: z.number().int().min(0).default(0),
     /** Shown on the dashboard next to the estimated AI spend (display only; monthlyCap is the hard stop). */
     monthlyBudgetUsd: z.number().min(0).default(150),
     refreshDays: z.number().int().min(0).default(90),

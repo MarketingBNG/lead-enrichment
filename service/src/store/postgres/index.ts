@@ -180,7 +180,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
       async list(f) {
         const r = await db.review_items.findMany({
           where: { ...(f.kind ? { kind: f.kind } : {}), ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : {}) },
-          orderBy: { seq: "asc" }, take: f.limit ?? DEFAULT_LIMIT,
+          orderBy: { seq: f.newestFirst ? "desc" : "asc" }, take: f.limit ?? DEFAULT_LIMIT, ...(f.offset ? { skip: f.offset } : {}),
         });
         return r.map(toReview);
       },

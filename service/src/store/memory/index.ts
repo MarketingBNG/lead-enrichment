@@ -109,11 +109,14 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
       },
       async get(id) { const r = reviews.get(id); return r ? clone(r) : null; },
       async list(f) {
-        return [...reviews.values()]
+        const all = [...reviews.values()]
           .filter((r) => (f.kind === undefined || r.kind === f.kind)
             && (f.status === undefined || r.status === f.status)
-            && (f.assigneeId === undefined || r.assigneeId === f.assigneeId))
-          .slice(0, f.limit ?? DEFAULT_LIMIT)
+            && (f.assigneeId === undefined || r.assigneeId === f.assigneeId));
+        if (f.newestFirst) all.reverse();
+        const off = f.offset ?? 0;
+        return all
+          .slice(off, off + (f.limit ?? DEFAULT_LIMIT))
           .map(clone);
       },
       async decide(id, d) {

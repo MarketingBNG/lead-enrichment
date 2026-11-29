@@ -264,7 +264,8 @@ export interface ReviewStore {
   /** Idempotent on idempotencyKey: returns existing item if key already used. */
   create(item: Omit<ReviewItem, "id" | "createdAt" | "status">): Promise<ReviewItem>;
   get(id: string): Promise<ReviewItem | null>;
-  list(filter: { kind?: ReviewKind; status?: ReviewStatus; assigneeId?: string; limit?: number }): Promise<ReviewItem[]>;
+  /** Oldest first by default; `newestFirst` reverses it. `offset` skips rows in that order (paging). */
+  list(filter: { kind?: ReviewKind; status?: ReviewStatus; assigneeId?: string; limit?: number; offset?: number; newestFirst?: boolean }): Promise<ReviewItem[]>;
   /** Compare-and-set from pending; returns null if not pending (prevents double approval). */
   decide(id: string, d: { status: "approved" | "rejected"; by: string; note?: string; edits?: Record<string, unknown> }): Promise<ReviewItem | null>;
   supersede(id: string): Promise<void>;
@@ -380,6 +381,8 @@ export interface Stores {
 export interface LeadMirrorQuery extends ListLeadsOptions {
   /** Top-level lead keys left out of each returned lead (lighter rows when counting). */
   omit?: string[];
+  /** Only leads whose Deal id (Zoho Converted_Deal) is one of these. */
+  dealIds?: string[];
 }
 export interface LeadMirrorStore {
   /**
