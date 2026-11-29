@@ -17,7 +17,9 @@ export function isAllowedEmail(email: string | null | undefined, verified: unkno
 export const { handlers, auth, signIn, signOut } = NextAuth({
   // Reads AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET; AUTH_SECRET signs the session JWT.
   // OAuth state + PKCE are both checked on the callback.
-  providers: [Google({ checks: ["pkce", "state"] })],
+  // prompt=select_account: Google always shows the account picker, so after "Sign out" a person can pick a
+  // different Google account instead of being signed straight back in as the same one.
+  providers: [Google({ checks: ["pkce", "state"], authorization: { params: { prompt: "select_account" } } })],
   session: { strategy: "jwt" },
   trustHost: true,
   pages: { signIn: "/login", error: "/login" },
