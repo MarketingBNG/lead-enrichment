@@ -727,6 +727,15 @@ const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
+/** The tabs in 4 groups: the group row stays short, the open group's views show as small chips under it. */
+const TAB_GROUPS: Array<{ label: string; hint: string; keys: Array<"" | GateFilter> }> = [
+  { label: "To call", hint: "Leads to work now", keys: ["action", "pass", "formonly", "stale"] },
+  { label: "Held", hint: "Not worth calling yet, or not our service", keys: ["hold", "review", "offservice"] },
+  { label: "Research", hint: "Not researched yet, or research running", keys: ["none", "pending"] },
+  { label: "All leads", hint: "Every lead", keys: [""] },
+];
+/** Small views that only show when they have leads (or are open). */
+const HIDE_WHEN_EMPTY = new Set<"" | GateFilter>(["formonly", "stale", "offservice", "pending"]);
 
 /** Type to search owners (native datalist); clearing the box shows all owners. */
 function OwnerPicker({ owners, value, onChange }: { owners: { id: string; name: string }[]; value?: string; onChange: (id?: string) => void }) {
@@ -1035,19 +1044,35 @@ export function LeadsPage({ me }: { me: Me }) {
       </PageHeader>
 
       <div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {TABS.map((t) => {
-          const active = tab === t.key, c = count(t.key);
-          // "Not our service" only shows when it has leads (or is the open tab).
-          if (t.key === "offservice" && !active && !c) return null;
+        {TAB_GROUPS.map((g) => {
+          const active = g.keys.includes(tab), c = g.keys.length === 1 ? count(g.keys[0]!) : undefined;
           return (
-            <button key={t.label} type="button" role="tab" aria-selected={active} data-active={active || undefined} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => goTab(t.key)}
+            <button key={g.label} type="button" role="tab" aria-selected={active} data-active={active || undefined} title={g.hint} onClick={() => { if (!active) goTab(g.keys[0]!); }}
               className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
-              {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
-                : counts.loading ? <span className="ml-1.5 inline-block h-3 w-6 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
+              {g.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span> : null}
             </button>
           );
         })}
       </div>
+      {(() => {
+        const g = TAB_GROUPS.find((x) => x.keys.includes(tab));
+        if (!g || g.keys.length < 2) return null;
+        return (
+          <div role="tablist" aria-label={`${g.label} views`} className="-mx-4 -mt-1 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {g.keys.map((k) => {
+              const t = TABS.find((x) => x.key === k)!, active = tab === k, c = count(k);
+              if (HIDE_WHEN_EMPTY.has(k) && !active && !c) return null;
+              return (
+                <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => goTab(k)}
+                  className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-foreground bg-background text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                  {t.label}{c !== undefined ? <span className={`ml-1 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
+                    : counts.loading ? <span className="ml-1 inline-block h-2.5 w-5 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
