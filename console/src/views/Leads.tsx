@@ -672,8 +672,8 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 
 type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
-type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "shortwait";
-const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Longest wait first"], ["shortwait", "Shortest wait first"]];
+type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "longwait";
+const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["longwait", "Longest wait first"]];
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
@@ -734,6 +734,18 @@ const TAB_GROUPS: Array<{ label: string; hint: string; keys: Array<"" | GateFilt
   { label: "Research", hint: "Not researched yet, or research running", keys: ["none", "pending"] },
   { label: "All leads", hint: "Every lead", keys: [""] },
 ];
+const VIEW_HINT: Record<string, string> = {
+  action: "Untouched, not reachable or follow-up due: call these.",
+  pass: "Researched and worth a call, best first.",
+  formonly: "Worth a call; research was skipped (not enough info).",
+  stale: "Ready leads nobody has called for 30+ days.",
+  hold: "Not worth calling yet; the Why column says why.",
+  review: "Unclear leads waiting for a person to decide.",
+  offservice: "Trademark or hiring campaign leads: a service we don't sell.",
+  none: "Not researched yet. Tick leads and press Research to start.",
+  pending: "Research is running now.",
+  "": "Every lead from Zoho.",
+};
 /** Small views that only show when they have leads (or are open). */
 const HIDE_WHEN_EMPTY = new Set<"" | GateFilter>(["formonly", "stale", "offservice", "pending"]);
 
@@ -1056,7 +1068,7 @@ export function LeadsPage({ me }: { me: Me }) {
       </div>
       {(() => {
         const g = TAB_GROUPS.find((x) => x.keys.includes(tab));
-        if (!g || g.keys.length < 2) return null;
+        if (!g || g.keys.length < 2) return <p className="-mt-2 mb-4 text-xs text-muted-foreground">{VIEW_HINT[tab]}</p>;
         return (
           <div role="tablist" aria-label={`${g.label} views`} className="-mx-4 -mt-1 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {g.keys.map((k) => {
@@ -1070,6 +1082,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 </button>
               );
             })}
+            <p className="w-full text-xs text-muted-foreground max-sm:hidden">{VIEW_HINT[tab]}</p>
           </div>
         );
       })()}
@@ -1082,12 +1095,14 @@ export function LeadsPage({ me }: { me: Me }) {
           <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
-        <button type="button" onClick={openSheet} aria-haspopup="dialog" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium sm:hidden" style={filterChips.length ? { borderColor: "hsl(var(--primary) / 0.4)", color: "hsl(var(--primary))" } : undefined}>
+        <button type="button" onClick={openSheet} aria-haspopup="dialog" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium" style={filterChips.length ? { borderColor: "hsl(var(--primary) / 0.4)", color: "hsl(var(--primary))" } : undefined}>
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />Filters{filterChips.length ? ` (${filterChips.length})` : ""}
         </button>
         <div className="contents max-sm:hidden">
         <DateFilter from={applied.from} to={applied.to} onChange={(from, to) => set({ ...applied, from, to })}
           presets={(["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }))} />
+        </div>
+        <div className="hidden">
         <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
         <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
         <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
@@ -1098,6 +1113,14 @@ export function LeadsPage({ me }: { me: Me }) {
         {applied.open && <PillToggle on onClick={() => set(without("open"))}>Open leads only</PillToggle>}
         <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
         <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
+        </div>
+        <div className="contents max-sm:hidden">
+        {filterChips.filter((c) => c.key !== "date").map((c) => (
+          <button key={c.key} type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 pl-3 pr-2 text-sm font-medium text-primary">
+            <span className="max-w-[14rem] truncate">{c.label}</span><X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        ))}
         {active.length > 0 && (
           <button type="button" className="px-2 text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
@@ -1118,7 +1141,7 @@ export function LeadsPage({ me }: { me: Me }) {
       </form>
 
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-        <BottomSheetContent>
+        <BottomSheetContent className="sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[10vh] sm:w-[30rem] sm:-translate-x-1/2 sm:rounded-2xl sm:border">
           <div className="flex items-center justify-between border-b px-4 py-3">
             <DialogTitle>Filters</DialogTitle>
             <DialogDescription className="sr-only">Choose filters for the lead list, then tap Apply.</DialogDescription>

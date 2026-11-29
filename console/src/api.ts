@@ -89,7 +89,7 @@ export const api = {
   snoozeLead: (id: string) => request<{ leadId: string; until: string }>("POST", `/sapi/leads/${enc(id)}/snooze`, {}),
   unsnoozeLead: (id: string) => request<{ leadId: string; until: null }>("DELETE", `/sapi/leads/${enc(id)}/snooze`),
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "shortwait" } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
@@ -141,6 +141,7 @@ export const api = {
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
   overview: () => request<Overview>("GET", "/sapi/overview"),
   enrichReady: () => request<{ waiting: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/enrichment/enrich-ready", {}),
+  rerunHeldPreview: () => request<{ eligible: number; willRun: number; limit: number }>("GET", "/sapi/research/rerun-held/preview?limit=500"),
   rerunHeld: () => request<{ eligible: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/rerun-held", { limit: 500 }),
   refreshRoleUnknown: () => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-role-unknown", {}),
   refreshPassed: (limit = 100) => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-passed", { limit }),

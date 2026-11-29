@@ -17,11 +17,12 @@ import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
 import type { LeadCreate, LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
+import { searchWords } from "../../store/lead-mirror-shared.js";
 import { HttpError } from "../types.js";
 import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
 import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
-import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
+import { assignedLeadIds, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
@@ -167,7 +168,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
           : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
       }
-      const gate = deps.config.enrichment.gate.enabled ? (await deps.stores.research.forLead(id, 1))[0]?.gate : undefined;
+      const gate = deps.config.enrichment.gate.enabled ? effectiveRow(await deps.stores.research.forLead(id, 20))?.gate : undefined;
       // Leads of the manager's choosing: any Zoho status (e.g. Semi-Qualified). Recently enriched leads are still not paid for twice.
       const r = await enqueueEnrichment(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never });
       // Audit an override only if it really queued, and only if the gate had not passed.
@@ -217,7 +218,42 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     };
     // The local overlay patches are read once per request and applied to every chunk read from the copy.
     const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
-    const listLeads = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));
+    const listOwned = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));
+    // A rep also sees leads Sales OS assigned to them while Zoho still names another owner (the same leads My calls shows).
+    const assignedExtra: ListedLead[] = isSalesperson(req)
+      ? (await Promise.all((await assignedLeadIds(deps, req).catch(() => [] as string[])).map((id) => deps.crm.getLead(id).catch(() => null))))
+        .filter((l): l is NonNullable<typeof l> => !!l && l.ownerId !== ownerKey(user(req))) as unknown as ListedLead[]
+      : [];
+    const listLeads = async (o: LeadMirrorQuery): Promise<ListLeadsResult> => {
+      if (!assignedExtra.length) return listOwned(o);
+      const sw = searchWords(o.search);
+      const add = assignedExtra.filter((l) => {
+        const st = l.rawStatus ?? l.legacyStatus ?? null;
+        const created = l.createdAt ? Date.parse(l.createdAt) : NaN;
+        return (!o.ids || o.ids.includes(l.id))
+          && (!o.status || st === o.status)
+          && (!o.excludeStatuses?.length || st === null || !o.excludeStatuses.includes(st))
+          && (!o.excludeConverted || !l.converted)
+          && (!o.createdAfter || created > Date.parse(o.createdAfter))
+          && (!o.createdBefore || created < Date.parse(o.createdBefore))
+          && sw.every((w) => JSON.stringify([l.firstName, l.lastName, l.company, l.email, l.phone]).toLowerCase().includes(w));
+      });
+      if (!add.length) return listOwned(o);
+      if (o.ids) { const r = await listOwned(o); const have = new Set(r.items.map((l) => l.id)); return { ...r, items: [...add.filter((l) => !have.has(l.id)), ...r.items] }; }
+      // The assigned leads go in front of the owner's: one list [assigned..., owned...] paged by the same numeric cursor.
+      const n = add.length;
+      const v = parseInt(o.cursor ?? "0", 10) || 0;
+      if (v >= n) {
+        const r = await listOwned({ ...o, cursor: String(v - n) });
+        return { ...r, nextCursor: r.nextCursor === null ? null : String((parseInt(r.nextCursor, 10) || 0) + n) };
+      }
+      const take = add.slice(v, v + o.limit);
+      const room = o.limit - take.length;
+      if (room <= 0) return { items: take, nextCursor: String(v + take.length) };
+      const r = await listOwned({ ...o, cursor: "0", limit: room });
+      const have = new Set(take.map((l) => l.id));
+      return { items: [...take, ...r.items.filter((l) => !have.has(l.id))], nextCursor: r.nextCursor === null ? null : String((parseInt(r.nextCursor, 10) || 0) + n) };
+    };
     const needForm = !!(q.service || q.source);
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
@@ -377,7 +413,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       let offset = 0, more = true, pages = 0;
       while (more && pages < COUNT_MAX_PAGES) {
         const offsets = Array.from({ length: Math.min(4, COUNT_MAX_PAGES - pages) }, (_, i) => offset + i * 200);
-        const got = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...sb, cursor: String(o), limit: 200 })));
+        const got = await Promise.all(offsets.map((o) => listLeads({ ...sb, cursor: String(o), limit: 200 })));
         for (const r of got) {
           pages++;
           for (const row of await decorate(r.items)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
@@ -418,7 +454,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
       }
       const pos = q.cursor?.startsWith("act:") ? parseInt(q.cursor.slice(4), 10) || 0 : 0;
-      const ordered = q.sort === "shortwait" ? [...list.ids].reverse() : list.ids;
+      // Newest first by default; "longwait" = longest wait first.
+      const ordered = q.sort === "longwait" ? list.ids : [...list.ids].reverse();
       const ids = ordered.slice(pos, pos + PAGE);
       const nextCursor = pos + PAGE < list.ids.length ? `act:${pos + PAGE}` : null;
       if (!ids.length) return { items: [], nextCursor: null };
@@ -504,7 +541,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const start = parseInt(cursor ?? "0", 10) || 0;
     for (let scan = 0; scan < MAX_SCAN && items.length < PAGE; scan += 4) {
       const offsets = Array.from({ length: Math.min(4, MAX_SCAN - scan) }, (_, i) => start + (scan + i) * 200);
-      const pages = await Promise.all(offsets.map((o) => deps.crm.listLeads({ ...base, cursor: String(o), limit: 200 })));
+      const pages = await Promise.all(offsets.map((o) => listLeads({ ...base, cursor: String(o), limit: 200 })));
       let more = true;
       for (const r of pages) {
         items.push(...(await decorate(r.items)).filter(keep));
@@ -604,7 +641,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     let gate: { outcome: string; reasons: string[] } | undefined;
     if (deps.config.enrichment.gate.enabled) {
-      gate = (await deps.stores.research.forLead(req.params.id, 1))[0]?.gate;
+      gate = effectiveRow(await deps.stores.research.forLead(req.params.id, 20))?.gate;
       if (!override && !gate) return reply.code(409).send({ status: "research_required", providers: [] });
       if (!override && gate?.outcome === "hold") return reply.code(409).send({ status: "gate_hold", gate, providers: [] });
     }
@@ -618,10 +655,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
 
   // Held queue: a person approves (lead passes, ready to call; no paid lookup until Enrich) or rejects (stays held, leaves the queue).
   api.post<{ Params: { id: string }; Body: { decision?: string; note?: string } | undefined }>("/leads/:id/review", async (req, reply) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Approving or rejecting held leads is for managers and admins only" });
     const decision = req.body?.decision;
     if (decision !== "approve" && decision !== "reject") throw new HttpError(400, "invalid", { message: "decision must be approve or reject" });
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
-    const rec = (await deps.stores.research.forLead(req.params.id, 1))[0];
+    const rec = effectiveRow(await deps.stores.research.forLead(req.params.id, 20));
     if (!rec?.gate || rec.gate.outcome !== "hold") return reply.code(409).send({ status: "not_held" });
     const note = typeof req.body?.note === "string" && req.body.note.trim() ? req.body.note.trim().slice(0, 300) : undefined;
     const review = { decision, by: user(req).name ?? user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}), heldFor: rec.gate.reasons } as const;
