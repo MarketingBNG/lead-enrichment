@@ -8,6 +8,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort } from "@/components/ui/sort-head";
 
+/** True once a key marked out of credit is due to be tried again (the server then lets it serve). */
+const retryDue = (nextProbeAt: string | null | undefined) => !!nextProbeAt && new Date(nextProbeAt).getTime() <= Date.now();
+
 export function OpsPage() {
   const s = useAsync(() => api.opsSummary(), []);
   const dl = useAsync(() => api.deadLetters(), []);
@@ -98,8 +101,10 @@ export function OpsPage() {
                   {keys.data.keys.map((k) => (
                     <li key={k.label} className="flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
                       <code className="font-mono text-xs">{k.label}</code>
-                      {k.exhaustedAt ? <Badge tone="danger">Out of credit since <time dateTime={k.exhaustedAt}>{fmtDate(k.exhaustedAt)}</time></Badge> : <Badge tone="ok">OK</Badge>}
-                      {k.nextProbeAt && <span className="text-xs text-muted-foreground">Tried again after <time dateTime={k.nextProbeAt}>{fmtDate(k.nextProbeAt)}</time>; all marks reset on the 1st of the month.</span>}
+                      {k.exhaustedAt ? (retryDue(k.nextProbeAt)
+                        ? <Badge tone="warn">Out of credit since <time dateTime={k.exhaustedAt}>{fmtDate(k.exhaustedAt)}</time>, retrying</Badge>
+                        : <Badge tone="danger">Out of credit since <time dateTime={k.exhaustedAt}>{fmtDate(k.exhaustedAt)}</time></Badge>) : <Badge tone="ok">OK</Badge>}
+                      {k.nextProbeAt && <span className="text-xs text-muted-foreground">{retryDue(k.nextProbeAt) ? "Retry due now" : <>Will be retried after <time dateTime={k.nextProbeAt}>{fmtDate(k.nextProbeAt)}</time></>}; all marks reset on the 1st of the month.</span>}
                     </li>
                   ))}
                 </ul>

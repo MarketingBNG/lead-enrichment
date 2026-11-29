@@ -160,6 +160,9 @@ export function registerWebhooks(app: FastifyInstance, deps: Deps): void {
     const mod = str(body.module)?.toLowerCase();
     const typeFromModule = (dflt: RecordType): RecordType => (mod ? moduleToType.get(mod) ?? dflt : dflt);
     const now = deps.clock.now();
+    // Per-occurrence discriminator: Zoho retries (same Modified_Time, or seconds apart) still dedupe, but a later
+    // change back to an earlier value (owner A->B->A, deal reopened then won again) gets a fresh key.
+    const occurrence = str(body.Modified_Time) ?? str(body.modified_time) ?? String(Math.floor(now.getTime() / 60_000));
 
     switch (event) {
       case "owner-changed": {
@@ -176,7 +179,7 @@ export function registerWebhooks(app: FastifyInstance, deps: Deps): void {
         }
         const evt = makeEvent(deps, {
           type: "lead.assigned", source: "zoho", object: { type: "lead", id },
-          key: `zoho:lead:${id}:owner:${ownerId}`, data: { ownerId, origin: "zoho" },
+          key: `zoho:lead:${id}:owner:${ownerId}:${occurrence}`, data: { ownerId, origin: "zoho" },
         });
         await deps.bus.publish(evt);
         return reply.code(202).send({ accepted: true, eventId: evt.event_id });
@@ -191,7 +194,7 @@ export function registerWebhooks(app: FastifyInstance, deps: Deps): void {
           const evt = makeEvent(deps, {
             type: stage === "won" ? "opportunity.won" : "opportunity.lost", source: "zoho",
             object: { type: "opportunity", id },
-            key: `zoho:opportunity:${id}:stage:${stage}`,
+            key: `zoho:opportunity:${id}:stage:${stage}:${occurrence}`,
             data: { stage, zohoStage: rawStage, ...(lossReason ? { lossReason } : {}) },
           });
           await deps.bus.publish(evt);
@@ -226,7 +229,7 @@ export function registerWebhooks(app: FastifyInstance, deps: Deps): void {
         const messageId = str(body.message_id) ?? str(body.messageId) ?? str(body["message id"]);
         const evt = makeEvent(deps, {
           type: "outreach.response", source: "zoho", object: { type, id },
-          key: `zoho:email:${type}:${id}:${messageId ?? sha256(req.rawBody ?? JSON.stringify(body))}`,
+          key: `zoho:email:${type}:${id}:${messageId ?? `${sha256(req.rawBody ?? JSON.stringify(body))}:${occurrence}`}`,
           data: { channel: "email", receivedAt: now.toISOString(), ...(messageId ? { messageId } : {}), ...(str(body.from) ? { from: str(body.from) } : {}) },
         });
         await deps.bus.publish(evt);

@@ -140,7 +140,7 @@ export function OverviewPage({ me }: { me: Me }) {
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
         {me.role !== "salesperson" && <RerunHeld count={d?.held} onDone={o.reload} />}
-        {(d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
+        {me.role !== "salesperson" && (d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
@@ -254,7 +254,7 @@ export function OverviewPage({ me }: { me: Me }) {
               <Card className="lg:col-span-2">
                 <CardHeader>
                   <CardTitle className="flex flex-wrap items-center justify-between gap-2">What the research couldn't find
-                    {(d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
+                    {me.role !== "salesperson" && (d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
                   </CardTitle>
                   <CardDescription>Across {n(d.gaps.checked)} {d.gaps.checked === 1 ? "lead" : "leads"} researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
                 </CardHeader>

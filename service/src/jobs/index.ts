@@ -154,7 +154,7 @@ export async function reconciliation(deps: JobDeps): Promise<ReconciliationRepor
     if (e) byEmail.set(e, [...(byEmail.get(e) ?? []), l.id]);
   }
   for (const [email, ids] of byEmail) if (ids.length > 1) report.duplicateEmails.push({ email, leadIds: ids });
-  report.deadLetters = await deps.stores.deadLetters.count();
+  report.deadLetters = await deps.stores.deadLetters.count({ pending: true });
   await deps.stores.kv.set(RECONCILIATION_KEY, JSON.stringify(report));
   if (report.missingOwner.length || report.duplicateEmails.length || report.deadLetters) {
     deps.log.warn({ missingOwner: report.missingOwner.length, duplicateEmails: report.duplicateEmails.length, deadLetters: report.deadLetters }, "reconciliation: issues found");

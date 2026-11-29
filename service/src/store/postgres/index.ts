@@ -118,8 +118,9 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         });
         return toDeadLetter(r);
       },
-      async list(limit = DEFAULT_LIMIT) {
-        return (await db.dead_letters.findMany({ orderBy: { seq: "desc" }, take: limit })).map(toDeadLetter);
+      async list(limit = DEFAULT_LIMIT, opts) {
+        const where = opts?.pending === undefined ? {} : { replayed_at: opts.pending ? null : { not: null } };
+        return (await db.dead_letters.findMany({ where, orderBy: { seq: "desc" }, take: limit })).map(toDeadLetter);
       },
       async get(id) {
         const r = await db.dead_letters.findUnique({ where: { id } });
@@ -129,7 +130,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         return (await db.dead_letters.updateMany({ where: { id, replayed_at: null }, data: { replayed_at: now() } })).count > 0;
       },
       async clearReplayed(id) { await db.dead_letters.updateMany({ where: { id }, data: { replayed_at: null } }); },
-      async count() { return db.dead_letters.count(); },
+      async count(opts) { return db.dead_letters.count(opts?.pending ? { where: { replayed_at: null } } : undefined); },
     },
 
     audit: {

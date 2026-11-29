@@ -59,7 +59,12 @@ export function isEnvAdmin(deps: Deps, email: string): boolean {
 /** Emails removed from the app by an admin (kv list); they cannot sign in until given a role again. */
 export const REMOVED_USERS_KEY = "users:removed";
 export async function removedUsers(deps: Pick<Deps, "stores">): Promise<Set<string>> {
-  try { return new Set(JSON.parse((await deps.stores.kv.get(REMOVED_USERS_KEY)) ?? "[]") as string[]); } catch { return new Set(); }
+  // Only a missing value means "nobody removed". A failed read or a corrupt value throws, so callers fail closed.
+  const raw = await deps.stores.kv.get(REMOVED_USERS_KEY);
+  if (raw == null) return new Set();
+  const list: unknown = JSON.parse(raw);
+  if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) throw new Error("removed-users list is corrupt");
+  return new Set(list as string[]);
 }
 export async function setRemoved(deps: Pick<Deps, "stores">, email: string, removed: boolean): Promise<void> {
   const s = await removedUsers(deps);
@@ -122,7 +127,14 @@ export function requireAuth(deps: Deps): preHandlerHookHandler {
         deps.log.warn({ event: "login_denied" }, "email domain not allowed");
         return reply.code(403).send({ error: "forbidden", message: "Your Google account's domain isn't allowed" });
       }
-      if (!isEnvAdmin(deps, id) && (await removedUsers(deps)).has(id)) {
+      let removed = false;
+      if (!isEnvAdmin(deps, id)) {
+        try { removed = (await removedUsers(deps)).has(id); } catch (err) {
+          deps.log.error({ event: "removed_users_read_failed", err: err instanceof Error ? err.message : String(err) }, "could not read the removed-users list; denying sign-in");
+          return reply.code(503).send({ error: "unavailable", message: "Could not check your access right now. Try again in a moment." });
+        }
+      }
+      if (removed) {
         return reply.code(403).send({ error: "forbidden", message: "Your access to Sales OS was removed. Ask an admin to add you back." });
       }
       const zohoUserId = await resolveZohoUserId(deps, id);

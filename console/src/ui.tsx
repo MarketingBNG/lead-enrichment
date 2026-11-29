@@ -34,7 +34,6 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): Async<T> {
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 409) return "This item was already decided by someone else. Reload to see the outcome.";
     if (e.status === 403) return "You do not have permission to do this.";
     return e.message;
   }

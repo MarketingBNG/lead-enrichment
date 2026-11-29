@@ -76,6 +76,20 @@ describe("allocation service", () => {
     await setOutcome(t.deps, "L1", "callback", "x", "2026-11-25T06:00:00Z");
     expect((await startCall(t.deps, "L2", "sadhana")).status).toBe("ok");
   });
+  it("a call on a lead with no phone is not recorded and leaves the SLA and outcome prompt alone", async () => {
+    const t = setup(); await on(t);
+    t.crm.addLead({ id: "L3", firstName: "N", lastName: "P", company: "NoPhone", leadSource: "Calendly" });
+    await allocateLead(t.deps, "L3", { priority: "P1" });
+    const r = await startCall(t.deps, "L3", "sadhana");
+    expect(r.status).toBe("no_phone"); expect(r.dialUrl).toBeNull();
+    const a = (await loadAll(t.deps)).L3!;
+    expect(a.calls).toEqual([]); expect(a.firstCallAt).toBeUndefined(); expect(a.outcomePending).toBeFalsy();
+  });
+  it("missesByWeek buckets by IST Monday", () => {
+    const mk = (at: string): Assignment => ({ leadId: "X", tier: "A", rep: "r", assignedAt: "2026-11-01T00:00:00Z", calls: [], log: [{ kind: "miss", rep: "r", at }] } as unknown as Assignment);
+    const r = speedReport([mk("2026-11-29T19:00:00Z")], "2026-01-01T00:00:00Z");
+    expect(r.missesByWeek[0]!.week).toBe("2026-11-30");
+  });
   it("manager override needs a rep and is logged and counted", async () => {
     const t = setup(); await on(t);
     await allocateLead(t.deps, "L1", { priority: "P1" });

@@ -71,8 +71,8 @@ export function CallButton({ leadId, onCalled, size = "sm" }: { leadId: string; 
     setBusy(true);
     try {
       const r = await alloc.call(leadId);
-      if (r.dialUrl) window.location.href = r.dialUrl;
-      else toastError(new Error("This lead has no phone number."), "Cannot call");
+      if (!r.dialUrl) { toastError(new Error("This lead has no phone number."), "Cannot call"); return; }
+      window.location.href = r.dialUrl;
       onCalled?.();
     } catch (e) {
       toastError(e instanceof ApiError && e.status === 409 ? new Error("Pick the outcome of your last call first.") : e, "Call not started");
@@ -84,7 +84,7 @@ export function CallButton({ leadId, onCalled, size = "sm" }: { leadId: string; 
 export function CallsPage() {
   const m = useAsync(() => alloc.mine(), []);
   const now = useNow();
-  useEffect(() => { const h = setInterval(() => m.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const h = setInterval(() => m.refresh(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useNewLeadAlerts(m.data?.open);
   const askAlerts = () => { if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission(); };
   const [savingStatus, setSavingStatus] = useState(false);

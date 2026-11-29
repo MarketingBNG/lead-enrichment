@@ -18,6 +18,7 @@ import type { RouteCtx } from "../types.js";
 import type { LeadCreate, LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 import { HttpError } from "../types.js";
+import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
 import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
@@ -101,7 +102,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   let owners: { at: number; map: Map<string, string>; bd: Set<string> } | null = null;
   const loadOwners = async () => {
     if (!owners || Date.now() - owners.at > 600_000) {
-      const users = await deps.crm.listUsers().catch(() => []);
+      let users: CrmUser[];
+      try { users = await deps.crm.listUsers(); } catch (err) {
+        deps.log.warn({ event: "zoho_users_failed", err: err instanceof Error ? err.message : String(err) }, "Zoho users read failed; not caching");
+        // Stale names beat none; with nothing cached, return an uncached empty result so the next request retries.
+        return owners ?? { at: 0, map: new Map<string, string>(), bd: new Set<string>() };
+      }
       const profiles = deps.config.enrichment.ownerFilterProfiles;
       // Business development team only; users without a profile (non-Zoho CRM) are kept.
       const bd = new Set(users.filter((u) => !profiles.length || !u.profile || profiles.includes(u.profile)).map((u) => u.id));
@@ -188,8 +194,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
-    const from = q.from && day.test(q.from) ? new Date(Date.parse(`${q.from}T00:00:00+05:30`) - 1000).toISOString() : undefined;
-    const to = q.to && day.test(q.to) ? new Date(Date.parse(`${q.to}T00:00:00+05:30`) + 86_400_000).toISOString() : undefined;
+    // An impossible date (month 13, day 32) is ignored instead of crashing with a 500.
+    const dayIst = (s: string | undefined, shiftMs: number) => {
+      const t = s && day.test(s) ? Date.parse(`${s}T00:00:00+05:30`) : NaN;
+      return Number.isFinite(t) ? new Date(t + shiftMs).toISOString() : undefined;
+    };
+    const from = dayIst(q.from, -1000);
+    const to = dayIst(q.to, 86_400_000);
     // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
     const useMirror = await mirrorReady(deps);
     const base = {

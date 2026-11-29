@@ -7,7 +7,7 @@ import {
   type SendUnknownPayload, type StageSuggestionPayload, type StalePayload,
 } from "../types";
 import { Badge, ConfidenceBadge, ErrorBox, fmtSeconds, toastError, toastOk } from "../ui";
-import type { PaneProps } from "./ReviewDetail";
+import { retryEditsOf, type PaneProps } from "./ReviewDetail";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -63,7 +63,7 @@ function H3({ children }: { children: ReactNode }) {
 /* ---------------- outreach_draft ---------------- */
 function OutreachPane({ item, children }: PaneProps) {
   const pl = p<OutreachDraftPayload>(item);
-  const ed = (item.edits ?? {}) as Partial<OutreachDraftPayload>;
+  const ed = (item.edits ?? retryEditsOf(item)) as Partial<OutreachDraftPayload>;
   const [subject, setSubject] = useState(ed.subject ?? pl.subject ?? "");
   const [body, setBody] = useState(ed.body ?? pl.body ?? "");
   const [toEmail, setToEmail] = useState(ed.toEmail ?? pl.toEmail ?? "");
@@ -116,10 +116,22 @@ function OutreachPane({ item, children }: PaneProps) {
           if (isEmail && toEmail !== (pl.toEmail ?? "")) edits.toEmail = toEmail;
           return Object.keys(edits).length ? edits : undefined;
         },
-        afterApprove: (approved) => (
-          <MarkSent item={approved} channel={pl.channel}
-            text={[isEmail && toEmail ? `To: ${toEmail}` : "", subject ? `Subject: ${subject}` : "", body].filter(Boolean).join("\n\n")} />
-        ),
+        afterApprove: (approved, result) => {
+          const r = (result && typeof result === "object" ? result : {}) as { status?: string; error?: string };
+          if (r.status === "sent") {
+            return <Alert variant="success" role="status"><Check className="h-4 w-4" /><AlertDescription>The system sent this email. Do not send it again by hand.</AlertDescription></Alert>;
+          }
+          if (r.status === "failed_before_send") {
+            return <Alert variant="warning" role="status"><AlertTriangle className="h-4 w-4" /><AlertDescription>Not sent{r.error ? `: ${r.error}` : ""}. A new resend draft is in the queue; approve it to try again.</AlertDescription></Alert>;
+          }
+          if (r.status === "pending_confirmation") {
+            return <Alert variant="warning" role="status"><AlertTriangle className="h-4 w-4" /><AlertDescription>We could not confirm whether this email was sent. Check your mailbox, then settle the "send unknown" item in the queue. Do not send it again until then.</AlertDescription></Alert>;
+          }
+          return (
+            <MarkSent item={approved} channel={pl.channel}
+              text={[isEmail && toEmail ? `To: ${toEmail}` : "", subject ? `Subject: ${subject}` : "", body].filter(Boolean).join("\n\n")} />
+          );
+        },
       })}
     </div>
   );
@@ -174,11 +186,13 @@ function textToValue(field: string, t: string): unknown {
 function DiscoveryPane({ item, children }: PaneProps) {
   const pl = p<DiscoveryFactsPayload>(item);
   const fields: ExtractedField[] = pl.fields ?? [];
+  const retry = retryEditsOf(item) as { fields?: Record<string, unknown>; include?: string[] };
+  const retried = retry.fields && typeof retry.fields === "object" ? retry.fields : undefined;
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((f) => [f.field, valueToText(f.value)])),
+    Object.fromEntries(fields.map((f) => [f.field, valueToText(retried && f.field in retried ? retried[f.field] : f.value)])),
   );
   const [include, setInclude] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(fields.map((f) => [f.field, f.value !== null && f.value !== undefined && f.value !== ""])),
+    Object.fromEntries(fields.map((f) => [f.field, Array.isArray(retry.include) ? retry.include.includes(f.field) : f.value !== null && f.value !== undefined && f.value !== ""])),
   );
   const locked = item.status !== "pending";
 
@@ -280,7 +294,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
 function StagePane({ item, record, children }: PaneProps) {
   const pl = p<StageSuggestionPayload>(item);
   const existing = typeof record?.stageEvidence === "string" ? record.stageEvidence : "";
-  const [evidence, setEvidence] = useState<string>((item.edits?.stageEvidence as string | undefined) ?? (existing || pl.evidence));
+  const [evidence, setEvidence] = useState<string>(((item.edits ?? retryEditsOf(item)).stageEvidence as string | undefined) ?? (existing || pl.evidence));
   const locked = item.status !== "pending";
   return (
     <div className="space-y-4">
@@ -317,8 +331,9 @@ type QualityAction = "create_new" | "merge_into" | "adopt" | "discard";
 function LeadQualityPane({ item, children }: PaneProps) {
   const pl = p<LeadQualityPayload>(item);
   const candidates = pl.candidates ?? [];
-  const [action, setAction] = useState<QualityAction>(candidates.length ? "merge_into" : "create_new");
-  const [targetId, setTargetId] = useState(candidates[0]?.id ?? "");
+  const retry = retryEditsOf(item) as { action?: QualityAction; targetId?: string };
+  const [action, setAction] = useState<QualityAction>(retry.action ?? (candidates.length ? "merge_into" : "create_new"));
+  const [targetId, setTargetId] = useState(typeof retry.targetId === "string" ? retry.targetId : candidates[0]?.id ?? "");
   const locked = item.status !== "pending";
   const needsTarget = action === "merge_into" || action === "adopt";
   const actions: { v: QualityAction; label: string }[] = [
@@ -391,8 +406,9 @@ function ConversionPane({ item, children }: PaneProps) {
 /* ---------------- handover ---------------- */
 function HandoverPane({ item, children }: PaneProps) {
   const pl = p<HandoverPayload>(item);
-  const [list, setList] = useState(pl.checklist ?? []);
-  const [owner, setOwner] = useState(pl.receivingOwnerId ?? "");
+  const retry = retryEditsOf(item) as { checklist?: HandoverPayload["checklist"]; receivingOwnerId?: string };
+  const [list, setList] = useState(Array.isArray(retry.checklist) ? retry.checklist : pl.checklist ?? []);
+  const [owner, setOwner] = useState(retry.receivingOwnerId ?? pl.receivingOwnerId ?? "");
   const locked = item.status !== "pending";
   const done = list.filter((c) => c.done).length;
   return (

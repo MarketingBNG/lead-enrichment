@@ -220,13 +220,15 @@ export interface EventStore {
 export interface DeadLetter { id: string; eventId: string; event: EventEnvelope; reason: string; createdAt: string; replayedAt?: string }
 export interface DeadLetterStore {
   add(event: EventEnvelope, reason: string): Promise<DeadLetter>;
-  list(limit?: number): Promise<DeadLetter[]>;
+  /** Newest first. pending: true = only entries not yet replayed; false = only replayed ones. */
+  list(limit?: number, opts?: { pending?: boolean }): Promise<DeadLetter[]>;
   get(id: string): Promise<DeadLetter | null>;
   /** Compare-and-set: marks the entry replayed only if it was not already. false => already replayed. */
   markReplayed(id: string): Promise<boolean>;
   /** Undo markReplayed (the replay failed before the event was re-processed). */
   clearReplayed(id: string): Promise<void>;
-  count(): Promise<number>;
+  /** pending: true counts only entries not yet replayed. */
+  count(opts?: { pending?: boolean }): Promise<number>;
 }
 
 export interface AuditEntry {

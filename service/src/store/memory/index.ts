@@ -74,7 +74,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         deadLetters.push(dl);
         return clone(dl);
       },
-      async list(limit = DEFAULT_LIMIT) { return [...deadLetters].reverse().slice(0, limit).map(clone); },
+      async list(limit = DEFAULT_LIMIT, opts) { return [...deadLetters].reverse().filter((d) => opts?.pending === undefined || !d.replayedAt === opts.pending).slice(0, limit).map(clone); },
       async get(id) { const d = deadLetters.find((x) => x.id === id); return d ? clone(d) : null; },
       async markReplayed(id) {
         const d = deadLetters.find((x) => x.id === id);
@@ -83,7 +83,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         return true;
       },
       async clearReplayed(id) { const d = deadLetters.find((x) => x.id === id); if (d) delete d.replayedAt; },
-      async count() { return deadLetters.length; },
+      async count(opts) { return opts?.pending ? deadLetters.filter((d) => !d.replayedAt).length : deadLetters.length; },
     },
 
     audit: {

@@ -175,7 +175,7 @@ export function speedReport(all: Assignment[], sinceIso: string) {
     for (const e of a.log) {
       if (e.kind === "miss" && e.rep) {
         get(e.rep, a.tier).misses++;
-        const d = new Date(e.at); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+        const d = new Date(Date.parse(e.at) + 330 * 60_000); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
         const wk = d.toISOString().slice(0, 10); const w = weekly.get(wk) ?? {}; w[e.rep] = (w[e.rep] ?? 0) + 1; weekly.set(wk, w);
       }
     }

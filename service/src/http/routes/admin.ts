@@ -2,7 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import type { RecordRef } from "../../schemas/canonical.js";
 import type { AppRole } from "../../store/roles.js";
-import { isEnvAdmin, removedUsers, resolveRole, requireRole, setRemoved } from "../auth.js";
+import { allowedDomains, isEnvAdmin, removedUsers, resolveRole, requireRole, setRemoved } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
 
@@ -38,6 +38,7 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   api.put<{ Params: { email: string }; Body: { role?: unknown } }>("/admin/users/:email", admin, async (req) => {
     const email = decodeURIComponent(req.params.email).trim().toLowerCase();
     if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid email");
+    if (!allowedDomains(deps).includes(email.split("@")[1]!)) throw new HttpError(400, "That email's domain isn't in ALLOWED_EMAIL_DOMAINS, so this person could never sign in");
     const role = req.body?.role;
     if (typeof role !== "string" || !ROLES.includes(role as AppRole)) throw new HttpError(400, `role must be one of ${ROLES.join(", ")}`);
     if (isEnvAdmin(deps, email)) throw new HttpError(409, "this admin is set by OPS_ADMIN_EMAILS and cannot be changed here");

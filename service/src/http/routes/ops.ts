@@ -23,7 +23,11 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps, dispatcher } = ctx;
   const ops = { preHandler: requireRole("ops_admin") };
 
-  api.get("/ops/dead-letters", ops, async () => deps.stores.deadLetters.list(200));
+  // Every unreplayed dead letter (so none is hidden behind newer ones), then the 50 most recent replayed ones as history.
+  api.get("/ops/dead-letters", ops, async () => {
+    const [pending, replayed] = await Promise.all([deps.stores.deadLetters.list(COUNT_LIMIT, { pending: true }), deps.stores.deadLetters.list(50, { pending: false })]);
+    return [...pending, ...replayed];
+  });
 
   api.post<{ Params: { id: string } }>("/ops/dead-letters/:id/replay", ops, async (req) => {
     const dl = await deps.stores.deadLetters.get(req.params.id);
@@ -53,7 +57,8 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
     const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
     return {
       eventsByStatus: byStatus,
-      deadLetterCount: await deps.stores.deadLetters.count(),
+      /** Dead letters still waiting for a replay (replayed ones are history and not counted). */
+      deadLetterCount: await deps.stores.deadLetters.count({ pending: true }),
       backlog: byStatus.received + byStatus.processing + byStatus.failed,
       duplicateRate: rate(byStatus.skipped_duplicate, total),
       errorRate: rate(byStatus.failed + byStatus.dead_lettered, total),

@@ -327,7 +327,7 @@ describe("zoho webhook", () => {
       headers: { "content-type": "application/x-www-form-urlencoded" }, payload: "id=L9&module=Leads&Owner=rep_2",
     });
     expect(own.statusCode).toBe(202);
-    expect(t.bus.published.at(-1)).toMatchObject({ event_type: "lead.assigned", idempotency_key: "zoho:lead:L9:owner:rep_2" });
+    expect(t.bus.published.at(-1)).toMatchObject({ event_type: "lead.assigned", idempotency_key: expect.stringMatching(/^zoho:lead:L9:owner:rep_2:/) });
 
     const lost = await t.app.inject({ method: "POST", url: url("stage-changed"), payload: { id: "O1", Stage: "Deal Lost", Reason_For_Loss__s: "Price" } });
     expect(lost.statusCode).toBe(202);
@@ -339,6 +339,33 @@ describe("zoho webhook", () => {
     expect(t.bus.published).toHaveLength(n);
     const audit = await t.deps.stores.audit.forRecord({ type: "opportunity", id: "O1" });
     expect(audit[0]).toMatchObject({ action: "opportunity.stage_changed_in_crm", fields: { stage: { after: "proposal" } } });
+  });
+
+  it("owner A->B->A and message-id-less replies are not deduped as duplicates", async () => {
+    const t = setup();
+    const post = (ev: string, payload: object) => t.app.inject({ method: "POST", url: `/webhooks/zoho/${ev}?token=${SECRETS.ZOHO_WEBHOOK_TOKEN}`, payload });
+    const key = () => t.bus.published.at(-1)!.idempotency_key;
+    await post("owner-changed", { id: "L1", module: "Leads", Owner: "A", Modified_Time: "t1" });
+    const k1 = key();
+    await post("owner-changed", { id: "L1", module: "Leads", Owner: "A", Modified_Time: "t1" }); // retry
+    expect(key()).toBe(k1);
+    await post("owner-changed", { id: "L1", module: "Leads", Owner: "A", Modified_Time: "t3" }); // back to A later
+    expect(key()).not.toBe(k1);
+    await post("owner-changed", { id: "L2", module: "Leads", Owner: "A" });
+    const k2 = key();
+    await post("owner-changed", { id: "L2", module: "Leads", Owner: "A" }); // immediate retry
+    expect(key()).toBe(k2);
+    t.clock.advance(5 * 60_000);
+    await post("owner-changed", { id: "L2", module: "Leads", Owner: "A" });
+    expect(key()).not.toBe(k2);
+
+    await post("email-received", { id: "L3", module: "Leads" });
+    const e1 = key();
+    await post("email-received", { id: "L3", module: "Leads" });
+    expect(key()).toBe(e1);
+    t.clock.advance(5 * 60_000);
+    await post("email-received", { id: "L3", module: "Leads" });
+    expect(key()).not.toBe(e1);
   });
 
   it("record-updated runs the next-action guarantee", async () => {

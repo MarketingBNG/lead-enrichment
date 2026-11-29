@@ -178,7 +178,7 @@ export function repKeyFor(cfg: AllocConfig, u: { email?: string; zohoUserId?: st
 }
 
 /** A rep starts a call from the console. Refused while another call still needs its outcome. */
-export async function startCall(deps: Deps, leadId: string, rep: string | null): Promise<{ status: "ok" | "outcome_pending"; pendingLeadId?: string; dialUrl: string | null; callId?: string }> {
+export async function startCall(deps: Deps, leadId: string, rep: string | null): Promise<{ status: "ok" | "outcome_pending" | "no_phone"; pendingLeadId?: string; dialUrl: string | null; callId?: string }> {
   const lead = await deps.crm.getLead(leadId).catch(() => null);
   const phone = lead?.phone?.replace(/[^\d+]/g, "") ?? "";
   return locked(async () => {
@@ -187,6 +187,7 @@ export async function startCall(deps: Deps, leadId: string, rep: string | null):
       const pending = Object.values(all).find((x) => x.rep === rep && x.outcomePending && x.leadId !== leadId);
       if (pending) return { status: "outcome_pending" as const, pendingLeadId: pending.leadId, dialUrl: null };
     }
+    if (!phone) return { status: "no_phone" as const, dialUrl: null }; // nothing to dial: no call logged, SLA timer and outcome prompt untouched
     const a = all[leadId];
     const callId = randomUUID();
     if (a) {
@@ -197,7 +198,7 @@ export async function startCall(deps: Deps, leadId: string, rep: string | null):
       await saveAll(deps, all);
     }
     const tpl = deps.env.DIALER_CLICK_TO_CALL_URL;
-    const dialUrl = !phone ? null : tpl ? tpl.replace("{phone}", encodeURIComponent(phone)).replace("{rep}", encodeURIComponent(rep ?? "")).replace("{lead}", encodeURIComponent(leadId)) : `tel:${phone}`;
+    const dialUrl = tpl ? tpl.replace("{phone}", encodeURIComponent(phone)).replace("{rep}", encodeURIComponent(rep ?? "")).replace("{lead}", encodeURIComponent(leadId)) : `tel:${phone}`;
     return { status: "ok" as const, dialUrl, callId };
   });
 }

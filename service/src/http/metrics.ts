@@ -23,7 +23,7 @@ export async function renderMetrics(deps: Deps, startedAt: Date): Promise<string
   const byStatus = await eventsByStatus(deps);
   metric("events_by_status", "Events in the operational store by status.", "gauge",
     Object.entries(byStatus).map(([status, n]) => [{ status }, n]));
-  metric("dead_letters_total", "Dead-lettered events.", "gauge", [[{}, await deps.stores.deadLetters.count()]]);
+  metric("dead_letters_total", "Dead-lettered events.", "gauge", [[{}, await deps.stores.deadLetters.count({ pending: true })]]);
   const pending: [Record<string, string>, number][] = [];
   for (const kind of ReviewKind.options) {
     pending.push([{ kind }, (await deps.stores.reviews.list({ kind, status: "pending", limit: COUNT_LIMIT })).length]);
