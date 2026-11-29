@@ -541,6 +541,14 @@ export function WhyCard({ research, role, offService = false }: { research?: Res
 
 /** One status badge per lead: the most urgent thing first (researching, closed, follow-up due, waiting to be called, then the research result, then the Zoho status). */
 function LeadStatus({ l }: { l: LeadRow }) {
+  // The tier always shows beside the status (the research verdict badge already carries it).
+  const t = l.research?.gate === "pass" ? tierOf(l.research.priority) : undefined;
+  const main = <LeadStatusMain l={l} />;
+  const verdictShown = !!l.research && l.research.status !== "none" && !(l.research.status === "requested" || l.research.rerunning) && !l.closedInZoho && !(l.assignment?.closed && l.assignment.outcome) && !l.followUp?.due && !l.action && !l.research.lastRunFailed;
+  if (!t || verdictShown) return main;
+  return <span className="inline-flex flex-wrap items-center gap-1">{main}<Badge tone={t === "A" ? "ok" : t === "B" ? "info" : "neutral"}>Tier {t}</Badge></span>;
+}
+function LeadStatusMain({ l }: { l: LeadRow }) {
   const r = l.research;
   if (r?.status === "requested" || r?.rerunning) return <Badge tone="info">Researching…</Badge>;
   if (l.closedInZoho) return <Badge tone="neutral">Closed in Zoho</Badge>;

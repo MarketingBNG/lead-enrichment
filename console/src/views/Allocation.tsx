@@ -279,7 +279,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
       </section>
       <section>
         <h2 className="mb-1 text-sm font-semibold">People</h2>
-        <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for My calls). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
+        <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
         <Table className={mdTable}>
           <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead>{TIERS.map((t) => <TableHead key={t}>Limit {t}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{draft.reps.map((r, i) => {

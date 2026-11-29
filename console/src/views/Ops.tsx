@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import { CheckCircle2, Loader2, RefreshCw, RotateCcw, ChevronRight } from "lucide-react";
 import { api } from "../api";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, pct, toastError, toastOk, useAsync } from "../ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -27,6 +27,20 @@ export function HealthLine() {
     return <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm font-medium text-success"><CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> All systems normal</div>;
   }
   return <div role="status" className="mb-4 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm font-medium">Needs a look: {problems.join(", ")}.</div>;
+}
+
+/** A folded section: title and a one-line summary; details open on click. */
+function Fold({ title, summary, tone, children }: { title: string; summary?: React.ReactNode; tone?: "ok" | "warn" | "danger"; children: React.ReactNode }) {
+  return (
+    <details className="group mb-3 rounded-lg border bg-card">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+        <span className="font-medium">{title}</span>
+        {summary != null && <span className="ml-auto text-right text-sm">{tone ? <Badge tone={tone}>{summary}</Badge> : <span className="text-muted-foreground">{summary}</span>}</span>}
+      </summary>
+      <div className="border-t px-4 py-4">{children}</div>
+    </details>
+  );
 }
 
 export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
@@ -76,9 +90,8 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
           In the last 7 days the AI cut its research answer short {s.data.researchCutShort} {s.data.researchCutShort === 1 ? "time" : "times"} because it ran out of room. The app asks again for a shorter answer. If this keeps growing, tell the developer.
         </AlertDescription></Alert>
       )}
-      <Card className="mb-4" aria-labelledby="keys-h" role="region">
-        <CardHeader><CardTitle id="keys-h">AI keys</CardTitle></CardHeader>
-        <CardContent>
+      <Fold title="AI keys" summary={!keys.data ? undefined : keys.data.keys.length === 0 ? "None set" : keys.data.activeResearch ? "Working" : "All out of credit"} tone={!keys.data ? undefined : keys.data.keys.length === 0 || !keys.data.activeResearch ? "danger" : "ok"}>
+        <div>
           <ErrorBox error={keys.error} onRetry={keys.reload} />
           {keys.loading && !keys.data ? <Loading rows={2} /> : keys.data && (
             keys.data.keys.length === 0 ? <Empty>No AI key is configured.</Empty> : (
@@ -101,12 +114,11 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
               </>
             )
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </Fold>
 
-      <details className="mb-4 rounded-lg border p-3">
-        <summary className="cursor-pointer text-sm font-medium">Technical numbers</summary>
-        <div className="mt-3">
+      <Fold title="Technical numbers" summary="Event counts">
+        <div>
       {stats && (
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {stats.map((x) => (
@@ -139,11 +151,11 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
       )}
 
         </div>
-      </details>
+      </Fold>
 
-      {(dl.loading && !dl.data) || dl.error || err || msg || (dl.data ?? []).length > 0 ? <Card aria-labelledby="dl-h" role="region">
-        <CardHeader><CardTitle id="dl-h">Failed events</CardTitle><p className="text-sm text-muted-foreground">These events could not be processed. Send them again once the cause is fixed.</p></CardHeader>
-        <CardContent>
+      {(dl.loading && !dl.data) || dl.error || err || msg || (dl.data ?? []).length > 0 ? <Fold title="Failed events" summary={`${(dl.data ?? []).filter((d) => !d.replayedAt).length} to send again`} tone={(dl.data ?? []).some((d) => !d.replayedAt) ? "warn" : "ok"}>
+        <p className="mb-3 text-sm text-muted-foreground">These events could not be processed. Send them again once the cause is fixed.</p>
+        <div>
           {msg && <Alert variant="success" role="status" className="mb-3"><AlertDescription>{msg}</AlertDescription></Alert>}
           <ErrorBox error={err ?? dl.error} onRetry={err ? undefined : dl.reload} />
           {dl.error ? null : dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? null : (
@@ -193,8 +205,8 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
             </Table>
             </>
           )}
-        </CardContent>
-      </Card> : null}
+        </div>
+      </Fold> : null}
       <ConfirmDialog open={replaying !== null} onOpenChange={(o) => { if (!o) setReplaying(null); }} title="Send this event again?" confirmLabel="Send again"
         description="It will be processed once more. Do this only after the cause is fixed." onConfirm={() => { if (replaying) void replay(replaying); }} />
     </section>
