@@ -157,7 +157,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const lead = await deps.crm.getLead(id);
       if (!lead) return "not_found";
       if (action === "research") {
-        const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, force: true, includeExcluded: true, lead: lead as never, ...(overrideCap ? { dailyCapOverride: 10_000 } : {}) });
+        const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never, ...(overrideCap ? { dailyCapOverride: 10_000 } : {}) });
         return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
           : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
       }

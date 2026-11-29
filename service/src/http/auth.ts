@@ -18,7 +18,7 @@ export function signProxyAuth(secret: string, email: string, name: string, ts: s
 export const ZOHO_USER_CACHE_TTL_MS = 10 * 60_000;
 const zohoCache = new WeakMap<Deps, { at: number; byEmail: Map<string, string> }>();
 
-async function resolveZohoUserId(deps: Deps, email: string): Promise<string | undefined> {
+export async function resolveZohoUserId(deps: Deps, email: string): Promise<string | undefined> {
   const now = deps.clock.now().getTime();
   let c = zohoCache.get(deps);
   if (!c || now - c.at > ZOHO_USER_CACHE_TTL_MS) {
@@ -30,7 +30,9 @@ async function resolveZohoUserId(deps: Deps, email: string): Promise<string | un
       zohoCache.set(deps, c);
     } catch (err) {
       deps.log.warn({ event: "zoho_user_lookup_failed", err: err instanceof Error ? err.message : String(err) }, "CRM user lookup failed; continuing without zohoUserId");
-      return undefined;
+      // Serve the stale cache (if any) and back off ~30s so a Zoho blip neither drops zohoUserId nor is retried on every request.
+      c = { at: now - ZOHO_USER_CACHE_TTL_MS + 30_000, byEmail: c?.byEmail ?? new Map() };
+      zohoCache.set(deps, c);
     }
   }
   return c.byEmail.get(email);

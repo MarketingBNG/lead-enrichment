@@ -893,7 +893,8 @@ export function LeadsPage({ me }: { me: Me }) {
     try {
       const u = new URL(window.location.href);
       const before = u.search;
-      for (const k of ["owner", "status", "open", "from", "to", "range"]) u.searchParams.delete(k);
+      for (const k of ["owner", "status", "open", "from", "to", "range", "gate"]) u.searchParams.delete(k);
+      if (applied.gate !== undefined) u.searchParams.set("gate", applied.gate || "all");
       if (applied.owner) u.searchParams.set("owner", applied.owner);
       if (applied.status) u.searchParams.set("status", applied.status);
       if (applied.open) u.searchParams.set("open", "1");
@@ -902,7 +903,7 @@ export function LeadsPage({ me }: { me: Me }) {
       else if (applied.from !== month.from || applied.to !== month.to) { if (applied.from) u.searchParams.set("from", applied.from); if (applied.to) u.searchParams.set("to", applied.to); }
       if (u.search !== before) window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
     } catch { /* address bar sync is a convenience only */ }
-  }, [applied.owner, applied.status, applied.open, applied.from, applied.to]);
+  }, [applied.owner, applied.status, applied.open, applied.from, applied.to, applied.gate]);
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
   const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts

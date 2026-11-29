@@ -88,7 +88,24 @@ export async function mirrorReady(deps: MirrorDeps): Promise<boolean> {
 /** Same options and result as CrmPort.listLeads, answered from the mirror, with local overlay patches applied (like OverlayCrm.listLeads). */
 export async function mirrorList(deps: Pick<Deps, "stores" | "crm">, q: LeadMirrorQuery, patches?: Map<string, OverlayRecord>): Promise<ListLeadsResult> {
   const r = await deps.stores.leadMirror!.query(q);
-  return deps.crm.applyLeadPatches ? { ...r, items: await deps.crm.applyLeadPatches(r.items, patches) } : r;
+  if (!deps.crm.applyLeadPatches) return r;
+  let items = await deps.crm.applyLeadPatches(r.items, patches);
+  if (q.ownerId && patches?.size) {
+    // A reassignment saved locally (Zoho read-only) is not in the copy's owner column: filter on the patched owner instead.
+    items = items.filter((l) => l.ownerId === q.ownerId);
+    const unfiltered = !q.search && !q.status && !q.createdAfter && !q.createdBefore && !q.excludeStatuses?.length;
+    if (unfiltered && !q.cursor) {
+      const have = new Set(items.map((l) => l.id));
+      const extra: ListedLead[] = [];
+      for (const [id, rec] of patches) {
+        if (rec.patch.ownerId !== q.ownerId || have.has(id)) continue;
+        const l = await deps.crm.getLead(id).catch(() => null);
+        if (l) extra.push(l as unknown as ListedLead);
+      }
+      items = [...extra, ...items];
+    }
+  }
+  return { ...r, items };
 }
 
 type Key = "created" | "modified";

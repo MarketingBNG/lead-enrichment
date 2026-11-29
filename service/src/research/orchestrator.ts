@@ -25,6 +25,8 @@ export interface EvaluateOptions {
   /** Re-research even if done within refreshDays (manager/ops only; still one request per lead and day). */
   force?: boolean;
   includeExcluded?: boolean;
+  /** Re-run a lead whose latest research failed for lack of AI credit: skips only the "failed within the hour" wait (no force, no forced Apollo spend). */
+  retryCreditFailure?: boolean;
   lead?: Lead | ListedLead;
   /** Refresh only: update the research but never spend Apollo/Clay credits again. */
   noEnrich?: boolean;
@@ -58,8 +60,10 @@ export const isInterrupted = (r: Pick<ResearchRecord, "status" | "error">): bool
  * Research that failed because the AI account had no credit (a timed-out run is re-run too). Not the lead's fault: it never
  * counts as a failed try, and the credit-retry job re-runs it once a key works again (research/credit-retry.ts).
  */
+/** The failure message may end with " | raw: <the AI's answer>"; that part is the model's text, never an error to classify. */
+export const RAW_SEP = " | raw: ";
 export const CREDIT_ERROR_RE = /out of credit|credit balance|no credit|billing|usage limits?/i;
-export const isCreditFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && CREDIT_ERROR_RE.test(r.error ?? "");
+export const isCreditFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && CREDIT_ERROR_RE.test((r.error ?? "").split(RAW_SEP)[0] ?? "");
 /** Failures the credit-retry job re-runs: no credit, or a run that timed out waiting for a result. */
 export const isRerunnableFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => isCreditFailure(r) || (r.status === "failed" && /^timed out/i.test(r.error ?? ""));
 /** Failures that count against the lead (not restarts, not missing credit). */
@@ -97,13 +101,13 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   const lead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
   if (!lead) return { status: "not_found" };
   const force = !!opts.force;
-  if (!(force && opts.includeExcluded) && isExcluded(deps, lead)) return { status: "excluded" };
+  if (!opts.includeExcluded && isExcluded(deps, lead)) return { status: "excluded" };
   if (!cfg.gate.enabled) return { status: "passed", enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
 
   const history = await deps.stores.research.forLead(zohoLeadId, 10);
   // A title-only hold ("skipped") never blocks an on-demand request: the person wants real research.
   const blocking = opts.reason === "on_demand" ? history.filter((r) => !(r.status === "skipped" && r.gate?.outcome === "hold")) : history;
-  if (!force && recentlyResearched(blocking, now, cfg.research.refreshDays)) {
+  if (!force && !opts.retryCreditFailure && recentlyResearched(blocking, now, cfg.research.refreshDays)) {
     const latest = history[0];
     return { status: "skipped_recent", ...(latest?.gate ? { gate: latest.gate } : {}) };
   }

@@ -545,7 +545,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   const d = useAsync(() => api.getLead(id), [id]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
   const running = d.data?.research?.latest?.status === "requested" || d.data?.history[0]?.status === "requested";
-  usePollWhile(!!running, () => { d.reload(); usage.reload(); });
+  usePollWhile(!!running, () => { d.refresh(); usage.refresh(); });
   const [busy, setBusy] = useState<"research" | "enrich" | "override" | "force" | null>(null);
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
@@ -668,7 +668,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                 <Table><TableBody>
                   {fields.map(([k, f]) => (
                     <TableRow key={k}>
-                      <TableHead scope="row" className={rowHead}>{k}</TableHead>
+                      <TableHead scope="row" className={rowHead}>{FIELD_NAME[k] ?? k}</TableHead>
                       <TableCell className="break-words">
                         {show(f.value)}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">

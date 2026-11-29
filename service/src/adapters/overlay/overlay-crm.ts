@@ -198,8 +198,20 @@ export class OverlayCrm implements CrmPort {
   /** Pages straight from the inner CRM (Zoho-native filters), with local patches applied to each item. */
   async listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult> {
     const r = await this.inner.listLeads(opts);
-    const items = await Promise.all(r.items.map(async (l) =>
+    let items = await Promise.all(r.items.map(async (l) =>
       this.mergeRecord<ListedLead>(l as unknown as Record<string, unknown>, await this.store.getRecord("lead", l.id))));
+    if (opts.ownerId) {
+      // A reassignment saved locally is not in Zoho's owner filter: drop leads moved away, add leads moved here (first page, no other filters).
+      items = items.filter((l) => l.ownerId === opts.ownerId);
+      if (!opts.cursor && !opts.search && !opts.status && !opts.createdAfter && !opts.createdBefore) {
+        const have = new Set(items.map((l) => l.id));
+        for (const rec of await this.store.listRecords("lead")) {
+          if (rec.local || have.has(rec.id) || rec.patch.ownerId !== opts.ownerId) continue;
+          const base = await this.inner.getLead(rec.id).catch(() => null);
+          if (base) items.unshift(this.mergeRecord<ListedLead>(base as unknown as Record<string, unknown>, rec));
+        }
+      }
+    }
     return { ...r, items };
   }
 

@@ -159,7 +159,7 @@ export async function continueWaterfall(deps: EnrichDeps, rec: EnrichmentRecord)
     if (!cfg.clayIfMissing.some((f) => profile.fields[f] === undefined)) return null;
   } else if (rec.status !== "not_found") return null;
   const res = await enqueueEnrichment(deps, rec.zohoLeadId, {
-    reason: rec.reason, providers: [next], followUpOf: rec.id, ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
+    reason: rec.reason, providers: [next], followUpOf: rec.id, includeExcluded: true, ...(rec.requestedBy ? { requestedBy: rec.requestedBy } : {}),
   });
   deps.log.info({ zohoLeadId: rec.zohoLeadId, from: rec.provider, to: next, status: res.status }, "enrichment waterfall step");
   return res;

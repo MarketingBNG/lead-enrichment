@@ -122,8 +122,8 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
       // Counts, reasons and top leads use each lead's latest research only (a re-run must not count a lead twice); usage sums every run.
       const out = { passed: 0, held: 0, failed: 0, researching: 0, passedFormOnly: 0, heldFormOnly: 0, reasons: {} as Record<string, number>, usage: [] as Array<LlmUsage & { model: string }>, topPassed: [] as ResearchRecord[] };
       const counts = await q(
-        `SELECT CASE WHEN status='requested' THEN 'researching' WHEN gate->>'outcome'='pass' THEN 'passed'
-                     WHEN gate->>'outcome'='hold' THEN 'held' WHEN status='failed' THEN 'failed' ELSE 'other' END AS k, (status='skipped') AS sk, count(*)::int AS n
+        `SELECT CASE WHEN status='requested' THEN 'researching' WHEN status='failed' THEN 'failed' WHEN gate->>'outcome'='pass' THEN 'passed'
+                     WHEN gate->>'outcome'='hold' THEN 'held' ELSE 'other' END AS k, (status='skipped') AS sk, count(*)::int AS n
            FROM (SELECT DISTINCT ON (zoho_lead_id) * FROM lead_research WHERE requested_at >= $1::timestamptz AND requested_at < $2::timestamptz ORDER BY zoho_lead_id, requested_at DESC) AS lead_research GROUP BY 1, 2`, range);
       for (const x of counts.rows as Row[]) if (x.k in out && x.k !== "reasons") {
         const o = out as unknown as Record<string, number>; o[x.k!] = (o[x.k!] ?? 0) + Number(x.n);

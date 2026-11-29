@@ -19,7 +19,7 @@ export function personKey(name: string): string {
   if (!parts.length) return "";
   // Consonant skeleton of the first name tolerates transliteration (Bharti / Bharati, Jigisha / Jigeesha).
   const first = parts[0]!;
-  const skeleton = first[0] + first.slice(1).replace(/[aeiouy]/g, "").replace(/(.)+/g, "$1");
+  const skeleton = first[0] + first.slice(1).replace(/[aeiouy]/g, "").replace(/(.)\1+/g, "$1");
   return `${skeleton}|${(parts.length > 1 ? parts[parts.length - 1]! : "")[0] ?? ""}`;
 }
 

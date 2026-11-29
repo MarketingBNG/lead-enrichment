@@ -11,6 +11,7 @@ import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/pr
 import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
+import { RAW_SEP } from "./orchestrator.js";
 import { checkSite } from "./site-check.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
@@ -19,6 +20,7 @@ import { apolloDecisionMakers, findPocHit, mergeDecisionMakers } from "./contact
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
 import { buildPreCallBrief } from "../services/brief.js";
+import { AllKeysExhaustedError } from "../adapters/llm/failover.js";
 import { isTruncated } from "../adapters/llm/truncated.js";
 import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
 
@@ -80,8 +82,10 @@ export const handle: Handler = async (deps, event) => {
     const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] };
     // Keep the start of the AI's raw answer on the record so a bad answer can be looked at later.
     const raw = (err as { raw?: unknown })?.raw;
-    const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? ` | raw: ${raw}` : "");
-    await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
+    const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? `${RAW_SEP}${raw}` : "");
+    const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
+    // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
+    if (completed && err instanceof AllKeysExhaustedError) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (retried automatically within the hour)");
     return;
   }

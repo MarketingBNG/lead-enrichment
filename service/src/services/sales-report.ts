@@ -219,6 +219,9 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
   } else {
     const users = await deps.crm.listUsers().catch(() => []);
     const byOwner = new Map<string, OwnerWorkloadRow>();
+    // Same rule as the "Untouched 7+ days" link (leads route: to=<IST day 7 days ago> -> createdBefore = end of that IST day), so count and list match.
+    const day7 = new Date(nowMs - 7 * DAY_MS + 5.5 * 3_600_000).toISOString().slice(0, 10);
+    const olderCutoff = Date.parse(`${day7}T00:00:00+05:30`) + DAY_MS;
     let cursor: string | null = "0";
     let seen = 0;
     while (cursor !== null && seen < 50_000) {
@@ -239,7 +242,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         const status = l.rawStatus ?? l.legacyStatus ?? "";
         if (status === "Untouched Lead") {
           row.untouched++;
-          if (l.createdAt && nowMs - Date.parse(l.createdAt) > 7 * DAY_MS) row.untouchedOver7d++;
+          if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
         } else if (status === "Follow-up" && (!l.nextActionAt || Date.parse(l.nextActionAt) <= nowMs)) row.followUpsDue++;
       }
     }

@@ -130,10 +130,13 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
     Math.max(0, cap - ((await deps.stores.enrichment.creditsUsed(day)).find((u) => u.provider === "research" && u.bucket === "backfill")?.used ?? 0));
   let remaining = await remainingBudget();
   let scanned = 0, queued = 0;
-  for (const group of statusGroups(e)) {
+  for (const [gi, group] of statusGroups(e).entries()) {
   if (remaining <= 0) break;
-  let page: string | null = null;
+  // Resume where the last run stopped, so leads past the first MAX_PAGES x PAGE are reached too; "" = a pass finished, start over.
+  const cursorKey = `enrichment:backfill:cursor:${gi}`;
+  let page: string | null = (await deps.stores.kv.get(cursorKey)) || null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
+    const pageStart: string | null = page;
     const r = await deps.crm.listLeads({ ...group, excludeConverted: true, order: "created_desc", cursor: page, limit: PAGE });
     const ids = r.items.map((l) => l.id);
     const [rhist, ehist] = await Promise.all([deps.stores.research.forLeads(ids), deps.stores.enrichment.forLeads(ids)]);
@@ -149,6 +152,8 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
       remaining = await remainingBudget();
     }
     page = r.nextCursor;
+    // Budget used up mid-page: rescan that page next time (its done leads are skipped cheaply).
+    await deps.stores.kv.set(cursorKey, remaining <= 0 ? (pageStart ?? "") : (page ?? ""));
     if (!page) break;
   }
   }

@@ -153,7 +153,7 @@ function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: Decision
         const res = await api.approve(item.id, { edits, note: note.trim() || undefined });
         setApproved(res.item);
         toastOk("Approved", item.title);
-        if (!cfg.afterApprove) onDecided();
+        onDecided();
       } else {
         await api.reject(item.id, rejectNote);
         toastOk("Rejected", item.title);

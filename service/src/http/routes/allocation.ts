@@ -13,10 +13,11 @@
  *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
  *   POST /api/allocation/run                    run the sweep now                    ops_admin
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { user } from "./access.js";
+import { loadOwnedRecord, user } from "./access.js";
 import { isOpen, openCounts, slaAction, speedReport, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
@@ -30,6 +31,8 @@ const fail = (e: unknown): never => {
   if (st) throw new HttpError(st, (e as Error).message);
   throw e;
 };
+/** Constant-time compare (hashes first so lengths never leak). */
+const safeEq = (a: unknown, b: string): boolean => typeof a === "string" && a !== "" && timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 const by = (req: FastifyRequest) => { const u = user(req); return u.name ?? u.email ?? u.id; };
 
 function validConfig(c: unknown): c is AllocConfig {
@@ -97,6 +100,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   api.get<{ Params: { id: string } }>("/allocation/lead/:id", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }); // reps only see their own leads
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[req.params.id];
     return a ? { ...a, repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null } : null;
@@ -109,6 +113,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   api.post<{ Params: { id: string } }>("/allocation/lead/:id/call", async (req, reply) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }); // 403 for another rep's lead, before any phone/SLA side effect
     const cfg = await loadConfig(deps);
     const u = user(req);
     const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
@@ -119,6 +124,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.post<{ Params: { id: string }; Body: { outcome: CallOutcome; callbackAt?: string } }>("/allocation/lead/:id/outcome", async (req) => {
     if (!OUTCOMES.includes(req.body?.outcome)) throw new HttpError(400, "invalid_outcome");
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt).catch(fail);
   });
 
@@ -140,7 +146,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
 export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps"]): void {
   app.post<{ Body: Record<string, unknown> }>("/dialer", async (req, reply) => {
     const secret = deps.env.DIALER_WEBHOOK_SECRET;
-    if (!secret || req.headers["x-dialer-secret"] !== secret) return reply.code(401).send({ error: "unauthorized" });
+    if (!secret || !safeEq(req.headers["x-dialer-secret"], secret)) return reply.code(401).send({ error: "unauthorized" });
     const b = req.body ?? {};
     const leadId = String(b.leadId ?? b.lead_id ?? b.CustomField ?? "");
     const callId = String(b.callId ?? b.call_id ?? b.CallSid ?? "");
@@ -148,7 +154,7 @@ export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps
     const dur = Number(b.durationSec ?? b.duration ?? b.DialCallDuration);
     const ok = await recordDialerCall(deps, {
       leadId, callId,
-      ...(typeof b.startedAt === "string" ? { startedAt: new Date(b.startedAt).toISOString() } : {}),
+      ...(typeof b.startedAt === "string" && !Number.isNaN(Date.parse(b.startedAt)) ? { startedAt: new Date(b.startedAt).toISOString() } : {}),
       ...(Number.isFinite(dur) ? { durationSec: dur } : {}),
       ...(typeof (b.recordingUrl ?? b.RecordingUrl) === "string" ? { recordingUrl: String(b.recordingUrl ?? b.RecordingUrl) } : {}),
       ...(typeof b.rep === "string" ? { rep: b.rep } : {}),

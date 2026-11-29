@@ -51,7 +51,7 @@ export async function retryCreditFailures(deps: Deps): Promise<{ waiting: number
     if (queued >= CREDIT_RETRY_PER_RUN) break;
     const mark = await deps.stores.kv.get(MARK(id));
     if (mark && Date.parse(mark) > cutoff) { skipped++; continue; } // each lead once
-    const res = await evaluateLead(deps, id, { reason: "backfill", force: true, dailyCapOverride: 100_000 });
+    const res = await evaluateLead(deps, id, { reason: "backfill", retryCreditFailure: true, dailyCapOverride: 100_000 });
     if (res.status === "research_capped") break; // monthly cap: try again later
     if (res.status === "queued") { queued++; await deps.stores.kv.set(MARK(id), deps.clock.now().toISOString()); }
     else if (res.status !== "already_requested") await deps.stores.kv.set(MARK(id), deps.clock.now().toISOString()); // excluded / not found / held: nothing to re-run

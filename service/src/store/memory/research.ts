@@ -105,9 +105,9 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
         const isLatest = latest.get(r.zohoLeadId) === r; // a re-run must not count a lead twice; usage still counts every run
         if (!isLatest) { /* counts skip older runs */ }
         else if (r.status === "requested") out.researching++;
+        else if (r.status === "failed") { out.failed++; if (r.gate?.outcome === "hold") for (const x of r.gate.reasons) out.reasons[x] = (out.reasons[x] ?? 0) + 1; } // failed wins over the hold gate the handler saves with it
         else if (r.gate?.outcome === "pass") { out.passed++; if (r.status === "skipped") out.passedFormOnly++; }
         else if (r.gate?.outcome === "hold") { out.held++; if (r.status === "skipped") out.heldFormOnly++; for (const x of r.gate.reasons) out.reasons[x] = (out.reasons[x] ?? 0) + 1; }
-        else if (r.status === "failed") out.failed++;
         if (r.usage) {
           const m = r.usage.model ?? r.model ?? "unknown";
           const u = byModel.get(m) ?? { model: m, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0, requests: 0 };

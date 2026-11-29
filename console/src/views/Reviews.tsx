@@ -123,7 +123,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                 <ReviewDetailView
                   key={selectedId}
                   id={selectedId}
-                  onDecided={list.reload}
+                  onDecided={() => { list.reload(); exact.reload(); }}
                   onClose={() => navigate("/reviews", { kind })}
                 />
               ) : list.loading && !list.data ? (

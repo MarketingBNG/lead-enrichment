@@ -53,7 +53,9 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
 export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "apolloPoll" && !deps.config.enrichment.apollo.searchPullEnabled) return 0;
-  if ((name === "newLeadsSync" || name === "enrichmentBackfill") && activeEnrichers(deps).length === 0) return 0;
+  // With the research gate on, research needs no Apollo/Clay provider (only the spend after a pass does), so keep these jobs on.
+  if ((name === "newLeadsSync" || name === "enrichmentBackfill") && activeEnrichers(deps).length === 0
+    && !(deps.config.enrichment.gate.enabled && deps.config.enrichment.research.enabled && deps.llm.available !== false)) return 0;
   if (name === "leadMirrorSync" && (!deps.config.enrichment.leadMirror.enabled || !deps.stores.leadMirror)) return 0;
   if (name === "researchAudit" && (!deps.config.enrichment.research.enabled || deps.llm.available === false
     || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
