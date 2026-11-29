@@ -1287,6 +1287,8 @@ export function LeadsPage({ me }: { me: Me }) {
                   </TableHead>
                 )}
                 <SortHead k="added" label="Lead" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
+                <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="source" label="Source" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
                 <SortHead k="why" label="Why" className="hidden min-w-[8rem] md:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="contact" label="Contact" className="sm:w-32 sm:min-w-[8.5rem]" sort={shownSort} onSort={onSort} />
@@ -1308,6 +1310,12 @@ export function LeadsPage({ me }: { me: Me }) {
                       {(l.title || l.company) && <div className="max-w-[18rem] break-words text-xs text-muted-foreground" title={l.company || undefined}>{[l.title, l.company].filter(Boolean).join(" · ")}</div>}
                       {l.createdAt && <div className="text-xs tabular-nums text-muted-foreground" title={`Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST`}>Added {fmtDay(l.createdAt)}, {fmtTime(l.createdAt)}</div>}
                     </div>
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    <div className="flex flex-wrap gap-1.5">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    {l.offService && l.leadSource ? <Badge tone="neutral" className="max-w-[8rem] whitespace-normal">{l.leadSource}</Badge> : l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="max-w-[7rem] sm:max-w-none"><LeadStatus l={l} /></TableCell>
                   <TableCell className="hidden min-w-[8rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
