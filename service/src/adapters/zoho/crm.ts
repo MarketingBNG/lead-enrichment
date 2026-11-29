@@ -222,14 +222,42 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     return res?.data ?? [];
   }
 
+  /**
+   * One POST /coql. If Zoho rejects a selected column ("column given seems to be invalid", e.g. a field the integration user's
+   * profile cannot see although it is in the field metadata), that column is marked absent for the module, dropped from the
+   * select list and the query retried, so one hidden field never breaks a whole read. A rejected column used in WHERE or
+   * ORDER BY cannot be dropped and the error is rethrown. `wrap` adds the per-call tail (limit/offset) to the base query.
+   */
+  async function coqlRequest<T extends object>(wrap: (q: string) => string, baseQuery: string): Promise<T & { query: string }> {
+    let q = baseQuery;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await http.request<T>({ method: "POST", path: "/coql", idempotent: true, body: { select_query: wrap(q) } });
+        return Object.assign((res ?? {}) as T, { query: q });
+      } catch (err) {
+        const col = err instanceof ZohoValidationError ? (err.details as { column_name?: unknown } | undefined)?.column_name : undefined;
+        const m2 = /^select\s+(.+?)\s+from\s+(\w+)(\s[\s\S]*)?$/i.exec(q);
+        if (attempt >= 5 || typeof col !== "string" || !m2) throw err;
+        const cols = m2[1]!.split(",").map((s) => s.trim());
+        const rest = m2[3] ?? "";
+        if (!cols.includes(col) || col === "id" || new RegExp(`\\b${col}\\b`).test(rest)) throw err;
+        const module = m2[2]!;
+        absentFields.add(`${module}.${col}`);
+        const list = ({ [M.lead]: leadFields, [M.contact]: contactFields, [M.account]: accountFields, [M.opportunity]: oppFields } as Record<string, string[]>)[module];
+        const i = list ? list.indexOf(col) : -1;
+        if (list && i >= 0) list.splice(i, 1);
+        log.warn({ module, column: col }, "zoho: COQL rejected a column; it is no longer read");
+        q = `select ${cols.filter((c) => c !== col).join(", ")} from ${module}${rest}`;
+      }
+    }
+  }
+
   /** COQL with offset pagination. https://www.zoho.com/crm/developer/docs/api/v8/COQL-Overview.html  POST /coql */
   async function coqlAll(baseQuery: string, max = 100_000): Promise<ZohoRecord[]> {
     const out: ZohoRecord[] = [];
     for (let offset = 0; offset < max; offset += pageSize) {
-      const res = await http.request<DataResponse>({
-        method: "POST", path: "/coql", idempotent: true,
-        body: { select_query: `${baseQuery} limit ${offset}, ${pageSize}` },
-      });
+      const res = await coqlRequest<DataResponse>((q) => `${q} limit ${offset}, ${pageSize}`, baseQuery);
+      baseQuery = res.query;
       const rows = res?.data ?? [];
       out.push(...rows);
       if (!res?.info?.more_records || rows.length === 0) break;
@@ -566,10 +594,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const modifiedF = of.modifiedAt ?? "Modified_Time";
       const offset = Math.max(parseInt(cursor ?? "0", 10) || 0, 0);
       const size = Math.min(Math.max(limit, 1), 200);
-      const res = await http.request<DataResponse>({
-        method: "POST", path: "/coql", idempotent: true,
-        body: { select_query: `select ${dealSelect()} from ${M.opportunity} where ${modifiedF} > ${coqlStr(toZohoDateTime(afterIso))} order by ${modifiedF} asc limit ${offset}, ${size}` },
-      });
+      const res = await coqlRequest<DataResponse>((q) => `${q} limit ${offset}, ${size}`, `select ${dealSelect()} from ${M.opportunity} where ${modifiedF} > ${coqlStr(toZohoDateTime(afterIso))} order by ${modifiedF} asc`);
       const rows = res?.data ?? [];
       return { items: rows.map(toDealSnapshot), nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
     },
@@ -666,10 +691,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const limit = Math.min(Math.max(o.limit, 1), 200);
       const offset = Math.max(parseInt(o.cursor ?? "0", 10) || 0, 0);
       const orderBy = o.order === "modified_asc" ? `${modifiedF} asc` : `Created_Time ${o.order === "created_asc" ? "asc" : "desc"}`;
-      const res = await http.request<DataResponse>({
-        method: "POST", path: "/coql", idempotent: true,
-        body: { select_query: `select ${fields.join(", ")} from ${M.lead} where ${coqlAnd(where)} order by ${orderBy} limit ${offset}, ${limit}` },
-      });
+      const res = await coqlRequest<DataResponse>((q) => `${q} limit ${offset}, ${limit}`, `select ${fields.join(", ")} from ${M.lead} where ${coqlAnd(where)} order by ${orderBy}`);
       const rows = res?.data ?? [];
       const items: ListedLead[] = rows.map((r) => {
         const l = fromZohoLead(m, r) as ListedLead;
