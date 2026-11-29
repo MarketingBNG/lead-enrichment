@@ -11,6 +11,7 @@ import type {
   Activity, Contact, CrmUser, Lead, NextAction, Opportunity, OpportunityStage, RecordRef,
 } from "../../schemas/canonical.js";
 import { ACTIVE_LEAD_STATUSES, ACTIVE_STAGES } from "../../schemas/canonical.js";
+import type { DealSnapshot } from "../../schemas/canonical.js";
 import {
   ReadOnlyError,
   type Clock, type ConvertLeadResult, type CrmMatches, type CrmPort, type IdGen, type LeadCreate, type LeadMatchQuery,
@@ -157,6 +158,14 @@ export class OverlayCrm implements CrmPort {
     const remote = isLocalId(linked.id) ? [] : await this.inner.recentActivities(linked, limit);
     const local = await this.store.activitiesFor(linked, limit);
     return [...remote, ...local].sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
+  }
+
+  async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
+    return this.inner.dealsByIds ? this.inner.dealsByIds(ids) : [];
+  }
+
+  async dealsModifiedAfter(afterIso: string, cursor: string | null, limit: number): Promise<{ items: DealSnapshot[]; nextCursor: string | null }> {
+    return this.inner.dealsModifiedAfter ? this.inner.dealsModifiedAfter(afterIso, cursor, limit) : { items: [], nextCursor: null };
   }
 
   async callTimesForLeads(leadIds: string[]): Promise<Record<string, string[]>> {

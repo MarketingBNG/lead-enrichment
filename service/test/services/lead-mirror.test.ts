@@ -461,3 +461,48 @@ describe("converted leads in the mirror", () => {
     expect((await convertedMirrorCheck(t.deps)).ok).toBe(true);
   });
 });
+
+describe("lead mirror: converted Deal", () => {
+  function withDeals(t: ReturnType<typeof setup>) {
+    const deals = new Map<string, { id: string; stage?: string; amount?: number; modifiedAt?: string }>();
+    const crm = t.deps.crm as unknown as Record<string, unknown>;
+    crm.dealsByIds = async (ids: string[]) => ids.map((id) => deals.get(id)).filter(Boolean);
+    crm.dealsModifiedAfter = async (after: string) => ({ items: [...deals.values()].filter((d) => (d.modifiedAt ?? "") > after), nextCursor: null });
+    return deals;
+  }
+  const copied = async (t: ReturnType<typeof setup>, id: string) => (await t.deps.stores.leadMirror!.query({ ids: [id], limit: 1 })).items[0];
+
+  it("copies the Deal each converted lead became, and refreshes it when only the Deal changes in Zoho", async () => {
+    const t = setup();
+    const deals = withDeals(t);
+    deals.set("D1", { id: "D1", stage: "Open Deal Flow", amount: 500, modifiedAt: "2026-02-01T00:00:00.000Z" });
+    t.lead("C1", { converted: true, dealId: "D1" });
+    t.lead("O1");
+    await leadMirrorSync(t.deps);
+    expect((await copied(t, "C1"))?.deal).toMatchObject({ id: "D1", stage: "Open Deal Flow", amount: 500 });
+    expect((await copied(t, "O1"))?.deal).toBeUndefined();
+    // next tick starts the deal cursor; the Deal is then won in Zoho without touching the lead
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    t.clock.advance(60_000);
+    deals.set("D1", { id: "D1", stage: "Project In Progress", amount: 900, modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    expect((await copied(t, "C1"))?.deal).toMatchObject({ stage: "Project In Progress", amount: 900 });
+    expect((await readMirrorState(t.deps)).dealError).toBeUndefined();
+  });
+
+  it("a mirror copied before Deals were read gets them on the next full pass (data version bump)", async () => {
+    const t = setup();
+    t.lead("C1", { converted: true, dealId: "D1" });
+    await leadMirrorSync(t.deps); // no deal reader yet: copied without a Deal
+    expect((await copied(t, "C1"))?.deal).toBeUndefined();
+    const s = await readMirrorState(t.deps);
+    await t.deps.stores.kv.set("leadMirror:state", JSON.stringify({ ...s, dataVersion: 2, lastReconcileAttemptAt: undefined }));
+    const deals = withDeals(t);
+    deals.set("D1", { id: "D1", stage: "Deal Lost" });
+    t.clock.advance(60_000);
+    expect(await leadMirrorSync(t.deps)).toMatchObject({ reconciled: true });
+    expect((await copied(t, "C1"))?.deal).toMatchObject({ stage: "Deal Lost" });
+  });
+});

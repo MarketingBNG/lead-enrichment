@@ -14,6 +14,23 @@ export type JobDeps = Deps;
 export const APOLLO_CURSOR_KEY = "apollo:cursor";
 export const FIREFLIES_SINCE_KEY = "fireflies:since";
 export const RECONCILIATION_KEY = "reconciliation:last";
+/** Finished (done / skipped_duplicate) events and their idempotency keys are kept this long; errors and dead letters are kept. */
+export const EVENT_RETENTION_DAYS = 180; // 6 months
+
+/** Deletes old finished events + idempotency keys in bounded batches (no-op on stores without pruneFinished). */
+export async function pruneEvents(deps: JobDeps): Promise<{ events: number; keys: number }> {
+  const total = { events: 0, keys: 0 };
+  const prune = deps.stores.events.pruneFinished?.bind(deps.stores.events);
+  if (!prune) return total;
+  const before = new Date(deps.clock.now().getTime() - EVENT_RETENTION_DAYS * 86_400_000);
+  for (let i = 0; i < 20; i++) {
+    const r = await prune(before);
+    total.events += r.events; total.keys += r.keys;
+    if (r.events === 0) break;
+  }
+  if (total.events) deps.log.info(total, "pruned old finished events");
+  return total;
+}
 
 /** Pull Apollo pages (up to maxPages) and publish lead.enriched for each item. */
 export async function apolloPoll(deps: JobDeps, opts: { maxPages?: number } = {}): Promise<{ published: number; cursor: string | null }> {
@@ -125,6 +142,7 @@ export interface ReconciliationReport {
 /** Daily reconciliation (§13/§14): reports gaps and repairs missing next actions via ensureNextAction. */
 export async function reconciliation(deps: JobDeps): Promise<ReconciliationReport> {
   const now = deps.clock.now();
+  try { await pruneEvents(deps); } catch (e) { deps.log.warn({ err: e instanceof Error ? e.message : String(e) }, "event pruning failed"); }
   const [leads, opps] = await Promise.all([deps.crm.listActiveLeads(), deps.crm.listActiveOpportunities()]);
   const report: ReconciliationReport = {
     at: now.toISOString(), activeLeads: leads.length, activeOpportunities: opps.length,

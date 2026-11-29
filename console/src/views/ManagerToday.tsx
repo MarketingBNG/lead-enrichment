@@ -78,12 +78,15 @@ export function ManagerTodayPage() {
   const busy = board.loading || old.loading || held.loading || failed.loading;
 
   const heldTo = href("/leads", { gate: "hold", range: "all" });
+  // The failed tile counts this month, so open Held for this month (the list marks them with a Research failed badge).
+  const today = istDay(new Date());
+  const failedTo = href("/leads", { gate: "hold", from: `${today.slice(0, 7)}-01`, to: today });
   const tiles: TileData[] = [
     { label: "At risk", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
     { label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
     { label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
     { label: "Held", n: held.data, error: !!held.error, to: heldTo, hint: "Show held leads" },
-    { label: "Research failed this month", n: failed.data?.n, plus: !!failed.data?.more && failed.data.n > 0, error: !!failed.error, to: heldTo, hint: "Held leads show a Research failed badge" },
+    { label: "Research failed this month", n: failed.data?.n, plus: !!failed.data?.more && failed.data.n > 0, error: !!failed.error, to: failedTo, hint: "Held this month; look for the Research failed badge" },
   ];
 
   return (

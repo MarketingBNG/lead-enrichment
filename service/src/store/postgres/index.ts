@@ -109,6 +109,19 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         });
         return r.map(toEvent);
       },
+      async countByStatus() {
+        const g = await db.events.groupBy({ by: ["status"], _count: { _all: true } });
+        const out: Record<string, number> = {};
+        for (const x of g) out[x.status] = x._count._all;
+        return out;
+      },
+      async pruneFinished(before) {
+        const done = await db.events.findMany({ where: { status: { in: ["done", "skipped_duplicate"] }, updated_at: { lt: before } }, select: { event_id: true }, take: 5000 });
+        const ids = done.map((d) => d.event_id);
+        const events = ids.length ? (await db.events.deleteMany({ where: { event_id: { in: ids } } })).count : 0;
+        const keys = (await db.idempotency_keys.deleteMany({ where: { claimed_at: { lt: before }, event_id: { in: ids } } })).count;
+        return { events, keys };
+      },
     },
 
     deadLetters: {

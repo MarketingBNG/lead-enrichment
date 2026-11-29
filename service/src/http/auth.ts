@@ -35,8 +35,14 @@ export async function resolveZohoUserId(deps: Deps, email: string): Promise<stri
       zohoCache.set(deps, c);
     }
   }
-  return c.byEmail.get(email);
+  const id = c.byEmail.get(email);
+  if (!id && c.byEmail.size > 0 && !warnedUnlinked.has(email)) {
+    warnedUnlinked.add(email);
+    deps.log.warn({ event: "user_not_linked_to_zoho", email }, "signed-in user matches no active Zoho user; they will see no leads");
+  }
+  return id;
 }
+const warnedUnlinked = new Set<string>();
 
 const csv = (v: string | undefined): string[] => (v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
 

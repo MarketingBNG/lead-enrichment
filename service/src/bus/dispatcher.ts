@@ -79,19 +79,22 @@ export function createDispatcher(deps: DispatcherDeps, registry: HandlerRegistry
   };
 
   async function notifyOps(dl: DeadLetter): Promise<void> {
+    // Zoho being down is exactly when events dead-letter, so the OPS_ADMIN_EMAILS env list is the fallback (and is always included).
+    const targets = new Set<string>((deps.env.OPS_ADMIN_EMAILS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
     try {
       const users = await deps.crm.listUsers();
-      const ops = users.filter((u) => u.role === "ops_admin" && u.active !== false);
-      const link = `${deps.env.PUBLIC_BASE_URL}/#/ops`;
-      for (const u of ops) {
-        try {
-          await deps.notifier.notify(u.id, `Event ${dl.event.event_type ?? "?"} (${dl.eventId}) dead-lettered: ${dl.reason}`, link);
-        } catch (e) {
-          deps.log.warn({ err: errMsg(e), userId: u.id }, "ops notification failed");
-        }
-      }
+      for (const u of users) if (u.role === "ops_admin" && u.active !== false) targets.add(u.id);
     } catch (e) {
-      deps.log.warn({ err: errMsg(e) }, "could not list users for ops notification");
+      deps.log.warn({ err: errMsg(e) }, "could not list users for ops notification; using OPS_ADMIN_EMAILS only");
+    }
+    if (targets.size === 0) targets.add("ops");
+    const link = `${deps.env.PUBLIC_BASE_URL}/#/ops`;
+    for (const id of targets) {
+      try {
+        await deps.notifier.notify(id, `Event ${dl.event.event_type ?? "?"} (${dl.eventId}) dead-lettered: ${dl.reason}`, link);
+      } catch (e) {
+        deps.log.warn({ err: errMsg(e), userId: id }, "ops notification failed");
+      }
     }
   }
 

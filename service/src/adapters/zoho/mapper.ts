@@ -10,12 +10,12 @@ export type ZohoRecord = Record<string, unknown> & { id?: string };
 type Kind = "lead" | "contact" | "account" | "opportunity" | "conversation";
 
 /** canonical keys whose Zoho field is a lookup / user lookup ({id}) */
-const LOOKUP_KEYS = new Set(["accountId", "contactId", "ownerId", "handoverOwnerId", "opportunityId", "leadId"]);
+const LOOKUP_KEYS = new Set(["accountId", "contactId", "ownerId", "handoverOwnerId", "opportunityId", "leadId", "dealId"]);
 /** canonical keys stored under `consent.*` on Lead/Contact */
 const CONSENT_KEYS = new Set(["emailOptOut", "whatsappConsent"]);
 /** system-maintained fields: read, never written */
-const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted", "servicesRequired", "description", "leadSource", "clientCategory"]);
-const DATETIME_KEYS = new Set(["enrichedAt", "lastContactedAt", "nextActionAt", "meetingTime", "discovery.nextActionAt", "stageEnteredAt", "modifiedAt", "lastActivityAt"]);
+const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted", "dealId", "convertedAt", "servicesRequired", "description", "leadSource", "clientCategory"]);
+const DATETIME_KEYS = new Set(["enrichedAt", "lastContactedAt", "nextActionAt", "meetingTime", "discovery.nextActionAt", "stageEnteredAt", "modifiedAt", "lastActivityAt", "convertedAt"]);
 /** canonical key -> enumValues group name when it differs from the key's last segment */
 const ENUM_ALIASES: Record<string, string> = { discoveryConfidence: "confidence" };
 

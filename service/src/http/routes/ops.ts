@@ -12,10 +12,13 @@ import { HttpError, type RouteCtx } from "../types.js";
 
 const COUNT_LIMIT = 100_000;
 
-/** Counts events per status. The EventStore has no count(), so this lists with a high limit. */
+/** Counts events per status: one grouped query when the store supports it, else the (capped) list fallback. */
 export async function eventsByStatus(deps: Pick<Deps, "stores">): Promise<Record<EventStatus, number>> {
   const out = {} as Record<EventStatus, number>;
-  for (const s of EventStatus.options) out[s] = (await deps.stores.events.list({ status: s, limit: COUNT_LIMIT })).length;
+  const grouped = await deps.stores.events.countByStatus?.();
+  for (const s of EventStatus.options) {
+    out[s] = grouped ? (grouped[s] ?? 0) : (await deps.stores.events.list({ status: s, limit: COUNT_LIMIT })).length;
+  }
   return out;
 }
 

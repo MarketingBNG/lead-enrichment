@@ -12,6 +12,25 @@ import { flagForValidation, type RawExtractedField } from "../core/index.js";
 import { buildDiscoveryExtractionPrompt, PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { resolveByEmails, type Resolution } from "../review/resolve.js";
 import { firstManagerId, notifySafe, reviewUrl } from "../review/common.js";
+import { allocIsOpen, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../services/allocation.js";
+
+/**
+ * Who should get a lead's reviews: the rep Sales OS allocated it to (their Zoho user id, else email, the same key
+ * ownerKey() gives them at sign-in), falling back to the Zoho owner. Best effort: any failure falls back to the owner.
+ */
+export async function effectiveOwnerId(deps: Deps, leadId: string, zohoOwnerId: string | undefined): Promise<string | undefined> {
+  try {
+    const a = (await loadAllocations(deps))[leadId];
+    if (a && allocIsOpen(a)) {
+      const rep = (await loadAllocConfig(deps)).reps.find((r) => r.key === a.rep);
+      const key = rep?.zohoUserId || rep?.email?.toLowerCase();
+      if (key) return key;
+    }
+  } catch (e) {
+    deps.log.warn({ leadId, err: e instanceof Error ? e.message : String(e) }, "allocation owner lookup failed; using Zoho owner");
+  }
+  return zohoOwnerId;
+}
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -126,7 +145,8 @@ export const handle: Handler = async (deps, event) => {
     },
   });
 
-  const assignee = ownerId ?? (await firstManagerId(deps));
+  const reviewOwner = resolved.kind === "lead" ? await effectiveOwnerId(deps, resolved.lead.id, ownerId) : ownerId;
+  const assignee = reviewOwner ?? (await firstManagerId(deps));
   const item = await deps.stores.reviews.create({
     kind: "discovery_facts",
     record: res.ref,

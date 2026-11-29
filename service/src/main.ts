@@ -15,10 +15,10 @@ async function main(): Promise<void> {
   const scheduler = startScheduler(runtime.deps, runtime.bus);
   // Start the lead mirror (first full load / catch-up) now instead of waiting for the first 5-minute tick.
   void scheduler.runNow("leadMirrorSync");
-  // On-demand research runs inside this process: any still "requested" from before this start was cut off by the restart
-  // (a deploy). Mark it failed now, not an hour later, so the lead can be researched again straight away.
+  // Research runs inside this process: any still "requested" from before this start was cut off by the restart
+  // (a deploy). Mark it failed now, not an hour later; new/backfill leads are re-queued at once (on-demand ones need a person).
   const bootIso = runtime.deps.clock.now().toISOString();
-  void failStuckResearch(runtime.deps, { before: bootIso, onDemandOnly: true, why: INTERRUPTED_ERROR })
+  void failStuckResearch(runtime.deps, { before: bootIso, why: INTERRUPTED_ERROR })
     .catch((e: unknown) => runtime.deps.log.warn({ err: e instanceof Error ? e.message : String(e) }, "interrupted research sweep failed"));
   // Events whose processing was interrupted (crash/deploy/store outage) -> dead letters, so ops can replay them.
   const sweeper = setInterval(() => {
@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     runtime.deps.log.info({ signal }, "shutting down");
-    const timer = setTimeout(() => process.exit(1), 15_000);
+    const timer = setTimeout(() => process.exit(1), 180_000) // research with web search can run 1-3 minutes;
     timer.unref();
     try {
       scheduler.stop();

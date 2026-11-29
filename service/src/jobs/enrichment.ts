@@ -13,7 +13,8 @@ import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
 import { decideGate, triage } from "../core/gate.js";
 import { regateHeld, retryNotFoundWithSite } from "../research/regate.js";
-import { evaluateLead, recentlyResearched, researchCapFor } from "../research/orchestrator.js";
+import { evaluateLead, recentlyResearched, researchCapFor, researchAvailable } from "../research/orchestrator.js";
+import { aiKeyUsable } from "../research/credit-retry.js";
 
 export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
 const PAGE = 100;
@@ -34,18 +35,32 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
   const now = deps.clock.now().toISOString();
   const cursor = await deps.stores.kv.get(NEW_LEADS_CURSOR_KEY);
   if (!cursor) { await deps.stores.kv.set(NEW_LEADS_CURSOR_KEY, now); return { seen: 0, queued: 0, capped: 0, cursor: now }; }
-  let seen = 0, queued = 0, capped = 0, maxCreated = cursor, page: string | null = null;
-  for (let i = 0; i < MAX_PAGES; i++) {
+  // Every AI key is out of credit: researching would only create failed rows. Leave the cursor so these leads are picked up later.
+  if (deps.config.enrichment.gate.enabled && researchAvailable(deps) && !(await aiKeyUsable(deps))) {
+    deps.log.warn("new-lead sync paused: no AI key can serve a call");
+    return { seen: 0, queued: 0, capped: 0, cursor };
+  }
+  let seen = 0, queued = 0, capped = 0, maxCreated = cursor, page: string | null = null, stop = false;
+  for (let i = 0; i < MAX_PAGES && !stop; i++) {
     const r = await deps.crm.listLeads({ createdAfter: cursor, order: "created_asc", cursor: page, limit: PAGE });
     for (const lead of r.items) {
       seen++;
-      if (lead.createdAt && lead.createdAt > maxCreated) maxCreated = lead.createdAt;
       if (deps.config.enrichment.gate.enabled) {
         const res = await evaluateLead(deps, lead.id, { reason: "new", lead });
+        if (res.status === "research_capped") {
+          // Daily/monthly cap hit: keep the cursor just before this lead (not past it) so the next run retries it and the
+          // newer ones. Leads already done are skipped by the recent-research check. The backfill would reach them only after weeks.
+          capped++;
+          const t = lead.createdAt ? Date.parse(lead.createdAt) : NaN;
+          if (Number.isFinite(t)) { const before = new Date(t - 1000).toISOString(); if (before > maxCreated) maxCreated = before; }
+          stop = true;
+          break;
+        }
+        if (lead.createdAt && lead.createdAt > maxCreated) maxCreated = lead.createdAt;
         if (res.status === "queued" || res.status === "passed") queued++;
-        if (res.status === "research_capped") capped++;
         continue;
       }
+      if (lead.createdAt && lead.createdAt > maxCreated) maxCreated = lead.createdAt;
       const res = await enqueueEnrichment(deps, lead.id, { reason: "new", lead });
       if (res.status === "queued") queued++;
       if (res.status === "capped") capped++;
@@ -53,7 +68,7 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
     page = r.nextCursor;
     if (!page) break;
   }
-  // Capped new leads are not lost: they are older than the cursor afterwards and the backfill picks them up.
+  // Capped new leads are not lost: the cursor stops just before the first capped lead, so the next run retries it.
   await deps.stores.kv.set(NEW_LEADS_CURSOR_KEY, maxCreated);
   return { seen, queued, capped, cursor: maxCreated };
 }
@@ -96,19 +111,37 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
 
 /**
  * Research stuck in "requested" for over an hour (the service restarted mid-call): mark it failed so the lead
- * leaves "Researching" and is retried automatically (the usual failed-research retry).
+ * leaves "Researching". new/backfill leads are re-queued at once (up to STUCK_REQUEUE_MAX per run; opts.requeue, default on),
+ * since nothing else would reach them again: the new-lead cursor has moved on and the backfill cursor takes weeks to wrap.
+ * A row that never reached the AI (no dispatch marker, e.g. rate-limited and dead-lettered) gets its reserved credit back.
  */
-export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string } = {}): Promise<number> {
+const STUCK_REQUEUE_MAX = 50;
+export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string; requeue?: boolean } = {}): Promise<number> {
   const before = opts.before ?? new Date(deps.clock.now().getTime() - 3_600_000).toISOString();
   const stuck = (await deps.stores.research.stuckRequested(before)).filter((r) => !opts.onDemandOnly || r.reason === "on_demand");
   let n = 0;
+  const requeue: { id: string; reason: "new" | "backfill" }[] = [];
   for (const rec of stuck) {
     const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
     const tier0 = lead ? triage(lead, deps.config) : { dm: "unknown" as const, holdReasons: [] };
     const base = lead ? decideGate({ lead, tier0, cfg: deps.config, now: deps.clock.now() }) : undefined;
     const gate = base ? { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] } : undefined;
-    if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); retried automatically" })) n++;
+    if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); re-queued automatically" })) {
+      n++;
+      // No dispatch marker: the AI was never called, so nothing was billed.
+      if (!rec.dispatchedAt) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+      if ((rec.reason === "new" || rec.reason === "backfill") && opts.requeue !== false) requeue.push({ id: rec.zohoLeadId, reason: rec.reason });
+    }
   }
+  let requeued = 0;
+  if (deps.config.enrichment.gate.enabled && researchAvailable(deps) && requeue.length && await aiKeyUsable(deps)) {
+    for (const q of requeue.slice(0, STUCK_REQUEUE_MAX)) {
+      const res = await evaluateLead(deps, q.id, { reason: q.reason }).catch(() => null);
+      if (res?.status === "research_capped") break;
+      if (res?.status === "queued" || res?.status === "passed") requeued++;
+    }
+  }
+  if (requeued) deps.log.info({ requeued }, "stuck research re-queued");
   if (n) deps.log.warn({ count: n }, "stuck research marked failed");
   return n;
 }
@@ -124,6 +157,8 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
   await retryNotFoundWithSite(deps, Math.ceil(researchCapFor(deps, "backfill") / 2))
     .catch((err) => deps.log.warn({ err: String(err) }, "retry of not-found leads failed"));
   const e = deps.config.enrichment;
+  // Every AI key out of credit: researching only creates failed rows (and re-requests them hourly). Skip the scan.
+  if (researchAvailable(deps) && !(await aiKeyUsable(deps))) { deps.log.warn("backfill paused: no AI key can serve a call"); return { scanned: 0, queued: 0, remaining: 0 }; }
   const day = utcDay(deps.clock.now());
   const cap = researchCapFor(deps, "backfill");
   const remainingBudget = async () =>

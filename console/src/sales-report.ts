@@ -12,11 +12,14 @@ export interface Cell { leads: number; converted: number; pct: number | null }
 export interface RepRow {
   rep: string; name: string; leads: number; converted: number; pct: number | null;
   assigned: number; called: number; avgMinToFirstCall: number | null; pctWithinSla: number | null; misses: number;
+  /** Optional: older servers do not send deal outcomes. */
+  won?: number; lost?: number; wonValue?: number;
   byTier: Record<TierKey, Cell>; byService: Record<ServiceKey, Cell>;
 }
+export interface DealStageRow { stage: string; outcome: "won" | "lost" | "open"; deals: number; value: number }
 export interface SalesReport {
   month: string; generatedAt: string; source: "mirror" | "zoho" | "none"; capped: boolean; conversionAvailable?: boolean; totalLeads: number;
-  tiers: Array<{ tier: TierKey } & Cell>; tierFlag: string | null; allocationEnabled?: boolean; reps: RepRow[]; minLeads: number;
+  tiers: Array<{ tier: TierKey } & Cell>; tierFlag: string | null; allocationEnabled?: boolean; reps: RepRow[]; dealStages?: DealStageRow[]; minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
 }
 export interface OwnerWorkloadRow { owner: string; name: string; open: number; untouched: number; untouchedOver7d: number; followUpsDue: number }

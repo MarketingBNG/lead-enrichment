@@ -22,6 +22,11 @@ export function isRejectedBeforeProcessing(err: unknown): boolean {
   return /\b429\b/.test(e.message);
 }
 
+/** Auth / payment errors (401, 402, 403): the provider refused before doing any work, so nothing was charged. */
+export function isUnchargedFailure(err: unknown): boolean {
+  return /(^|\D)(401|402|403)(\D|$)/.test(String((err as Error)?.message ?? err));
+}
+
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.enrichmentId ?? "");
   const rec = id ? await deps.stores.enrichment.get(id) : null;
@@ -57,8 +62,12 @@ export const handle: Handler = async (deps, event) => {
       await deps.stores.enrichment.clearDispatched(rec.id);
       throw err;
     }
-    await deps.stores.enrichment.complete(rec.id, { status: "failed", error: String((err as Error)?.message ?? err).slice(0, 500) });
-    deps.log.warn({ enrichmentId: rec.id, provider: rec.provider, err: String(err) }, "enrichment failed (not retried: the provider may have charged)");
+    const done = await deps.stores.enrichment.complete(rec.id, { status: "failed", error: String((err as Error)?.message ?? err).slice(0, 500) });
+    // A refused key / exhausted provider credit (401/402/403) charged nothing: give the slot back so an outage does not burn the daily cap.
+    const uncharged = isUnchargedFailure(err);
+    if (done && uncharged) await deps.stores.enrichment.releaseCredit(rec.provider, rec.day, rec.reason);
+    deps.log.warn({ enrichmentId: rec.id, provider: rec.provider, err: String(err), creditReleased: uncharged },
+      uncharged ? "enrichment failed: provider refused the call (check the key / credits); credit released" : "enrichment failed (not retried: the provider may have charged)");
     return;
   }
   if (result.status === "pending") return; // Clay calls back on /webhooks/clay/enrichment

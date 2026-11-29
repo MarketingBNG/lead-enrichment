@@ -5,7 +5,7 @@
 import type { z } from "zod";
 import type {
   Account, Activity, Contact, CrmUser, EnrichedLeadInput, Lead, LeadStatus, NextAction,
-  Opportunity, OpportunityStage, RecordRef, DiscoveryFacts,
+  Opportunity, OpportunityStage, RecordRef, DiscoveryFacts, DealSnapshot,
 } from "../schemas/canonical.js";
 import type { EventEnvelope, EventStatus, EventType } from "../schemas/events.js";
 import type { ReviewItem, ReviewKind, ReviewStatus } from "../schemas/review.js";
@@ -124,6 +124,10 @@ export interface CrmPort {
   leadPatchSnapshot?(): Promise<Map<string, OverlayRecord>>;
   /** Optional (OverlayCrm): applies local overlay patches to listed leads; pass a snapshot to avoid re-reading the overlay. */
   applyLeadPatches?(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]>;
+  /** Read-only: Deal snapshots by id (at most 50 ids per call). */
+  dealsByIds?(ids: string[]): Promise<DealSnapshot[]>;
+  /** Read-only: Deals modified strictly after `afterIso`, oldest change first, one page (offset cursor). */
+  dealsModifiedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: DealSnapshot[]; nextCursor: string | null }>;
   /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
   callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;
@@ -215,6 +219,10 @@ export interface EventStore {
   incrementAttempts(eventId: string): Promise<number>;
   get(eventId: string): Promise<StoredEvent | null>;
   list(filter: { status?: EventStatus; type?: EventType; limit?: number }): Promise<StoredEvent[]>;
+  /** Event counts per status without loading rows (optional so custom stores stay valid; callers fall back to list). */
+  countByStatus?(): Promise<Partial<Record<EventStatus, number>>>;
+  /** Deletes finished (done/duplicate) events and idempotency keys last touched before `before`. Returns rows removed. */
+  pruneFinished?(before: Date): Promise<{ events: number; keys: number }>;
 }
 
 export interface DeadLetter { id: string; eventId: string; event: EventEnvelope; reason: string; createdAt: string; replayedAt?: string }

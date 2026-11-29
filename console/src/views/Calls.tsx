@@ -75,6 +75,8 @@ export function CallButton({ leadId, onCalled, size = "sm" }: { leadId: string; 
       window.location.href = r.dialUrl;
       onCalled?.();
     } catch (e) {
+      const pending = e instanceof ApiError && e.status === 409 ? (e.body as { pendingLeadId?: string } | null)?.pendingLeadId : undefined;
+      if (pending) { toastError(new Error("Pick the outcome of your last call first. Opening that lead."), "Call not started"); window.location.href = href(`/leads/${pending}`); return; }
       toastError(e instanceof ApiError && e.status === 409 ? new Error("Pick the outcome of your last call first.") : e, "Call not started");
     } finally { setBusy(false); }
   };

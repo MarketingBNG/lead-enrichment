@@ -16,7 +16,7 @@ import type {
 import { OutcomeUnknownError, ReadOnlyError } from "../../ports/index.js";
 import {
   ACTIVE_LEAD_STATUSES, ACTIVE_STAGES,
-  type Activity, type Contact, type CrmUser, type Lead, type NextAction, type Opportunity,
+  type Activity, type Contact, type CrmUser, type DealSnapshot, type Lead, type NextAction, type Opportunity,
   type OpportunityStage, type RecordRef, type RecordType,
 } from "../../schemas/canonical.js";
 import { createTokenProvider, type TokenProvider } from "./auth.js";
@@ -166,6 +166,24 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     return fieldsChecked;
   }
   let usersCache: CrmUser[] | null = null;
+
+  /** Deal fields copied onto a converted lead (only those present in the org). */
+  const DEAL_KEYS = ["name", "stage", "amount", "closeTarget", "ownerId", "lossReason", "stageEnteredAt", "modifiedAt"] as const;
+  const dealSelect = () => [...new Set(["id", ...DEAL_KEYS.map((k) => of[k]).filter((v): v is string => !!v && present(M.opportunity, v))])].join(", ");
+  function toDealSnapshot(r: ZohoRecord): DealSnapshot {
+    const o = fromZohoOpportunity(m, r);
+    const rawStage = of.stage ? r[of.stage] : undefined;
+    const d: DealSnapshot = { id: String(r.id) };
+    if (o.name) d.name = o.name;
+    if (typeof rawStage === "string" && rawStage) d.stage = rawStage;
+    if (typeof o.amount === "number") d.amount = o.amount;
+    if (o.closeTarget) d.closeTarget = String(o.closeTarget);
+    if (o.ownerId) d.ownerId = o.ownerId;
+    if (o.lossReason) d.lossReason = o.lossReason;
+    if (o.stageEnteredAt) d.stageEnteredAt = new Date(o.stageEnteredAt).toISOString();
+    if (o.modifiedAt) d.modifiedAt = new Date(o.modifiedAt).toISOString();
+    return d;
+  }
 
   /** Throws ZohoValidationError when the per-record status is "error"; returns details. */
   function firstResult(res: WriteResponse | null, what: string): { details: Record<string, unknown>; action?: string } {
@@ -501,6 +519,25 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return acts.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
     },
 
+    async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
+      const want = [...new Set(ids.filter((x) => /^\d+$/.test(x)))].slice(0, 50);
+      if (!want.length) return [];
+      const rows = await coqlAll(`select ${dealSelect()} from ${M.opportunity} where id in (${want.map(coqlStr).join(", ")})`, 50);
+      return rows.map(toDealSnapshot);
+    },
+
+    async dealsModifiedAfter(afterIso: string, cursor: string | null, limit: number) {
+      const modifiedF = of.modifiedAt ?? "Modified_Time";
+      const offset = Math.max(parseInt(cursor ?? "0", 10) || 0, 0);
+      const size = Math.min(Math.max(limit, 1), 200);
+      const res = await http.request<DataResponse>({
+        method: "POST", path: "/coql", idempotent: true,
+        body: { select_query: `select ${dealSelect()} from ${M.opportunity} where ${modifiedF} > ${coqlStr(toZohoDateTime(afterIso))} order by ${modifiedF} asc limit ${offset}, ${size}` },
+      });
+      const rows = res?.data ?? [];
+      return { items: rows.map(toDealSnapshot), nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
+    },
+
     async callTimesForLeads(leadIds: string[]): Promise<Record<string, string[]>> {
       // One COQL read on Calls for up to 50 leads. VERIFY: COQL filter on the What_Id lookup with $se_module = Leads.
       const out: Record<string, string[]> = {};
@@ -562,7 +599,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
      */
     async listLeads(o: ListLeadsOptions): Promise<ListLeadsResult> {
       const READ_KEYS = ["company", "firstName", "lastName", "title", "email", "phone", "mobile", "linkedinUrl", "industry",
-        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "modifiedAt", "lastActivityAt", "domain",
+        "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "dealId", "convertedAt", "modifiedAt", "lastActivityAt", "domain",
         "servicesRequired", "description", "leadSource", "clientCategory"];
       const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v && present(M.lead, v))])];
       const statusF = req(lf, "status");
@@ -627,7 +664,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     crm.listActiveOpportunities = async () => [];
     crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
     // Every read first drops mapped fields that do not exist in this org (see ensureFields).
-    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads"] as const) {
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter"] as const) {
       const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
       (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
     }

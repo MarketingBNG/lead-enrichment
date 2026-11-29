@@ -99,7 +99,9 @@ describe("GET /api/overview", () => {
     await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
     await t.app.inject({ method: "POST", url: "/api/leads/R2/research", cookies: rep, payload: {} });
     await t.drain();
-    const r = await t.app.inject({ method: "GET", url: "/api/overview", cookies: rep });
+    expect((await t.app.inject({ method: "GET", url: "/api/overview", cookies: rep })).statusCode).toBe(403);
+    const mgr = await t.login("mgr_1");
+    const r = await t.app.inject({ method: "GET", url: "/api/overview", cookies: mgr });
     expect(r.statusCode).toBe(200);
     const o = r.json();
     expect(o).toMatchObject({ passed: 1, held: 1, researched: 2, researching: 0 });
@@ -108,6 +110,14 @@ describe("GET /api/overview", () => {
     expect(o.ready[0]).toMatchObject({ leadId: "R1", name: "Asha One", company: "Acme" });
     expect(o.spend).toMatchObject({ budgetUsd: expect.any(Number), researchCalls: 2 });
     expect(o.enrichedLeads).toBeGreaterThanOrEqual(0);
+  });
+
+  it("rerun-held preview is manager-only and counts without spending", async () => {
+    const t = setup();
+    expect((await t.app.inject({ method: "GET", url: "/api/research/rerun-held/preview", cookies: await t.login("rep_1") })).statusCode).toBe(403);
+    const r = await t.app.inject({ method: "GET", url: "/api/research/rerun-held/preview", cookies: await t.login("mgr_1") });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ eligible: expect.any(Number), willRun: expect.any(Number), limit: 500 });
   });
 
   it("requires sign-in", async () => {

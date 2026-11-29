@@ -86,7 +86,7 @@ export const handle: Handler = async (deps, event) => {
     const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
     // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
     if (completed && err instanceof AllKeysExhaustedError) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
-    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (retried automatically within the hour)");
+    deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
   }
   await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined);
@@ -160,6 +160,16 @@ async function finish(
       gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "needs_review"])] };
     }
   }
+  // A manager's approve/reject lives only in gate.review on the old row: carry it over so a re-research never silently loses it.
+  const prevReview = (await deps.stores.research.forLead(rec.zohoLeadId, 10)).find((x) => x.id !== rec.id && x.status === "done" && x.gate?.review)?.gate?.review;
+  let approvalHeldOver = false;
+  if (prevReview && !gate.review) {
+    if (prevReview.decision === "approve") {
+      // An approval stands even if the fresh research is stricter (the new evidence is still stored). Same shape as the review route.
+      approvalHeldOver = gate.outcome !== "pass";
+      gate = { ...gate, outcome: "pass", reasons: [], tierReason: `Approved by ${prevReview.by}`, matchedSignals: [...new Set([...gate.matchedSignals, "approved_in_review"])], review: prevReview };
+    } else gate = { ...gate, review: prevReview };
+  }
   const done = await deps.stores.research.complete(rec.id, {
     status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,
     ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}),
@@ -179,7 +189,10 @@ async function finish(
     && lead.email.toLowerCase().endsWith(`@${tier0.companyDomain}`);
   // Nothing to buy: we already have the personal email (from the form) and Apollo's free search says it has no work email.
   const nothingToBuy = !!lead.email && isFreeMail(lead.email, cfg.enrichment.gate.freeMailDomains) && data.apolloPoc?.hasEmail === false;
-  if (gate.outcome === "pass" && event.data.force !== true && ((hasWorkEmail && cfg.enrichment.skipWhenWorkEmail) || nothingToBuy)) {
+  if (approvalHeldOver) {
+    deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "re-research kept the manager's approval; no automatic enrichment");
+    rebuildBrief();
+  } else if (gate.outcome === "pass" && event.data.force !== true && ((hasWorkEmail && cfg.enrichment.skipWhenWorkEmail) || nothingToBuy)) {
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, nothingToBuy }, "research passed; enrichment skipped to save credits (data already known)");
     rebuildBrief();
   } else if (gate.outcome === "pass" && event.data.force !== true && gate.matchedSignals.includes("incorporation_track")) {

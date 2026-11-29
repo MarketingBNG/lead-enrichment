@@ -8,7 +8,10 @@
  *  2. After that: incremental. Leads modified since the newest Modified_Time already copied (minus a few minutes of overlap).
  *  3. Once a day (reconcileHours): a full pass that re-reads every lead and removes the copies that Zoho no longer has.
  *  Zoho COQL hides converted leads unless Converted__s is in the where clause, so every pass above is followed by a second read for
- *  Converted__s = true (paged by Modified_Time; incremental, and from the start in the full pass). It upserts them with converted=true.
+ *  Converted__s = true (paged by Modified_Time; incremental, and from the start in the full pass). It upserts them with converted=true,
+ *  each with a snapshot of the Deal it became (Converted_Deal -> `deal`: stage, amount, closing date, owner).
+ *  A Deal edited after conversion does not change its lead's Modified_Time, so a third read follows: Deals modified since dealCursor;
+ *  the copied leads that became one of those Deals are upserted again with the new snapshot.
  *
  * Safe with two instances: upserts are idempotent, an older read never overwrites a newer one (modifiedAt guard), and a full
  * pass only removes a row that no sync touched since the pass began AND that Zoho no longer returns when asked for it by id
@@ -17,11 +20,15 @@
  */
 import type { Deps } from "../deps.js";
 import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, OverlayRecord } from "../ports/index.js";
+import type { DealSnapshot } from "../schemas/canonical.js";
 import { isoOrNull } from "../store/lead-mirror-shared.js";
 
 export const MIRROR_STATE_KEY = "leadMirror:state";
-/** Bump when the copy needs a field it did not hold before: the next sync runs a full pass (once) to fill it. 2 = Last_Activity_Time (lastActivityAt). */
-export const MIRROR_DATA_VERSION = 2;
+/**
+ * Bump when the copy needs a field it did not hold before: the next sync runs a full pass (once) to fill it.
+ * 2 = Last_Activity_Time (lastActivityAt). 3 = converted Deal (dealId, convertedAt, deal snapshot).
+ */
+export const MIRROR_DATA_VERSION = 3;
 
 export interface MirrorState {
   /** When the first full load finished. Unset = the mirror is not usable yet. */
@@ -44,6 +51,10 @@ export interface MirrorState {
   convertedCursor?: string;
   /** Set when the converted-leads pass failed last time; cleared by the next success. */
   convertedError?: string;
+  /** Newest Deal Modified_Time handled by the deal refresh. Unset = start from now (the full pass copies every converted lead's Deal). */
+  dealCursor?: string;
+  /** Set when the deal refresh failed last time; cleared by the next success. */
+  dealError?: string;
   /**
    * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
    * Leads page reads Zoho live until a full pass completes without that problem.
@@ -161,6 +172,59 @@ async function readAll(
   }
 }
 
+/** Attaches the Deal snapshot (Zoho Converted_Deal) to each converted lead, 50 Deals per read. Leads without a Deal are left as they are. */
+export async function attachDeals(deps: Pick<Deps, "crm">, items: ListedLead[]): Promise<ListedLead[]> {
+  if (!deps.crm.dealsByIds) return items;
+  const ids = [...new Set(items.map((l) => l.dealId).filter((v): v is string => !!v))];
+  const byId = new Map<string, DealSnapshot>();
+  for (let i = 0; i < ids.length; i += 50) for (const d of await deps.crm.dealsByIds(ids.slice(i, i + 50))) byId.set(d.id, d);
+  return items.map((l) => {
+    const d = l.dealId ? byId.get(l.dealId) : undefined;
+    return d ? { ...l, deal: d } : l;
+  });
+}
+
+/** Most Deal pages read by one refresh (the cursor moves on, so the rest is read at the next tick). */
+const DEAL_PAGES = 10;
+const DEAL_PAGE = 200;
+
+/**
+ * Deals edited after conversion (stage, amount, ...) do not touch their lead's Modified_Time: reads the Deals modified since dealCursor
+ * and upserts the copied leads that became one of them, with the new snapshot. Read-only. Failure is recorded in state.dealError.
+ */
+async function dealRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorState, upsert: (items: ListedLead[]) => Promise<void>): Promise<number> {
+  const store = deps.stores.leadMirror;
+  if (!deps.crm.dealsModifiedAfter || !store) return 0;
+  const cfg = deps.config.enrichment.leadMirror;
+  if (!state.dealCursor) { state.dealCursor = deps.clock.now().toISOString(); return 0; }
+  try {
+    const from = new Date(Date.parse(state.dealCursor) - cfg.overlapMinutes * 60_000).toISOString();
+    const changed = new Map<string, DealSnapshot>();
+    let cursor: string | null = null;
+    let newest: string | null = null;
+    for (let page = 0; page < DEAL_PAGES; page++) {
+      const r = await deps.crm.dealsModifiedAfter(from, cursor, DEAL_PAGE);
+      for (const d of r.items) { changed.set(d.id, d); if (d.modifiedAt && (!newest || d.modifiedAt > newest)) newest = d.modifiedAt; }
+      cursor = r.nextCursor;
+      if (!cursor) break;
+    }
+    let updated = 0;
+    if (changed.size) {
+      const converted = (await store.query({ onlyConverted: true, order: "created_asc", limit: 1_000_000 })).items;
+      const hits = converted.filter((l) => l.dealId && changed.has(l.dealId)).map((l) => ({ ...l, deal: changed.get(l.dealId!)! }));
+      if (hits.length) await upsert(hits);
+      updated = hits.length;
+    }
+    if (newest && newest > state.dealCursor) state.dealCursor = newest;
+    delete state.dealError;
+    return updated;
+  } catch (err) {
+    state.dealError = err instanceof Error ? err.message : String(err);
+    deps.log.error({ err: state.dealError }, "lead mirror: deal refresh failed");
+    return 0;
+  }
+}
+
 /**
  * Brings converted leads into the copy (read-only: a COQL read with Converted__s = true). Incremental from convertedCursor, or from
  * the start when `full` or when it has never run. Returns false when it failed (recorded in state.convertedError; the caller decides
@@ -173,7 +237,7 @@ async function convertedPass(
   try {
     const from = !full && state.convertedCursor
       ? new Date(Date.parse(state.convertedCursor) - cfg.overlapMinutes * 60_000).toISOString() : undefined;
-    const r = await readAll(deps, "modified", from, upsert, undefined, { onlyConverted: true });
+    const r = await readAll(deps, "modified", from, async (items) => upsert(await attachDeals(deps, items)), undefined, { onlyConverted: true });
     if (r.newestModified && (!state.convertedCursor || r.newestModified > state.convertedCursor)) state.convertedCursor = r.newestModified;
     // Nothing converted at all: still mark the pass as done (an empty cursor would re-read from the start every tick).
     state.convertedCursor ??= deps.clock.now().toISOString();
@@ -253,6 +317,8 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     const conv = await convertedPass(deps, state, upsert, false);
     read += conv.read;
     if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
+    // Deals changed in Zoho after conversion (won, amount, ...). A failure is recorded but does not stop the sync.
+    read += await dealRefresh(deps, state, upsert);
     await writeState(deps, state);
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);

@@ -5,6 +5,7 @@ import type { AppRole } from "../../store/roles.js";
 import { allowedDomains, isEnvAdmin, removedUsers, resolveRole, requireRole, setRemoved } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
+import { loadConfig, saveConfig } from "../../services/allocation.js";
 
 const ROLES: AppRole[] = ["salesperson", "manager", "ops_admin"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -75,6 +76,13 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
     if (before.role === "ops_admin" && (await listUsers()).filter((u) => u.role === "ops_admin").length <= 1) throw new HttpError(409, "cannot remove the last admin");
     await setRemoved(deps, email, true);
     await store().removeUser(email);
+    // Take the person out of the lead rotation too (alloc:config is a separate store): on leave, so no new lead waits on someone who cannot sign in.
+    try {
+      const cfg = await loadConfig(deps);
+      let changed = false;
+      for (const r of cfg.reps) if (r.email?.toLowerCase() === email && r.status !== "leave") { r.status = "leave"; changed = true; }
+      if (changed) await saveConfig(deps, cfg);
+    } catch (err) { deps.log.warn({ err, email }, "could not take removed user out of lead allocation"); }
     await deps.stores.audit.append({
       record: { type: "user", id: email } as unknown as RecordRef,
       action: "user_removed",

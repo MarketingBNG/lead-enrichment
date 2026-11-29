@@ -94,9 +94,12 @@ function RefreshRoleUnknown({ count, onDone }: { count: number; onDone: () => vo
   );
 }
 
-function RerunHeld({ count, onDone }: { count?: number; onDone: () => void }) {
+function RerunHeld({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState(false);
+  // The real number the job will run (older-prompt held leads, past year, capped at 500), not this month's Held tile.
+  const [plan, setPlan] = useState<{ eligible: number; willRun: number } | null | "err">(null);
+  const open = () => { setPlan(null); setAsk(true); api.rerunHeldPreview().then(setPlan, () => setPlan("err")); };
   const run = async () => {
     setBusy(true);
     try {
@@ -106,14 +109,16 @@ function RerunHeld({ count, onDone }: { count?: number; onDone: () => void }) {
       onDone();
     } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
   };
-  const cost = count ? `, so about $${(count * 0.05).toFixed(2)} for the ${count.toLocaleString()} held this month` : "";
+  const cost = plan && plan !== "err"
+    ? `${plan.willRun.toLocaleString()} held lead${plan.willRun === 1 ? "" : "s"} (${plan.eligible.toLocaleString()} eligible, up to 500 per click), about $${(plan.willRun * 0.05).toFixed(2)} in total.`
+    : plan === "err" ? "Could not count the leads first; up to 500 are researched, about $0.05 each." : "Counting the leads...";
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setAsk(true)} disabled={busy}>
+      <Button size="sm" variant="outline" onClick={open} disabled={busy}>
         <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research all held leads
       </Button>
       <ConfirmDialog open={ask} onOpenChange={setAsk} title="Re-research all held leads?" confirmLabel="Re-research" onConfirm={() => void run()}
-        description={`Every held lead is researched again with the latest checks (website and Apollo title). About $0.05 per lead${cost}. Apollo credits are not used.`} />
+        description={`Held leads from the past year that were researched with older checks are researched again (website and Apollo title): ${cost} Apollo credits are not used.`} />
     </>
   );
 }
@@ -139,7 +144,7 @@ export function OverviewPage({ me }: { me: Me }) {
   return (
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? `Reports · ${monthName(d.month)}` : "Reports"}>
-        {me.role !== "salesperson" && <RerunHeld count={d?.held} onDone={o.reload} />}
+        {me.role !== "salesperson" && <RerunHeld onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
         {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>

@@ -11,6 +11,7 @@ import { outdatedPassed, outdatedRoleUnknown, researchGaps } from "../../researc
 import { enrichReady, readyWithoutEmail } from "../../enrichment/ready.js";
 import { evaluateLead } from "../../research/orchestrator.js";
 import { isSalesperson, user } from "./access.js";
+import { requireRole } from "../auth.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
 import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
@@ -72,10 +73,8 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     }
     return out;
   });
-  /** One-off: research again every held lead whose research predates the current prompt (site reading + Apollo title). */
-  api.post<{ Body: { limit?: number } | undefined }>("/research/rerun-held", async (req) => {
-    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
-    const limit = Math.min(Math.max(Number(req.body?.limit ?? 500), 1), 1000);
+  /** Held leads that /research/rerun-held would run: latest research is a hold on an older prompt, past year, off-service leads left out. */
+  async function rerunHeldIds(): Promise<string[]> {
     const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
     const latest = new Map<string, { id: string; at: string; hold: boolean; v: string }>();
     for (const r of await deps.stores.research.sampleDone(since, 20_000)) {
@@ -83,7 +82,20 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       if (!cur || r.requestedAt > cur.at) latest.set(r.zohoLeadId, { id: r.id, at: r.requestedAt, hold: r.gate?.outcome === "hold", v: r.promptVersion ?? "" });
     }
     const off = await offServiceIds(deps, [...latest].filter(([, r]) => r.hold).map(([id]) => id));
-    const ids = [...latest].filter(([id, r]) => r.hold && r.v < RESEARCH_PROMPT_VERSION && !off.has(id)).map(([id]) => id).slice(0, limit);
+    return [...latest].filter(([id, r]) => r.hold && r.v < RESEARCH_PROMPT_VERSION && !off.has(id)).map(([id]) => id);
+  }
+  /** Count only (no AI call, no spend): how many leads the re-research would run, so the dialog can quote the real number. */
+  api.get<{ Querystring: { limit?: string } }>("/research/rerun-held/preview", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const limit = Math.min(Math.max(Number(req.query?.limit ?? 500) || 500, 1), 1000);
+    const eligible = (await rerunHeldIds()).length;
+    return { eligible, willRun: Math.min(eligible, limit), limit };
+  });
+  /** One-off: research again every held lead whose research predates the current prompt (site reading + Apollo title). */
+  api.post<{ Body: { limit?: number } | undefined }>("/research/rerun-held", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const limit = Math.min(Math.max(Number(req.body?.limit ?? 500), 1), 1000);
+    const ids = (await rerunHeldIds()).slice(0, limit);
     const out = { eligible: ids.length, queued: 0, skipped: 0, capped: false };
     for (const id of ids) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: false, dailyCapOverride: 10_000 });
@@ -139,7 +151,8 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const r = await regateHeld(deps, { force: true });
     return { checked: r.checked, nowPass: r.nowPass.length };
   });
-  api.get("/overview", async () => {
+  // Company-wide numbers, spend and other owners' leads: managers and ops only (reps get their own scoped Leads tabs).
+  api.get("/overview", { preHandler: requireRole("manager", "ops_admin") }, async () => {
     const now = deps.clock.now();
     const [fromDay, toDay] = monthRange(now);
     const fromIso = `${fromDay}T00:00:00.000Z`, toIso = `${toDay}T00:00:00.000Z`;

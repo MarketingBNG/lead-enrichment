@@ -127,6 +127,12 @@ export const Lead = z.object({
   disqualificationReason: z.string().optional(),
   nurtureReason: z.string().optional(),
   converted: z.boolean().default(false),
+  /** Zoho Converted_Deal (read only): id of the Deal this lead became. */
+  dealId: z.string().optional(),
+  /** Zoho Converted_Date_Time (read only). */
+  convertedAt: IsoDateTime.optional(),
+  /** Snapshot of the converted Deal, copied by the lead mirror (read only; refreshed when the Deal changes in Zoho). */
+  deal: z.lazy(() => DealSnapshot).optional(),
   consent: ConsentFlags.prefault({}),
   modifiedAt: IsoDateTime.optional(),
   /** Zoho form answers, read only (never written back). */
@@ -177,6 +183,20 @@ export const DiscoveryFacts = z.object({
   nextActionAt: IsoDateTime.optional(),
 });
 export type DiscoveryFacts = z.infer<typeof DiscoveryFacts>;
+
+/** The Zoho Deal a converted lead became, as the lead mirror keeps it. `stage` is the raw Zoho Stage label. */
+export const DealSnapshot = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  stage: z.string().optional(),
+  amount: z.number().optional(),
+  closeTarget: z.string().optional(),
+  ownerId: z.string().optional(),
+  lossReason: z.string().optional(),
+  stageEnteredAt: z.string().optional(),
+  modifiedAt: z.string().optional(),
+});
+export type DealSnapshot = z.infer<typeof DealSnapshot>;
 
 export const Opportunity = z.object({
   id: z.string(),

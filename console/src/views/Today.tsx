@@ -113,6 +113,9 @@ function Group({ title, hint, tone, items, onSnooze, limit }: { title: string; h
 }
 
 export function TodayPage() {
+  // A rep whose sign-in email matches no active Zoho user has no leads under their key: say so instead of "Nice work".
+  const [unlinked, setUnlinked] = useState<string | null>(null);
+  useEffect(() => { api.me().then((m) => { if (m.role === "salesperson" && m.zohoUserId == null) setUnlinked(m.email); }, () => undefined); }, []);
   const q = useAsync(async () => {
     const [act, due, fu, cnr, snz, mine] = await Promise.all([
       all({ gate: "action", sort: "timer" }),
@@ -166,10 +169,15 @@ export function TodayPage() {
           <RefreshCw className={q.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
+      {unlinked && (
+        <p role="alert" className="mb-4 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+          Your account ({unlinked}) is not linked to a Zoho user, so you will not see any leads here. Ask an admin to check your Zoho email.
+        </p>
+      )}
       <ErrorBox error={q.error} onRetry={q.reload} />
       {q.error ? null : q.loading && !q.data ? <Loading rows={6} /> : (
         <>
-          {total === 0 && waiting.length === 0 && hidden.length === 0 && <Empty>Nothing to do today. Nice work.</Empty>}
+          {total === 0 && waiting.length === 0 && hidden.length === 0 && !unlinked && <Empty>Nothing to do today. Nice work.</Empty>}
           {total === 0 && (waiting.length > 0 || hidden.length > 0) && <Empty className="mb-6">Nothing overdue or due today.</Empty>}
           <Group title="Overdue" hint="Call these first" tone="danger" items={overdue} onSnooze={snooze} />
           <Group title="Due today" hint="Calls and follow-ups for today" tone="warn" items={today} onSnooze={snooze} />

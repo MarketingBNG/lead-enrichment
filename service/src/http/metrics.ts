@@ -35,7 +35,16 @@ export async function renderMetrics(deps: Deps, startedAt: Date): Promise<string
 }
 
 export function registerHealthAndMetrics(app: FastifyInstance, deps: Deps, startedAt: Date): void {
-  app.get("/healthz", async () => ({ ok: true }));
+  app.get("/healthz", async (_req, reply) => {
+    // A dead database must fail the check so the platform restarts the container.
+    try {
+      await deps.stores.kv.get("healthz:probe");
+      return { ok: true };
+    } catch (e) {
+      deps.log.error({ err: e instanceof Error ? e.message : String(e) }, "healthz: store unreachable");
+      return reply.code(503).send({ ok: false });
+    }
+  });
   app.get("/metrics", async (_req, reply) => {
     reply.header("content-type", "text/plain; version=0.0.4; charset=utf-8");
     return renderMetrics(deps, startedAt);

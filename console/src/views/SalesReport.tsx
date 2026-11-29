@@ -28,6 +28,7 @@ function monthOptions(): Array<{ value: string; label: string }> {
   });
 }
 const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
+const MONEY = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
 
 function Hint({ children }: { children: React.ReactNode }) {
@@ -93,8 +94,10 @@ export function SalesReportPage() {
   // Leads with no owner are a bucket, not a person: never ranked, shown under the tables.
   const people = useMemo(() => (d?.reps ?? []).filter((r) => r.rep !== "unassigned"), [d]);
   const unassigned = d?.reps.find((r) => r.rep === "unassigned");
+  // Deal outcomes come from the Deal each converted lead became (copied from Zoho); hidden until the server sends them.
+  const hasDeals = conv && !!d?.dealStages?.some((s) => s.stage !== "No deal data");
   const reps = useSort<RepRow>(people, {
-    name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
+    name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, won: (r) => r.won ?? 0, value: (r) => r.wonValue ?? 0, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
     sla: (r) => r.pctWithinSla, misses: (r) => r.misses,
   });
 
@@ -151,6 +154,31 @@ export function SalesReportPage() {
                 {d.hints.tiers && <Hint>{d.hints.tiers}</Hint>}
               </Card>
 
+              {conv && !!d.dealStages?.length && (
+                <Card className="p-4">
+                  <h2 className="mb-2 text-base font-semibold">Deals by stage</h2>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader><TableRow>
+                        <TableHead scope="col">Stage in Zoho</TableHead><TableHead scope="col">Outcome</TableHead>
+                        <TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Won value</TableHead>
+                      </TableRow></TableHeader>
+                      <TableBody>
+                        {d.dealStages.map((s) => (
+                          <TableRow key={s.stage}>
+                            <TableCell className="whitespace-nowrap">{s.stage}</TableCell>
+                            <TableCell>{s.stage === "No deal data" ? <span className="text-muted-foreground">—</span> : <Badge tone={s.outcome === "won" ? "ok" : s.outcome === "lost" ? "danger" : "neutral"}>{s.outcome === "won" ? "Won" : s.outcome === "lost" ? "Lost" : "Open"}</Badge>}</TableCell>
+                            <TableCell className="text-right tabular-nums">{s.deals}</TableCell>
+                            <TableCell className="text-right tabular-nums">{s.outcome === "won" ? MONEY(s.value) : "—"}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  {d.dealStages.some((s) => s.stage === "No deal data") && <Hint>"No deal data": the Deal for these converted leads has not been copied from Zoho yet. It fills in on the next sync.</Hint>}
+                </Card>
+              )}
+
               <Card className="p-4">
                 <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
                 {d.allocationEnabled === false && <div className="mb-3"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
@@ -159,7 +187,7 @@ export function SalesReportPage() {
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won value", MONEY(r.wonValue ?? 0)]] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -174,6 +202,8 @@ export function SalesReportPage() {
                       <SortHead label="Leads" k="leads" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       <SortHead label="Deals" k="converted" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       <SortHead label="Conversion" k="pct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
+                      {hasDeals && <SortHead label="Won" k="won" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Deals that reached Project In Progress or later" />}
+                      {hasDeals && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
                       <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
                       <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
                       <SortHead label="Missed" k="misses" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Timer ran out and the lead moved on" />
@@ -186,6 +216,8 @@ export function SalesReportPage() {
                           <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
+                          {hasDeals && <TableCell className="text-right tabular-nums">{r.won ?? 0}</TableCell>}
+                          {hasDeals && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue ?? 0)}</TableCell>}
                           <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
                           <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.assigned || r.misses ? r.misses : "—"}</TableCell>

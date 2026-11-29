@@ -66,13 +66,15 @@ export interface Assignment {
   outcome?: CallOutcome;
   callbackAt?: string;
   closed?: boolean;
+  /** Why it is closed: not_ready = the lead left Ready (re-opens when it passes again); crm = closed/converted in Zoho; rep = rep outcome (not_fit / wrong_number). */
+  closedReason?: "not_ready" | "crm" | "rep";
   /** Reps who already missed this lead (never given it again). */
   missedBy: string[];
   warned: { rep?: boolean; manager?: boolean };
   overrides: number;
   zohoOwnerSynced?: string;
   log: AllocEvent[];
-  calls: Array<{ id: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" }>;
+  calls: Array<{ id: string; /** The dialer's own call id, when it differs from the console id. */ dialerId?: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" }>;
 }
 
 const R = (key: string, name: string): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 } });

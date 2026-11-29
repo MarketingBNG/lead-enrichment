@@ -2,7 +2,8 @@
  * Sales report (developer brief phase 4): conversion by tier, rep ranking and a skill matrix for one IST month.
  * One pass over the month's leads (lead mirror when ready, else a paged Zoho read; both read-only), research gate for the tier,
  * the allocation log for assignment and first-call times. Cached 5 minutes per month.
- * "Deal" = Zoho lead.converted: there is no deal id or won-stage on the lead, so won-deal counts are not available.
+ * "Deal" = Zoho lead.converted. The lead mirror also copies the Deal each converted lead became (lead.deal): its stage gives won / lost
+ * and its amount the won value (amounts of 1 or less are Zoho placeholders and are not added).
  */
 import type { Deps } from "../deps.js";
 import type { Assignment, Tier } from "../core/allocation.js";
@@ -25,8 +26,12 @@ export interface Cell { leads: number; converted: number; pct: number | null }
 export interface RepRow {
   rep: string; name: string; leads: number; converted: number; pct: number | null;
   assigned: number; called: number; avgMinToFirstCall: number | null; pctWithinSla: number | null; misses: number;
+  /** Converted leads whose Deal is won / lost, and the won Deals' amount (placeholders of 1 or less left out). */
+  won: number; lost: number; wonValue: number;
   byTier: Record<TierKey, Cell>; byService: Record<ServiceKey, Cell>;
 }
+export type DealOutcome = "won" | "lost" | "open";
+export interface DealStageRow { stage: string; outcome: DealOutcome; deals: number; value: number }
 export interface SalesReport {
   month: string; from: string; to: string; generatedAt: string;
   /** "mirror" | "zoho" | "none" (mirror not ready and no leads read). */
@@ -40,9 +45,18 @@ export interface SalesReport {
   /** False while allocation is switched off: speed, on-time and missed columns stay empty until it is on. */
   allocationEnabled: boolean;
   reps: RepRow[];
+  /** The month's converted leads by the Zoho stage of their Deal ("No deal data" = Deal not copied yet). */
+  dealStages: DealStageRow[];
   minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
 }
+
+/** Zoho Deal stages that count as won (the client signed: delivery started or done). */
+const WON_STAGES = new Set(["Commercials Accepted", "Project In Progress", "Project Completed", "Deal Complete"]);
+const LOST_STAGES = new Set(["Deal Lost"]);
+export const dealOutcome = (stage: string | undefined): DealOutcome => (stage && WON_STAGES.has(stage) ? "won" : stage && LOST_STAGES.has(stage) ? "lost" : "open");
+/** Amounts of 1 or less are placeholders entered in Zoho, not real values. */
+const realAmount = (a: number | undefined) => (typeof a === "number" && a > 1 ? a : 0);
 
 const pct = (c: number, n: number): number | null => (n > 0 ? Math.round((c / n) * 1000) / 10 : null);
 const cell = (): Cell => ({ leads: 0, converted: 0, pct: null });
@@ -106,7 +120,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const rowOf = (key: string) => {
     let r: (RepRow & { _min: number; _sla: number }) | undefined = reps.get(key);
     if (!r) {
-      r = { rep: key, name: nameOf(key), leads: 0, converted: 0, pct: null, assigned: 0, called: 0, avgMinToFirstCall: null, pctWithinSla: null, misses: 0,
+      r = { rep: key, name: nameOf(key), leads: 0, converted: 0, pct: null, won: 0, lost: 0, wonValue: 0, assigned: 0, called: 0, avgMinToFirstCall: null, pctWithinSla: null, misses: 0,
         byTier: Object.fromEntries(TIER_KEYS.map((t) => [t, cell()])) as Record<TierKey, Cell>,
         byService: Object.fromEntries(SERVICES.map((s) => [s, cell()])) as Record<ServiceKey, Cell>, _min: 0, _sla: 0 };
       reps.set(key, r);
@@ -114,6 +128,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     return r;
   };
 
+  const stages = new Map<string, DealStageRow>();
   for (const l of leads) {
     const a = assignments[l.id];
     const tier: TierKey = tierOf.get(l.id) ?? a?.tier ?? "none";
@@ -121,6 +136,14 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     const conv = l.converted === true;
     const r = rowOf(key);
     bump(tiers.get(tier)!, conv); bump(r, conv); bump(r.byTier[tier], conv);
+    if (conv) {
+      const stage = l.deal?.stage ?? (l.deal ? "No stage" : "No deal data");
+      const outcome = l.deal ? dealOutcome(l.deal.stage) : "open";
+      const value = outcome === "won" ? realAmount(l.deal?.amount) : 0;
+      const s = stages.get(stage) ?? { stage, outcome, deals: 0, value: 0 };
+      s.deals++; s.value += value; stages.set(stage, s);
+      if (outcome === "won") { r.won++; r.wonValue += value; } else if (outcome === "lost") r.lost++;
+    }
     const tags = parseLeadForm(l).services;
     const real = SERVICES.filter((s): s is Exclude<ServiceKey, "other"> => s !== "other");
     const svc = new Set<ServiceKey>(tags.includes("all") ? real : tags.filter((t): t is Exclude<ServiceTag, "all"> => t !== "all"));
@@ -146,6 +169,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     finish(r);
     for (const c of Object.values(r.byTier)) finish(c);
     for (const c of Object.values(r.byService)) finish(c);
+    r.wonValue = Math.round(r.wonValue);
     r.avgMinToFirstCall = r.called ? Math.round(_min / r.called) : null;
     // Missed leads were reassigned away, so they are no longer in "assigned": count them in the denominator.
     const slaBase = r.assigned + r.misses;
@@ -163,8 +187,9 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   return {
     month, from: b.from, to: b.to, generatedAt: deps.clock.now().toISOString(), source, capped, conversionAvailable, totalLeads: leads.length,
     tiers: tierList, tierFlag, allocationEnabled: cfg.enabled, reps: rows, minLeads: MIN_LEADS,
+    dealStages: [...stages.values()].map((s) => ({ ...s, value: Math.round(s.value) })).sort((x, y) => y.deals - x.deals),
     hints: {
-      deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : "Deals = Zoho leads marked converted. Won deals and amounts are not on the lead, so they are not shown.",
+      deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : "Deals = Zoho leads marked converted. Won = the Deal reached Project In Progress, Project Completed, Deal Complete or Commercials Accepted. Won value adds the Deal amounts; amounts of 1 or less are placeholders and are left out.",
       calls: anyCall || !cfg.enabled ? null : "No calls logged yet for these leads (allocation or dialer). Speed and SLA show once reps call from Sales OS.",
       tiers: tierList[3]!.leads === leads.length && leads.length ? "No lead in this month has a research tier yet." : null,
     },
@@ -222,6 +247,9 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
     // Same rule as the "Untouched 7+ days" link (leads route: to=<IST day 7 days ago> -> createdBefore = end of that IST day), so count and list match.
     const day7 = new Date(nowMs - 7 * DAY_MS + 5.5 * 3_600_000).toISOString().slice(0, 10);
     const olderCutoff = Date.parse(`${day7}T00:00:00+05:30`) + DAY_MS;
+    // Owner / status changes saved only in Sales OS (Zoho read-only) count like the Leads list shows them.
+    const patches = await deps.crm.leadPatchSnapshot?.();
+    const excluded = new Set(deps.config.enrichment.excludedStatuses);
     let cursor: string | null = "0";
     let seen = 0;
     while (cursor !== null && seen < 50_000) {
@@ -231,7 +259,11 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
       });
       seen += r.items.length;
       cursor = r.nextCursor;
-      for (const l of r.items) {
+      const items = deps.crm.applyLeadPatches && patches?.size ? await deps.crm.applyLeadPatches(r.items, patches) : r.items;
+      for (const l of items) {
+        // A status changed locally to Dead / Lost / Junk leaves the open count, as in the Leads list.
+        const st0 = l.rawStatus ?? l.legacyStatus ?? null;
+        if (patches?.has(l.id) && st0 !== null && excluded.has(st0)) continue;
         const owner = cfg.reps.find((x) => x.zohoUserId && x.zohoUserId === l.ownerId)?.key ?? l.ownerId ?? "unassigned";
         let row = byOwner.get(owner);
         if (!row) {

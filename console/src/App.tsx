@@ -59,7 +59,7 @@ interface NavItem { path: string; label: string; roles: Role[]; icon: typeof Inb
 const NAV: NavItem[] = [
   { path: "/today", label: "Today", roles: ["salesperson", "manager", "ops_admin"], icon: CalendarCheck },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
-  { path: "/overview", label: "Reports", roles: ["salesperson", "manager", "ops_admin"], icon: Home },
+  { path: "/overview", label: "Reports", roles: ["manager", "ops_admin"], icon: Home },
   { path: "/held", label: "Held leads", roles: ["salesperson", "manager", "ops_admin"], icon: PauseCircle },
   { path: "/calls", label: "My calls", roles: ["salesperson", "manager", "ops_admin"], icon: PhoneCall },
   { path: "/queue", label: "My Queue", roles: ["manager", "ops_admin"], icon: ListTodo },
