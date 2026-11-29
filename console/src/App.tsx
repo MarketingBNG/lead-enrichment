@@ -121,7 +121,7 @@ export function App() {
   if (me === null) {
     return meError
       ? <main className="mx-auto max-w-xl p-4">
-          <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error("Your Google account's domain isn't allowed.") : meError} />
+          <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error((meError.body as { message?: string } | null)?.message ?? "Your Google account's domain isn't allowed.") : meError} />
           <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>
         </main>
       : <ShellSkeleton label="Redirecting to sign-in" />;
