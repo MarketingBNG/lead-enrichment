@@ -42,3 +42,23 @@ describe("AC3 pre-call brief", () => {
     expect((await h.api("rep_2", "GET", `/api/briefs/lead/${lead.id}`)).statusCode).toBe(403);
   });
 });
+
+describe("bug 17: brief refresh is limited", () => {
+  it("a second refresh within the cooldown serves the cached brief; the per-user daily cap returns 429", async () => {
+    const h = acceptance();
+    await deliver(h, h.clay(clayRow()));
+    const lead = [...h.crm.leads.values()][0]!;
+    const url = `/api/briefs/lead/${lead.id}?refresh=1`;
+    const llmBefore = h.llm.calls.filter((c) => c.task === "brief").length;
+    expect((await h.api(lead.ownerId!, "GET", url)).statusCode).toBe(200);
+    const afterFirst = h.llm.calls.filter((c) => c.task === "brief").length;
+    expect(afterFirst).toBeGreaterThan(llmBefore);
+    expect((await h.api(lead.ownerId!, "GET", url)).statusCode).toBe(200);
+    expect(h.llm.calls.filter((c) => c.task === "brief").length).toBe(afterFirst); // cooldown: no new AI call
+    const { BRIEF_REFRESH_DAILY_CAP } = await import("../../src/http/routes/briefs.js");
+    await h.deps.stores.kv.set(`briefrefresh:rec:lead:${lead.id}`, "0");
+    const day = h.deps.clock.now().toISOString().slice(0, 10);
+    await h.deps.stores.kv.set(`briefrefresh:user:${lead.ownerId}:${day}`, String(BRIEF_REFRESH_DAILY_CAP));
+    expect((await h.api(lead.ownerId!, "GET", url)).statusCode).toBe(429);
+  });
+});

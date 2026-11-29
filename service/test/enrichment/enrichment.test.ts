@@ -196,3 +196,23 @@ describe("Zoho stays read-only", () => {
     expect(await t.deps.stores.enrichment.creditsUsed(DAY)).toEqual([]);
   });
 });
+
+import { isUnchargedFailure } from "../../src/enrichment/handler.js";
+
+describe("uncharged failures are retryable (bug 3)", () => {
+  it("matches provider refusals by status, not by digits inside ids", () => {
+    expect(isUnchargedFailure(new Error("apollo match 401: unauthorized"))).toBe(true);
+    expect(isUnchargedFailure(new Error("HTTP 402 payment required"))).toBe(true);
+    expect(isUnchargedFailure(Object.assign(new Error("x"), { httpStatus: 403 }))).toBe(true);
+    expect(isUnchargedFailure(new TransientError("apollo 500", undefined, 500))).toBe(false);
+    expect(isUnchargedFailure(new Error("apollo match 500: person id 5a401b7c not found"))).toBe(false);
+    expect(isUnchargedFailure(new Error("request 40123 timed out"))).toBe(false);
+  });
+  it("a 401 failure does not block the lead for refreshDays; a charged failure still does", async () => {
+    const { recentlyAttempted, UNCHARGED_PREFIX } = await import("../../src/enrichment/orchestrator.js");
+    const now = new Date("2026-11-10T12:00:00Z");
+    const row = (error: string) => [{ status: "failed", requestedAt: "2026-11-10T09:00:00Z", completedAt: "2026-11-10T09:00:05Z", error }] as never;
+    expect(recentlyAttempted(row(UNCHARGED_PREFIX + "apollo match 401"), now, 90)).toBe(false);
+    expect(recentlyAttempted(row("apollo match 500: boom"), now, 90)).toBe(true);
+  });
+});

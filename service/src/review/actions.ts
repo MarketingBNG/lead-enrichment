@@ -90,6 +90,10 @@ async function precheck(deps: Deps, item: ReviewItem, d: ReviewDecision): Promis
       if (open.length || typeof owner !== "string" || !owner.trim()) {
         throw new ReviewValidationError("handover needs every checklist item done and a receiving owner", { openItems: open, receivingOwnerId: owner ?? null });
       }
+      // The receiving owner must be a real, active CRM user (a typo or deactivated id would strand the deal).
+      if (!(await deps.crm.listUsers()).some((u) => u.id === owner.trim() && u.active !== false)) {
+        throw new ReviewValidationError("receivingOwnerId is not an active CRM user", { receivingOwnerId: owner });
+      }
       // A stale item must not force a stage change: the deal must still be won right now.
       const oppId = HandoverPayload.parse(item.payload).opportunityId;
       const opp = await deps.crm.getOpportunity(oppId);
@@ -355,7 +359,7 @@ async function approveStage(deps: Deps, item: ReviewItem, e: Record<string, unkn
 // ---------------------------------------------------------------- handover
 async function approveHandover(deps: Deps, item: ReviewItem, e: Record<string, unknown>, by: string): Promise<unknown> {
   const oppId = HandoverPayload.parse(item.payload).opportunityId;
-  const receivingOwnerId = String(e.receivingOwnerId ?? item.payload.receivingOwnerId);
+  const receivingOwnerId = String(e.receivingOwnerId ?? item.payload.receivingOwnerId).trim();
   const ctx = humanCtx(by, "review:handover", `handover approved (review ${item.id})`);
   await updateOpportunityAudited(deps, oppId, { handoverStatus: "confirmed", handoverOwnerId: receivingOwnerId }, ctx);
   const opp = await transitionStageAudited(deps, oppId, "delivery_in_progress", {}, ctx);

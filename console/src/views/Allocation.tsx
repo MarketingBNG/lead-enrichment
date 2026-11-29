@@ -309,8 +309,8 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
           })}</TableBody>
         </Table>
         <AddRep onAdd={(name) => {
-          const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "");
-          if (!key) return false;
+          const key = name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+          if (!key) { toast({ title: "Use a name with at least one English letter or number", description: name }); return false; }
           if (draft.reps.some((x) => x.key === key || x.name.toLowerCase() === name.toLowerCase())) { toast({ title: "Already in the list", description: name }); return false; }
           upd((d) => { d.reps.push({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 } }); });
           return true;

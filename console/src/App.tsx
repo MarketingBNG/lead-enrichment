@@ -60,7 +60,7 @@ const NAV: NavItem[] = [
   { path: "/today", label: "Today", roles: ["salesperson", "manager", "ops_admin"], icon: CalendarCheck },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
   { path: "/overview", label: "Reports", roles: ["manager", "ops_admin"], icon: Home },
-  { path: "/held", label: "Held leads", roles: ["salesperson", "manager", "ops_admin"], icon: PauseCircle },
+  { path: "/held", label: "Held leads", roles: ["manager", "ops_admin"], icon: PauseCircle },
   { path: "/calls", label: "My calls", roles: ["salesperson", "manager", "ops_admin"], icon: PhoneCall },
   { path: "/queue", label: "My Queue", roles: ["manager", "ops_admin"], icon: ListTodo },
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
@@ -131,7 +131,8 @@ export function App() {
 
   let page: JSX.Element;
   switch (section) {
-    case "overview": page = <OverviewPage me={me} />; break;
+    case "overview":
+      page = allowed(["manager", "ops_admin"]) ? <OverviewPage me={me} /> : <Forbidden />; break;
     case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
     case "today": page = me.role === "salesperson" ? <TodayPage /> : <ManagerTodayPage />; break;
     case "queue": page = <QueuePage />; break;
@@ -140,7 +141,8 @@ export function App() {
       page = allowed(["manager", "ops_admin"]) ? <AllocationPage /> : <Forbidden />; break;
     case "sales-report":
       page = allowed(["manager", "ops_admin"]) ? <SalesReportPage /> : <Forbidden />; break;
-    case "held": page = <HeldPage />; break;
+    case "held":
+      page = allowed(["manager", "ops_admin"]) ? <HeldPage /> : <Forbidden />; break;
     case "reviews": page = <ReviewsPage me={me} route={route} />; break;
     case "brief": page = <BriefPage type={route.path[1] ?? ""} id={route.path[2] ?? ""} />; break;
     case "manager":

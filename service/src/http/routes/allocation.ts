@@ -18,7 +18,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
-import { isOpen, openCounts, slaAction, speedReport, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { isOpen, openCounts, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
@@ -38,6 +38,7 @@ const by = (req: FastifyRequest) => { const u = user(req); return u.name ?? u.em
 function validConfig(c: unknown): c is AllocConfig {
   const x = c as AllocConfig;
   if (!x || !Array.isArray(x.reps) || !Array.isArray(x.rows)) return false;
+  if (x.workHours !== undefined && !validWorkHours(x.workHours)) return false;
   const keys = new Set(x.reps.map((r) => r.key));
   return x.reps.every((r) => typeof r.key === "string" && r.key && typeof r.name === "string" && STATUSES.includes(r.status) && TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0))
     && x.rows.every((r) => typeof r.id === "string" && Array.isArray(r.reps) && r.reps.every((k) => keys.has(k)) && r.tiers.every((t) => TIERS.includes(t))
@@ -48,11 +49,19 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
   const mgr = { preHandler: requireRole("manager", "ops_admin") };
 
+  /** Once Sales OS has allocated a lead to a rep, only that rep (or a manager / ops admin) may call it or set its outcome: the Zoho owner alone may not. */
+  async function onlyAllocatedRep(req: FastifyRequest, leadId: string, key: string | null): Promise<void> {
+    const u = user(req);
+    if (u.role === "manager" || u.role === "ops_admin") return;
+    const a = (await loadAll(deps))[leadId];
+    if (a?.rep && key !== a.rep) throw new HttpError(403, "forbidden", { message: "This lead is allocated to another rep." });
+  }
+
   api.get("/allocation/config", mgr, async () => loadConfig(deps));
   api.put<{ Body: AllocConfig }>("/allocation/config", mgr, async (req) => {
     const cur = await loadConfig(deps);
-    const next = { ...req.body, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
-    if (!validConfig(next)) throw new HttpError(400, "invalid_config", { message: "Every row needs known reps, tiers A/B/C and reassign time ≥ first-call time; every rep needs a status and limits." });
+    const next = { ...req.body, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
+    if (!validConfig(next)) throw new HttpError(400, "invalid_config", { message: "Working hours need days 0-6 and an end hour after the start hour. Every row needs known reps, tiers A/B/C and reassign time ≥ first-call time; every rep needs a status and limits." });
     await saveConfig(deps, next);
     return next;
   });
@@ -78,7 +87,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return {
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
         atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]) })),
-      atRisk: list.filter((a) => isOpen(a) && (slaAction(a, now) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      atRisk: list.filter((a) => isOpen(a) && (slaAction(a, now, cfg.workHours) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       managerQueue: list.filter((a) => !a.rep && !a.closed),
       open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
@@ -117,6 +126,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const cfg = await loadConfig(deps);
     const u = user(req);
     const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    await onlyAllocatedRep(req, req.params.id, key);
     const r = await startCall(deps, req.params.id, key);
     if (r.status === "outcome_pending") return reply.code(409).send({ ...r, message: "Pick the outcome of your last call first." });
     return r;
@@ -125,6 +135,9 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Params: { id: string }; Body: { outcome: CallOutcome; callbackAt?: string } }>("/allocation/lead/:id/outcome", async (req) => {
     if (!OUTCOMES.includes(req.body?.outcome)) throw new HttpError(400, "invalid_outcome");
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const cfg = await loadConfig(deps);
+    const u = user(req);
+    await onlyAllocatedRep(req, req.params.id, repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) }));
     return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt).catch(fail);
   });
 

@@ -6,15 +6,17 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, isOpen, leadTypeOf, openCounts, pickRep, rowFor, slaAction, timers,
+  defaultAllocConfig, isOpen, leadTypeOf, normalizeDialNumber, openCounts, pickRep, rowFor, slaAction, timers,
   type AllocConfig, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
-import { isExcluded } from "../enrichment/orchestrator.js";
+import { rawZohoStatus } from "../enrichment/normalize.js";
+import { mirrorReady } from "./lead-mirror.js";
 import { removedUsers } from "../http/auth.js";
 import type { GateResult } from "../core/gate.js";
-import type { ResearchRecord } from "../ports/index.js";
+import type { ListedLead, ResearchRecord } from "../ports/index.js";
+import type { Lead } from "../schemas/canonical.js";
 
 const CFG_KEY = "alloc:config";
 const ALL_KEY = "alloc:assignments";
@@ -52,6 +54,21 @@ const WHY: Record<string, string> = { inactive: "inactive", leave: "on leave", m
 /** Notifications are queued inside the lock and sent after it is released and the state is saved, so a stalled webhook never blocks Call / Outcome. */
 interface Note { repKey: string | null; msg: string; leadId: string }
 const NOTIFY_WAIT_MS = 5_000;
+/** How often the fallback (mirror not ready) may read the open leads live from Zoho. */
+const LIVE_CHECK_EVERY_MS = 15 * 60_000;
+const lastLiveCheck = new WeakMap<object, number>();
+/** Leads that looked deleted in the last sweep: closed only when they still look deleted in the next one. */
+const missingOnce = new WeakMap<object, Set<string>>();
+
+/**
+ * Closed in Zoho = converted, or a status in enrichment.excludedStatuses (Junk, Lost, Looking For Job, Dead Lead).
+ * includedStatuses only scopes research/enrichment: a lead a rep moved to Contacted / Pre-Qualified is still open.
+ */
+export function closedInCrm(deps: Pick<Deps, "config">, lead: Lead | ListedLead): boolean {
+  if (lead.converted) return true;
+  const raw = rawZohoStatus(lead, deps.config.zoho);
+  return raw !== undefined && deps.config.enrichment.excludedStatuses.includes(raw);
+}
 async function flush(deps: Deps, cfg: AllocConfig, q: Note[]) {
   await Promise.all(q.map(async ({ repKey, msg, leadId }) => {
     const link = `${deps.env.CONSOLE_BASE_URL}/leads?lead=${encodeURIComponent(leadId)}`;
@@ -80,14 +97,13 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   if (a.closed || a.firstCallAt) return;
   const row = rowFor(cfg, tier, a.leadType);
   if (!row || row.id === a.rowId) return;
-  const counts = openCounts(Object.values(all));
-  if (a.rep) { const c = counts[a.rep]?.[from]; if (c) counts[a.rep]![from] = c - 1; }
+  const counts = openCounts(Object.values(all).filter((x) => x !== a)); // every OTHER open lead under its own tier
   const now = deps.clock.now();
   const r = a.rep ? cfg.reps.find((x) => x.key === a.rep) : undefined;
   const lim = r?.limits[tier] ?? 0;
   const keep = !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
   const pick = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy);
-  a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now)); a.warned = {};
+  a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
   a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), rowId: row.id, skipped: pick.skipped, reason: `tier ${from} → ${tier}` }));
   if (pick.rep) q.push({ repKey: pick.rep, msg: `Tier ${tier} lead moved to you: ${a.leadName} (was Tier ${from}). Call within ${row.firstCallMin ? `${row.firstCallMin} min` : "today"}.`, leadId: a.leadId });
   else q.push({ repKey: null, msg: `Tier ${tier} lead ${a.leadName} has nobody free in "${row.label}". Assign it in Allocation.`, leadId: a.leadId });
@@ -98,7 +114,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const tier = tierOfPriority(gate.priority ?? null) as Tier | null;
   if (!tier) return null;
   const lead = await deps.crm.getLead(leadId).catch(() => null);
-  if (!lead || isExcluded(deps, lead)) return null; // converted / Junk / Lost in Zoho: nothing to call
+  if (!lead || closedInCrm(deps, lead)) return null; // converted / Junk / Lost in Zoho: nothing to call
   const q: Note[] = [];
   let cfgOut: AllocConfig | null = null;
   const result = await locked(async () => {
@@ -111,6 +127,24 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       if (cur.tier !== tier) { applyTier(deps, pcfg, all, cur, tier, gate.tierReason, q); await saveAll(deps, all); }
       return cur;
     }
+    if (cur && cur.closedReason === "not_ready") {
+      // The lead left Ready and came back: re-open the same row (calls, first call, misses and overrides are kept).
+      const others = openCounts(Object.values(all).filter((x) => x !== cur));
+      const row = rowFor(cfg, tier, cur.leadType);
+      cur.closed = false; delete cur.closedReason; delete cur.formOnly;
+      cur.tier = tier; if (gate.tierReason) cur.tierReason = gate.tierReason; if (formOnly) cur.formOnly = true;
+      cur.log.push(ev(deps, { kind: "reopened", detail: "Ready again" }));
+      if (!cur.firstCallAt) {
+        const pick = row ? pickRep(pcfg, row, tier, others, cur.missedBy) : { rep: null, skipped: [] };
+        const now = deps.clock.now();
+        cur.rowId = row?.id ?? null; cur.rep = pick.rep; delete cur.zohoOwnerSynced; cur.assignedAt = now.toISOString(); Object.assign(cur, timers(row, now, cfg.workHours)); cur.warned = {};
+        cur.log.push(ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped }));
+        if (pick.rep) q.push({ repKey: pick.rep, leadId, msg: `Tier ${tier} lead ready again: ${cur.leadName}${cur.company ? `, ${cur.company}` : ""}. Call within ${row?.firstCallMin ? `${row.firstCallMin} min` : "today"}.` });
+        else q.push({ repKey: null, leadId, msg: `Tier ${tier} lead ${cur.leadName} has nobody free in "${row?.label ?? "no row"}". Assign it in Allocation.` });
+      }
+      await saveAll(deps, all);
+      return cur;
+    }
     const form = parseLeadForm(lead);
     const type = leadTypeOf({ tier, source: lead.leadSource ?? form.source, services: form.services, text: `${lead.servicesRequired ?? ""} ${lead.description ?? ""} ${form.services.join(" ")}` });
     const row = rowFor(cfg, tier, type);
@@ -121,7 +155,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       leadId, leadName: [lead.firstName, lead.lastName].filter(Boolean).join(" "), ...(lead.company ? { company: lead.company } : {}),
       tier, ...(gate.tierReason ? { tierReason: gate.tierReason } : {}), ...(formOnly ? { formOnly: true } : {}), leadType: type, rowId: row?.id ?? null, rep: pick.rep,
       ...((lead as { createdAt?: string }).createdAt ? { createdAt: (lead as { createdAt?: string }).createdAt } : {}),
-      assignedAt: now.toISOString(), ...timers(row, now), missedBy: [], warned: {}, overrides: 0, calls: [],
+      assignedAt: now.toISOString(), ...timers(row, now, cfg.workHours), missedBy: [], warned: {}, overrides: 0, calls: [],
       log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped })],
     };
     if (cur) a.log = [...cur.log, ...a.log];
@@ -138,6 +172,53 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   });
   if (cfgOut && q.length) await flush(deps, cfgOut, q);
   return result;
+}
+
+/**
+ * Open leads that are closed in Zoho (id -> log text). Reads the lead mirror (one batched query per 50 leads, no Zoho calls).
+ * A lead missing from the mirror may be deleted or merged in Zoho: it is confirmed with one live read (null, not an error) and
+ * closed only when it looks gone in two sweeps in a row. When the mirror is not ready, open leads are read live, at most every
+ * 15 minutes. A failed read never closes anything.
+ */
+async function crmClosedIds(deps: Deps, openIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!openIds.length) return out;
+  const gone = new Set<string>();
+  const seen = missingOnce.get(deps.stores) ?? new Set<string>();
+  const nowMs = deps.clock.now().getTime();
+  let useMirror = false;
+  try { useMirror = !!deps.stores.leadMirror && await mirrorReady(deps); } catch { useMirror = false; }
+  let checked = false;
+  if (useMirror) {
+    checked = true;
+    try {
+      const byId = new Map<string, ListedLead>();
+      for (let i = 0; i < openIds.length; i += 50) {
+        const r = await deps.stores.leadMirror!.query({ ids: openIds.slice(i, i + 50), limit: 50 });
+        for (const l of r.items) byId.set(l.id, l);
+      }
+      for (const id of openIds) {
+        const l = byId.get(id);
+        if (!l) { try { if ((await deps.crm.getLead(id)) === null) gone.add(id); } catch { /* read failed: unknown, leave it open */ } }
+        else if (closedInCrm(deps, l)) out.set(id, "lead closed in CRM (converted, junk or lost)");
+      }
+    } catch (e) { deps.log.warn({ err: (e as Error).message }, "allocation: mirror check failed, leaving open leads as they are"); }
+  } else if (nowMs - (lastLiveCheck.get(deps.stores) ?? 0) >= LIVE_CHECK_EVERY_MS) {
+    checked = true;
+    lastLiveCheck.set(deps.stores, nowMs);
+    let failed = 0;
+    for (let i = 0; i < openIds.length; i += 10) {
+      await Promise.all(openIds.slice(i, i + 10).map(async (id) => {
+        try { const l = await deps.crm.getLead(id); if (l === null) gone.add(id); else if (closedInCrm(deps, l)) out.set(id, "lead closed in CRM (converted, junk or lost)"); } catch { failed++; }
+      }));
+    }
+    if (failed) deps.log.warn({ failed }, "allocation: some open leads could not be read from the CRM; left open");
+  }
+  if (!checked) return out; // throttled: nothing new learned, pending marks stay as they are
+  const next = new Set<string>();
+  for (const id of gone) { if (seen.has(id)) out.set(id, "lead deleted or merged in CRM"); else next.add(id); }
+  missingOnce.set(deps.stores, next);
+  return out;
 }
 
 /** Every minute: auto-assign new Ready leads, warn at 50% / 80%, reassign at the reassign time. */
@@ -162,13 +243,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   // Open assignments follow the lead: new tier is applied, and a lead that is no longer Ready leaves the queue.
   const openIds = Object.values(await loadAll(deps)).filter((a) => !a.closed).map((a) => a.leadId);
   const states = new Map<string, ReturnType<typeof effective>>();
-  // Zoho state of the open leads (read-only): converted, Junk, Lost etc. leave the queue. A failed read is not a reason to close.
-  const closedInCrm = new Set<string>();
-  for (let i = 0; i < openIds.length; i += 10) {
-    await Promise.all(openIds.slice(i, i + 10).map(async (id) => {
-      try { const l = await deps.crm.getLead(id); if (l && isExcluded(deps, l)) closedInCrm.add(id); } catch { /* unknown: leave it open */ }
-    }));
-  }
+  const closedInCrmIds = await crmClosedIds(deps, openIds);
   for (let i = 0; i < openIds.length; i += 200) for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(openIds.slice(i, i + 200)))) states.set(id, effective(rows));
   const q: Note[] = [];
   const pcfg = await pickable(deps, cfg);
@@ -177,7 +252,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
-      if (closedInCrm.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: "lead closed in CRM (converted, junk or lost)" })); continue; }
+      if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); continue; }
       if (!states.has(a.leadId)) continue;
       const g = states.get(a.leadId)?.gate;
       if (g?.outcome !== "pass") { a.closed = true; a.closedReason = "not_ready"; a.log.push(ev(deps, { kind: "tier_change", detail: "no longer Ready", ...(g?.reasons?.length ? { reason: g.reasons.join(", ") } : {}) })); continue; }
@@ -187,7 +262,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     }
     const counts = openCounts(Object.values(all));
     for (const a of Object.values(all)) {
-      const act = slaAction(a, now);
+      const act = slaAction(a, now, cfg.workHours);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).` }); out.warned++; }
       else if (act === "reassign") {
@@ -197,7 +272,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         counts[missed] && counts[missed]![a.tier]--;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy) : { rep: null, skipped: [] };
-        a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now)); a.warned = {};
+        a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
         a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
         if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.` }); }
         else q.push({ repKey: null, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.` });
@@ -222,7 +297,7 @@ export async function overrideAssignment(deps: Deps, leadId: string, rep: string
     const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
     a.log.push(ev(deps, { kind: "override", rep, by, reason, detail: `${repName(cfg, a.rep)} → ${repName(cfg, rep)}` }));
     a.rep = rep; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {}; a.closed = false; delete a.closedReason;
-    if (!a.firstCallAt) Object.assign(a, timers(row, now));
+    if (!a.firstCallAt) Object.assign(a, timers(row, now, cfg.workHours));
     await saveAll(deps, all);
     cfgOut = cfg;
     return a;
@@ -241,7 +316,7 @@ export function repKeyFor(cfg: AllocConfig, u: { email?: string; zohoUserId?: st
 /** A rep starts a call from the console. Refused while another call still needs its outcome. */
 export async function startCall(deps: Deps, leadId: string, rep: string | null): Promise<{ status: "ok" | "outcome_pending" | "no_phone"; pendingLeadId?: string; dialUrl: string | null; callId?: string }> {
   const lead = await deps.crm.getLead(leadId).catch(() => null);
-  const phone = lead?.phone?.replace(/[^\d+]/g, "") ?? "";
+  const phone = normalizeDialNumber(lead?.phone);
   return locked(async () => {
     const all = await loadAll(deps);
     if (rep) {

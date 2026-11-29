@@ -102,3 +102,24 @@ describe("#24 re-research keeps a manager's review", () => {
     expect(done[0]!.gate?.outcome).toBe("pass");
   });
 });
+
+describe("bug 4: a manager's rejection survives re-research", () => {
+  it("a forced re-research that passes still ends as hold, and is not enriched", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "on_demand" });
+    await t.drain();
+    const first = (await t.deps.stores.research.forLead("L1"))[0]!;
+    expect(first.gate?.outcome).toBe("pass");
+    const review = { decision: "reject" as const, by: "Mgr", at: "2026-03-02T00:00:00.000Z", heldFor: ["manager_rejected"] };
+    await t.deps.stores.research.setGate(first.id, { ...first.gate!, outcome: "hold", review });
+    t.clock.set(new Date(Date.parse("2026-03-04T05:30:00.000Z")));
+    await evaluateLead(t.deps, "L1", { reason: "on_demand", force: true, noEnrich: false });
+    await t.drain();
+    const done = (await t.deps.stores.research.forLead("L1")).filter((r) => r.status === "done");
+    expect(done.length).toBe(2);
+    expect(done[0]!.gate?.outcome).toBe("hold");
+    expect(done[0]!.gate?.review).toMatchObject({ decision: "reject", by: "Mgr" });
+    expect(done[0]!.gate?.reasons).toContain("manager_rejected");
+  });
+});

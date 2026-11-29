@@ -3,6 +3,7 @@
  * for the research prompt. Small company sites often do not appear in web search, so research would wrongly say
  * "company not found". Free: plain HTTP GETs, no AI search. Public hostnames only; junk/placeholder domains skipped.
  */
+import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { isPlatformDomain } from "../core/gate.js";
 
@@ -48,25 +49,65 @@ export function subpageLinks(html: string, base: URL): string[] {
   return out;
 }
 
-async function getPage(f: typeof fetch, url: string, timeoutMs: number): Promise<{ url: string; html: string } | null> {
+export type HostLookup = (host: string) => Promise<string[]>;
+const defaultLookup: HostLookup = async (host) => (await dnsLookup(host, { all: true })).map((a) => a.address);
+const MAX_REDIRECTS = 3;
+
+/** True for loopback, private, link-local (incl. cloud metadata 169.254.x), CGNAT, multicast, unspecified and IPv6 unique-local/link-local addresses. */
+export function isPrivateIp(ip: string): boolean {
+  const v = ip.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0]!;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
+  if (mapped) return isPrivateIp(mapped[1]!);
+  if (isIP(v) === 4) {
+    const [a, b] = v.split(".").map(Number) as [number, number];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  if (isIP(v) === 6) return v === "::" || v === "::1" || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || /^ff/.test(v);
+  return true; // not an IP at all: treat as unsafe
+}
+
+/** Throws unless the URL is plain http(s) on port 80/443 to a dotted public hostname whose every DNS answer is a public address. */
+export async function assertPublicUrl(raw: string, lookup: HostLookup = defaultLookup): Promise<URL> {
+  const u = new URL(raw);
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("blocked: protocol");
+  if (u.port && u.port !== "80" && u.port !== "443") throw new Error("blocked: port");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host)) { if (isPrivateIp(host)) throw new Error("blocked: private address"); return u; }
+  if (!host.includes(".") || /(^|\.)(localhost|local|internal|lan|home|corp|intranet)$/i.test(host)) throw new Error("blocked: internal hostname");
+  const addrs = await lookup(host);
+  if (addrs.length === 0 || addrs.some(isPrivateIp)) throw new Error("blocked: resolves to a private address");
+  return u;
+}
+
+async function getPage(f: typeof fetch, url: string, timeoutMs: number, lookup: HostLookup): Promise<{ url: string; html: string } | null> {
   try {
-    const res = await f(url, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; LeadResearch/1.0)", accept: "text/html" } });
-    if (!res.ok || !/html/i.test(res.headers.get("content-type") ?? "html")) return null;
-    const finalHost = new URL(res.url || url).hostname;
-    if (isIP(finalHost) || /^localhost$/i.test(finalHost)) return null;
-    const html = (await res.text()).slice(0, MAX_BYTES);
-    return { url: res.url || url, html };
+    let cur = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      await assertPublicUrl(cur, lookup); // checked before every request, including each redirect hop
+      const res = await f(cur, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; LeadResearch/1.0)", accept: "text/html" } });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) return null;
+        cur = new URL(loc, cur).toString();
+        continue;
+      }
+      if (!res.ok || !/html/i.test(res.headers.get("content-type") ?? "html")) return null;
+      const html = (await res.text()).slice(0, MAX_BYTES);
+      return { url: cur, html };
+    }
+    return null;
   } catch { return null; }
 }
 
-export async function readCompanySite(f: typeof fetch | undefined, domain: string | undefined, timeoutMs = 12_000): Promise<SitePages[]> {
+export async function readCompanySite(f: typeof fetch | undefined, domain: string | undefined, timeoutMs = 12_000, lookup: HostLookup = defaultLookup): Promise<SitePages[]> {
   if (!f || !siteWorthOpening(domain)) return [];
-  const home = (await getPage(f, `https://${domain}`, timeoutMs)) ?? (await getPage(f, `http://${domain}`, timeoutMs));
+  const home = (await getPage(f, `https://${domain}`, timeoutMs, lookup)) ?? (await getPage(f, `http://${domain}`, timeoutMs, lookup));
   if (!home) return [];
   const first = htmlToText(home.html);
   if (first.text.length < 40) return [];
   const pages: SitePages[] = [{ url: home.url, title: first.title, text: first.text.slice(0, PAGE_CHARS) }];
-  const subs = await Promise.all(subpageLinks(home.html, new URL(home.url)).map((u) => getPage(f, u, timeoutMs)));
+  const subs = await Promise.all(subpageLinks(home.html, new URL(home.url)).map((u) => getPage(f, u, timeoutMs, lookup)));
   for (const s of subs) {
     if (!s) continue;
     const t = htmlToText(s.html);

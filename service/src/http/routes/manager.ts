@@ -2,7 +2,8 @@
 import type { FastifyInstance } from "fastify";
 import { computeLeadSummary, computeOverview, recordKey } from "../../core/index.js";
 import { mirrorReady } from "../../services/lead-mirror.js";
-import type { CrmPort } from "../../ports/index.js";
+import type { CrmPort, ListLeadsResult } from "../../ports/index.js";
+import type { Deps } from "../../deps.js";
 import type { Lead, NextAction, Opportunity, RecordRef } from "../../schemas/canonical.js";
 import { requireRole } from "../auth.js";
 import type { RouteCtx } from "../types.js";
@@ -18,6 +19,35 @@ export interface ManagedRecordsSource {
 
 export function hasManagedRecords(crm: CrmPort): crm is CrmPort & ManagedRecordsSource {
   return typeof (crm as Partial<ManagedRecordsSource>).listManagedRecords === "function";
+}
+
+/**
+ * Lead counts per (status, owner, converted) for the Manager page. The mirror's grouped query ignores owner/status changes saved
+ * only in Sales OS (Zoho read-only), so when such local patches exist the rows are tallied from patched leads, like the Leads list.
+ */
+export async function leadCountRows(deps: Deps): Promise<{ status: string | null; ownerId: string | null; converted: boolean; n: number }[]> {
+  const mirror = deps.stores.leadMirror!;
+  const patches = await deps.crm.leadPatchSnapshot?.();
+  if (!deps.crm.applyLeadPatches || !patches?.size) return mirror.statusOwnerCounts();
+  const tally = new Map<string, { status: string | null; ownerId: string | null; converted: boolean; n: number }>();
+  let cursor: string | null = "0";
+  let seen = 0;
+  while (cursor !== null && seen < 200_000) {
+    const r: ListLeadsResult = await mirror.query({ order: "created_asc", limit: 2000, cursor, omit: ["description", "servicesRequired", "clientCategory", "consent"] });
+    seen += r.items.length;
+    cursor = r.nextCursor;
+    for (const l of await deps.crm.applyLeadPatches(r.items, patches)) {
+      const status = l.rawStatus ?? l.legacyStatus ?? null;
+      const ownerId = l.ownerId ?? null;
+      const converted = l.converted === true;
+      const k = JSON.stringify([status, ownerId, converted]);
+      const e = tally.get(k) ?? { status, ownerId, converted, n: 0 };
+      e.n++;
+      tally.set(k, e);
+    }
+  }
+  if (cursor !== null) return mirror.statusOwnerCounts(); // too big to tally: fall back to the cheap (unpatched) counts
+  return [...tally.values()];
 }
 
 export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
@@ -41,7 +71,7 @@ export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Real lead numbers from the lead mirror (Zoho leads). Without a ready mirror the page says so instead of showing zeros.
     if (deps.stores.leadMirror && (await mirrorReady(deps))) {
-      try { overview.leads = computeLeadSummary(await deps.stores.leadMirror.statusOwnerCounts(), deps.config.enrichment.excludedStatuses); }
+      try { overview.leads = computeLeadSummary(await leadCountRows(deps), deps.config.enrichment.excludedStatuses); }
       catch (e) { deps.log.warn({ err: String(e) }, "manager overview: lead summary failed"); }
     }
     // Owner ids on this page are Zoho user ids: send their names so the page never shows a bare id.

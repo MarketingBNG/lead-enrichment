@@ -31,12 +31,14 @@ export interface AllocRow {
   /** Equal turns among the reps (Tier C) instead of first-in-row. */
   roundRobin?: boolean;
 }
-export interface AllocConfig { version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean }
+/** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
+export interface WorkHours { days: number[]; startHour: number; endHour: number }
+export interface AllocConfig { version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean; workHours?: WorkHours }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "unknown_rep" | "missed" }
 export interface AllocEvent {
   at: string;
-  kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync";
+  kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync" | "reopened";
   rep?: string;
   rowId?: string;
   skipped?: Skip[];
@@ -58,6 +60,8 @@ export interface Assignment {
   rep: string | null;
   createdAt?: string;
   assignedAt: string;
+  /** When the SLA clock started: assignedAt, or the next working time when it was assigned outside working hours. */
+  slaStartAt?: string;
   slaDueAt: string;
   reassignAt: string;
   firstCallAt?: string;
@@ -81,7 +85,7 @@ const R = (key: string, name: string): Rep => ({ key, name, status: "active", li
 /** Defaults from the brief (CFO3 conversion report, Aug–Oct 2026). Editable from Ops; stored in Sales OS. */
 export function defaultAllocConfig(): AllocConfig {
   return {
-    version: 1, enabled: false, cursor: {}, // off until a manager fills in emails and switches it on
+    version: 1, enabled: false, cursor: {}, workHours: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 }, // Mon-Sat 10:00-19:00 IST // off until a manager fills in emails and switches it on
     reps: [R("sadhana", "Sadhana"), R("nafis", "Nafis Sir"), R("ravi", "Ravi"), R("prateek", "Prateek"), R("hardik", "Hardik"),
       R("kansingh", "KanSingh"), R("hemlata", "Hemlata"), R("madhu", "Madhu"), R("nikhil", "Nikhil")],
     rows: [
@@ -137,15 +141,83 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
   return { rep: null, skipped };
 }
 
-/** Same-day rows: due at 7 pm IST today (or tomorrow when assigned after 6 pm). */
-export function timers(row: AllocRow | null, now: Date): { slaDueAt: string; reassignAt: string } {
-  if (!row || (row.firstCallMin === 0 && row.reassignMin === 0)) {
-    const ist = new Date(now.getTime() + 5.5 * 3600_000);
-    const end = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 19, 0) - 5.5 * 3600_000;
-    const due = new Date(now.getTime() > end - 3600_000 ? end + 86_400_000 : end).toISOString();
-    return { slaDueAt: due, reassignAt: due };
+const IST_MS = 330 * 60_000, DAY_MS = 86_400_000, HOUR_MS = 3_600_000;
+/** Working hours are only applied when they make sense (at least one day, end after start); otherwise the clock runs around the clock. */
+export const validWorkHours = (h?: WorkHours | null): h is WorkHours =>
+  !!h && Array.isArray(h.days) && h.days.length > 0 && h.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+  && Number.isFinite(h.startHour) && Number.isFinite(h.endHour) && h.startHour >= 0 && h.endHour <= 24 && h.endHour > h.startHour;
+const istDayStart = (t: number) => Math.floor((t + IST_MS) / DAY_MS) * DAY_MS; // local-day start as a "local ms" value
+const dayWindow = (ds: number, h: WorkHours): [number, number] | null => (h.days.includes(new Date(ds).getUTCDay()) ? [ds + h.startHour * HOUR_MS, ds + h.endHour * HOUR_MS] : null);
+/** Earliest working instant at or after t (epoch ms). */
+export function nextWorkInstant(t: number, h: WorkHours): number {
+  const l = t + IST_MS;
+  let ds = istDayStart(t);
+  for (let i = 0; i < 9; i++, ds += DAY_MS) {
+    const w = dayWindow(ds, h);
+    if (!w) continue;
+    if (l < w[0]) return w[0] - IST_MS;
+    if (l < w[1]) return t;
   }
-  return { slaDueAt: new Date(now.getTime() + row.firstCallMin * 60_000).toISOString(), reassignAt: new Date(now.getTime() + row.reassignMin * 60_000).toISOString() };
+  return t;
+}
+const workEnd = (t: number, h: WorkHours) => istDayStart(t) + h.endHour * HOUR_MS - IST_MS; // end of the working day that contains t
+/** t plus `minutes` of working time. */
+export function addWorkMinutes(t: number, minutes: number, h: WorkHours): number {
+  let cur = nextWorkInstant(t, h), rem = minutes * 60_000;
+  for (let i = 0; i < 4000; i++) {
+    const we = workEnd(cur, h), avail = we - cur;
+    if (rem <= avail) return cur + rem;
+    rem -= avail; cur = nextWorkInstant(we, h);
+  }
+  return cur;
+}
+/** Working minutes between a and b (0 when b <= a). */
+export function workMinutesBetween(a: number, b: number, h: WorkHours): number {
+  let cur = nextWorkInstant(a, h), sum = 0;
+  for (let i = 0; i < 4000 && cur < b; i++) {
+    const we = workEnd(cur, h);
+    sum += Math.min(we, b) - cur;
+    cur = nextWorkInstant(we, h);
+  }
+  return sum / 60_000;
+}
+
+/**
+ * Call timers. With working hours (default Mon-Sat 10:00-19:00 IST) the clock only runs inside them: a lead assigned at night or
+ * on a Sunday starts its clock at the next opening. Same-day rows are due at the end of the working day (the next one when assigned
+ * in the last hour). Without working hours: wall-clock minutes; same-day rows are due at 7 pm IST.
+ */
+export function timers(row: AllocRow | null, now: Date, hours?: WorkHours | null): { slaStartAt: string; slaDueAt: string; reassignAt: string } {
+  const sameDay = !row || (row.firstCallMin === 0 && row.reassignMin === 0);
+  if (!validWorkHours(hours)) {
+    if (sameDay) {
+      const ist = new Date(now.getTime() + 5.5 * 3600_000);
+      const end = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate(), 19, 0) - 5.5 * 3600_000;
+      const due = new Date(now.getTime() > end - 3600_000 ? end + 86_400_000 : end).toISOString();
+      return { slaStartAt: now.toISOString(), slaDueAt: due, reassignAt: due };
+    }
+    return { slaStartAt: now.toISOString(), slaDueAt: new Date(now.getTime() + row!.firstCallMin * 60_000).toISOString(), reassignAt: new Date(now.getTime() + row!.reassignMin * 60_000).toISOString() };
+  }
+  const start = nextWorkInstant(now.getTime(), hours);
+  if (sameDay) {
+    let end = workEnd(start, hours);
+    if (start > end - HOUR_MS) end = workEnd(nextWorkInstant(end, hours), hours);
+    const due = new Date(end).toISOString();
+    return { slaStartAt: new Date(start).toISOString(), slaDueAt: due, reassignAt: due };
+  }
+  return { slaStartAt: new Date(start).toISOString(), slaDueAt: new Date(addWorkMinutes(start, row!.firstCallMin, hours)).toISOString(), reassignAt: new Date(addWorkMinutes(start, row!.reassignMin, hours)).toISOString() };
+}
+
+/** A phone field may hold several numbers or an extension: the first valid number (7-15 digits, optional leading +), or "" when none is. */
+export function normalizeDialNumber(raw: string | null | undefined): string {
+  for (const part of String(raw ?? "").split(/[\/;,|&]|\s+(?:or|and)\s+/i)) {
+    const s = part.replace(/\(\s*0\s*\)/g, "").replace(/\s*(?:ext\.?|extn\.?|extension|x)\s*\d+.*$/i, "").trim();
+    const plus = s.startsWith("+") || /^00(?!0)/.test(s);
+    const digits = s.replace(/\D/g, "").replace(/^00/, "");
+    if (/[A-Za-z]/.test(s)) continue; // "N/A 12": not a number
+    if (digits.length >= 7 && digits.length <= 15) return (plus ? "+" : "") + digits;
+  }
+  return "";
 }
 
 /** Open = assigned, not closed, no call yet (what counts toward a rep's limit and the SLA). */
@@ -157,11 +229,11 @@ export function openCounts(all: Assignment[]): Record<string, Record<Tier, numbe
 }
 
 /** What the sweep must do for one assignment right now. */
-export function slaAction(a: Assignment, now: Date): "none" | "warn_rep" | "warn_manager" | "reassign" {
+export function slaAction(a: Assignment, now: Date, hours?: WorkHours | null): "none" | "warn_rep" | "warn_manager" | "reassign" {
   if (!isOpen(a)) return "none";
-  const t0 = Date.parse(a.assignedAt), t1 = Date.parse(a.reassignAt), t = now.getTime();
+  const t0 = Date.parse(a.slaStartAt ?? a.assignedAt), t1 = Date.parse(a.reassignAt), t = now.getTime();
   if (t >= t1) return "reassign";
-  const frac = (t - t0) / Math.max(1, t1 - t0);
+  const frac = validWorkHours(hours) ? workMinutesBetween(t0, t, hours) / Math.max(1 / 60, workMinutesBetween(t0, t1, hours)) : (t - t0) / Math.max(1, t1 - t0);
   if (frac >= 0.8 && !a.warned.manager) return "warn_manager";
   if (frac >= 0.5 && !a.warned.rep) return "warn_rep";
   return "none";

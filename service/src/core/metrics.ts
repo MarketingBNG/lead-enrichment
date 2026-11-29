@@ -41,7 +41,11 @@ export interface OverviewInput {
 }
 
 export const recordKey = (r: RecordRef): string => `${r.type}:${r.id}`;
-const leadName = (l: Lead): string => [l.firstName, l.lastName].filter(Boolean).join(" ") + ` (${l.company})`;
+const leadName = (l: Lead): string => {
+  const n = [l.firstName, l.lastName].filter(Boolean).join(" ").trim() || l.company?.trim() || l.email?.trim() || l.id;
+  const c = l.company?.trim();
+  return c && c !== n ? `${n} (${c})` : n;
+};
 
 const WON_OR_LATER: readonly OpportunityStage[] = ["won", "delivery_in_progress", "delivery_completed", "deal_complete"];
 

@@ -61,6 +61,9 @@ export function activeEnrichers(deps: Pick<Deps, "config" | "enrichers">): Enric
   return out;
 }
 
+/** Marker at the start of a failed row's error when the provider refused before doing any work (nothing charged); recentlyAttempted() ignores such rows. */
+export const UNCHARGED_PREFIX = "uncharged: ";
+
 /**
  * True if the lead was attempted recently: a final result (done / not_found / failed) within refreshDays,
  * or a request still in flight (younger than IN_FLIGHT_TTL_MS). Counting not_found/failed as attempted
@@ -70,6 +73,7 @@ export function recentlyAttempted(history: EnrichmentRecord[], now: Date, refres
   const t = now.getTime();
   return history.some((r) => {
     if (r.status === "requested") return t - Date.parse(r.requestedAt) < IN_FLIGHT_TTL_MS;
+    if (r.status === "failed" && r.error?.startsWith(UNCHARGED_PREFIX)) return false; // refused before any work (bad key, no credit): safe to retry
     const at = Date.parse(r.completedAt ?? r.requestedAt);
     return t - at < refreshDays * 86_400_000;
   });

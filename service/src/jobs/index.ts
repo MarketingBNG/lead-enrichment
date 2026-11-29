@@ -7,6 +7,7 @@ import type { RecordRef } from "../schemas/canonical.js";
 import { findStaleLeads, findStaleOpportunities, latestIso } from "../core/index.js";
 import { loadAll as loadAllocations } from "../services/allocation.js";
 import { ensureNextAction, type EnsureNextActionResult } from "../services/next-action.js";
+import { phoneKey } from "../services/duplicates.js";
 import { sequenceStepOf } from "../services/outreach.js";
 import { makeEvent } from "../util/envelope.js";
 
@@ -136,6 +137,8 @@ export interface ReconciliationReport {
   missingStatusOrStage: RecordRef[];
   missingNextAction: { ref: RecordRef; result: EnsureNextActionResult["action"] | "error"; error?: string }[];
   duplicateEmails: { email: string; leadIds: string[] }[];
+  /** Open leads sharing a phone number (last 10 digits). Reported only; research and allocation skip the newer one via services/duplicates.ts. */
+  duplicatePhones?: { phone: string; leadIds: string[] }[];
   deadLetters: number;
 }
 
@@ -172,10 +175,16 @@ export async function reconciliation(deps: JobDeps): Promise<ReconciliationRepor
     if (e) byEmail.set(e, [...(byEmail.get(e) ?? []), l.id]);
   }
   for (const [email, ids] of byEmail) if (ids.length > 1) report.duplicateEmails.push({ email, leadIds: ids });
+  const byPhone = new Map<string, string[]>();
+  for (const l of leads) {
+    const p = phoneKey(l.phone);
+    if (p.length === 10) byPhone.set(p, [...(byPhone.get(p) ?? []), l.id]);
+  }
+  report.duplicatePhones = [...byPhone].filter(([, ids]) => ids.length > 1).map(([phone, leadIds]) => ({ phone, leadIds }));
   report.deadLetters = await deps.stores.deadLetters.count({ pending: true });
   await deps.stores.kv.set(RECONCILIATION_KEY, JSON.stringify(report));
-  if (report.missingOwner.length || report.duplicateEmails.length || report.deadLetters) {
-    deps.log.warn({ missingOwner: report.missingOwner.length, duplicateEmails: report.duplicateEmails.length, deadLetters: report.deadLetters }, "reconciliation: issues found");
+  if (report.missingOwner.length || report.duplicateEmails.length || report.duplicatePhones.length || report.deadLetters) {
+    deps.log.warn({ missingOwner: report.missingOwner.length, duplicateEmails: report.duplicateEmails.length, duplicatePhones: report.duplicatePhones.length, deadLetters: report.deadLetters }, "reconciliation: issues found");
   }
   return report;
 }

@@ -8,8 +8,23 @@ import { OutreachDraftLlmOutput } from "../schemas/llm.js";
 import { OutreachDraftPayload, type ReviewItem } from "../schemas/review.js";
 import { buildOutreachPrompt, PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { updateLeadAudited, type WriteCtx } from "./writes.js";
+import { allocIsOpen, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "./allocation.js";
 
 export type OutreachDeps = Pick<Deps, "crm" | "llm" | "stores" | "config">;
+
+/** Reviews go to the rep Sales OS allocated the lead to (Zoho user id, else email: the ownerKey), else the Zoho owner. Best effort. */
+async function allocatedAssignee(deps: OutreachDeps, leadId: string, zohoOwnerId: string | undefined): Promise<string | undefined> {
+  try {
+    const d = deps as unknown as Deps;
+    const a = (await loadAllocations(d))[leadId];
+    if (a && allocIsOpen(a)) {
+      const rep = (await loadAllocConfig(d)).reps.find((r) => r.key === a.rep);
+      const key = rep?.zohoUserId || rep?.email?.toLowerCase();
+      if (key) return key;
+    }
+  } catch { /* fall back to the Zoho owner */ }
+  return zohoOwnerId;
+}
 
 export const outreachDraftKey = (leadId: string, step: number, channel: Channel): string => `od:${leadId}:${step}:${channel}`;
 
@@ -55,10 +70,12 @@ export async function draftOutreach(deps: OutreachDeps, lead: Lead, step: number
     ...(channel === "email" && lead.email ? { toEmail: lead.email } : {}),
   });
   const name = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+  // The rep Sales OS allocated the lead to gets the draft (they cannot see reviews assigned to the Zoho owner).
+  const assigneeId = await allocatedAssignee(deps, lead.id, lead.ownerId);
   return deps.stores.reviews.create({
     kind: "outreach_draft",
     record: { type: "lead", id: lead.id },
-    ...(lead.ownerId ? { assigneeId: lead.ownerId } : {}),
+    ...(assigneeId ? { assigneeId } : {}),
     title: `${channel} draft (step ${step}) for ${name} at ${lead.company}`,
     // riskFlags: see foundation request (not yet on OutreachDraftPayload)
     payload: { ...payload, riskFlags: out.riskFlags, promptVersion: PROMPT_VERSION },

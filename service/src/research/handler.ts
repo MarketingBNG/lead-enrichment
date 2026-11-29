@@ -168,7 +168,10 @@ async function finish(
       // An approval stands even if the fresh research is stricter (the new evidence is still stored). Same shape as the review route.
       approvalHeldOver = gate.outcome !== "pass";
       gate = { ...gate, outcome: "pass", reasons: [], tierReason: `Approved by ${prevReview.by}`, matchedSignals: [...new Set([...gate.matchedSignals, "approved_in_review"])], review: prevReview };
-    } else gate = { ...gate, review: prevReview };
+    } else {
+      // A rejection stands: fresh research must not turn a rejected lead into Ready (it would be allocated and enriched).
+      gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, ...(prevReview.heldFor ?? [])])], review: prevReview };
+    }
   }
   const done = await deps.stores.research.complete(rec.id, {
     status: "done", data, gate, promptVersion: RESEARCH_PROMPT_VERSION,
