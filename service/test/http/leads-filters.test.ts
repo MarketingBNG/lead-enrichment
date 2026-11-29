@@ -168,12 +168,13 @@ describe("Needs action tab", () => {
     t.crm.addLead({ id: "A6", lastName: "FuRecent", company: "F", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(4) } as never);
     const mgr = await t.login("mgr_1");
     const list = (await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: mgr })).json();
-    expect(list.items.map((i: { id: string }) => i.id)).toEqual(["A5", "A2", "A3", "A1"]); // longest wait first
+    expect(list.items.map((i: { id: string }) => i.id)).toEqual(["A1", "A3", "A2", "A5"]); // newest first by default
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action&sort=longwait", cookies: mgr })).json().items.map((i: { id: string }) => i.id)).toEqual(["A5", "A2", "A3", "A1"]);
     expect(list.items.find((i: { id: string }) => i.id === "A2").action).toMatchObject({ kind: "untouched", days: 5, urgent: true });
     expect(list.items.find((i: { id: string }) => i.id === "A1").action.urgent).toBe(false);
     expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts.action).toBe(4);
     const rep = await t.login("rep_1");
-    expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: rep })).json().items.map((i: { id: string }) => i.id)).toEqual(["A2", "A3", "A1"]);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: rep })).json().items.map((i: { id: string }) => i.id)).toEqual(["A1", "A3", "A2"]);
     expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: rep })).json().counts.action).toBe(3);
   });
 });
