@@ -10,7 +10,7 @@ nurtureEligibleLossReasons: ["Future Interest", "Lack of response", "Price", "Ex
 nurtureReactivationDays: 90
 conversion: { trigger: meeting_scheduled_or_engaged, initialStage: discovery }
 collision: { rerouteOwned: false, overwriteHumanValues: false, adoptLegacyRequiresOwnerApproval: true }
-transcripts: { storeRaw: false, retentionDays: 365, viewerRoles: [salesperson, manager] }
+transcripts: { storeRaw: false, retentionDays: 365, viewerRoles: [salesperson, manager] }  # retentionDays is NOT enforced: transcripts are kept (owner decision 2026-11-29)
 handoverChecklist:
   - "Scope confirmed with customer"
   - "Receiving delivery owner confirmed"
