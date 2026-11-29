@@ -179,11 +179,16 @@ async function readAll(
 }
 
 /** Attaches the Deal snapshot (Zoho Converted_Deal) to each converted lead, 50 Deals per read. Leads without a Deal are left as they are. */
-export async function attachDeals(deps: Pick<Deps, "crm">, items: ListedLead[]): Promise<ListedLead[]> {
+export async function attachDeals(deps: Pick<Deps, "crm" | "log">, items: ListedLead[]): Promise<ListedLead[]> {
   if (!deps.crm.dealsByIds) return items;
   const ids = [...new Set(items.map((l) => l.dealId).filter((v): v is string => !!v))];
   const byId = new Map<string, DealSnapshot>();
-  for (let i = 0; i < ids.length; i += 50) for (const d of await deps.crm.dealsByIds(ids.slice(i, i + 50))) byId.set(d.id, d);
+  try {
+    for (let i = 0; i < ids.length; i += 50) for (const d of await deps.crm.dealsByIds(ids.slice(i, i + 50))) byId.set(d.id, d);
+  } catch (err) {
+    // A failing Deal read must not stop converted leads from being copied (they keep their last Deal snapshot).
+    deps.log.error({ err: err instanceof Error ? err.message : String(err) }, "lead mirror: reading converted leads' Deals failed");
+  }
   return items.map((l) => {
     const d = l.dealId ? byId.get(l.dealId) : undefined;
     return d ? { ...l, deal: d } : l;

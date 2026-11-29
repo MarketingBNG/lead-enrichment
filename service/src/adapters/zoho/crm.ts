@@ -172,7 +172,8 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     return id === undefined || id === null || id === "" ? undefined : String(id);
   };
   /** Deal fields copied onto a converted lead (only those present in the org). */
-  const DEAL_KEYS = ["name", "stage", "amount", "closeTarget", "ownerId", "lossReason", "stageEnteredAt", "modifiedAt"] as const;
+  // Not stageEnteredAt: Stage_Modified_Time is in the field metadata but COQL rejects it ("column given seems to be invalid").
+  const DEAL_KEYS = ["name", "stage", "amount", "closeTarget", "ownerId", "lossReason", "modifiedAt"] as const;
   const dealSelect = () => [...new Set(["id", ...DEAL_KEYS.map((k) => of[k]).filter((v): v is string => !!v && present(M.opportunity, v))])].join(", ");
   function toDealSnapshot(r: ZohoRecord): DealSnapshot {
     const o = fromZohoOpportunity(m, r);
