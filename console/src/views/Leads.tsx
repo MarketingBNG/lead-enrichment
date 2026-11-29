@@ -853,9 +853,8 @@ export function LeadsPage({ me }: { me: Me }) {
   const [bulkBusy, setBulkBusy] = useState<"research" | "enrich" | null>(null);
   const leads = useAsync(() => api.listLeads({ ...applied, cursor }), [JSON.stringify(applied), cursor]);
   const usage = useAsync(() => api.enrichmentUsage(), []);
-  const ov = useAsync(() => api.overview(), []);
   useEffect(() => { setPicked(new Set()); }, [JSON.stringify(applied), cursor]);
-  const reloadAll = () => { leads.reload(); usage.reload(); ov.reload(); counts.reload(); };
+  const reloadAll = () => { leads.reload(); usage.reload(); counts.reload(); };
   const running = (leads.data?.items ?? []).some((l) => l.research?.status === "requested" || l.enrichment?.status === "requested");
   // While research runs, poll the page and credits only; the tab counts (a full scan) refresh every 30 s at most.
   const lastCounts = useRef(0);
@@ -1126,7 +1125,6 @@ export function LeadsPage({ me }: { me: Me }) {
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
         )}
         </div>
-        <div className="ml-auto max-sm:hidden">{sortEl}</div>
         <div className="flex w-full min-w-0 items-center gap-2 sm:hidden">
           <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {filterChips.map((c) => (
@@ -1136,7 +1134,6 @@ export function LeadsPage({ me }: { me: Me }) {
               </button>
             ))}
           </div>
-          <div className="shrink-0">{sortEl}</div>
         </div>
       </form>
 
