@@ -1069,38 +1069,40 @@ export function LeadsPage({ me }: { me: Me }) {
         </Button>
       </PageHeader>
 
-      <div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-3 flex gap-6 overflow-x-auto border-b px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {TAB_GROUPS.map((g) => {
           const active = g.keys.includes(tab), c = g.keys.length === 1 ? count(g.keys[0]!) : undefined;
           return (
             <button key={g.label} type="button" role="tab" aria-selected={active} data-active={active || undefined} title={g.hint} onClick={() => { if (!active) goTab(g.keys[0]!); }}
-              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-foreground text-background" : "bg-secondary text-muted-foreground hover:text-foreground"}`}>
-              {g.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span> : null}
+              className={`-mb-px whitespace-nowrap border-b-2 pb-2.5 pt-1 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+              {g.label}{c !== undefined ? <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span> : null}
             </button>
           );
         })}
       </div>
       {(() => {
         const g = TAB_GROUPS.find((x) => x.keys.includes(tab));
-        if (!g || g.keys.length < 2) return <p className="-mt-2 mb-4 text-xs text-muted-foreground">{VIEW_HINT[tab]}</p>;
+        const shown = g ? g.keys.filter((k) => !(HIDE_WHEN_EMPTY.has(k) && tab !== k && !count(k))) : [];
         return (
-          <div role="tablist" aria-label={`${g.label} views`} className="-mx-4 -mt-1 mb-4 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {g.keys.map((k) => {
-              const t = TABS.find((x) => x.key === k)!, active = tab === k, c = count(k);
-              if (HIDE_WHEN_EMPTY.has(k) && !active && !c) return null;
-              return (
-                <button key={t.label} type="button" role="tab" aria-selected={active} title={c !== undefined ? `Leads matching the current filters${counts.data?.capped ? " (first 10,000 checked)" : ""}` : undefined} onClick={() => goTab(k)}
-                  className={`whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "border-foreground bg-background text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
-                  {t.label}{c !== undefined ? <span className={`ml-1 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
-                    : counts.loading ? <span className="ml-1 inline-block h-2.5 w-5 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
-                </button>
-              );
-            })}
-            <p className="w-full text-xs text-muted-foreground max-sm:hidden">{VIEW_HINT[tab]}</p>
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+            {shown.length > 1 && (
+              <div role="tablist" aria-label={`${g!.label} views`} className="inline-flex max-w-full overflow-x-auto rounded-lg bg-secondary p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {shown.map((k) => {
+                  const t = TABS.find((x) => x.key === k)!, active = tab === k, c = count(k);
+                  return (
+                    <button key={t.label} type="button" role="tab" aria-selected={active} title={VIEW_HINT[k]} onClick={() => goTab(k)}
+                      className={`whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                      {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
+                        : counts.loading ? <span className="ml-1.5 inline-block h-2.5 w-5 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">{VIEW_HINT[tab]}</p>
           </div>
         );
       })()}
-
       <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
         <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none xl:w-64">
