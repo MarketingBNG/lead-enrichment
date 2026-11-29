@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Loader2, Lock, RefreshCw, Trash2, UserPlus } from "lucide-react";
+import { Loader2, Lock, MoreHorizontal, RefreshCw, UserPlus } from "lucide-react";
 import { api } from "../api";
 import type { Role } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,7 +18,7 @@ const ROLE_LABELS: Record<Role, string> = { salesperson: "Salesperson", manager:
 const ROLES = Object.keys(ROLE_LABELS) as Role[];
 
 /** Ops-admin page: everyone who has signed in (plus pre-assigned emails) with an editable role. */
-export function UsersPage() {
+export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
   const users = useAsync(() => api.adminUsers(), []);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>();
@@ -24,6 +26,8 @@ export function UsersPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<Role>("salesperson");
   const [removing, setRemoving] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [changing, setChanging] = useState<{ email: string; role: Role } | null>(null);
   const refresh = () => { setErr(undefined); setMsg(undefined); users.reload(); };
 
   const save = async (email: string, role: Role) => {
@@ -47,41 +51,28 @@ export function UsersPage() {
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     const email = newEmail.trim().toLowerCase();
-    if (email && (await save(email, newRole))) setNewEmail("");
+    if (email && (await save(email, newRole))) { setNewEmail(""); setAddOpen(false); }
   };
   const adding = busy !== null && busy === newEmail.trim().toLowerCase();
 
   return (
     <section aria-labelledby="users-h">
-      <PageHeader id="users-h" title="Users">
-        <Button size="sm" variant="outline" onClick={refresh} disabled={users.loading}>
-          <RefreshCw className={users.loading ? "animate-spin" : undefined} /> Refresh
-        </Button>
-      </PageHeader>
-      <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Admins listed in OPS_ADMIN_EMAILS are locked. Removing someone blocks their sign-in until you add them back.</p>
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="users-h" className="text-lg font-semibold tracking-tight">People</h2>
+          <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus /> Add user</Button>
+        </div>
+      ) : (
+        <PageHeader id="users-h" title="Users">
+          <Button size="sm" variant="outline" onClick={refresh} disabled={users.loading}>
+            <RefreshCw className={users.loading ? "animate-spin" : undefined} /> Refresh
+          </Button>
+          <Button size="sm" onClick={() => setAddOpen(true)}><UserPlus /> Add user</Button>
+        </PageHeader>
+      )}
+      <p className="mb-4 text-sm text-muted-foreground">Anyone with an allowed Google account can sign in as a salesperson. Set other roles here. Locked admins are set on the server. Removing someone blocks their sign-in until you add them back.</p>
       <ErrorBox error={users.error ?? err} onRetry={users.error ? refresh : undefined} />
       {msg && <p role="status" className="sr-only">{msg}</p>}
-      <Card className="mb-4">
-        <CardHeader className="pb-3"><CardTitle>Add user</CardTitle></CardHeader>
-        <CardContent>
-          <form className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_12rem_auto]" onSubmit={add} aria-label="Add user">
-            <div>
-              <Label className="sr-only" htmlFor="u-email">Email</Label>
-              <Input id="u-email" type="email" required placeholder="name@company.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
-            </div>
-            <div>
-              <Label className="sr-only" htmlFor="u-role">Role</Label>
-              <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
-                <SelectTrigger id="u-role" aria-label="Role"><SelectValue /></SelectTrigger>
-                <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <Button type="submit" disabled={busy !== null}>
-              {adding ? <Loader2 className="animate-spin" /> : <UserPlus />} Add user
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
       {users.error ? null : users.loading && !users.data ? <Loading label="Loading users" /> : !users.data?.length ? <Empty>No users yet.</Empty> : (
         <Card className="overflow-hidden">
           <Table className="max-sm:block max-sm:[&_tbody]:block max-sm:[&_thead]:hidden">
@@ -103,14 +94,23 @@ export function UsersPage() {
                         <TooltipContent>Set by OPS_ADMIN_EMAILS</TooltipContent>
                       </Tooltip>
                     ) : (
-                      <div className="flex items-center gap-2">
-                        <Select value={u.role} disabled={busy === u.email} onValueChange={(v) => void save(u.email, v as Role)}>
-                          <SelectTrigger className="h-8 w-40 max-sm:flex-1" aria-label={`Role for ${u.email}`}><SelectValue /></SelectTrigger>
-                          <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
-                        </Select>
-                        <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" aria-label={`Remove ${u.email}`} title="Remove from Sales OS" disabled={busy === u.email} onClick={() => setRemoving(u.email)}>
-                          {busy === u.email ? <Loader2 className="animate-spin" /> : <Trash2 />}
-                        </Button>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm">{ROLE_LABELS[u.role]}</span>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground" aria-label={`Actions for ${u.email}`} disabled={busy === u.email}>
+                              {busy === u.email ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuLabel>Change role</DropdownMenuLabel>
+                            {ROLES.filter((r) => r !== u.role).map((r) => (
+                              <DropdownMenuItem key={r} onSelect={() => setChanging({ email: u.email, role: r })}>Make {ROLE_LABELS[r]}</DropdownMenuItem>
+                            ))}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setRemoving(u.email)}>Remove user</DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </div>
                     )}
                   </TableCell>
@@ -120,6 +120,35 @@ export function UsersPage() {
           </Table>
         </Card>
       )}
+      <Dialog open={addOpen} onOpenChange={setAddOpen}>
+        <DialogContent>
+          <form onSubmit={add} aria-label="Add user">
+            <DialogHeader>
+              <DialogTitle>Add user</DialogTitle>
+              <DialogDescription>They can sign in with this Google account.</DialogDescription>
+            </DialogHeader>
+            <div className="my-4 grid gap-3">
+              <div>
+                <Label htmlFor="u-email">Email</Label>
+                <Input id="u-email" type="email" required placeholder="name@company.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
+              </div>
+              <div>
+                <Label htmlFor="u-role">Role</Label>
+                <Select value={newRole} onValueChange={(v) => setNewRole(v as Role)}>
+                  <SelectTrigger id="u-role" aria-label="Role"><SelectValue /></SelectTrigger>
+                  <SelectContent>{ROLES.map((r) => <SelectItem key={r} value={r}>{ROLE_LABELS[r]}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={busy !== null}>{adding ? <Loader2 className="animate-spin" /> : <UserPlus />} Add user</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog open={changing !== null} onOpenChange={(o) => { if (!o) setChanging(null); }} title="Change role?" confirmLabel="Change role"
+        description={changing ? `${changing.email} will become ${ROLE_LABELS[changing.role]}. What they can see and do changes right away.` : ""} onConfirm={() => { if (changing) void save(changing.email, changing.role); }} />
       <ConfirmDialog open={removing !== null} onOpenChange={(o) => { if (!o) setRemoving(null); }} destructive title="Remove user?" confirmLabel="Remove"
         description={`${removing ?? ""} can't sign in to Sales OS until you add them back.`} onConfirm={() => { if (removing) void remove(removing); }} />
     </section>

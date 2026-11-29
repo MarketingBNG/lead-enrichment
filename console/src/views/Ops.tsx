@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Loader2, RefreshCw, RotateCcw } from "lucide-react";
+import { CheckCircle2, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import { api } from "../api";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, pct, toastError, toastOk, useAsync } from "../ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,47 +12,57 @@ import { SortHead, useSort } from "@/components/ui/sort-head";
 /** True once a key marked out of credit is due to be tried again (the server then lets it serve). */
 const retryDue = (nextProbeAt: string | null | undefined) => !!nextProbeAt && new Date(nextProbeAt).getTime() <= Date.now();
 
-export function OpsPage() {
+/** Green "All systems normal" line, or a count of what needs a look. Used at the top of the Admin page. */
+export function HealthLine() {
+  const s = useAsync(() => api.opsSummary(), []);
+  const keys = useAsync(() => api.llmKeys(), []);
+  if (!s.data) return null;
+  const problems: string[] = [];
+  if (s.data.leadMirrorConverted && !s.data.leadMirrorConverted.ok) problems.push("Lead sync check failed");
+  if (s.data.deadLetterCount > 0) problems.push(`${s.data.deadLetterCount} failed ${s.data.deadLetterCount === 1 ? "event" : "events"}`);
+  if (s.data.creditFailedResearch) problems.push("AI account out of credit");
+  else if (keys.data && keys.data.keys.length > 0 && keys.data.activeResearch === null) problems.push("All AI keys out of credit");
+  if (s.data.researchCutShort) problems.push("AI answers cut short");
+  if (problems.length === 0) {
+    return <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm font-medium text-success"><CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> All systems normal</div>;
+  }
+  return <div role="status" className="mb-4 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-sm font-medium">Needs a look: {problems.join(", ")}.</div>;
+}
+
+export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const s = useAsync(() => api.opsSummary(), []);
   const dl = useAsync(() => api.deadLetters(), []);
   const keys = useAsync(() => api.llmKeys(), []);
   const ds = useSort(dl.data, { event: (d) => d.event.event_type, object: (d) => `${d.event.object_type} ${d.event.object_id}`, reason: (d) => d.reason, created: (d) => d.createdAt });
   const [busy, setBusy] = useState<string | null>(null);
+  const [replaying, setReplaying] = useState<string | null>(null);
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
 
   const replay = async (id: string) => {
     setBusy(id); setErr(undefined); setMsg(undefined);
-    try { await api.replay(id); const m = `Dead letter ${id} was replayed.`; setMsg(m); toastOk("Replayed", m); dl.reload(); s.reload(); }
+    try { await api.replay(id); const m = "The failed event was sent again."; setMsg(m); toastOk("Replayed", m); dl.reload(); s.reload(); }
     catch (e) { setErr(e); toastError(e, "Replay failed"); }
     finally { setBusy(null); }
   };
 
   const stats = s.data && [
     { l: "Backlog", v: s.data.backlog },
-    { l: "Dead letters", v: s.data.deadLetterCount },
+    { l: "Failed events", v: s.data.deadLetterCount },
     { l: "Error rate", v: pct(s.data.errorRate) },
     { l: "Duplicate rate", v: pct(s.data.duplicateRate) },
   ];
 
   return (
     <section aria-labelledby="ops-h">
-      <PageHeader id="ops-h" title="Ops">
+      {embedded ? <h2 id="ops-h" className="mb-3 text-lg font-semibold tracking-tight">System</h2> : null}
+      {embedded ? null : <PageHeader id="ops-h" title="Ops">
         <Button size="sm" variant="outline" disabled={s.loading || dl.loading} onClick={() => { setErr(undefined); setMsg(undefined); s.reload(); dl.reload(); keys.reload(); }}>
           <RefreshCw className={s.loading || dl.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
-      </PageHeader>
+      </PageHeader>}
       <ErrorBox error={s.error} onRetry={s.reload} />
-      {s.loading && !s.data ? <Loading rows={2} /> : stats && (
-        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {stats.map((x) => (
-            <Card key={x.l} className="p-4">
-              <div className="text-2xl font-bold tabular-nums">{x.v}</div>
-              <div className="text-xs text-muted-foreground">{x.l}</div>
-            </Card>
-          ))}
-        </div>
-      )}
+      {s.loading && !s.data ? <Loading rows={2} /> : null}
       {s.data?.leadMirrorConverted && !s.data.leadMirrorConverted.ok && (
         <Alert variant="destructive" className="mb-4"><AlertDescription>{s.data.leadMirrorConverted.message}</AlertDescription></Alert>
       )}
@@ -65,27 +76,6 @@ export function OpsPage() {
           In the last 7 days the AI cut its research answer short {s.data.researchCutShort} {s.data.researchCutShort === 1 ? "time" : "times"} because it ran out of room. The app asks again for a shorter answer. If this keeps growing, tell the developer.
         </AlertDescription></Alert>
       )}
-      {s.data && (
-        <Card className="mb-4" aria-labelledby="ebs-h" role="region">
-          <CardHeader><CardTitle id="ebs-h">Events by status</CardTitle></CardHeader>
-          <CardContent>
-            {Object.keys(s.data.eventsByStatus).length === 0 ? <Empty>No events yet.</Empty> : (
-              <Table>
-                <TableCaption className="sr-only">Events by status</TableCaption>
-                <TableBody>
-                  {Object.entries(s.data.eventsByStatus).map(([k, v]) => (
-                    <TableRow key={k}>
-                      <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{k.replace(/_/g, " ")}</TableHead>
-                      <TableCell className="text-right tabular-nums">{v}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
       <Card className="mb-4" aria-labelledby="keys-h" role="region">
         <CardHeader><CardTitle id="keys-h">AI keys</CardTitle></CardHeader>
         <CardContent>
@@ -114,14 +104,51 @@ export function OpsPage() {
         </CardContent>
       </Card>
 
-      <Card aria-labelledby="dl-h" role="region">
-        <CardHeader><CardTitle id="dl-h">Dead letters</CardTitle></CardHeader>
+      <details className="mb-4 rounded-lg border p-3">
+        <summary className="cursor-pointer text-sm font-medium">Technical numbers</summary>
+        <div className="mt-3">
+      {stats && (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {stats.map((x) => (
+            <Card key={x.l} className="p-4">
+              <div className="text-2xl font-bold tabular-nums">{x.v}</div>
+              <div className="text-xs text-muted-foreground">{x.l}</div>
+            </Card>
+          ))}
+        </div>
+      )}
+      {s.data && (
+        <Card className="mb-4" aria-labelledby="ebs-h" role="region">
+          <CardHeader><CardTitle id="ebs-h">Events by status</CardTitle></CardHeader>
+          <CardContent>
+            {Object.keys(s.data.eventsByStatus).length === 0 ? <Empty>No events yet.</Empty> : (
+              <Table>
+                <TableCaption className="sr-only">Events by status</TableCaption>
+                <TableBody>
+                  {Object.entries(s.data.eventsByStatus).map(([k, v]) => (
+                    <TableRow key={k}>
+                      <TableHead scope="row" className="text-sm font-medium normal-case tracking-normal text-foreground">{k.replace(/_/g, " ")}</TableHead>
+                      <TableCell className="text-right tabular-nums">{v}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+        </div>
+      </details>
+
+      {(dl.loading && !dl.data) || dl.error || err || msg || (dl.data ?? []).length > 0 ? <Card aria-labelledby="dl-h" role="region">
+        <CardHeader><CardTitle id="dl-h">Failed events</CardTitle><p className="text-sm text-muted-foreground">These events could not be processed. Send them again once the cause is fixed.</p></CardHeader>
         <CardContent>
           {msg && <Alert variant="success" role="status" className="mb-3"><AlertDescription>{msg}</AlertDescription></Alert>}
           <ErrorBox error={err ?? dl.error} onRetry={err ? undefined : dl.reload} />
-          {dl.error ? null : dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? <Empty>No dead letters.</Empty> : (
+          {dl.error ? null : dl.loading && !dl.data ? <Loading /> : (dl.data ?? []).length === 0 ? null : (
             <>
-            <ul className="space-y-3 md:hidden" aria-label="Dead-lettered events">
+            <ul className="space-y-3 md:hidden" aria-label="Failed events">
               {ds.sorted.map((d) => (
                 <li key={d.id} className="rounded-lg border p-3 text-sm">
                   <code className="break-all font-mono text-xs">{d.event.event_type}</code>
@@ -130,10 +157,10 @@ export function OpsPage() {
                   <div className="mt-1 break-words text-muted-foreground">{d.reason}</div>
                   <div className="mt-1 text-xs text-muted-foreground"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></div>
                   <div className="mt-3">
-                    {d.replayedAt ? <Badge tone="ok">Replayed {fmtDate(d.replayedAt)}</Badge> : (
-                      <Button size="sm" variant="outline" className="w-full" disabled={busy !== null} onClick={() => replay(d.id)} aria-label={`Replay ${d.event.event_type} ${d.event.object_id}`}>
+                    {d.replayedAt ? <Badge tone="ok">Sent again {fmtDate(d.replayedAt)}</Badge> : (
+                      <Button size="sm" variant="outline" className="w-full" disabled={busy !== null} onClick={() => setReplaying(d.id)} aria-label={`Send again ${d.event.event_type} ${d.event.object_id}`}>
                         {busy === d.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
-                        {busy === d.id ? "Replaying…" : "Replay"}
+                        {busy === d.id ? "Sending…" : "Send again"}
                       </Button>
                     )}
                   </div>
@@ -141,7 +168,7 @@ export function OpsPage() {
               ))}
             </ul>
             <Table className="max-md:hidden">
-              <TableCaption className="sr-only">Dead-lettered events</TableCaption>
+              <TableCaption className="sr-only">Failed events</TableCaption>
               <TableHeader>
                 <TableRow><SortHead k="event" label="Event" sort={ds.sort} onSort={ds.toggle} /><SortHead k="object" label="Object" sort={ds.sort} onSort={ds.toggle} /><SortHead k="reason" label="Reason" sort={ds.sort} onSort={ds.toggle} /><SortHead k="created" label="Created" sort={ds.sort} onSort={ds.toggle} /><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
               </TableHeader>
@@ -153,10 +180,10 @@ export function OpsPage() {
                     <TableCell className="max-w-[28rem] break-words">{d.reason}</TableCell>
                     <TableCell className="whitespace-nowrap"><time dateTime={d.createdAt}>{fmtDate(d.createdAt)}</time></TableCell>
                     <TableCell>
-                      {d.replayedAt ? <Badge tone="ok">Replayed {fmtDate(d.replayedAt)}</Badge> : (
-                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => replay(d.id)} aria-label={`Replay ${d.event.event_type} ${d.event.object_id}`}>
+                      {d.replayedAt ? <Badge tone="ok">Sent again {fmtDate(d.replayedAt)}</Badge> : (
+                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setReplaying(d.id)} aria-label={`Send again ${d.event.event_type} ${d.event.object_id}`}>
                           {busy === d.id ? <Loader2 className="animate-spin" /> : <RotateCcw />}
-                          {busy === d.id ? "Replaying…" : "Replay"}
+                          {busy === d.id ? "Sending…" : "Send again"}
                         </Button>
                       )}
                     </TableCell>
@@ -167,7 +194,9 @@ export function OpsPage() {
             </>
           )}
         </CardContent>
-      </Card>
+      </Card> : null}
+      <ConfirmDialog open={replaying !== null} onOpenChange={(o) => { if (!o) setReplaying(null); }} title="Send this event again?" confirmLabel="Send again"
+        description="It will be processed once more. Do this only after the cause is fixed." onConfirm={() => { if (replaying) void replay(replaying); }} />
     </section>
   );
 }

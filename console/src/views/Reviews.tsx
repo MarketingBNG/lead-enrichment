@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate, type Route } from "../router";
@@ -8,14 +8,17 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ReviewDetailView } from "../reviews/ReviewDetail";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
-  const list = useAsync(() => api.listReviews({ status: "pending", mine: me.role === "salesperson", limit: 500 }), [me.role]);
-  const items = list.data ?? [];
+  const isRep = me.role === "salesperson";
+  // Managers and ops see only items assigned to them by default; one click shows everyone's.
+  const [everyone, setEveryone] = useState(false);
+  const mineOnly = isRep || !everyone;
+  const list = useAsync(() => api.listReviews({ status: "pending", mine: mineOnly, limit: 500 }), [mineOnly]);
+  const items = [...(list.data ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Exact counts: the list above stops at 500 items, the counts do not.
-  const exact = useAsync(() => api.reviewCounts({ mine: me.role === "salesperson" }), [me.role]);
+  const exact = useAsync(() => api.reviewCounts({ mine: mineOnly }), [mineOnly]);
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const canDismiss = me.role !== "salesperson";
@@ -44,55 +47,48 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const recordLabel = (r: { type: string; id: string }) =>
     r.type === "lead" ? names[r.id] || "Lead" : r.type.charAt(0).toUpperCase() + r.type.slice(1);
   const counts = Object.fromEntries(REVIEW_KINDS.map((k) => [k, exact.data?.byKind[k] ?? items.filter((i) => i.kind === k).length])) as Record<ReviewKind, number>;
+  const total = exact.data?.count ?? items.length;
 
   const kindParam = route.query.get("kind");
-  const kind: ReviewKind = (REVIEW_KINDS as readonly string[]).includes(kindParam ?? "")
-    ? (kindParam as ReviewKind)
-    : REVIEW_KINDS.find((k) => counts[k] > 0) ?? "outreach_draft";
+  const kind: ReviewKind | "all" = (REVIEW_KINDS as readonly string[]).includes(kindParam ?? "") ? (kindParam as ReviewKind) : "all";
   const selectedId = route.query.get("id") ?? undefined;
-  const filtered = items.filter((i) => i.kind === kind);
-
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-kind="${kind}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
-  }, [kind]);
+  const filtered = kind === "all" ? items : items.filter((i) => i.kind === kind);
 
   return (
     <section aria-labelledby="reviews-h">
       <PageHeader id="reviews-h" title="Reviews">
-        {canDismiss && kind === "lead_quality" && items.some((i) => i.title.startsWith("Unlinked call")) && (
+        {canDismiss && (kind === "lead_quality" || kind === "all") && items.some((i) => i.title.startsWith("Unlinked call")) && (
           <Button size="sm" variant="outline" onClick={() => setConfirmDismiss(true)} disabled={dismissing}>Dismiss all unlinked</Button>
         )}
         <Button size="sm" variant="outline" onClick={() => { list.reload(); exact.reload(); }} disabled={list.loading}>
           <RefreshCw className={list.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </PageHeader>
-      <Tabs value={kind} onValueChange={(v) => navigate("/reviews", { kind: v })}>
-        <div className="relative">
-        <div ref={listRef} className="-mx-4 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
-          <TabsList aria-label="Review kinds" className="h-auto w-max justify-start">
-            {REVIEW_KINDS.map((k) => (
-              <TabsTrigger key={k} value={k} data-kind={k}>
-                {KIND_LABELS[k]}
-                {list.data ? (
-                  <span
-                    className={cn("min-w-[1.25rem] rounded-full px-1.5 text-center text-xs", counts[k] > 0 ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground")}
-                    aria-label={`${counts[k]} pending`}
-                  >{counts[k]}</span>
-                ) : <span className="h-4 w-5 animate-pulse rounded-full bg-muted-foreground/20" aria-hidden="true" />}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </div>
-        {/* Fade on the right edge: more tabs are a swipe away. */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-background to-transparent md:hidden" aria-hidden="true" />
-        </div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          Type
+          <select
+            className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+            value={kind}
+            onChange={(e) => navigate("/reviews", e.target.value === "all" ? {} : { kind: e.target.value })}
+          >
+            <option value="all">All types ({total})</option>
+            {REVIEW_KINDS.map((k) => <option key={k} value={k}>{KIND_LABELS[k]} ({counts[k]})</option>)}
+          </select>
+        </label>
+        {!isRep && (
+          <Button size="sm" variant="outline" onClick={() => setEveryone((v) => !v)} aria-pressed={everyone}>
+            {everyone ? "Showing everyone's" : "Showing mine"}
+          </Button>
+        )}
+      </div>
+      <div>
         <ErrorBox error={list.error} onRetry={list.reload} />
-        <TabsContent value={kind} forceMount>
+        <div>
           <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,360px)_minmax(0,1fr)]">
             <div className={cn("min-w-0", selectedId && "hidden md:block")}>
               {list.error ? null : list.loading && !list.data ? <Loading rows={4} /> : filtered.length === 0 ? (
-                <Empty>No {KIND_LABELS[kind].toLowerCase()} waiting for review. New items appear here from enrichment, calls and CRM updates.</Empty>
+                <Empty>Nothing {kind === "all" ? "" : KIND_LABELS[kind].toLowerCase() + " "}waiting for review{mineOnly && !isRep ? " for you" : ""}. New items appear here from enrichment, calls and CRM updates.</Empty>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {filtered.map((i) => {
@@ -102,10 +98,10 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                         <Card className={cn("flex items-start justify-between gap-2 border-l-4 p-3 transition-colors", sel ? "border-l-primary bg-accent" : "border-l-border")}>
                           <div className="min-w-0">
                             <a className="tap-link rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring break-words"
-                              href={href("/reviews", { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
+                              href={href("/reviews", kind === "all" ? { id: i.id } : { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
                               {i.title}
                             </a>
-                            <div className="text-xs text-muted-foreground">{recordLabel(i.record)}</div>
+                            <div className="text-xs text-muted-foreground">{KIND_LABELS[i.kind]} · {recordLabel(i.record)}</div>
                             <div className="whitespace-nowrap text-xs text-muted-foreground">{fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
@@ -124,7 +120,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                   key={selectedId}
                   id={selectedId}
                   onDecided={() => { list.reload(); exact.reload(); }}
-                  onClose={() => navigate("/reviews", { kind })}
+                  onClose={() => navigate("/reviews", kind === "all" ? {} : { kind })}
                 />
               ) : list.loading && !list.data ? (
                 <Loading label="Loading reviews" variant="cards" />
@@ -133,8 +129,8 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
               )}
             </div>
           </div>
-        </TabsContent>
-      </Tabs>
+        </div>
+      </div>
       <ConfirmDialog open={confirmDismiss} onOpenChange={setConfirmDismiss} title="Dismiss all unlinked calls?" confirmLabel="Dismiss all"
         description="This clears every pending Unlinked call that has no possible match. Calls with a possible contact stay in the list. The calls are not deleted."
         onConfirm={() => void dismissUnlinked()} />

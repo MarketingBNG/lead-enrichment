@@ -1,29 +1,26 @@
 "use client";
-/** My calls: the rep's assigned leads in timer order, one-click call, the outcome they must pick, callbacks, and their status. */
+/** Call pieces shared by Today and the lead card: the one Call button (records the call), the outcome picker, the assignment card. */
 import { useEffect, useRef, useState } from "react";
-import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
-import { Phone, RefreshCw } from "lucide-react";
+import { Phone } from "lucide-react";
 import { ApiError } from "../api";
-import { alloc, OUTCOME_LABEL, STATUS_LABEL, timeLeft, type Assignment, type CallOutcome, type RepStatus } from "../allocation";
-import { href } from "../router";
-import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
-import { SKIP_SHORT, SKIP_TITLE } from "../researchState";
+import { alloc, OUTCOME_LABEL, timeLeft, type Assignment, type CallOutcome } from "../allocation";
+import { href, navigate } from "../router";
+import { ErrorBox, fmtDate, toastError, toastOk, useAsync } from "../ui";
+import { SKIP_TITLE } from "../researchState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-const TIER_TONE = { A: "danger", B: "warn", C: "neutral" } as const;
-
-function useNow(ms = 1000) {
+export function useNow(ms = 1000) {
   const [n, setN] = useState(() => Date.now());
   useEffect(() => { const h = setInterval(() => setN(Date.now()), ms); return () => clearInterval(h); }, [ms]);
   return n;
 }
 
 /** Desktop notification when a new lead lands in the queue (asks permission once, on the first click). */
-function useNewLeadAlerts(open: Assignment[] | undefined) {
+export function useNewLeadAlerts(open: Assignment[] | undefined) {
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -65,7 +62,7 @@ export function OutcomePicker({ leadId, onDone }: { leadId: string; onDone: () =
   );
 }
 
-export function CallButton({ leadId, onCalled, size = "sm" }: { leadId: string; onCalled?: () => void; size?: "sm" | "default" }) {
+export function CallButton({ leadId, onCalled, size = "sm", className }: { leadId: string; onCalled?: () => void; size?: "sm" | "default"; className?: string }) {
   const [busy, setBusy] = useState(false);
   const call = async () => {
     setBusy(true);
@@ -80,106 +77,13 @@ export function CallButton({ leadId, onCalled, size = "sm" }: { leadId: string; 
       toastError(e instanceof ApiError && e.status === 409 ? new Error("Pick the outcome of your last call first.") : e, "Call not started");
     } finally { setBusy(false); }
   };
-  return <Button size={size} disabled={busy} onClick={() => void call()}><Phone /> Call</Button>;
+  return <Button size={size} className={className} disabled={busy} onClick={() => void call()}><Phone /> Call</Button>;
 }
 
+/** Old /calls address: My calls now lives in Today. */
 export function CallsPage() {
-  const m = useAsync(() => alloc.mine(), []);
-  const now = useNow();
-  useEffect(() => { const h = setInterval(() => m.refresh(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useNewLeadAlerts(m.data?.open);
-  const askAlerts = () => { if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission(); };
-  const [savingStatus, setSavingStatus] = useState(false);
-  const setStatus = async (s: RepStatus) => {
-    if (!m.data?.rep || s === m.data.status) return;
-    setSavingStatus(true);
-    try { await alloc.setStatus(m.data.rep, s); toastOk(`Status: ${STATUS_LABEL[s]}`); m.reload(); } catch (e) { toastError(e, "Could not change status"); }
-    finally { setSavingStatus(false); }
-  };
-  const d = m.data;
-  return (
-    <section aria-labelledby="calls-h" onClick={askAlerts}>
-      <PageHeader id="calls-h" title="My calls">
-        {d?.rep && (
-          <RadioGroupPrimitive.Root aria-label="My status" value={d.status ?? ""} disabled={savingStatus} onValueChange={(v) => void setStatus(v as RepStatus)} className="flex gap-1 rounded-full bg-secondary p-1">
-            {(Object.keys(STATUS_LABEL) as RepStatus[]).map((s) => (
-              <RadioGroupPrimitive.Item key={s} value={s}
-                className={cn("rounded-full px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60", d.status === s ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-                {STATUS_LABEL[s]}
-              </RadioGroupPrimitive.Item>
-            ))}
-          </RadioGroupPrimitive.Root>
-        )}
-        <Button size="sm" variant="outline" onClick={m.reload} disabled={m.loading}><RefreshCw className={m.loading ? "animate-spin" : undefined} /> Refresh</Button>
-      </PageHeader>
-      <ErrorBox error={m.error} onRetry={m.reload} />
-      {m.error ? null : m.loading && !d ? <Loading variant="cards" /> : !d?.rep ? (
-        <Empty>You are not set up as a caller yet. Ask an admin to add your email under Allocation → Rules → People.</Empty>
-      ) : (
-        <div className="flex flex-col gap-6">
-          {d.outcomePending.length > 0 && (
-            <div>
-              <h2 className="mb-2 text-sm font-semibold">How did the call go? <span className="font-normal text-muted-foreground">Pick one before your next call.</span></h2>
-              <ul className="flex flex-col gap-2">
-                {d.outcomePending.map((a) => (
-                  <li key={a.leadId}><Card className="flex flex-col gap-3 border-l-4 border-l-primary p-3">
-                    <a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
-                    <OutcomePicker leadId={a.leadId} onDone={m.reload} />
-                  </Card></li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div>
-            <h2 className="mb-2 text-sm font-semibold">To call <span className="font-normal text-muted-foreground">({d.open.length})</span></h2>
-            {d.open.length === 0 ? <Empty>No leads waiting. New ones show here with a timer.</Empty> : (
-              <ul className="flex flex-col gap-2">
-                {d.open.map((a) => {
-                  const t = timeLeft(a.reassignAt, now), first = timeLeft(a.slaDueAt, now);
-                  return (
-                    <li key={a.leadId}>
-                      <Card className={cn("flex flex-col gap-2 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", t.late || first.late ? "border-l-destructive" : t.urgent ? "border-l-warning" : "border-l-transparent")}>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
-                            {a.formOnly && <span title="No AI research was run. The tier comes from the form answers only."><Badge tone="warn" className="whitespace-normal">{SKIP_SHORT}</Badge></span>}
-                            <a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
-                            {a.company && <span className="text-sm text-muted-foreground">{a.company}</span>}
-                          </div>
-                          {a.tierReason && <div className="mt-1 text-xs text-muted-foreground">{a.tierReason}</div>}
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className={cn("text-sm tabular-nums", first.late ? "font-semibold text-destructive" : "text-muted-foreground")} title="Time to first call; the lead moves to the next person when the second timer runs out">
-                            {first.late ? (t.late ? `Overdue ${t.text.replace(" over", "")}` : `Moves in ${t.text.replace(" left", "")}`) : first.text}
-                          </span>
-                          <CallButton leadId={a.leadId} onCalled={m.reload} />
-                        </div>
-                      </Card>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-          {d.callbacks.length > 0 && (
-            <div>
-              <h2 className="mb-2 text-sm font-semibold">Call backs</h2>
-              <ul className="flex flex-col gap-2">
-                {d.callbacks.map((a) => (
-                  <li key={a.leadId}><Card className={cn("flex items-center justify-between gap-2 border-l-4 p-3", Date.parse(a.callbackAt!) <= now ? "border-l-warning" : "border-l-transparent")}>
-                    <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
-                      {Date.parse(a.callbackAt!) <= now && <Badge tone="warn">{now - Date.parse(a.callbackAt!) >= 120_000 ? `Overdue ${Math.floor((now - Date.parse(a.callbackAt!)) / 60_000)} min` : "Due now"}</Badge>}</div>
-                      <div className="text-xs text-muted-foreground">Call back {fmtDate(a.callbackAt)}</div></div>
-                    <CallButton leadId={a.leadId} onCalled={m.reload} />
-                  </Card></li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  );
+  useEffect(() => { navigate("/today"); }, []);
+  return null;
 }
 
 const EVENT_LABEL: Record<string, string> = {

@@ -89,7 +89,7 @@ const measuredPct = (m: { covered: number; of: number } | undefined, fallback: n
 const measuredNote = (m: { covered: number; of: number } | undefined) => (m && m.of > 0 ? `${m.covered} of ${m.of} measured` : undefined);
 const nf = (n: number) => n.toLocaleString("en-IN");
 
-export function ManagerPage() {
+export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
   const o = useAsync(() => api.managerOverview(), []);
   const people = useAsync(() => Promise.all([api.leadOwners().catch(() => []), alloc.config().then((c) => c.reps).catch(() => [])]), []);
   const d = o.data;
@@ -105,11 +105,13 @@ export function ManagerPage() {
   const notMeasured = !!d?.nextActionMeasured && d.nextActionMeasured.leads.of + d.nextActionMeasured.opportunities.of === 0;
   return (
     <section aria-labelledby="mgr-h">
-      <PageHeader id="mgr-h" title="Manager overview">
+      {embedded ? <div className="mb-4 flex justify-end"><Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
+          <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
+        </Button></div> : <PageHeader id="mgr-h" title="Manager overview">
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
-      </PageHeader>
+      </PageHeader>}
       <ErrorBox error={o.error} onRetry={o.reload} />
       {o.loading && !d ? <Loading variant="stats" /> : d && (
         <>
@@ -117,18 +119,12 @@ export function ManagerPage() {
             <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Stat to={leadsHref()} hint="Show these leads" label="Open leads" value={nf(d.leads.open)} note={`of ${nf(d.leads.total)} leads (${nf(d.leads.converted)} converted, ${nf(d.leads.closed)} closed)`} />
               <Stat to={leadsHref({ status: "untouched" })} hint="Show these leads" warn={d.leads.untouched > 0} label="Untouched" value={nf(d.leads.untouched)} note={d.leads.measured.n < d.leads.measured.of ? `${nf(d.leads.measured.n)} of ${nf(d.leads.measured.of)} measured` : undefined} />
-              <Stat warn={d.leads.unassigned > 0} label="No owner" value={nf(d.leads.unassigned)} />
-              <Stat label="Owners with open leads" value={d.leads.byOwner.filter((o) => o.ownerId).length} />
+              <Stat to={d.stale.length ? "#stale" : undefined} hint="Jump to the list below" warn={d.stale.length > 0 && !notMeasured} label="Stale" value={notMeasured ? "Not measured" : d.stale.length} />
+              <Stat to={d.overdue.length ? "#overdue" : undefined} hint="Jump to the list below" warn={d.overdue.length > 0 && !notMeasured} label="Overdue" value={notMeasured ? "Not measured" : d.overdue.length} />
             </div>
           ) : (
             <div className="mb-4"><Empty>Lead numbers are not ready yet. They appear when the lead copy has finished loading.</Empty></div>
           )}
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Lead coverage" value={measuredPct(d.nextActionMeasured?.leads, d.nextActionCoverage.leads)} note={measuredNote(d.nextActionMeasured?.leads)} />
-            <Stat label="Deal coverage" value={measuredPct(d.nextActionMeasured?.opportunities, d.nextActionCoverage.opportunities)} note={measuredNote(d.nextActionMeasured?.opportunities)} />
-            <Stat to={d.stale.length ? "#stale" : undefined} hint="Jump to the list below" warn={d.stale.length > 0 && !notMeasured} label="Stale" value={notMeasured ? "Not measured" : d.stale.length} />
-            <Stat to={d.overdue.length ? "#overdue" : undefined} hint="Jump to the list below" warn={d.overdue.length > 0 && !notMeasured} label="Overdue" value={notMeasured ? "Not measured" : d.overdue.length} />
-          </div>
           <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             {d.leads && d.leads.byOwner.length > 0 && (
               <Card className="lg:col-span-2" aria-labelledby="own-h" role="region">

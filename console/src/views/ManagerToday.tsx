@@ -1,9 +1,9 @@
 "use client";
-/** Manager home: five tiles (each opens its list) and one "Act now" list with Reassign. Reads only; Zoho is never written. */
+/** Manager home: three tiles (each opens its list) and one "Act now" list with Reassign. Reads only; Zoho is never written. */
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api } from "../api";
-import { alloc, timeLeft, type Assignment, type Board, type Tier } from "../allocation";
+import { alloc, timeLeft, type Assignment, type Board } from "../allocation";
 import { InternalLink, leadsHref } from "../leadLinks";
 import { href, navigate } from "../router";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
@@ -13,7 +13,6 @@ import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 const TIER_TONE = { A: "danger", B: "warn", C: "neutral" } as const;
-const TIER_ORDER: Record<Tier, number> = { A: 0, B: 1, C: 2 };
 const SHOW = 15;
 const nf = (n: number) => n.toLocaleString("en-IN");
 
@@ -50,7 +49,7 @@ function actItems(b: Board, now: number): Item[] {
     const t = timeLeft(a.reassignAt, now);
     out.push({ a, why: t.late ? "Call time passed" : "Close to missing its call time", late: t.late, since: Date.parse(a.createdAt ?? a.assignedAt) });
   }
-  return out.sort((x, y) => TIER_ORDER[x.a.tier] - TIER_ORDER[y.a.tier] || x.since - y.since);
+  return out.sort((x, y) => (y.since || 0) - (x.since || 0));
 }
 
 const ago = (since: number, now: number) => {
@@ -64,8 +63,6 @@ export function ManagerTodayPage() {
   const cfg = useAsync(() => alloc.config().catch(() => null), []);
   const week = useMemo(() => istDay(new Date(Date.now() - 7 * 86_400_000)), []);
   const old = useAsync(() => api.leadCounts({ open: "1", status: "Untouched Lead", to: week }).then((r) => r.counts.all), [week]);
-  const held = useAsync(() => api.leadCounts({}).then((r) => r.counts.hold), []);
-  const failed = useAsync(() => api.overview().then((o) => ({ n: o.failed, more: false })), []);
   const [now, setNow] = useState(() => Date.now());
   const [all, setAll] = useState(false);
   useEffect(() => { const h = setInterval(() => { setNow(Date.now()); board.refresh(); }, 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -74,19 +71,13 @@ export function ManagerTodayPage() {
   const items = useMemo(() => (b ? actItems(b, now) : []), [b, now]);
   const shown = all ? items : items.slice(0, SHOW);
   const name = (k?: string | null) => b?.reps.find((r) => r.key === k)?.name ?? k ?? "—";
-  const reload = () => { board.reload(); old.reload(); held.reload(); failed.reload(); };
-  const busy = board.loading || old.loading || held.loading || failed.loading;
+  const reload = () => { board.reload(); old.reload(); };
+  const busy = board.loading || old.loading;
 
-  const heldTo = href("/leads", { gate: "hold", range: "all" });
-  // The failed tile counts this month, so open Held for this month (the list marks them with a Research failed badge).
-  const today = istDay(new Date());
-  const failedTo = href("/leads", { gate: "hold", from: `${today.slice(0, 7)}-01`, to: today });
   const tiles: TileData[] = [
     { label: "At risk", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
     { label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
     { label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
-    { label: "Held", n: held.data, error: !!held.error, to: heldTo, hint: "Show held leads" },
-    { label: "Research failed this month", n: failed.data?.n, plus: !!failed.data?.more && failed.data.n > 0, error: !!failed.error, to: failedTo, hint: "Held this month; look for the Research failed badge" },
   ];
 
   return (
@@ -95,8 +86,8 @@ export function ManagerTodayPage() {
         <Button size="sm" variant="outline" onClick={reload} disabled={busy}><RefreshCw className={busy ? "animate-spin" : undefined} /> Refresh</Button>
       </PageHeader>
       {cfg.data?.enabled === false && <div className="mb-4"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        {tiles.map((t, i) => <Tile key={t.label} t={t} className={i === tiles.length - 1 ? "max-lg:col-span-2" : undefined} />)}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {tiles.map((t, i) => <Tile key={t.label} t={t} className={i === tiles.length - 1 ? "max-sm:col-span-2" : undefined} />)}
       </div>
 
       <h2 className="mb-2 text-sm font-semibold">Act now <span className="font-normal text-muted-foreground">({b ? items.length : 0})</span></h2>

@@ -22,7 +22,9 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 /** Everything a rep needs in the first 30 seconds before dialling. Research details stay below this block. */
-export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false }: {
+export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true }: {
+  /** False when the caller already offers Open in Zoho elsewhere (the lead popup's ... menu). */
+  showZoho?: boolean;
   /** True when a fixed bottom bar already gives Call / WhatsApp / Email on phones (hides the duplicate row there). */
   phoneBar?: boolean;
   lead: { id?: string; phone?: string; email?: string; form?: LeadForm; leadSource?: string };
@@ -45,7 +47,7 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Before you call</h3>
       <div className={`mt-3 flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
         <ContactActions {...bestContact(lead, fields)} />
-        <OpenInZoho id={lead.id} />
+        {showZoho && <OpenInZoho id={lead.id} />}
       </div>
       <div className="mt-4 space-y-3">
         <div className="min-w-0">

@@ -53,7 +53,7 @@ export const api = {
 
   /** Exact pending counts (no 500 cap): total and per kind. */
   reviewCounts: (q: { mine?: boolean } = {}) =>
-    request<{ count: number; byKind: Partial<Record<ReviewKind, number>> }>("GET", `/sapi/reviews/count?status=pending${q.mine ? "&mine=1" : ""}`),
+    request<{ count: number; byKind: Partial<Record<ReviewKind, number>>; mine: number; mineByKind: Partial<Record<ReviewKind, number>> }>("GET", `/sapi/reviews/count?status=pending${q.mine ? "&mine=1" : ""}`),
   /** Manager / ops: reject every pending "Unlinked call" with no candidate record. */
   dismissUnlinkedCalls: () => request<{ dismissed: number }>("POST", "/sapi/reviews/dismiss-unlinked"),
   listReviews: (q: { kind?: ReviewKind; status?: string; mine?: boolean; limit?: number } = {}) => {

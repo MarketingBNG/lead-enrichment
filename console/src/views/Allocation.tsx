@@ -338,7 +338,7 @@ function AddRep({ onAdd }: { onAdd: (name: string) => boolean }) {
 const capital = (k: string) => (k ? k[0]!.toUpperCase() + k.slice(1) : k);
 const fmtWeek = (w: string) => { const d = new Date(`${w}T12:00:00`); return Number.isNaN(d.getTime()) ? w : d.toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
 
-function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void }) {
+export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void }) {
   const [days, setDays] = useState(30);
   const r = useAsync(() => alloc.report(days), [days]);
   const cfg = useAsync(() => alloc.config(), []);
@@ -422,14 +422,12 @@ export function AllocationPage() {
           <TabsList>
             <TabsTrigger value="board">Live board</TabsTrigger>
             <TabsTrigger value="rules">Rules{dirty && <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-label="Unsaved changes" />}</TabsTrigger>
-            <TabsTrigger value="reports">Reports</TabsTrigger>
           </TabsList>
           {tab === "board" && <Button size="sm" variant="outline" onClick={b.reload} disabled={b.loading}><RefreshCw className={b.loading ? "animate-spin" : undefined} /> Refresh</Button>}
         </div>
         <TabsContent value="board" className="mt-0"><BoardTab b={b} off={off} onRules={toRules} /></TabsContent>
         {/* Kept mounted so edits survive a switch to another tab. */}
         <TabsContent value="rules" forceMount className="mt-0 data-[state=inactive]:hidden"><RulesTab onDirty={setDirty} onSaved={cfg.reload} /></TabsContent>
-        <TabsContent value="reports" className="mt-0"><ReportsTab off={off} onRules={toRules} /></TabsContent>
       </Tabs>
     </section>
   );

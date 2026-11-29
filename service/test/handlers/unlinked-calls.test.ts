@@ -79,6 +79,7 @@ describe("review count + dismiss all unlinked", () => {
     const c = (await a.inject({ method: "GET", url: "/api/reviews/count", cookies: mgr })).json();
     expect(c.count).toBe(522);
     expect(c.byKind.lead_quality).toBe(521);
+    expect(c.mine).toBeLessThan(c.count);
     const rep = await login("rep_1");
     expect((await a.inject({ method: "GET", url: "/api/reviews/count", cookies: rep })).json().count).toBe(1);
     expect((await a.inject({ method: "POST", url: "/api/reviews/dismiss-unlinked", cookies: rep })).statusCode).toBe(403);

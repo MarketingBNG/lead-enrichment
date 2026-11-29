@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, Plus, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, Plus, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp, MoreHorizontal } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
@@ -18,10 +18,11 @@ import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { BottomSheetContent, Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../contact";
 import { MessageCircle } from "lucide-react";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { lastContactLabel } from "../lastContact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
 import { BeforeYouCall } from "./BeforeYouCall";
+import { zohoLeadUrl } from "../zoho";
 import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -538,6 +539,19 @@ export function WhyCard({ research, role, offService = false }: { research?: Res
   );
 }
 
+/** One status badge per lead: the most urgent thing first (researching, closed, follow-up due, waiting to be called, then the research result, then the Zoho status). */
+function LeadStatus({ l }: { l: LeadRow }) {
+  const r = l.research;
+  if (r?.status === "requested" || r?.rerunning) return <Badge tone="info">Researching…</Badge>;
+  if (l.closedInZoho) return <Badge tone="neutral">Closed in Zoho</Badge>;
+  if (l.assignment?.closed && l.assignment.outcome) return <Badge tone="neutral">{OUTCOME_LABEL[l.assignment.outcome]}</Badge>;
+  if (l.followUp?.due) return <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>;
+  if (l.action) return <ActionBadge a={l.action} />;
+  if (r?.lastRunFailed) return <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>;
+  if (r && r.status !== "none") return <Verdict research={r} offService={!!l.offService} />;
+  return <ZohoStatus lead={l} />;
+}
+
 function ContactCell({ lead }: { lead: LeadRow }) {
   if (lead.enrichment?.status === "requested") return <span className="text-xs text-muted-foreground">Looking…</span>;
   const found = enrichmentState(lead.enrichment) === "contact";
@@ -574,11 +588,7 @@ function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow;
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <ZohoStatus lead={l} />
-        <ActionBadge a={l.action} />
-        <Verdict research={l.research} offService={!!l.offService} />
-        {l.followUp?.due && <Badge tone="warn">Follow-up due</Badge>}
-        {l.closedInZoho && <Badge tone="neutral">Closed in Zoho</Badge>}
+        <LeadStatus l={l} />
       </div>
       {why && <div className="mt-1.5 text-sm" onClick={stop}>{why}</div>}
       <div className="mt-1.5 text-xs text-muted-foreground">{lastContactLabel(l.lastActivityAt)}</div>
@@ -594,7 +604,6 @@ function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow;
   );
 }
 
-const initials = (l: LeadRow) => ((l.firstName?.[0] ?? "") + (l.lastName?.[0] ?? "")).toUpperCase() || "?";
 
 /** "3 of 12" with Previous / Next over the leads in the list as shown (tab, filters, sort, page). j/k or arrow keys on desktop. */
 function LeadNav({ ids, current, onGo }: { ids: string[]; current: string; onGo: (id: string) => void }) {
@@ -643,15 +652,20 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
         <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
         <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
-        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} /></div>
-        <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
+        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
+        <details className="group mt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />Why this rating</summary>
+          <div className="pt-2"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
+        </details>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
-        </div>
-        <div className="mt-2">
-          <Button size="sm" variant="outline" asChild>
-            <a className="tap-link" href={href(`/leads/${id}`, { tab: "research" })} onClick={(e) => { e.preventDefault(); navigate(`/leads/${id}`, { tab: "research" }); }}>Open full page <ExternalLink /></a>
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => navigate(`/leads/${id}`, { tab: "research" })}><ExternalLink />Open full page</DropdownMenuItem>
+              {zohoLeadUrl(lead.id) && <DropdownMenuItem onSelect={() => window.open(zohoLeadUrl(lead.id)!, "_blank", "noopener,noreferrer")}><ExternalLink />Open in Zoho</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
         <AssignmentCard leadId={id} canManage={canManage} />
       </div>
@@ -1271,15 +1285,11 @@ export function LeadsPage({ me }: { me: Me }) {
                       onCheckedChange={(v) => setPicked(v === true ? new Set(items.map((l) => l.id)) : new Set())} />
                   </TableHead>
                 )}
-                <SortHead k="name" label="Name" sort={shownSort} onSort={onSort} title="Sort this page by name" />
-                <SortHead k="company" label="Company" className="hidden sm:table-cell" sort={shownSort} onSort={onSort} title="Sort this page by company" />
-                <SortHead k="service" label="Service" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
-                <SortHead k="source" label="Source" className="hidden xl:table-cell" sort={shownSort} onSort={onSort} />
+                <SortHead k="added" label="Lead" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
                 <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
                 <SortHead k="why" label="Why" className="hidden min-w-[8rem] md:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="contact" label="Contact" className="sm:w-32 sm:min-w-[8.5rem]" sort={shownSort} onSort={onSort} />
-                <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />
-                <SortHead k="added" label="Added" className="hidden w-28 whitespace-nowrap sm:table-cell" sort={shownSort} onSort={onSort} title="Newest / oldest across all leads" />
+                {canManage && <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1291,49 +1301,18 @@ export function LeadsPage({ me }: { me: Me }) {
                     </TableCell>
                   )}
                   <TableCell>
-                    <div className="flex items-center gap-3">
-                      <span aria-hidden="true" className="hidden h-8 w-8 shrink-0 items-center min-[1400px]:flex justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials(l)}</span>
-                      <div className="min-w-0 max-sm:min-w-[6.5rem] sm:max-w-none">
-                        <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
-                        {l.title && <div className="truncate text-xs text-muted-foreground">{l.title}</div>}
-                        <div className="break-words text-xs text-muted-foreground sm:hidden">{l.company || "No company"}</div>
-                        <div className="text-xs text-muted-foreground max-sm:break-words sm:truncate" title={l.lastActivityAt ? `Last contact ${fmtDay(l.lastActivityAt)}` : undefined}>{lastContactLabel(l.lastActivityAt)}</div>
-                        {l.createdAt && <div className="truncate text-xs tabular-nums text-muted-foreground sm:hidden">{new Date(l.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}, {fmtTime(l.createdAt)}</div>}
-                      </div>
+                    <div className="min-w-0 max-sm:min-w-[6.5rem]">
+                      <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
+                      {(l.title || l.company) && <div className="max-w-[18rem] break-words text-xs text-muted-foreground" title={l.company || undefined}>{[l.title, l.company].filter(Boolean).join(" · ")}</div>}
+                      {l.createdAt && <div className="text-xs tabular-nums text-muted-foreground" title={`Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST`}>Added {fmtDay(l.createdAt)}, {fmtTime(l.createdAt)}</div>}
                     </div>
                   </TableCell>
-                  <TableCell className="hidden max-w-[18rem] sm:table-cell">
-                    {/* Width-capped so a long company name wraps instead of pushing Owner/Added off-screen. */}
-                    <div className="max-w-[10rem] break-words xl:max-w-[14rem] 2xl:max-w-[18rem]" title={l.company || undefined}>{l.company || "—"}</div>
-                    {l.domain && <div className="max-w-[10rem] truncate text-xs text-muted-foreground xl:max-w-[14rem] 2xl:max-w-[18rem]" title={l.domain}>{l.domain}</div>}
-                  </TableCell>
-                  <TableCell className="hidden xl:table-cell">
-                    <div className="flex flex-wrap gap-1.5">{(l.form?.services ?? []).map((s) => <Badge key={s} tone="neutral">{SERVICE_LABEL[s] ?? s}</Badge>)}</div>
-                  </TableCell>
-                  <TableCell className="hidden xl:table-cell">
-                    {l.offService && l.leadSource ? <Badge tone="neutral" className="max-w-[8rem] whitespace-normal">{l.leadSource}</Badge> : l.form && l.form.source !== "unknown" ? <Badge tone={l.form.source === "referral" ? "ok" : "neutral"}>{SOURCE_LABEL[l.form.source] ?? l.form.source}{l.form.referrer ? ` · ${l.form.referrer}` : ""}</Badge> : <span className="text-muted-foreground">—</span>}
-                  </TableCell>
-                  <TableCell className="max-w-[7rem] sm:max-w-none">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <ZohoStatus lead={l} />
-                      <ActionBadge a={l.action} />
-                      <Verdict research={l.research} offService={!!l.offService} />
-                      {l.research?.rerunning && <Badge tone="info">Re-researching</Badge>}
-                      {l.research?.lastRunFailed && <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>}
-                      {l.stale && l.research?.gate === "pass" && <Badge tone="neutral">Stale</Badge>}
-                      {l.closedInZoho && <Badge tone="neutral" className="max-sm:whitespace-normal">Closed in Zoho</Badge>}
-                      {l.assignment?.outcome && <Badge tone={l.assignment.closed ? "neutral" : "info"}>{OUTCOME_LABEL[l.assignment.outcome]}</Badge>}
-                      {l.referralPartner && <Badge tone="info">Referral partner</Badge>}
-                      {l.followUp?.due && <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>}
-                    </div>
-                  </TableCell>
+                  <TableCell className="max-w-[7rem] sm:max-w-none"><LeadStatus l={l} /></TableCell>
                   <TableCell className="hidden min-w-[8rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
-                  <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
-                    {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>
-                  <TableCell className="hidden whitespace-nowrap text-sm tabular-nums sm:table-cell" title={l.createdAt ? `Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST` : undefined}>{fmtDay(l.createdAt)}
-                    {l.createdAt && <div className="text-xs text-muted-foreground">{fmtTime(l.createdAt)} IST</div>}</TableCell>
+                  {canManage && <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
+                    {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>

@@ -1,21 +1,25 @@
 "use client";
-/** Today: one list for a rep. Overdue, Due today, Waiting. Snooze to tomorrow is kept in Sales OS only (never Zoho). */
+/** Today: the one home. Outcome to pick, New leads (newest first), Overdue, Due today, Waiting. One Call button. Snooze to tomorrow is kept in Sales OS only (never Zoho). */
 import { useEffect, useMemo, useState } from "react";
-import { BellOff, MessageCircle, Phone, RefreshCw, Undo2 } from "lucide-react";
+import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
+import { BellOff, MessageCircle, Phone, PlayCircle, RefreshCw, Undo2 } from "lucide-react";
 import { api } from "../api";
-import { alloc } from "../allocation";
+import { alloc, STATUS_LABEL, timeLeft, type Assignment, type RepStatus } from "../allocation";
 import { bestContact, telNumber, whatsappNumber } from "../contact";
 import { InternalLink } from "../leadLinks";
 import { href } from "../router";
 import type { LeadRow } from "../types";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { CallButton, OutcomePicker, useNewLeadAlerts, useNow } from "./Calls";
+import { startCalling } from "./TodayDialer";
 import { leadName } from "./Leads";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 type Bucket = "overdue" | "today" | "waiting";
-interface Item { lead: LeadRow; bucket: Bucket; why: string; sortKey: number }
+interface Item { lead: LeadRow; bucket: Bucket; why: string; sortKey: number; cb?: boolean }
+const TIER_TONE = { A: "danger", B: "warn", C: "neutral" } as const;
 
 const DAY = 86_400_000;
 const IST = 330 * 60_000;
@@ -44,10 +48,10 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
   const cb = l.assignment?.outcome === "callback" ? l.assignment.callbackAt ?? null : null;
   const cbT = cb ? Date.parse(cb) : NaN;
   if (cb && !Number.isNaN(cbT)) {
-    if (istDay(cbT) < istDay(now)) return { lead: l, bucket: "overdue", why: "Callback was due earlier", sortKey: cbT };
-    if (istDay(cbT) === istDay(now)) return { lead: l, bucket: "today", why: "Callback due today", sortKey: cbT };
+    if (istDay(cbT) < istDay(now)) return { lead: l, bucket: "overdue", why: "Callback was due earlier", sortKey: cbT, cb: true };
+    if (istDay(cbT) === istDay(now)) return { lead: l, bucket: "today", why: "Callback due today", sortKey: cbT, cb: true };
     // Booked for a later day: the rep already scheduled the call, so it waits (never Overdue).
-    return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT };
+    return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT, cb: true };
   }
   if (a) {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
@@ -56,7 +60,7 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
     return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
   }
   if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due (one call, none since)", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };
-  if (cb) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: Number.isNaN(cbT) ? now : cbT };
+  if (cb) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: Number.isNaN(cbT) ? now : cbT, cb: true };
   const raw = l.rawStatus ?? l.legacyStatus ?? "";
   if (raw === "Follow-up" || raw === "Not Reachable") {
     const last = l.lastActivityAt ? Date.parse(l.lastActivityAt) : NaN;
@@ -82,7 +86,7 @@ function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => voi
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         {tel
-          ? <Button size="sm" className={btn} asChild><a href={`tel:${tel}`}><Phone />Call</a></Button>
+          ? <CallButton leadId={l.id} className={btn} />
           : <Button size="sm" className={btn} disabled title="No phone number yet"><Phone />Call</Button>}
         {wa
           ? <Button size="sm" variant="outline" className={btn} asChild><a href={`https://wa.me/${wa}`} target="_blank" rel="noopener noreferrer"><MessageCircle />WhatsApp</a></Button>
@@ -90,6 +94,26 @@ function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => voi
         {snoozed
           ? <Button size="sm" variant="ghost" className={btn} onClick={onBack}><Undo2 />Bring back</Button>
           : onSnooze && <Button size="sm" variant="ghost" className={btn} onClick={onSnooze} title="Hide until tomorrow"><BellOff />Snooze</Button>}
+      </div>
+    </Card>
+  );
+}
+
+/** A lead just given to this rep: tier, time left to first call, one Call button. */
+function NewRow({ a, now, onCalled }: { a: Assignment; now: number; onCalled: () => void }) {
+  const first = timeLeft(a.slaDueAt, now);
+  return (
+    <Card className={cn("flex flex-col gap-3 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", first.late ? "border-l-destructive" : "border-l-primary")}>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
+          <InternalLink to={href(`/leads/${encodeURIComponent(a.leadId)}`)} className="break-words rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{a.leadName ?? a.leadId}</InternalLink>
+        </div>
+        <div className="break-words text-sm text-muted-foreground">{[a.company, a.tierReason].filter(Boolean).join(" · ") || "No company"}</div>
+      </div>
+      <div className="flex items-center gap-3 sm:justify-end">
+        <span className={cn("text-sm tabular-nums", first.late ? "font-semibold text-destructive" : "text-muted-foreground")} title="Time left to make the first call">{first.text}</span>
+        <CallButton leadId={a.leadId} onCalled={onCalled} className="h-11 flex-1 sm:h-9 sm:flex-none" />
       </div>
     </Card>
   );
@@ -136,15 +160,36 @@ export function TodayPage() {
       const l = byId.get(a.leadId);
       if (l) byId.set(l.id, { ...l, assignment: { rep: l.assignment?.rep ?? a.rep, called: l.assignment?.called ?? true, closed: false, outcome: "callback", callbackAt: a.callbackAt } });
     }
-    return { leads: [...byId.values()], snoozed: snz.snoozed };
+    return { leads: [...byId.values()], snoozed: snz.snoozed, mine };
   }, []);
   const [snoozed, setSnoozed] = useState<Record<string, string>>({});
   useEffect(() => { if (q.data) setSnoozed(q.data.snoozed); }, [q.data]);
 
-  const items = useMemo(() => (q.data?.leads ?? []).map((l) => classify(l)).filter((x): x is Item => !!x), [q.data]);
+  const now = useNow(30_000);
+  useEffect(() => { const h = setInterval(() => q.refresh(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const mine = q.data?.mine ?? null;
+  useNewLeadAlerts(mine?.open);
+  const askAlerts = () => { if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission(); };
+  const [savingStatus, setSavingStatus] = useState(false);
+  const setStatus = async (s: RepStatus) => {
+    if (!mine?.rep || s === mine.status) return;
+    setSavingStatus(true);
+    try { await alloc.setStatus(mine.rep, s); toastOk(`Status: ${STATUS_LABEL[s]}`); q.reload(); } catch (e) { toastError(e, "Could not change status"); }
+    finally { setSavingStatus(false); }
+  };
+
+  // New leads: assigned to me, not called yet. Newest on top. They are taken out of the other groups.
+  const fresh = useMemo(() => [...(mine?.open ?? [])].sort((x, y) => Date.parse(y.createdAt ?? y.assignedAt) - Date.parse(x.createdAt ?? x.assignedAt)), [mine]);
+  const freshIds = useMemo(() => new Set(fresh.map((a) => a.leadId)), [fresh]);
+  const pending = mine?.outcomePending ?? [];
+  const items = useMemo(() => (q.data?.leads ?? []).filter((l) => !freshIds.has(l.id)).map((l) => classify(l)).filter((x): x is Item => !!x), [q.data, freshIds]);
   const live = (it: Item) => !snoozed[it.lead.id];
-  const group = (b: Bucket) => items.filter((i) => i.bucket === b && live(i)).sort((x, y) => x.sortKey - y.sortKey);
+  // Booked callbacks go by their time (earliest first); everything else newest first.
+  const order = (x: Item, y: Item) => (x.cb && y.cb ? x.sortKey - y.sortKey : x.cb ? -1 : y.cb ? 1 : y.sortKey - x.sortKey);
+  const group = (b: Bucket) => items.filter((i) => i.bucket === b && live(i)).sort(order);
   const overdue = group("overdue"), today = group("today"), waiting = group("waiting");
+  const [moreFresh, setMoreFresh] = useState(false);
+  const queue = [...new Set([...pending.map((a) => a.leadId), ...fresh.map((a) => a.leadId), ...overdue.map((i) => i.lead.id), ...today.map((i) => i.lead.id)])];
   const hidden = items.filter((i) => !live(i));
 
   const snooze = async (id: string) => {
@@ -160,11 +205,22 @@ export function TodayPage() {
     try { await api.unsnoozeLead(id); } catch (e) { setSnoozed(was); toastError(e, "Could not bring it back"); }
   };
 
-  const total = overdue.length + today.length;
+  const total = fresh.length + overdue.length + today.length;
   return (
-    <section aria-labelledby="today-h">
+    <section aria-labelledby="today-h" onClick={askAlerts}>
       <PageHeader id="today-h" title="Today">
+        {mine?.rep && (
+          <RadioGroupPrimitive.Root aria-label="My status" value={mine.status ?? ""} disabled={savingStatus} onValueChange={(v) => void setStatus(v as RepStatus)} className="flex gap-1 rounded-full bg-secondary p-1">
+            {(Object.keys(STATUS_LABEL) as RepStatus[]).map((st) => (
+              <RadioGroupPrimitive.Item key={st} value={st}
+                className={cn("rounded-full px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60", mine.status === st ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                {STATUS_LABEL[st]}
+              </RadioGroupPrimitive.Item>
+            ))}
+          </RadioGroupPrimitive.Root>
+        )}
         {total > 0 && <Badge tone={overdue.length ? "danger" : "warn"}>{total} to do</Badge>}
+        {queue.length > 0 && <Button size="sm" onClick={() => startCalling(queue)}><PlayCircle /> Start calling</Button>}
         <Button size="sm" variant="outline" onClick={q.reload} disabled={q.loading}>
           <RefreshCw className={q.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
@@ -179,6 +235,30 @@ export function TodayPage() {
         <>
           {total === 0 && waiting.length === 0 && hidden.length === 0 && !unlinked && <Empty>Nothing to do today. Nice work.</Empty>}
           {total === 0 && (waiting.length > 0 || hidden.length > 0) && <Empty className="mb-6">Nothing overdue or due today.</Empty>}
+          {pending.length > 0 && (
+            <section aria-label="Pick an outcome" className="mb-6">
+              <h2 className="mb-2 text-sm font-semibold">How did the call go? <span className="font-normal text-muted-foreground">Pick one before your next call.</span></h2>
+              <ul className="flex flex-col gap-2">
+                {pending.map((a) => (
+                  <li key={a.leadId}><Card className="flex flex-col gap-3 border-l-4 border-l-primary p-3">
+                    <InternalLink to={href(`/leads/${encodeURIComponent(a.leadId)}`)} className="font-semibold hover:underline">{a.leadName ?? a.leadId}</InternalLink>
+                    <OutcomePicker leadId={a.leadId} onDone={q.reload} />
+                  </Card></li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {fresh.length > 0 && (
+            <section aria-label="New leads" className="mb-6">
+              <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+                <h2 className="text-lg font-semibold">New leads</h2>
+                <Badge tone="info">{fresh.length}</Badge>
+                <span className="text-sm text-muted-foreground">Newest first. Call within the timer</span>
+              </div>
+              <ul className="flex flex-col gap-2">{(moreFresh ? fresh : fresh.slice(0, 10)).map((a) => <li key={a.leadId}><NewRow a={a} now={now} onCalled={q.reload} /></li>)}</ul>
+              {fresh.length > 10 && <Button size="sm" variant="outline" className="mt-2" onClick={() => setMoreFresh((m) => !m)}>{moreFresh ? "Show fewer" : `Show all ${fresh.length}`}</Button>}
+            </section>
+          )}
           <Group title="Overdue" hint="Call these first" tone="danger" items={overdue} onSnooze={snooze} />
           <Group title="Due today" hint="Calls and follow-ups for today" tone="warn" items={today} onSnooze={snooze} />
           <Group title="Waiting" hint="Callbacks and follow-ups that are not due yet" tone="neutral" items={waiting} onSnooze={snooze} limit={10} />

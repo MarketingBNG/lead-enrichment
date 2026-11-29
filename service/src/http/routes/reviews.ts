@@ -57,7 +57,10 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const mine = q.mine === "1" || q.mine === "true";
     const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
     const byKind = await deps.stores.reviews.countByKind({ status: status.data, assigneeId });
-    return { count: Object.values(byKind).reduce<number>((a, n) => a + (n ?? 0), 0), byKind };
+    const total = (m: Record<string, number | undefined>) => Object.values(m).reduce<number>((a, n) => a + (n ?? 0), 0);
+    // `mine` / `mineByKind`: only items assigned to the viewer (what the menu badge should show).
+    const mineByKind = assigneeId ? byKind : await deps.stores.reviews.countByKind({ status: status.data, assigneeId: ownerKey(user(req)) });
+    return { count: total(byKind), byKind, mine: total(mineByKind), mineByKind };
   });
 
   /** Managers / ops: reject every pending "Unlinked call" item that has no candidate record. A user action, never run automatically. */

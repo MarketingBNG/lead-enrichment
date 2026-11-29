@@ -28,7 +28,7 @@ export function BriefPage({ type, id }: { type: string; id: string }) {
       <PageHeader
         id="brief-h"
         title="Pre-call brief"
-        before={<Button variant="link" asChild className="mb-2 h-auto px-0"><a href={href("/queue")}><ArrowLeft /> My Queue</a></Button>}
+        before={<Button variant="link" asChild className="mb-2 h-auto px-0"><a href={href("/today")}><ArrowLeft /> Today</a></Button>}
       >
         {b.data && <span className="text-xs text-muted-foreground">Generated {fmtDate(b.data.generatedAt)} · {type} {id}</span>}
         <Button size="sm" variant="outline" onClick={() => { pendingRefresh.current = true; setRefresh((r) => r + 1); }} disabled={b.loading}>

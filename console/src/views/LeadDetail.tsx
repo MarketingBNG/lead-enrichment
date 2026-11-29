@@ -1,4 +1,5 @@
 import { BeforeYouCall } from "./BeforeYouCall";
+import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
@@ -585,6 +586,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
 
   return (
     <section aria-labelledby="lead-h" className={isRep ? "max-md:pb-24" : undefined}>
+      <DialerBar leadId={id} />
       <PageHeader id="lead-h" before={back} title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
         {isRep ? null : <UsageWidget usage={usage.data} />}
         {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}

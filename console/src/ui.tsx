@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Inbox } from "lucide-react";
+import { AlertCircle, CheckCircle2, Inbox } from "lucide-react";
 import { ApiError } from "./api";
 import type { Confidence } from "./types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -104,11 +104,15 @@ export function ShellSkeleton({ label }: { label: string }) {
   );
 }
 
-export function Empty({ children, className }: { children: ReactNode; className?: string }) {
+/** Empty state. tone="good" is for "nothing to do" (good news); action says what to do next. */
+export function Empty({ children, className, tone = "neutral", action }: { children: ReactNode; className?: string; tone?: "neutral" | "good"; action?: ReactNode }) {
+  const good = tone === "good";
+  const Icon = good ? CheckCircle2 : Inbox;
   return (
-    <div className={cn("flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground", className)}>
-      <Inbox className="h-5 w-5" aria-hidden="true" />
-      <div>{children}</div>
+    <div className={cn("flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground", good && "border-success/40 bg-success/5", className)}>
+      <Icon className={cn("h-5 w-5", good && "text-success")} aria-hidden="true" />
+      <div className={cn(good && "font-medium text-foreground")}>{children}</div>
+      {action && <div className="mt-1 flex flex-wrap items-center justify-center gap-2">{action}</div>}
     </div>
   );
 }

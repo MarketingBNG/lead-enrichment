@@ -2,7 +2,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { signOut } from "next-auth/react";
-import { BarChart3, CalendarCheck, GitBranch, PhoneCall, PauseCircle, ClipboardCheck, Home, Inbox, LayoutDashboard, ListTodo, LogOut, Menu, Monitor, Moon, Server, Sun, Users } from "lucide-react";
+import { BarChart3, CalendarCheck, ChevronDown, ClipboardCheck, GitBranch, Inbox, LogOut, Menu, Monitor, Moon, Server, Sun } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { Me, Role } from "./types";
@@ -13,15 +14,11 @@ import { ManagerTodayPage } from "./views/ManagerToday";
 import { ReviewsPage } from "./views/Reviews";
 import { HeldPage } from "./views/Held";
 import { BriefPage } from "./views/Brief";
-import { ManagerPage } from "./views/Manager";
-import { OpsPage } from "./views/Ops";
-import { UsersPage } from "./views/Users";
+import { TeamReportPage } from "./views/TeamReport";
+import { AdminPage } from "./views/Admin";
 import { LeadsPage } from "./views/Leads";
-import { OverviewPage } from "./views/Overview";
 import { LeadDetailPage } from "./views/LeadDetail";
-import { CallsPage } from "./views/Calls";
 import { AllocationPage } from "./views/Allocation";
-import { SalesReportPage } from "./views/SalesReport";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle, DialogTrigger, SheetContent } from "@/components/ui/dialog";
@@ -56,20 +53,34 @@ function useTheme(): [Theme, (t: Theme) => void] {
 }
 
 interface NavItem { path: string; label: string; roles: Role[]; icon: typeof Inbox }
-const NAV: NavItem[] = [
+const MAIN_NAV: NavItem[] = [
   { path: "/today", label: "Today", roles: ["salesperson", "manager", "ops_admin"], icon: CalendarCheck },
   { path: "/leads", label: "Leads", roles: ["salesperson", "manager", "ops_admin"], icon: Inbox },
-  { path: "/overview", label: "Reports", roles: ["manager", "ops_admin"], icon: Home },
-  { path: "/held", label: "Held leads", roles: ["manager", "ops_admin"], icon: PauseCircle },
-  { path: "/calls", label: "My calls", roles: ["salesperson", "manager", "ops_admin"], icon: PhoneCall },
-  { path: "/queue", label: "My Queue", roles: ["manager", "ops_admin"], icon: ListTodo },
   { path: "/reviews", label: "Reviews", roles: ["salesperson", "manager", "ops_admin"], icon: ClipboardCheck },
-  { path: "/manager", label: "Manager", roles: ["manager", "ops_admin"], icon: LayoutDashboard },
-  { path: "/allocation", label: "Allocation", roles: ["manager", "ops_admin"], icon: GitBranch },
-  { path: "/sales-report", label: "Sales report", roles: ["manager", "ops_admin"], icon: BarChart3 },
-  { path: "/ops", label: "Ops", roles: ["ops_admin"], icon: Server },
-  { path: "/users", label: "Users", roles: ["ops_admin"], icon: Users },
+  { path: "/team-report", label: "Team", roles: ["manager", "ops_admin"], icon: BarChart3 },
 ];
+const MANAGE_NAV: NavItem[] = [
+  { path: "/allocation", label: "Allocation", roles: ["manager", "ops_admin"], icon: GitBranch },
+  { path: "/admin", label: "Admin", roles: ["ops_admin"], icon: Server },
+];
+
+/** Old URLs that now live inside another page (/queue and /held still render as before). */
+const REDIRECTS: Record<string, string> = {
+  "sales-report": "/team-report?tab=sales",
+  manager: "/team-report?tab=pipeline",
+  overview: "/team-report?tab=research",
+  ops: "/admin",
+  users: "/admin",
+  calls: "/today",
+};
+/** Which menu item an old section should light up. */
+const SECTION_ALIAS: Record<string, string> = { held: "leads", brief: "leads", queue: "today" };
+
+function Redirect({ to }: { to: string }) {
+  const router = useRouter();
+  useEffect(() => { router.replace(to); }, [router, to]);
+  return null;
+}
 
 const ROLE_LABEL: Record<Role, string> = { salesperson: "Salesperson", manager: "Manager", ops_admin: "Ops admin" };
 
@@ -79,8 +90,8 @@ function usePendingCount(me: Me | null | undefined, section: string): number | u
   useEffect(() => {
     if (!me) return;
     let live = true;
-    api.reviewCounts({ mine: me.role === "salesperson" })
-      .then((r) => { if (live) setN(r.count); }, () => { if (live) setN(undefined); });
+    api.reviewCounts()
+      .then((r) => { if (live) setN(r.mine); }, () => { if (live) setN(undefined); });
     return () => { live = false; };
   }, [me, section]);
   return n;
@@ -131,82 +142,117 @@ export function App() {
 
   let page: JSX.Element;
   switch (section) {
-    case "overview":
-      page = allowed(["manager", "ops_admin"]) ? <OverviewPage me={me} /> : <Forbidden />; break;
     case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
     case "today": page = me.role === "salesperson" ? <TodayPage /> : <ManagerTodayPage />; break;
     case "queue": page = <QueuePage />; break;
-    case "calls": page = <CallsPage />; break;
     case "allocation":
       page = allowed(["manager", "ops_admin"]) ? <AllocationPage /> : <Forbidden />; break;
-    case "sales-report":
-      page = allowed(["manager", "ops_admin"]) ? <SalesReportPage /> : <Forbidden />; break;
+    case "team-report":
+      page = allowed(["manager", "ops_admin"]) ? <TeamReportPage me={me} /> : <Forbidden />; break;
     case "held":
       page = allowed(["manager", "ops_admin"]) ? <HeldPage /> : <Forbidden />; break;
     case "reviews": page = <ReviewsPage me={me} route={route} />; break;
     case "brief": page = <BriefPage type={route.path[1] ?? ""} id={route.path[2] ?? ""} />; break;
-    case "manager":
-      page = allowed(["manager", "ops_admin"]) ? <ManagerPage /> : <Forbidden />; break;
-    case "ops":
-      page = allowed(["ops_admin"]) ? <OpsPage /> : <Forbidden who="ops admins" />; break;
-    case "users":
-      page = allowed(["ops_admin"]) ? <UsersPage /> : <Forbidden who="ops admins" />; break;
-    default: page = <LeadsPage me={me} />;
+    case "admin":
+      page = allowed(["ops_admin"]) ? <AdminPage /> : <Forbidden who="ops admins" />; break;
+    default:
+      page = REDIRECTS[section] ? <Redirect to={REDIRECTS[section]} /> : <LeadsPage me={me} />;
   }
+  const activeSection = SECTION_ALIAS[section] ?? section;
+  const mainItems = MAIN_NAV.filter((n) => allowed(n.roles));
+  const manageItems = MANAGE_NAV.filter((n) => allowed(n.roles));
+  const manageActive = manageItems.some((n) => `/${activeSection}` === n.path);
 
   const logout = async () => {
     try { await api.logout(); } catch { /* ignore: clears the dev cookie only */ }
     try { await signOut({ callbackUrl: "/login" }); } catch (e) { toastError(e, "Sign-out failed"); }
   };
 
+  const reviewBadge = (path: string) => path === "/reviews" && pending !== undefined && pending > 0 && (
+    <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
+  );
+  const sheetLink = (n: NavItem) => {
+    const active = `/${activeSection}` === n.path;
+    const Icon = n.icon;
+    return (
+      <li key={n.path}>
+        <Link href={href(n.path)} aria-current={active ? "page" : undefined}
+          className={cn("flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            active && "bg-accent text-accent-foreground")}>
+          <Icon className="h-4 w-4" aria-hidden="true" />
+          <span className="flex-1">{n.label}</span>
+          {reviewBadge(n.path)}
+        </Link>
+      </li>
+    );
+  };
   const nav = (
     <nav aria-label="Primary">
-      <ul className="flex flex-col gap-1">
-        {NAV.filter((n) => allowed(n.roles)).map((n) => {
-          const active = `/${section}` === n.path || (section === "brief" && n.path === "/queue");
-          const Icon = n.icon;
+      <ul className="flex flex-col gap-1">{mainItems.map(sheetLink)}</ul>
+      {manageItems.length > 0 && (
+        <>
+          <div className="mt-4 px-3 pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Manage</div>
+          <ul className="flex flex-col gap-1">{manageItems.map(sheetLink)}</ul>
+        </>
+      )}
+    </nav>
+  );
+
+  const pillClass = (active: boolean) => cn(
+    "flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    active && "bg-secondary font-semibold text-foreground");
+  const topNav = (
+    <nav aria-label="Primary">
+      <ul className="flex items-center gap-1">
+        {mainItems.map((n) => {
+          const active = `/${activeSection}` === n.path;
           return (
             <li key={n.path}>
-              <Link
-                href={href(n.path)}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active && "bg-accent text-accent-foreground",
-                )}
-              >
-                <Icon className="h-4 w-4" aria-hidden="true" />
-                <span className="flex-1">{n.label}</span>
-                {n.path === "/reviews" && pending !== undefined && pending > 0 && (
-                  <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
-                )}
+              <Link href={href(n.path)} aria-current={active ? "page" : undefined} className={pillClass(active)}>
+                {n.label}{reviewBadge(n.path)}
               </Link>
             </li>
           );
         })}
+        {manageItems.length > 0 && (
+          <li>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={pillClass(manageActive)}>Manage <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {manageItems.map((n) => (
+                  <DropdownMenuItem key={n.path} asChild>
+                    <Link href={href(n.path)}><n.icon aria-hidden="true" /> {n.label}</Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </li>
+        )}
       </ul>
     </nav>
   );
 
-  const topNav = (
-    <nav aria-label="Primary">
-      <ul className="flex items-center gap-1">
-        {NAV.filter((n) => allowed(n.roles)).map((n) => {
-          const active = `/${section}` === n.path || (section === "brief" && n.path === "/queue");
-          return (
-            <li key={n.path}>
-              <Link href={href(n.path)} aria-current={active ? "page" : undefined}
-                className={cn("flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active && "bg-secondary font-semibold text-foreground")}>
-                {n.label}
-                {n.path === "/reviews" && pending !== undefined && pending > 0 && (
-                  <Badge variant="default" className="px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+  const bottomBar = (
+    <nav aria-label="Quick" className="fixed inset-x-0 bottom-0 z-40 flex border-t bg-background/95 backdrop-blur md:hidden">
+      {mainItems.filter((n) => n.path !== "/team-report").map((n) => {
+        const active = `/${activeSection}` === n.path;
+        const Icon = n.icon;
+        return (
+          <Link key={n.path} href={href(n.path)} aria-current={active ? "page" : undefined}
+            className={cn("relative flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium text-muted-foreground", active && "text-foreground")}>
+            <Icon className="h-5 w-5" aria-hidden="true" />
+            {n.label}
+            {n.path === "/reviews" && pending !== undefined && pending > 0 && (
+              <Badge variant="default" className="absolute right-[22%] top-1 px-1.5" aria-label={`${pending} pending reviews`}>{pending}</Badge>
+            )}
+          </Link>
+        );
+      })}
+      <button type="button" onClick={() => setMenuOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium text-muted-foreground">
+        <Menu className="h-5 w-5" aria-hidden="true" />More
+      </button>
     </nav>
   );
 
@@ -250,7 +296,7 @@ export function App() {
           <div className="mx-auto flex h-14 w-full max-w-[1920px] items-center gap-6 px-4 md:px-6 xl:px-10">
             <Dialog open={menuOpen} onOpenChange={setMenuOpen}>
               <DialogTrigger asChild>
-                <Button variant="ghost" size="icon" className="xl:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
+                <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open navigation"><Menu className="h-5 w-5" /></Button>
               </DialogTrigger>
               <SheetContent>
                 <DialogTitle className="px-2 text-lg font-bold">Sales OS</DialogTitle>
@@ -261,13 +307,14 @@ export function App() {
             <Link href={href(me.role === "salesperson" ? "/leads" : "/today")} className="flex items-center gap-2 whitespace-nowrap text-base font-extrabold tracking-tight">
               <span aria-hidden="true" className="h-6 w-6 rounded-md bg-gradient-to-br from-indigo-600 to-cyan-500" />Sales OS
             </Link>
-            <div className="hidden xl:block">{topNav}</div>
+            <div className="hidden md:block">{topNav}</div>
             <div className="ml-auto w-auto max-w-[50%]">{userMenu}</div>
           </div>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-4 pb-12 pt-6 md:px-6 xl:px-10">
+        <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-4 pb-24 pt-6 md:px-6 md:pb-12 xl:px-10">
           {page}
         </main>
+        {bottomBar}
       </div>
     </TooltipProvider>
   );
