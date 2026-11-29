@@ -1069,7 +1069,8 @@ export function LeadsPage({ me }: { me: Me }) {
         </Button>
       </PageHeader>
 
-      <div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-3 flex gap-6 overflow-x-auto border-b px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="mb-3 sm:flex sm:items-end sm:justify-between sm:gap-4 sm:border-b">
+<div ref={stripRef} onScroll={measureStrip} role="tablist" aria-label="Lead views" style={stripMask} className="-mx-4 mb-3 flex shrink-0 gap-6 overflow-x-auto border-b px-4 sm:mx-0 sm:mb-0 sm:border-b-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {TAB_GROUPS.map((g) => {
           const active = g.keys.includes(tab), c = g.keys.length === 1 ? count(g.keys[0]!) : undefined;
           return (
@@ -1080,30 +1081,7 @@ export function LeadsPage({ me }: { me: Me }) {
           );
         })}
       </div>
-      {(() => {
-        const g = TAB_GROUPS.find((x) => x.keys.includes(tab));
-        const shown = g ? g.keys.filter((k) => !(HIDE_WHEN_EMPTY.has(k) && tab !== k && !count(k))) : [];
-        return (
-          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {shown.length > 1 && (
-              <div role="tablist" aria-label={`${g!.label} views`} className="inline-flex max-w-full overflow-x-auto rounded-lg bg-secondary p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {shown.map((k) => {
-                  const t = TABS.find((x) => x.key === k)!, active = tab === k, c = count(k);
-                  return (
-                    <button key={t.label} type="button" role="tab" aria-selected={active} title={VIEW_HINT[k]} onClick={() => goTab(k)}
-                      className={`whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-                      {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
-                        : counts.loading ? <span className="ml-1.5 inline-block h-2.5 w-5 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <p className="text-xs text-muted-foreground">{VIEW_HINT[tab]}</p>
-          </div>
-        );
-      })()}
-      <form className="mb-4 flex flex-wrap items-center gap-2" role="search"
+      <form className="mb-3 flex flex-wrap items-center gap-2 sm:mb-0 sm:justify-end sm:pb-2" role="search"
         onSubmit={(e: FormEvent) => { e.preventDefault(); set({ ...applied, search: search.trim() || undefined }); }}>
         <div className="relative min-w-0 flex-1 sm:w-48 sm:flex-none xl:w-64">
           <Label className="sr-only" htmlFor="l-search">Search</Label>
@@ -1194,6 +1172,30 @@ export function LeadsPage({ me }: { me: Me }) {
           </div>
         </div>
       </form>
+      </div>
+      {(() => {
+        const g = TAB_GROUPS.find((x) => x.keys.includes(tab));
+        const shown = g ? g.keys.filter((k) => !(HIDE_WHEN_EMPTY.has(k) && tab !== k && !count(k))) : [];
+        return (
+          <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+            {shown.length > 1 && (
+              <div role="tablist" aria-label={`${g!.label} views`} className="inline-flex max-w-full overflow-x-auto rounded-lg bg-secondary p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {shown.map((k) => {
+                  const t = TABS.find((x) => x.key === k)!, active = tab === k, c = count(k);
+                  return (
+                    <button key={t.label} type="button" role="tab" aria-selected={active} title={VIEW_HINT[k]} onClick={() => goTab(k)}
+                      className={`whitespace-nowrap rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+                      {t.label}{c !== undefined ? <span className={`ml-1.5 tabular-nums ${counts.loading ? "opacity-30" : "opacity-60"}`}>{c.toLocaleString()}{counts.data?.capped ? "+" : ""}</span>
+                        : counts.loading ? <span className="ml-1.5 inline-block h-2.5 w-5 animate-pulse rounded bg-muted-foreground/20 align-middle" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">{VIEW_HINT[tab]}</p>
+          </div>
+        );
+      })()}
 
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
         <BottomSheetContent className="sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[10vh] sm:w-[30rem] sm:-translate-x-1/2 sm:rounded-2xl sm:border">
