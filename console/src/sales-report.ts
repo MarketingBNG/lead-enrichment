@@ -8,12 +8,12 @@ export const SERVICE_LABEL: Record<ServiceKey, string> = {
   incorporation: "Incorporation", tax_accounting: "Tax", virtual_office: "Virtual office", compliance: "Compliance",
   bank_account: "Bank account", canada: "Canada", cfo: "CFO", other: "Other",
 };
-export interface Cell { leads: number; converted: number; pct: number | null }
+export interface Cell { leads: number; converted: number; pct: number | null; won?: number; wonPct?: number | null }
 export interface RepRow {
   rep: string; name: string; leads: number; converted: number; pct: number | null;
   assigned: number; called: number; avgMinToFirstCall: number | null; pctWithinSla: number | null; misses: number;
   /** Optional: older servers do not send deal outcomes. */
-  won?: number; lost?: number; wonValue?: number;
+  won?: number; wonPct?: number | null; lost?: number; wonValue?: number;
   byTier: Record<TierKey, Cell>; byService: Record<ServiceKey, Cell>;
 }
 export interface DealStageRow { stage: string; outcome: "won" | "lost" | "open"; deals: number; value: number }

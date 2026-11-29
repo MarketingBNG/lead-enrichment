@@ -26,9 +26,9 @@ import { isoOrNull } from "../store/lead-mirror-shared.js";
 export const MIRROR_STATE_KEY = "leadMirror:state";
 /**
  * Bump when the copy needs a field it did not hold before: the next sync runs a full pass (once) to fill it.
- * 2 = Last_Activity_Time (lastActivityAt). 3 = converted Deal (dealId, convertedAt, deal snapshot).
+ * 2 = Last_Activity_Time (lastActivityAt). 3 = converted Deal (dealId, convertedAt, deal snapshot). 4 = the same, re-run: 3 shipped before the Converted_Deal mapping.
  */
-export const MIRROR_DATA_VERSION = 3;
+export const MIRROR_DATA_VERSION = 4;
 
 export interface MirrorState {
   /** When the first full load finished. Unset = the mirror is not usable yet. */

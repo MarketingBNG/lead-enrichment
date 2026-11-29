@@ -27,6 +27,8 @@ leadFields:
   status: Lead_Status
   emailOptOut: Email_Opt_Out
   converted: Converted__s
+  dealId: Converted_Deal             # Zoho system lookup, read only: the Deal this lead became when converted
+  convertedAt: Converted_Date_Time   # Zoho system field, read only
   modifiedAt: Modified_Time
   lastActivityAt: Last_Activity_Time # Zoho system field, read only (any logged call / task / email)
   domain: Website

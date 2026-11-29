@@ -83,7 +83,7 @@ function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
   );
 }
 
-export function SalesReportPage() {
+export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {}) {
   const months = useMemo(monthOptions, []);
   const [month, setMonth] = useState(months[0]!.value);
   const [fresh, setFresh] = useState(false);
@@ -97,13 +97,21 @@ export function SalesReportPage() {
   // Deal outcomes come from the Deal each converted lead became (copied from Zoho); hidden until the server sends them.
   const hasDeals = conv && !!d?.dealStages?.some((s) => s.stage !== "No deal data");
   const reps = useSort<RepRow>(people, {
-    name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, won: (r) => r.won ?? 0, value: (r) => r.wonValue ?? 0, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
+    name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, won: (r) => r.won ?? 0, wonPct: (r) => r.wonPct ?? null, value: (r) => r.wonValue ?? 0, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
     sla: (r) => r.pctWithinSla, misses: (r) => r.misses,
   });
 
   return (
     <section aria-labelledby="sales-report-h">
-      <PageHeader id="sales-report-h" title="Sales report">
+      {embedded ? <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+<Select value={month} onValueChange={(v) => { setFresh(false); setMonth(v); }}>
+          <SelectTrigger className="w-44" aria-label="Month"><SelectValue /></SelectTrigger>
+          <SelectContent>{months.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={() => { if (fresh) q.reload(); else setFresh(true); }}>
+          <RefreshCw className={cn("h-4 w-4", q.loading && "animate-spin")} />
+        </Button>
+      </div> : <PageHeader id="sales-report-h" title="Sales report">
         <Select value={month} onValueChange={(v) => { setFresh(false); setMonth(v); }}>
           <SelectTrigger className="w-44" aria-label="Month"><SelectValue /></SelectTrigger>
           <SelectContent>{months.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
@@ -111,7 +119,7 @@ export function SalesReportPage() {
         <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={() => { if (fresh) q.reload(); else setFresh(true); }}>
           <RefreshCw className={cn("h-4 w-4", q.loading && "animate-spin")} />
         </Button>
-      </PageHeader>
+      </PageHeader>}
 
       <ErrorBox error={q.error} onRetry={q.reload} />
       {q.loading && !d && <Loading label="Loading report" variant="cards" />}
@@ -137,6 +145,7 @@ export function SalesReportPage() {
                     <TableHeader><TableRow>
                       <TableHead scope="col">Tier</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
                       <TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Conversion</TableHead>
+                      {hasDeals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right" title="Won deals as a share of leads">Won %</TableHead></>}
                     </TableRow></TableHeader>
                     <TableBody>
                       {d.tiers.map((t) => (
@@ -145,6 +154,7 @@ export function SalesReportPage() {
                           <TableCell className="text-right tabular-nums">{t.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{conv ? t.converted : "—"}</TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(t.pct) : "—"}</TableCell>
+                          {hasDeals && <><TableCell className="text-right tabular-nums">{t.won ?? 0}</TableCell><TableCell className="text-right font-medium tabular-nums">{PCT(t.wonPct ?? null)}</TableCell></>}
                         </TableRow>
                       ))}
                     </TableBody>
@@ -187,7 +197,7 @@ export function SalesReportPage() {
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won value", MONEY(r.wonValue ?? 0)]] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ["Won value", MONEY(r.wonValue ?? 0)]] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -203,6 +213,7 @@ export function SalesReportPage() {
                       <SortHead label="Deals" k="converted" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       <SortHead label="Conversion" k="pct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       {hasDeals && <SortHead label="Won" k="won" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Deals that reached Project In Progress or later" />}
+                      {hasDeals && <SortHead label="Won %" k="wonPct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Won deals as a share of leads" />}
                       {hasDeals && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
                       <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
                       <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
@@ -217,6 +228,7 @@ export function SalesReportPage() {
                           <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
                           {hasDeals && <TableCell className="text-right tabular-nums">{r.won ?? 0}</TableCell>}
+                          {hasDeals && <TableCell className="text-right font-medium tabular-nums">{PCT(r.wonPct ?? null)}</TableCell>}
                           {hasDeals && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue ?? 0)}</TableCell>}
                           <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
                           <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>

@@ -22,12 +22,13 @@ export type ServiceKey = (typeof SERVICES)[number];
 export type TierKey = Tier | "none";
 export const TIER_KEYS: TierKey[] = ["A", "B", "C", "none"];
 
-export interface Cell { leads: number; converted: number; pct: number | null }
+/** won / wonPct: converted leads whose Deal is won, as a share of all leads (needs the copied Deals). */
+export interface Cell { leads: number; converted: number; pct: number | null; won: number; wonPct: number | null }
 export interface RepRow {
   rep: string; name: string; leads: number; converted: number; pct: number | null;
   assigned: number; called: number; avgMinToFirstCall: number | null; pctWithinSla: number | null; misses: number;
   /** Converted leads whose Deal is won / lost, and the won Deals' amount (placeholders of 1 or less left out). */
-  won: number; lost: number; wonValue: number;
+  won: number; wonPct: number | null; lost: number; wonValue: number;
   byTier: Record<TierKey, Cell>; byService: Record<ServiceKey, Cell>;
 }
 export type DealOutcome = "won" | "lost" | "open";
@@ -59,9 +60,9 @@ export const dealOutcome = (stage: string | undefined): DealOutcome => (stage &&
 const realAmount = (a: number | undefined) => (typeof a === "number" && a > 1 ? a : 0);
 
 const pct = (c: number, n: number): number | null => (n > 0 ? Math.round((c / n) * 1000) / 10 : null);
-const cell = (): Cell => ({ leads: 0, converted: 0, pct: null });
+const cell = (): Cell => ({ leads: 0, converted: 0, pct: null, won: 0, wonPct: null });
 const bump = (c: Cell, conv: boolean) => { c.leads++; if (conv) c.converted++; };
-const finish = (c: Cell) => { c.pct = pct(c.converted, c.leads); };
+const finish = (c: Cell) => { c.pct = pct(c.converted, c.leads); c.wonPct = pct(c.won, c.leads); };
 
 /** IST calendar month "YYYY-MM" -> UTC bounds (from inclusive, to exclusive). */
 export function monthBounds(month: string): { from: string; to: string } | null {
@@ -120,7 +121,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const rowOf = (key: string) => {
     let r: (RepRow & { _min: number; _sla: number }) | undefined = reps.get(key);
     if (!r) {
-      r = { rep: key, name: nameOf(key), leads: 0, converted: 0, pct: null, won: 0, lost: 0, wonValue: 0, assigned: 0, called: 0, avgMinToFirstCall: null, pctWithinSla: null, misses: 0,
+      r = { rep: key, name: nameOf(key), leads: 0, converted: 0, pct: null, won: 0, wonPct: null, lost: 0, wonValue: 0, assigned: 0, called: 0, avgMinToFirstCall: null, pctWithinSla: null, misses: 0,
         byTier: Object.fromEntries(TIER_KEYS.map((t) => [t, cell()])) as Record<TierKey, Cell>,
         byService: Object.fromEntries(SERVICES.map((s) => [s, cell()])) as Record<ServiceKey, Cell>, _min: 0, _sla: 0 };
       reps.set(key, r);
@@ -142,7 +143,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
       const value = outcome === "won" ? realAmount(l.deal?.amount) : 0;
       const s = stages.get(stage) ?? { stage, outcome, deals: 0, value: 0 };
       s.deals++; s.value += value; stages.set(stage, s);
-      if (outcome === "won") { r.won++; r.wonValue += value; } else if (outcome === "lost") r.lost++;
+      if (outcome === "won") { r.won++; r.wonValue += value; tiers.get(tier)!.won++; r.byTier[tier].won++; } else if (outcome === "lost") r.lost++;
     }
     const tags = parseLeadForm(l).services;
     const real = SERVICES.filter((s): s is Exclude<ServiceKey, "other"> => s !== "other");
