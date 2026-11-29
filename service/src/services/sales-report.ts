@@ -31,6 +31,10 @@ export interface RepRow {
   won: number; wonPct: number | null; lost: number; wonValue: number;
   byTier: Record<TierKey, Cell>; byService: Record<ServiceKey, Cell>;
 }
+/** Why the month's leads were lost: Zoho lead loss / conversion-failure reasons, and lost Deals' Reason for Loss. */
+export interface ReasonRow { reason: string; kind: "lead_lost" | "conversion_failed" | "deal_lost"; leads: number }
+/** Leads, deals and won value per campaign (ad campaign, else UTM campaign, else Zoho campaign name) or per lead source. */
+export interface SourceRow { key: string; leads: number; converted: number; pct: number | null; won: number; wonPct: number | null; wonValue: number }
 export type DealOutcome = "won" | "lost" | "open";
 export interface DealStageRow { stage: string; outcome: DealOutcome; deals: number; value: number }
 export interface SalesReport {
@@ -48,6 +52,10 @@ export interface SalesReport {
   reps: RepRow[];
   /** The month's converted leads by the Zoho stage of their Deal ("No deal data" = Deal not copied yet). */
   dealStages: DealStageRow[];
+  reasons: ReasonRow[];
+  /** Top campaigns by leads (the rest summed into "Other campaigns"). */
+  campaigns: SourceRow[];
+  sources: SourceRow[];
   minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
 }
@@ -58,6 +66,15 @@ const LOST_STAGES = new Set(["Deal Lost"]);
 export const dealOutcome = (stage: string | undefined): DealOutcome => (stage && WON_STAGES.has(stage) ? "won" : stage && LOST_STAGES.has(stage) ? "lost" : "open");
 /** Amounts of 1 or less are placeholders entered in Zoho, not real values. */
 const realAmount = (a: number | undefined) => (typeof a === "number" && a > 1 ? a : 0);
+
+function topSources(m: Map<string, SourceRow>, n: number, otherLabel: string): SourceRow[] {
+  const all = [...m.values()].sort((x, y) => y.leads - x.leads);
+  const top = all.slice(0, n);
+  const rest = all.slice(n);
+  if (rest.length) top.push(rest.reduce((o, r) => ({ ...o, leads: o.leads + r.leads, converted: o.converted + r.converted, won: o.won + r.won, wonValue: o.wonValue + r.wonValue }),
+    { key: otherLabel, leads: 0, converted: 0, pct: null, won: 0, wonPct: null, wonValue: 0 } as SourceRow));
+  return top.map((r) => ({ ...r, pct: pct(r.converted, r.leads), wonPct: pct(r.won, r.leads), wonValue: Math.round(r.wonValue) }));
+}
 
 const pct = (c: number, n: number): number | null => (n > 0 ? Math.round((c / n) * 1000) / 10 : null);
 const cell = (): Cell => ({ leads: 0, converted: 0, pct: null, won: 0, wonPct: null });
@@ -130,6 +147,21 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   };
 
   const stages = new Map<string, DealStageRow>();
+  const reasons = new Map<string, ReasonRow>();
+  const addReason = (reason: string | undefined, kind: ReasonRow["kind"]) => {
+    const r = reason?.trim();
+    if (!r || r === "-None-") return;
+    const k = `${kind}|${r}`;
+    const row = reasons.get(k) ?? { reason: r, kind, leads: 0 };
+    row.leads++; reasons.set(k, row);
+  };
+  const campaigns = new Map<string, SourceRow>();
+  const sources = new Map<string, SourceRow>();
+  const srcRow = (m: Map<string, SourceRow>, key: string) => {
+    let r = m.get(key);
+    if (!r) m.set(key, r = { key, leads: 0, converted: 0, pct: null, won: 0, wonPct: null, wonValue: 0 });
+    return r;
+  };
   for (const l of leads) {
     const a = assignments[l.id];
     const tier: TierKey = tierOf.get(l.id) ?? a?.tier ?? "none";
@@ -137,6 +169,15 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     const conv = l.converted === true;
     const r = rowOf(key);
     bump(tiers.get(tier)!, conv); bump(r, conv); bump(r.byTier[tier], conv);
+    addReason(l.lostReason, "lead_lost");
+    addReason(l.conversionFailureReason, "conversion_failed");
+    const campaign = [l.adCampaign, l.utmCampaign, l.campaignName].map((v) => v?.trim()).find((v) => v && v !== "-None-") ?? "No campaign";
+    const leadWon = conv && !!l.deal && dealOutcome(l.deal.stage) === "won";
+    for (const sr of [srcRow(campaigns, campaign), srcRow(sources, l.leadSource?.trim() || "No source")]) {
+      sr.leads++; if (conv) sr.converted++;
+      if (leadWon) { sr.won++; sr.wonValue += realAmount(l.deal?.amount); }
+    }
+    if (conv && l.deal && dealOutcome(l.deal.stage) === "lost") addReason(l.deal.lossReason, "deal_lost");
     if (conv) {
       const stage = l.deal?.stage ?? (l.deal ? "No stage" : "No deal data");
       const outcome = l.deal ? dealOutcome(l.deal.stage) : "open";
@@ -188,6 +229,9 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   return {
     month, from: b.from, to: b.to, generatedAt: deps.clock.now().toISOString(), source, capped, conversionAvailable, totalLeads: leads.length,
     tiers: tierList, tierFlag, allocationEnabled: cfg.enabled, reps: rows, minLeads: MIN_LEADS,
+    reasons: [...reasons.values()].sort((x, y) => y.leads - x.leads).slice(0, 30),
+    campaigns: topSources(campaigns, 15, "Other campaigns"),
+    sources: topSources(sources, 15, "Other sources"),
     dealStages: [...stages.values()].map((s) => ({ ...s, value: Math.round(s.value) })).sort((x, y) => y.deals - x.deals),
     hints: {
       deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : "Deals = Zoho leads marked converted. Won = the Deal reached Project In Progress, Project Completed, Deal Complete or Commercials Accepted. Won value adds the Deal amounts; amounts of 1 or less are placeholders and are left out.",
@@ -218,7 +262,7 @@ export interface OwnerWorkloadRow {
   untouched: number;
   /** Untouched and created more than 7 days ago. */
   untouchedOver7d: number;
-  /** Open leads in status "Follow-up" with no date, or a date that has passed. */
+  /** Open leads in status "Follow-up" whose earliest open Zoho Task is due (or that have no open task). */
   followUpsDue: number;
 }
 export interface OwnerWorkload {
@@ -233,6 +277,13 @@ export interface OwnerWorkload {
 
 const DAY_MS = 86_400_000;
 const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
+/** Follow-up lead is due: its earliest open Zoho Task is due today or earlier (India day), or it has no open task / no date at all. */
+export function followUpIsDue(l: { followUpAt?: string | null; nextActionAt?: string }, nowMs: number): boolean {
+  if (l.followUpAt) return l.followUpAt <= new Date(nowMs + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  if (l.followUpAt === null) return true;
+  return !l.nextActionAt || Date.parse(l.nextActionAt) <= nowMs;
+}
+
 export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWorkload> {
   const hit = wcache.get(deps.stores);
   const nowMs = deps.clock.now().getTime();
@@ -276,7 +327,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         if (status === "Untouched Lead") {
           row.untouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && (!l.nextActionAt || Date.parse(l.nextActionAt) <= nowMs)) row.followUpsDue++;
+        } else if (status === "Follow-up" && followUpIsDue(l, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);

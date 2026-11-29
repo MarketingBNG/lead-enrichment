@@ -328,8 +328,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         return {
           ...l,
           lastActivityAt: lastAt,
-          /** Needs the rep's action now (Untouched, Not Reachable 2+ days, Follow-up 7+ days without contact); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
-          action: l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt }, now),
+          /** Needs the rep's action now (Untouched, Not Reachable 2+ days, Follow-up: its next open Zoho task is due, or 7+ days without contact when it has none known); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
+          action: l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt }, now),
           assignment: assignment(l.id),
           /** Closed / lost / converted in Zoho since research: no longer one to call. */
           closedInZoho: closed,

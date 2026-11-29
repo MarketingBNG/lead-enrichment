@@ -19,7 +19,14 @@ const ts = (s?: string | null): number | null => { const n = s ? Date.parse(s) :
 
 export const ACTION_STATUSES = ["Untouched Lead", "Not Reachable", "Follow-up"] as const;
 
-export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null }, now: Date): NeedsAction | null {
+/** IST calendar day "YYYY-MM-DD". */
+const istDay = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
+
+/**
+ * followUpAt: earliest due date of the lead's open Zoho Tasks (yyyy-MM-dd, "0000-00-00" = task with no date; null = no open task;
+ * undefined = not known). A Follow-up lead with a task is due when that date has come (India day); otherwise the 7-day rule applies.
+ */
+export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null; followUpAt?: string | null }, now: Date): NeedsAction | null {
   const created = ts(l.createdAt);
   const last = ts(l.lastActivityAt);
   const t = now.getTime();
@@ -37,6 +44,11 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
     return t - from >= ACTION_RULES.notReachableDays * DAY ? { kind: "cnr", days: daysSince(from), urgent: false, sinceAt } : null;
   }
   if (l.status === "Follow-up") {
+    if (l.followUpAt) {
+      if (l.followUpAt > istDay(t)) return null;
+      const dueAt = l.followUpAt === "0000-00-00" ? from : Date.parse(`${l.followUpAt}T00:00:00+05:30`);
+      return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString() };
+    }
     return followUpDue([sinceAt], now, ACTION_RULES.followUpDays) ? { kind: "followup", days: daysSince(from), urgent: false, sinceAt } : null;
   }
   return null;

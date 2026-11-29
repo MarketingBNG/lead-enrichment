@@ -36,6 +36,17 @@ leadFields:
   description: Description           # form answers / website message (read only)
   leadSource: Lead_Source            # Zoho Lead Source picklist (read only; NOT Enrichment_Source)
   clientCategory: Client_Category    # Individual | Business (read only)
+  lostReason: Lead_Lost_Reason        # read only
+  conversionFailureReason: Reason_for_Conversion_Failure # read only
+  qualificationTags: Lead_Qualification_Tags # read only
+  leadSegment: Lead_Segment           # read only
+  utmSource: UTM_source               # read only
+  utmMedium: UTM_Medium               # read only
+  utmCampaign: UTM_Campaign           # read only
+  adCampaign: Ad_Campaign_Name        # read only
+  adSet: Ad_Set_Name                  # read only
+  formName: Form_Name                 # read only
+  campaignName: Campaign_Name         # read only
   salesOsManaged: Sales_OS_Managed   # NEW boolean
   source: Enrichment_Source          # NEW picklist Apollo/Clay/Manual
   sourceRecordId: Source_Record_Id   # NEW text (unique)

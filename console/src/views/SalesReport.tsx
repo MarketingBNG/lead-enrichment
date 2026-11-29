@@ -2,7 +2,7 @@
 /** Sales report (managers): conversion by tier, rep ranking and a skill matrix for one month (India time). */
 import { useMemo, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type ServiceKey, type TierKey } from "../sales-report";
+import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type SourceRow, type ServiceKey, type TierKey } from "../sales-report";
 import { AllocationOff } from "./Allocation";
 import { navigate } from "../router";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
@@ -30,6 +30,39 @@ function monthOptions(): Array<{ value: string; label: string }> {
 const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
 const MONEY = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
+
+const REASON_KIND = { lead_lost: "Lead lost", conversion_failed: "Did not convert", deal_lost: "Deal lost" } as const;
+
+/** Leads, deals, conversion and won numbers per campaign or lead source. */
+function SourceTable({ title, label, rows, conv, deals }: { title: string; label: string; rows: SourceRow[]; conv: boolean; deals: boolean }) {
+  return (
+    <Card className="p-4">
+      <h2 className="mb-2 text-base font-semibold">{title}</h2>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader><TableRow>
+            <TableHead scope="col">{label}</TableHead>
+            <TableHead scope="col" className="text-right">Leads</TableHead>
+            <TableHead scope="col" className="text-right">Deals</TableHead>
+            <TableHead scope="col" className="text-right">Conversion</TableHead>
+            {deals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right">Won %</TableHead><TableHead scope="col" className="text-right">Won value</TableHead></>}
+          </TableRow></TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell className="max-w-[18rem] truncate" title={r.key}>{r.key}</TableCell>
+                <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
+                <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
+                <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
+                {deals && <><TableCell className="text-right tabular-nums">{r.won}</TableCell><TableCell className="text-right tabular-nums">{PCT(r.wonPct)}</TableCell><TableCell className="text-right tabular-nums">{MONEY(r.wonValue)}</TableCell></>}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </Card>
+  );
+}
 
 function Hint({ children }: { children: React.ReactNode }) {
   return <p className="mt-2 text-xs text-muted-foreground">{children}</p>;
@@ -163,6 +196,31 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                 <Hint>{d.hints.deals}</Hint>
                 {d.hints.tiers && <Hint>{d.hints.tiers}</Hint>}
               </Card>
+
+              {!!d.campaigns?.length && <SourceTable title="Campaigns" label="Campaign" rows={d.campaigns} conv={conv} deals={hasDeals} />}
+              {!!d.sources?.length && <SourceTable title="Lead sources" label="Lead source" rows={d.sources} conv={conv} deals={hasDeals} />}
+              {!!d.reasons?.length && (
+                <Card className="p-4">
+                  <h2 className="mb-2 text-base font-semibold">Why leads were lost</h2>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader><TableRow>
+                        <TableHead scope="col">Reason in Zoho</TableHead><TableHead scope="col">Where</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
+                      </TableRow></TableHeader>
+                      <TableBody>
+                        {d.reasons.map((r) => (
+                          <TableRow key={`${r.kind}|${r.reason}`}>
+                            <TableCell>{r.reason}</TableCell>
+                            <TableCell><Badge tone={r.kind === "deal_lost" ? "danger" : "neutral"}>{REASON_KIND[r.kind]}</Badge></TableCell>
+                            <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                  <Hint>From Zoho: Lead Lost Reason, Reason for Conversion Failure, and the lost Deal's Reason for Loss, for leads added this month.</Hint>
+                </Card>
+              )}
 
               {conv && !!d.dealStages?.length && (
                 <Card className="p-4">

@@ -124,6 +124,10 @@ export interface CrmPort {
   leadPatchSnapshot?(): Promise<Map<string, OverlayRecord>>;
   /** Optional (OverlayCrm): applies local overlay patches to listed leads; pass a snapshot to avoid re-reading the overlay. */
   applyLeadPatches?(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]>;
+  /** Read-only: ids of the records (What_Id) whose Tasks changed strictly after `afterIso`, oldest change first, one page. */
+  tasksModifiedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }>;
+  /** Read-only: earliest due date (yyyy-MM-dd; "0000-00-00" = no date) of open Tasks per linked record; all open tasks when ids are omitted. */
+  openTaskDueDates?(recordIds?: string[]): Promise<Record<string, string>>;
   /** Read-only: Deal snapshots by id (at most 50 ids per call). */
   dealsByIds?(ids: string[]): Promise<DealSnapshot[]>;
   /** Read-only: Deals modified strictly after `afterIso`, oldest change first, one page (offset cursor). */

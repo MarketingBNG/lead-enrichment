@@ -167,6 +167,10 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   }
   let usersCache: CrmUser[] | null = null;
 
+  const lookupId = (v: unknown): string | undefined => {
+    const id = v && typeof v === "object" ? (v as { id?: unknown }).id : v;
+    return id === undefined || id === null || id === "" ? undefined : String(id);
+  };
   /** Deal fields copied onto a converted lead (only those present in the org). */
   const DEAL_KEYS = ["name", "stage", "amount", "closeTarget", "ownerId", "lossReason", "stageEnteredAt", "modifiedAt"] as const;
   const dealSelect = () => [...new Set(["id", ...DEAL_KEYS.map((k) => of[k]).filter((v): v is string => !!v && present(M.opportunity, v))])].join(", ");
@@ -519,6 +523,37 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return acts.sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
     },
 
+    async tasksModifiedAfter(afterIso: string, cursor: string | null, limit: number) {
+      const offset = Math.max(parseInt(cursor ?? "0", 10) || 0, 0);
+      const size = Math.min(Math.max(limit, 1), 200);
+      const res = await http.request<DataResponse>({
+        method: "POST", path: "/coql", idempotent: true,
+        body: { select_query: `select ${F.task.whatId}, Modified_Time from ${M.task} where Modified_Time > ${coqlStr(toZohoDateTime(afterIso))} and ${F.task.whatId} is not null order by Modified_Time asc limit ${offset}, ${size}` },
+      });
+      const rows = res?.data ?? [];
+      const items = rows.map((r) => ({ recordId: lookupId(r[F.task.whatId]), modifiedAt: r.Modified_Time ? new Date(String(r.Modified_Time)).toISOString() : undefined }))
+        .filter((x): x is { recordId: string; modifiedAt: string | undefined } => !!x.recordId);
+      return { items, nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
+    },
+
+    async openTaskDueDates(recordIds?: string[]): Promise<Record<string, string>> {
+      // Earliest Due_Date of the not-completed Tasks per linked record. With ids: those records (at most 50); without: every open task.
+      const ids = recordIds ? [...new Set(recordIds.filter((x) => /^\d+$/.test(x)))].slice(0, 50) : undefined;
+      if (ids && !ids.length) return {};
+      const where = [`${F.task.status} != ${coqlStr(F.task.doneStatus)}`, ids ? `${F.task.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.task.whatId} is not null`];
+      const rows = await coqlAll(`select ${F.task.whatId}, ${F.task.dueDate} from ${M.task} where ${where.join(" and ")} order by id asc`, ids ? 2000 : 100_000);
+      const out: Record<string, string> = {};
+      for (const r of rows) {
+        const id = lookupId(r[F.task.whatId]);
+        const due = typeof r[F.task.dueDate] === "string" ? String(r[F.task.dueDate]).slice(0, 10) : "";
+        if (!id) continue;
+        // A task with no due date still counts as an open follow-up: due now.
+        const d = due || "0000-00-00";
+        if (!out[id] || d < out[id]!) out[id] = d;
+      }
+      return out;
+    },
+
     async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
       const want = [...new Set(ids.filter((x) => /^\d+$/.test(x)))].slice(0, 50);
       if (!want.length) return [];
@@ -600,7 +635,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     async listLeads(o: ListLeadsOptions): Promise<ListLeadsResult> {
       const READ_KEYS = ["company", "firstName", "lastName", "title", "email", "phone", "mobile", "linkedinUrl", "industry",
         "employeeCount", "country", "ownerId", "status", "emailOptOut", "converted", "dealId", "convertedAt", "modifiedAt", "lastActivityAt", "domain",
-        "servicesRequired", "description", "leadSource", "clientCategory"];
+        "servicesRequired", "description", "leadSource", "clientCategory", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment", "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"];
       const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v && present(M.lead, v))])];
       const statusF = req(lf, "status");
       const where: string[] = [];
@@ -664,7 +699,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     crm.listActiveOpportunities = async () => [];
     crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
     // Every read first drops mapped fields that do not exist in this org (see ensureFields).
-    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter"] as const) {
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter", "tasksModifiedAfter", "openTaskDueDates"] as const) {
       const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
       (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
     }

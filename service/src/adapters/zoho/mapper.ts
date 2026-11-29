@@ -14,7 +14,7 @@ const LOOKUP_KEYS = new Set(["accountId", "contactId", "ownerId", "handoverOwner
 /** canonical keys stored under `consent.*` on Lead/Contact */
 const CONSENT_KEYS = new Set(["emailOptOut", "whatsappConsent"]);
 /** system-maintained fields: read, never written */
-const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted", "dealId", "convertedAt", "servicesRequired", "description", "leadSource", "clientCategory"]);
+const READ_ONLY_KEYS = new Set(["modifiedAt", "stageEnteredAt", "lastActivityAt", "converted", "dealId", "convertedAt", "servicesRequired", "description", "leadSource", "clientCategory", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment", "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"]);
 const DATETIME_KEYS = new Set(["enrichedAt", "lastContactedAt", "nextActionAt", "meetingTime", "discovery.nextActionAt", "stageEnteredAt", "modifiedAt", "lastActivityAt", "convertedAt"]);
 /** canonical key -> enumValues group name when it differs from the key's last segment */
 const ENUM_ALIASES: Record<string, string> = { discoveryConfidence: "confidence" };

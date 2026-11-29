@@ -160,6 +160,14 @@ export class OverlayCrm implements CrmPort {
     return [...remote, ...local].sort((x, y) => Date.parse(y.timestamp) - Date.parse(x.timestamp)).slice(0, limit);
   }
 
+  async tasksModifiedAfter(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }> {
+    return this.inner.tasksModifiedAfter ? this.inner.tasksModifiedAfter(afterIso, cursor, limit) : { items: [], nextCursor: null };
+  }
+
+  async openTaskDueDates(recordIds?: string[]): Promise<Record<string, string>> {
+    return this.inner.openTaskDueDates ? this.inner.openTaskDueDates(recordIds) : {};
+  }
+
   async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
     return this.inner.dealsByIds ? this.inner.dealsByIds(ids) : [];
   }

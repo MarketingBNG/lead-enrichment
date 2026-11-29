@@ -27,8 +27,9 @@ export const MIRROR_STATE_KEY = "leadMirror:state";
 /**
  * Bump when the copy needs a field it did not hold before: the next sync runs a full pass (once) to fill it.
  * 2 = Last_Activity_Time (lastActivityAt). 3 = converted Deal (dealId, convertedAt, deal snapshot). 4 = the same, re-run: 3 shipped before the Converted_Deal mapping.
+ * 5 = loss reasons, qualification tags, segment, campaign / UTM / ad / form fields.
  */
-export const MIRROR_DATA_VERSION = 4;
+export const MIRROR_DATA_VERSION = 5;
 
 export interface MirrorState {
   /** When the first full load finished. Unset = the mirror is not usable yet. */
@@ -55,6 +56,11 @@ export interface MirrorState {
   dealCursor?: string;
   /** Set when the deal refresh failed last time; cleared by the next success. */
   dealError?: string;
+  /** Newest Task Modified_Time handled by the follow-up refresh. Unset = read every open task (then incremental). */
+  taskCursor?: string;
+  /** Last time every open task was read (daily, with the full pass). */
+  lastTaskFullAt?: string;
+  taskError?: string;
   /**
    * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
    * Leads page reads Zoho live until a full pass completes without that problem.
@@ -226,6 +232,86 @@ async function dealRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
 }
 
 /**
+ * Lead rows are replaced whole by each Zoho read, which carries neither the Deal snapshot nor the follow-up date (those come from
+ * the Deal and Task reads). Keeps them from the current copy unless the incoming lead sets them.
+ */
+async function keepCopiedExtras(deps: MirrorDeps, items: ListedLead[]): Promise<ListedLead[]> {
+  const store = deps.stores.leadMirror!;
+  const need = items.filter((l) => l.followUpAt === undefined || (l.dealId && !l.deal));
+  if (!need.length) return items;
+  const prev = new Map<string, ListedLead>();
+  for (let i = 0; i < need.length; i += 500) {
+    const ids = need.slice(i, i + 500).map((l) => l.id);
+    for (const l of (await store.query({ ids, limit: ids.length })).items) prev.set(l.id, l);
+  }
+  return items.map((l) => {
+    const p = prev.get(l.id);
+    if (!p) return l;
+    const out = { ...l };
+    if (out.followUpAt === undefined && p.followUpAt !== undefined) out.followUpAt = p.followUpAt;
+    if (out.dealId && !out.deal && p.deal && p.deal.id === out.dealId) out.deal = p.deal;
+    return out;
+  });
+}
+
+const TASK_PAGES = 10;
+
+/**
+ * Follow-up dates: the earliest due date of each lead's open Zoho Tasks, kept on the copied lead (followUpAt; null = none open).
+ * Incremental: leads whose Tasks changed since taskCursor get their date re-read. Full (first run, then daily): every open task is read
+ * and every copied lead whose date differs is updated. Read-only. Failure is recorded in state.taskError.
+ */
+async function taskRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorState, upsert: (items: ListedLead[]) => Promise<void>, forceFull: boolean): Promise<number> {
+  const store = deps.stores.leadMirror;
+  const crm = deps.crm;
+  if (!crm.openTaskDueDates || !crm.tasksModifiedAfter || !store) return 0;
+  const cfg = deps.config.enrichment.leadMirror;
+  const startedAt = deps.clock.now().toISOString();
+  try {
+    let updated = 0;
+    if (forceFull || !state.taskCursor) {
+      const due = await crm.openTaskDueDates();
+      let cursor: string | null = "0";
+      while (cursor !== null) {
+        const r: ListLeadsResult = await store.query({ order: "created_asc", limit: 2000, cursor });
+        cursor = r.nextCursor;
+        const changed = r.items.filter((l) => l.followUpAt !== (due[l.id] ?? null)).map((l) => ({ ...l, followUpAt: due[l.id] ?? null }));
+        if (changed.length) { await upsert(changed); updated += changed.length; }
+      }
+      state.taskCursor = startedAt;
+      state.lastTaskFullAt = startedAt;
+    } else {
+      const from = new Date(Date.parse(state.taskCursor) - cfg.overlapMinutes * 60_000).toISOString();
+      const ids = new Set<string>();
+      let cursor: string | null = null;
+      let newest: string | null = null;
+      for (let page = 0; page < TASK_PAGES; page++) {
+        const r = await crm.tasksModifiedAfter(from, cursor, 200);
+        for (const t of r.items) { ids.add(t.recordId); if (t.modifiedAt && (!newest || t.modifiedAt > newest)) newest = t.modifiedAt; }
+        cursor = r.nextCursor;
+        if (!cursor) break;
+      }
+      const all = [...ids];
+      for (let i = 0; i < all.length; i += 50) {
+        const chunk = all.slice(i, i + 50);
+        const leads = (await store.query({ ids: chunk, limit: chunk.length })).items; // Tasks on Deals / Contacts match no lead
+        if (!leads.length) continue;
+        const due = await crm.openTaskDueDates(leads.map((l) => l.id));
+        const changed = leads.filter((l) => l.followUpAt !== (due[l.id] ?? null)).map((l) => ({ ...l, followUpAt: due[l.id] ?? null }));
+        if (changed.length) { await upsert(changed); updated += changed.length; }
+      }
+      if (newest && newest > state.taskCursor) state.taskCursor = newest;
+    }
+    delete state.taskError;
+    return updated;
+  } catch (err) {
+    state.taskError = err instanceof Error ? err.message : String(err);
+    deps.log.error({ err: state.taskError }, "lead mirror: follow-up (task) refresh failed");
+    return 0;
+  }
+}
+
+/**
  * Brings converted leads into the copy (read-only: a COQL read with Converted__s = true). Incremental from convertedCursor, or from
  * the start when `full` or when it has never run. Returns false when it failed (recorded in state.convertedError; the caller decides
  * what that blocks).
@@ -274,7 +360,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const store = deps.stores.leadMirror;
   if (!cfg.enabled || !store) return { mode: "disabled", read: 0, reconciled: false, deleted: 0 };
   const nowIso = () => deps.clock.now().toISOString();
-  const upsert = (items: ListedLead[]) => store.upsertMany(items, nowIso()).then(() => undefined);
+  const upsert = async (items: ListedLead[]) => { await store.upsertMany(await keepCopiedExtras(deps, items), nowIso()); };
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const state = await readMirrorState(deps);
   const startedAt = nowIso();
@@ -319,6 +405,9 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
     // Deals changed in Zoho after conversion (won, amount, ...). A failure is recorded but does not stop the sync.
     read += await dealRefresh(deps, state, upsert);
+    // Follow-up dates from open Zoho Tasks: every open task once a day (and the first time), else only leads whose Tasks changed.
+    const taskFullDue = !state.lastTaskFullAt || ageMs(state.lastTaskFullAt) >= cfg.reconcileHours * 3_600_000;
+    read += await taskRefresh(deps, state, upsert, taskFullDue);
     await writeState(deps, state);
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);

@@ -506,3 +506,44 @@ describe("lead mirror: converted Deal", () => {
     expect((await copied(t, "C1"))?.deal).toMatchObject({ stage: "Deal Lost" });
   });
 });
+
+describe("lead mirror: follow-up dates from Zoho Tasks", () => {
+  function withTasks(t: ReturnType<typeof setup>) {
+    const tasks: { id: string; recordId: string; due: string; open: boolean; modifiedAt: string }[] = [];
+    const crm = t.deps.crm as unknown as Record<string, unknown>;
+    crm.openTaskDueDates = async (ids?: string[]) => {
+      const out: Record<string, string> = {};
+      for (const x of tasks) if (x.open && (!ids || ids.includes(x.recordId)) && (!out[x.recordId] || x.due < out[x.recordId]!)) out[x.recordId] = x.due;
+      return out;
+    };
+    crm.tasksModifiedAfter = async (after: string) => ({ items: tasks.filter((x) => x.modifiedAt > after).map((x) => ({ recordId: x.recordId, modifiedAt: x.modifiedAt })), nextCursor: null });
+    return tasks;
+  }
+  const copied = async (t: ReturnType<typeof setup>, id: string) => (await t.deps.stores.leadMirror!.query({ ids: [id], limit: 1 })).items[0];
+
+  it("keeps the earliest open task date per lead, updates it when a task changes, and keeps it when the lead itself is re-read", async () => {
+    const t = setup();
+    const tasks = withTasks(t);
+    t.lead("A"); t.lead("B");
+    tasks.push({ id: "T1", recordId: "A", due: "2026-03-05", open: true, modifiedAt: "2026-02-01T00:00:00.000Z" },
+      { id: "T2", recordId: "A", due: "2026-03-02", open: true, modifiedAt: "2026-02-01T00:00:00.000Z" });
+    await leadMirrorSync(t.deps); // initial load
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps); // first task pass reads every open task
+    expect((await copied(t, "A"))?.followUpAt).toBe("2026-03-02");
+    expect((await copied(t, "B"))?.followUpAt).toBeNull();
+    // T2 completed in Zoho: only A's date is re-read
+    t.clock.advance(60_000);
+    Object.assign(tasks[1]!, { open: false, modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    expect((await copied(t, "A"))?.followUpAt).toBe("2026-03-05");
+    // A edited in Zoho (re-read without the date): the date is kept
+    t.crm.leads.set("A", { ...t.crm.leads.get("A")!, company: "Renamed", modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    const a = await copied(t, "A");
+    expect(a?.company).toBe("Renamed");
+    expect(a?.followUpAt).toBe("2026-03-05");
+  });
+});

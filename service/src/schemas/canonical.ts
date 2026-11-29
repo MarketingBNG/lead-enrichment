@@ -140,6 +140,20 @@ export const Lead = z.object({
   description: z.string().optional(),
   leadSource: z.string().optional(),
   clientCategory: z.string().optional(),
+  /** Zoho lead answers read for reports (read only): loss reasons, tags, segment, campaign / UTM / ad / form. */
+  lostReason: z.string().optional(),
+  conversionFailureReason: z.string().optional(),
+  qualificationTags: z.string().optional(),
+  leadSegment: z.string().optional(),
+  utmSource: z.string().optional(),
+  utmMedium: z.string().optional(),
+  utmCampaign: z.string().optional(),
+  adCampaign: z.string().optional(),
+  adSet: z.string().optional(),
+  formName: z.string().optional(),
+  campaignName: z.string().optional(),
+  /** Earliest due date (yyyy-MM-dd) of the open Zoho Tasks on this lead, copied by the lead mirror; null = none open. */
+  followUpAt: z.string().nullable().optional(),
 });
 export type Lead = z.infer<typeof Lead>;
 

@@ -147,7 +147,7 @@ function WorkloadSection() {
               </TableRow>
             </TableBody>
           </Table>
-          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. In Follow-up = leads in Follow-up status with no date or a date that has passed (Zoho follow-up dates are not copied yet).{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. In Follow-up = leads in Follow-up status whose next open Zoho task is due today or earlier, or that have no open task.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
         </>
       )}
     </section>
