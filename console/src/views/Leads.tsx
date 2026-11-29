@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, Plus, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp } from "lucide-react";
 import { DateFilter } from "./DateFilter";
 import { api } from "../api";
 import { href, navigate, useRoute } from "../router";
@@ -18,6 +18,7 @@ import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { BottomSheetContent, Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../contact";
 import { MessageCircle } from "lucide-react";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { lastContactLabel } from "../lastContact";
 import { linksOf, ResearchPanel } from "./LeadDetail";
 import { BeforeYouCall } from "./BeforeYouCall";
@@ -785,6 +786,19 @@ function PillSelect({ label, value, options, onChange, block = false }: { label:
     </Select>
   );
 }
+/** One-tap chip choices for the Filters panel; tapping the picked chip again clears it. */
+function ChipChoice({ value, options, onChange, anyLabel = "Any" }: { value?: string; options: Array<[string, string]>; onChange: (v?: string) => void; anyLabel?: string }) {
+  const chip = (on: boolean) => `inline-flex h-9 items-center rounded-full border px-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background text-foreground hover:bg-secondary"}`;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" aria-pressed={!value} className={chip(!value)} onClick={() => onChange(undefined)}>{anyLabel}</button>
+      {options.map(([k, l]) => <button key={k} type="button" aria-pressed={value === k} className={chip(value === k)} onClick={() => onChange(value === k ? undefined : k)}>{l}</button>)}
+    </div>
+  );
+}
+function FilterSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return <section className="grid gap-2"><h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>{children}</section>;
+}
 function PillToggle({ on, onClick, children, block = false }: { on: boolean; onClick: () => void; children: React.ReactNode; block?: boolean }) {
   return (
     <button type="button" aria-pressed={on} onClick={onClick}
@@ -946,10 +960,11 @@ export function LeadsPage({ me }: { me: Me }) {
   ];
   // Phones: filters live in a bottom sheet. The sheet edits a draft; Apply copies it into the real filters.
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
   const [draft, setDraft] = useState<Filters>({});
   const SHEET_KEYS = ["from", "to", "tier", "service", "source", "owner", "status", "enriched", "followup"] as const;
   const filterChips = active.filter((a) => a.key !== "search");
-  const openSheet = () => { setDraft({ ...applied }); setSheetOpen(true); };
+  const openSheet = () => { setDraft({ ...applied }); setCustomOpen(false); setSheetOpen(true); };
   const applySheet = () => {
     const next: Filters = { ...applied };
     for (const k of SHEET_KEYS) { (next as Record<string, unknown>)[k] = draft[k]; if (draft[k] === undefined) delete next[k]; }
@@ -1094,32 +1109,73 @@ export function LeadsPage({ me }: { me: Me }) {
           <Input id="l-search" type="search" className="h-8 rounded-full pl-8 text-sm" placeholder="Search leads" title="Name, company or email, then Enter"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
         </div>
-        <button type="button" onClick={openSheet} aria-haspopup="dialog" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium" style={filterChips.length ? { borderColor: "hsl(var(--primary) / 0.4)", color: "hsl(var(--primary))" } : undefined}>
+        <button type="button" onClick={openSheet} aria-haspopup="dialog" className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium sm:hidden" style={filterChips.length ? { borderColor: "hsl(var(--primary) / 0.4)", color: "hsl(var(--primary))" } : undefined}>
           <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />Filters{filterChips.length ? ` (${filterChips.length})` : ""}
         </button>
         <div className="contents max-sm:hidden">
         <DateFilter from={applied.from} to={applied.to} onChange={(from, to) => set({ ...applied, from, to })}
           presets={(["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }))} />
         </div>
-        <div className="hidden">
-        <PillSelect label="Tier" value={applied.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => set({ ...applied, tier: v as "A" | "B" | "C" | undefined })} />
-        <PillSelect label="Service" value={applied.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => set({ ...applied, service: v })} />
-        <PillSelect label="Source" value={applied.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => set({ ...applied, source: v })} />
-        {me.role !== "salesperson" && ((owners.data?.length ?? 0) > 0 || applied.owner) && (
-          <PillSelect label="Owner" value={applied.owner} options={[...(owners.data ?? []).map((o) => [o.id, o.name] as [string, string]), ...(applied.owner && !owners.data?.some((o) => o.id === applied.owner) ? [[applied.owner, ownerName(applied.owner)] as [string, string]] : [])]} onChange={(v) => set({ ...applied, owner: v })} />
-        )}
-        <PillSelect label="Status" value={applied.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => set({ ...applied, status: v })} />
-        {applied.open && <PillToggle on onClick={() => set(without("open"))}>Open leads only</PillToggle>}
-        <PillToggle on={applied.enriched === "yes"} onClick={() => set({ ...applied, enriched: applied.enriched === "yes" ? undefined : "yes" })}>Has contact</PillToggle>
-        <PillToggle on={applied.followup === "due"} onClick={() => set({ ...applied, followup: applied.followup === "due" ? undefined : "due" })}>Follow-up due</PillToggle>
-        </div>
         <div className="contents max-sm:hidden">
-        {filterChips.filter((c) => c.key !== "date").map((c) => (
-          <button key={c.key} type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 pl-3 pr-2 text-sm font-medium text-primary">
-            <span className="max-w-[14rem] truncate">{c.label}</span><X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        ))}
+        {(() => {
+          // Linear / Notion style: "+ Filter" opens a menu (filter, then value); each active filter is a chip you can change or remove.
+          type Spec = { key: "status" | "tier" | "service" | "source" | "owner"; label: string; options: Array<[string, string]> };
+          const specs: Spec[] = [
+            { key: "status", label: "Status", options: [["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]] },
+            { key: "tier", label: "Tier", options: [["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]] },
+            { key: "service", label: "Service", options: Object.entries(SERVICE_LABEL) },
+            { key: "source", label: "Source", options: Object.entries(SOURCE_LABEL) },
+            ...(showOwner ? [{ key: "owner" as const, label: "Owner", options: ownerOptions }] : []),
+          ];
+          const pick = (k: Spec["key"], v?: string) => set({ ...applied, [k]: v } as Filters);
+          const chipCls = "inline-flex h-8 shrink-0 items-center rounded-full border border-primary/40 bg-primary/10 text-sm font-medium text-primary";
+          const toggles = [
+            { key: "enriched" as const, on: applied.enriched === "yes", label: "Has phone or email", set: (on: boolean) => set({ ...applied, enriched: on ? "yes" : undefined }) },
+            { key: "followup" as const, on: applied.followup === "due", label: "Follow-up due", set: (on: boolean) => set({ ...applied, followup: on ? "due" : undefined }) },
+          ];
+          return (
+            <>
+              {specs.filter((f) => applied[f.key]).map((f) => (
+                <span key={f.key} className={chipCls}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger className="rounded-l-full py-1 pl-3 pr-1.5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <span className="opacity-70">{f.label}:</span> <span className="max-w-[12rem] truncate">{f.options.find(([k]) => k === applied[f.key])?.[1] ?? applied[f.key]}</span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="max-h-[60vh] overflow-y-auto">
+                      <DropdownMenuRadioGroup value={applied[f.key] as string} onValueChange={(v) => pick(f.key, v)}>
+                        {f.options.map(([k, l]) => <DropdownMenuRadioItem key={k} value={k}>{l}</DropdownMenuRadioItem>)}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <button type="button" aria-label={`Remove ${f.label} filter`} onClick={() => pick(f.key, undefined)} className="rounded-r-full py-1.5 pl-0.5 pr-2 hover:opacity-70"><X className="h-3.5 w-3.5" /></button>
+                </span>
+              ))}
+              {applied.open && <span className={chipCls}><span className="pl-3 pr-1">Open leads only</span><button type="button" aria-label="Remove filter" onClick={() => set(without("open"))} className="py-1.5 pl-0.5 pr-2"><X className="h-3.5 w-3.5" /></button></span>}
+              {toggles.filter((t) => t.on).map((t) => (
+                <span key={t.key} className={chipCls}><span className="pl-3 pr-1">{t.label}</span><button type="button" aria-label={`Remove ${t.label} filter`} onClick={() => t.set(false)} className="py-1.5 pl-0.5 pr-2 hover:opacity-70"><X className="h-3.5 w-3.5" /></button></span>
+              ))}
+              <DropdownMenu>
+                <DropdownMenuTrigger className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-dashed px-3 text-sm font-medium text-muted-foreground hover:border-solid hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Plus className="h-4 w-4" aria-hidden="true" />Filter
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-52">
+                  {specs.map((f) => (
+                    <DropdownMenuSub key={f.key}>
+                      <DropdownMenuSubTrigger>{f.label}{applied[f.key] ? <span className="ml-1 h-1.5 w-1.5 rounded-full bg-primary" aria-label="in use" /> : null}</DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent>
+                        <DropdownMenuRadioGroup value={(applied[f.key] as string) ?? ""} onValueChange={(v) => pick(f.key, v)}>
+                          {f.options.map(([k, l]) => <DropdownMenuRadioItem key={k} value={k}>{l}</DropdownMenuRadioItem>)}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ))}
+                  <DropdownMenuSeparator />
+                  {toggles.map((t) => <DropdownMenuCheckboxItem key={t.key} checked={t.on} onCheckedChange={(v) => t.set(!!v)}>{t.label}</DropdownMenuCheckboxItem>)}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          );
+        })()}
         {active.length > 0 && (
           <button type="button" className="px-2 text-xs text-muted-foreground hover:text-foreground hover:underline"
             onClick={() => { setSearch(""); set({ ...(applied.gate ? { gate: applied.gate } : {}), ...(applied.sort ? { sort: applied.sort } : {}) }); }}>Clear all</button>
@@ -1144,18 +1200,31 @@ export function LeadsPage({ me }: { me: Me }) {
             <DialogDescription className="sr-only">Choose filters for the lead list, then tap Apply.</DialogDescription>
             <button type="button" aria-label="Close filters" onClick={() => setSheetOpen(false)} className="tap-auto -mr-2 rounded-full p-2 text-muted-foreground hover:text-foreground"><X className="h-5 w-5" /></button>
           </div>
-          <div className="grid gap-4 overflow-y-auto px-4 py-4">
-            <div className="grid gap-1.5"><Label>Date added</Label>
-              <div><DateFilter inline from={draft.from} to={draft.to} presets={datePresets} onChange={(from, to) => setDraft((d) => ({ ...d, from, to }))} /></div></div>
-            <div className="grid gap-1.5"><Label>Tier</Label><PillSelect block label="Tier" value={draft.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => setDraft((d) => ({ ...d, tier: v as "A" | "B" | "C" | undefined }))} /></div>
-            <div className="grid gap-1.5"><Label>Service</Label><PillSelect block label="Service" value={draft.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, service: v }))} /></div>
-            <div className="grid gap-1.5"><Label>Source</Label><PillSelect block label="Source" value={draft.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, source: v }))} /></div>
-            {showOwner && <div className="grid gap-1.5"><Label>Owner</Label><PillSelect block label="Owner" value={draft.owner} options={ownerOptions} onChange={(v) => setDraft((d) => ({ ...d, owner: v }))} /></div>}
-            <div className="grid gap-1.5"><Label>Status</Label><PillSelect block label="Status" value={draft.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} /></div>
-            <div className="grid grid-cols-2 gap-2">
-              <PillToggle block on={draft.enriched === "yes"} onClick={() => setDraft((d) => ({ ...d, enriched: d.enriched === "yes" ? undefined : "yes" }))}>Has contact</PillToggle>
-              <PillToggle block on={draft.followup === "due"} onClick={() => setDraft((d) => ({ ...d, followup: d.followup === "due" ? undefined : "due" }))}>Follow-up due</PillToggle>
-            </div>
+          <div className="grid gap-5 overflow-y-auto px-4 py-4 sm:px-5">
+            {(() => {
+              const preset = (["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).find((r) => { const d = rangeDates(r); return d.from === draft.from && d.to === draft.to; });
+              const cur = !draft.from && !draft.to ? "all" : preset ?? "custom";
+              const showCal = customOpen || cur === "custom";
+              return (
+                <FilterSection title="Date added">
+                  <ChipChoice anyLabel="Any date" value={showCal ? "custom" : cur === "all" ? undefined : cur}
+                    options={[...(["today", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => [r, RANGE_LABEL[r]] as [string, string]), ["custom", "Custom"]]}
+                    onChange={(v) => { if (v === "custom") { setCustomOpen(true); return; } setCustomOpen(false); const d = v ? rangeDates(v as Range) : {}; setDraft((x) => ({ ...x, from: d.from, to: d.to })); }} />
+                  {showCal && <div className="rounded-xl border p-2"><DateFilter inline from={draft.from} to={draft.to} presets={[]} onChange={(from, to) => setDraft((d) => ({ ...d, from, to }))} /></div>}
+                </FilterSection>
+              );
+            })()}
+            <FilterSection title="Zoho status"><ChipChoice value={draft.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} /></FilterSection>
+            <FilterSection title="Tier"><ChipChoice value={draft.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => setDraft((d) => ({ ...d, tier: v as "A" | "B" | "C" | undefined }))} /></FilterSection>
+            <FilterSection title="Service"><ChipChoice value={draft.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, service: v }))} /></FilterSection>
+            <FilterSection title="Source"><ChipChoice value={draft.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, source: v }))} /></FilterSection>
+            {showOwner && <FilterSection title="Owner"><PillSelect block label="Any owner" value={draft.owner} options={ownerOptions} onChange={(v) => setDraft((d) => ({ ...d, owner: v }))} /></FilterSection>}
+            <FilterSection title="Only show">
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"><span>Leads with a phone or email</span>
+                <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.enriched === "yes"} onChange={(e) => setDraft((d) => ({ ...d, enriched: e.target.checked ? "yes" : undefined }))} /></label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"><span>Follow-up due today or earlier</span>
+                <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.followup === "due"} onChange={(e) => setDraft((d) => ({ ...d, followup: e.target.checked ? "due" : undefined }))} /></label>
+            </FilterSection>
           </div>
           <div className="grid grid-cols-2 gap-2 border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <Button type="button" variant="outline" onClick={clearSheet}>Clear</Button>
