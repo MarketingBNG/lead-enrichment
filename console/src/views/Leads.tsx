@@ -627,21 +627,14 @@ function LeadNav({ ids, current, onGo }: { ids: string[]; current: string; onGo:
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('[role="tab"],[role="slider"],[role="listbox"],[role="menu"]'))) return;
       const k = e.key;
-      const target = k === "j" || k === "ArrowRight" ? n.current : k === "k" || k === "ArrowLeft" ? p.current : undefined;
+      const target = k === "ArrowRight" ? n.current : k === "ArrowLeft" ? p.current : undefined;
       if (target) { e.preventDefault(); go.current(target); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  if (i < 0 || ids.length < 2) return null;
-  return (
-    <nav aria-label="Move between leads" className="flex shrink-0 items-center gap-2 border-b bg-background px-3 py-2 pr-12 max-sm:pt-[max(0.5rem,env(safe-area-inset-top))]">
-      <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" disabled={!prev} onClick={() => prev && onGo(prev)} title="Previous lead (k or left arrow)"><ChevronLeft /> Previous</Button>
-      <span className="min-w-[4.5rem] text-center text-sm tabular-nums text-muted-foreground" aria-live="polite">{i + 1} of {ids.length}</span>
-      <Button type="button" size="sm" variant="outline" className="h-10 sm:h-8" disabled={!nextId} onClick={() => nextId && onGo(nextId)} title="Next lead (j or right arrow)">Next <ChevronRight /></Button>
-      <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">Tip: press j / k</span>
-    </nav>
-  );
+  // No bar: left / right arrow keys move to the previous / next lead.
+  return null;
 }
 
 /** Lead details beside the list (Apollo/Attio style): no page change, Esc closes. */
