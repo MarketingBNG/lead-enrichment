@@ -24,13 +24,39 @@ function messageFrom(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** While the app is being updated (a deploy restarts the servers for up to a minute), requests fail with a network error or 502/503/504.
+ *  Those are retried quietly for about 75 s. Reads retry on any of them; changes retry only when the request never reached the service. */
+const RETRY_WAITS_MS = [1000, 2000, 3000, 5000, 5000, 8000, 8000, 10000, 10000, 10000, 13000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const UPDATING_MESSAGE = "The app is updating. Please try again in a minute.";
+
 export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    credentials: "include",
-    headers: body !== undefined ? { "content-type": "application/json", accept: "application/json" } : { accept: "application/json" },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  const read = method === "GET" || method === "HEAD";
+  let res: Response | undefined;
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= RETRY_WAITS_MS.length;
+    try {
+      res = await fetch(path, {
+        method,
+        credentials: "include",
+        headers: body !== undefined ? { "content-type": "application/json", accept: "application/json" } : { accept: "application/json" },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      // Network error: the console server itself is restarting (the request never reached the service).
+      if (last) throw new ApiError(0, UPDATING_MESSAGE, undefined);
+      await sleep(RETRY_WAITS_MS[attempt]!);
+      continue;
+    }
+    // Only "server not there" answers count: our proxy's 502 service_unavailable, or a 502/503/504 page from the hosting
+    // proxy (not JSON). The service's own JSON errors (e.g. "Zoho unavailable") are shown as they are.
+    const gw = res.status === 502 || res.status === 503 || res.status === 504;
+    const peek = gw ? await res.clone().text().catch(() => "") : "";
+    const restarting = gw && (/service_unavailable/.test(peek) || !peek.trim().startsWith("{"));
+    if (restarting && (read || res.status === 502) && !last) { await sleep(RETRY_WAITS_MS[attempt]!); continue; }
+    if (restarting) throw new ApiError(res.status, UPDATING_MESSAGE, undefined);
+    break;
+  }
   const text = await res.text();
   let parsed: unknown = undefined;
   if (text) {
