@@ -11,7 +11,7 @@ import type { ListLeadsOptions } from "../ports/index.js";
 import { collectBatch } from "../research/batch.js";
 import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
-import { decideGate, triage } from "../core/gate.js";
+import { decideGate, failedResearchGate, triage } from "../core/gate.js";
 import { regateHeld, retryNotFoundWithSite } from "../research/regate.js";
 import { evaluateLead, recentlyResearched, researchCapFor, researchAvailable } from "../research/orchestrator.js";
 import { aiKeyUsable } from "../research/credit-retry.js";
@@ -125,7 +125,7 @@ export async function failStuckResearch(deps: Deps, opts: { before?: string; onD
     const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
     const tier0 = lead ? triage(lead, deps.config) : { dm: "unknown" as const, holdReasons: [] };
     const base = lead ? decideGate({ lead, tier0, cfg: deps.config, now: deps.clock.now() }) : undefined;
-    const gate = base ? { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] } : undefined;
+    const gate = base ? failedResearchGate(base, tier0.holdReasons) : undefined;
     if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); re-queued automatically" })) {
       n++;
       // No dispatch marker: the AI was never called, so nothing was billed.

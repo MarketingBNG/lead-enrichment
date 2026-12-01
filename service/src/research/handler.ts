@@ -9,7 +9,7 @@ import { withInferredCompany } from "./identity.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { decideGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
+import { decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { RAW_SEP } from "./orchestrator.js";
@@ -81,7 +81,7 @@ export const handle: Handler = async (deps, event) => {
     if (isRejectedBeforeProcessing(err)) { await deps.stores.research.clearDispatched(rec.id); throw err; }
     // Only real title/company holds plus research_failed: no-research guesses (dm_unknown, low score) would hide the failure.
     const base = decideGate({ lead, tier0, cfg, now: deps.clock.now() });
-    const gate = { ...base, outcome: "hold" as const, reasons: [...new Set([...tier0.holdReasons, "research_failed"])] };
+    const gate = failedResearchGate(base, tier0.holdReasons);
     // Keep the start of the AI's raw answer on the record so a bad answer can be looked at later.
     const raw = (err as { raw?: unknown })?.raw;
     const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? `${RAW_SEP}${raw}` : "");
