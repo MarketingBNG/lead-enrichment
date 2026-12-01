@@ -119,8 +119,14 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const ownerNames = async () => (await loadOwners()).map;
   // Owner filter = the app's own sales team: people in Users with the salesperson or manager role (not removed), matched
   // to their Zoho user by email. Without a role store (dev/tests) it falls back to the Zoho business development team.
-  api.get("/leads/owners", async () => {
+  api.get("/leads/owners", async (req) => {
     const { map, bd } = await loadOwners();
+    // Managers and admins see every lead, so they can filter by every Zoho owner who has leads (named from the Zoho users list).
+    const mirror = deps.stores.leadMirror;
+    if (!isSalesperson(req) && mirror) {
+      const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v));
+      if (ids.size) return [...ids].map((id) => ({ id, name: map.get(id) ?? `Unknown owner ·${id.slice(-4)}` })).sort((a, b) => a.name.localeCompare(b.name));
+    }
     const roleStore = deps.stores.roles;
     if (!roleStore) return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
     const [seen, roles, removed, zoho] = await Promise.all([roleStore.listSeen(), roleStore.listRoles(), removedUsers(deps), deps.crm.listUsers().catch(() => [])]);
