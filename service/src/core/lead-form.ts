@@ -35,7 +35,7 @@ const SERVICE_RULES: Array<[ServiceTag, RegExp]> = [
   ["cfo", /\bcfo\b/i],
 ];
 const REASON_RULES: Array<[FormReason, RegExp]> = [
-  ["us_market", /access to the us market|us market|american market/i],
+  ["us_market", /access to the us market|\bus market|american market/i],
   ["funding", /funding|investor|raise capital/i],
   ["credibility", /credibility/i],
   ["expansion", /expansion|expand|new company incorporation/i],
@@ -58,7 +58,7 @@ function referrerOf(src: string): string | undefined {
 export function sourceOf(leadSource: string | undefined): { source: FormSource; referrer?: string } {
   const s = (leadSource ?? "").trim();
   if (!s) return { source: "unknown" };
-  if (/^ref(erral)?\b|referred|reference/i.test(s)) {
+  if (/^ref(erral)?\b|\breferred|\breference/i.test(s)) {
     const referrer = referrerOf(s);
     return { source: "referral", ...(referrer ? { referrer } : {}) };
   }

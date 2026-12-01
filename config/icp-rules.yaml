@@ -8,10 +8,10 @@ hardGates:
   - name: not_job_seeker
     field: person.title
     op: matches
-    value: "^(?!.*(student|intern|job seeker|looking for)).*$"
+    value: '^(?!.*\b(student|students|intern|interns|internship|job ?seeker|looking for)\b).*$'
     failReason: "Not a buyer (job seeker or student)"
 signals:
-  - { name: us_india_cross_border, field: company.countries, op: contains_any, value: ["US", "United States", "India"], weight: 30 }
+  - { name: us_india_cross_border, field: company.countries, op: contains_any, value: ["US", "United States", "India", "IN"], weight: 30 }
   - { name: smb_midmarket_size, field: company.employeeCount, op: gte, value: 10, weight: 20 }
   - { name: not_too_large, field: company.employeeCount, op: lte, value: 2000, weight: 10 }
   - { name: finance_leader, field: person.title, op: matches, value: "(cfo|finance|founder|ceo|owner|controller|director)", weight: 25 }

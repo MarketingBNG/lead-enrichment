@@ -133,7 +133,7 @@ export function isReferralPartner(lead: Pick<Lead, "title" | "company">): boolea
 /** Only bank-account help and no India link (not India, no .in domain): we cannot help. */
 function bankAccountOnly(lead: Lead | ListedLead, form: LeadForm, companyDomain?: string): boolean {
   if (form.services.length !== 1 || form.services[0] !== "bank_account") return false;
-  if (normalizeCountry(lead.country) === "India") return false;
+  if (normalizeCountry(lead.country) === "IN") return false;
   const doms = [companyDomain, lead.email?.split("@")[1], normalizeDomain(lead.domain)].filter(Boolean) as string[];
   return !doms.some((d) => /\.in$/i.test(d.trim()));
 }
@@ -145,6 +145,7 @@ function onlyAsk(lead: Lead | ListedLead, form: LeadForm, re: RegExp): boolean {
 }
 /** NGOs, charities and coaching/course sellers (academy/institute/university/trust are deliberately NOT here). */
 const NON_PROFIT_OR_COURSE = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|foundation|charitable|charity|coaching)\b|(?<!\bof )\bcourses?\b/i;
+const NON_PROFIT_IN_TEXT = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|charitable (trust|organi[sz]ation|society)|coaching (centre|center|institute|class(es)?))\b|\b(online|selling|sell|our) courses?\b/i;
 
 const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
 
@@ -186,7 +187,8 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   if (onlyAsk(lead, form, VISA_ASK)) holdReasons.push("visa_only");
   if (onlyAsk(lead, form, WEALTH_ASK)) holdReasons.push("wealth_management_only");
   if (isOffService(lead as { leadSource?: string }, cfg)) holdReasons.push("off_service");
-  if (NON_PROFIT_OR_COURSE.test(`${lead.company ?? ""}\n${lead.description ?? ""}`)) holdReasons.push("non_profit_or_course");
+  // Company name: any of the words. Free-text description: only clear phrases ("a strong foundation", "in due course" are not NGOs).
+  if (NON_PROFIT_OR_COURSE.test(lead.company ?? "") || NON_PROFIT_IN_TEXT.test(lead.description ?? "")) holdReasons.push("non_profit_or_course");
   if (individual) { const i = holdReasons.indexOf("not_decision_maker"); if (i >= 0) holdReasons.splice(i, 1); }
   return {
     dm: individual ? "decision_maker" : dm, holdReasons, ...(companyDomain ? { companyDomain } : {}),
@@ -264,7 +266,8 @@ export function emailNameHint(email: string | undefined): string | undefined {
 export const tierOfPriority = (p?: string | null): "A" | "B" | "C" | null => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : null);
 
 /** A US/India filing gap named in research: ODI/FEMA, Form 5472/1120, overdue or unfiled returns, nexus, BE-13. */
-const COMPLIANCE_GAP = /\b(ODI|FEMA|5472|1120|BE-?13|nexus|compliance gap)\b|\b(overdue|unfiled|not filed|late)\b.{0,30}\b(return|filing|filings|tax)/i;
+// Bare "nexus" / "1120" matched "Nexus Venture Partners" and "1120 employees": they need tax context.
+const COMPLIANCE_GAP = /\b(ODI|FEMA|5472|BE-?13|compliance gap)\b|\bform\s*1120|\b1120-?[fs]\b|\b(tax|state|economic|sales)\s+nexus\b|\bnexus\s+(study|issue|exposure|risk|rules?)\b|\b(overdue|unfiled|not filed|late)\b.{0,30}\b(return|filing|filings|tax)/i;
 
 const INVESTOR = /\b(investors?|funding|venture|vc|raise|raising|seed round|series [a-d])\b/i;
 

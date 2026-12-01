@@ -211,7 +211,8 @@ export function timers(row: AllocRow | null, now: Date, hours?: WorkHours | null
 /** A phone field may hold several numbers or an extension: the first valid number (7-15 digits, optional leading +), or "" when none is. */
 export function normalizeDialNumber(raw: string | null | undefined): string {
   for (const part of String(raw ?? "").split(/[\/;,|&]|\s+(?:or|and)\s+/i)) {
-    const s = part.replace(/\(\s*0\s*\)/g, "").replace(/\s*(?:ext\.?|extn\.?|extension|x)\s*\d+.*$/i, "").trim();
+    // "Mob: 98765 43210", "9876543210 (WhatsApp)": drop a leading label and a trailing note before the letter test.
+    const s = part.replace(/^\s*[A-Za-z][A-Za-z .]*[:\-]?\s*(?=\+?\d)/, "").replace(/\s*\([A-Za-z][^)]*\)\s*$/, "").replace(/\(\s*0\s*\)/g, "").replace(/\s*(?:ext\.?|extn\.?|extension|x)\s*\d+.*$/i, "").trim();
     const plus = s.startsWith("+") || /^00(?!0)/.test(s);
     const digits = s.replace(/\D/g, "").replace(/^00/, "");
     if (/[A-Za-z]/.test(s)) continue; // "N/A 12": not a number
