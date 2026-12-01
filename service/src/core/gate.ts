@@ -492,10 +492,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   };
 }
 
-/** Gate stored when research FAILS: held as research_failed, with no tier guess. A failed run used to show the
+/** Gate stored when research FAILS: held as research_failed, with no tier: the lead shows 'Research failed' instead. A failed run used to show the
  *  no-research fallback ("Tier C: low fit score"), which salespeople read as a verdict on the lead. */
 export function failedResearchGate<G extends { reasons: string[]; priority?: unknown; tierReason?: string }>(base: G, holdReasons: readonly string[]) {
   const { priority: _p, ...rest } = base;
   return { ...rest, outcome: "hold" as const, reasons: [...new Set([...holdReasons, "research_failed"])],
-    tierReason: "Research failed, not a verdict on the lead (it is retried automatically)" };
+    tierReason: "Research failed (retried automatically); no tier until it works" };
 }

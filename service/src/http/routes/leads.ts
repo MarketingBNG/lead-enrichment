@@ -27,7 +27,8 @@ import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../en
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
-import { classifyTitle, companyDomainOf, isOffService, isReferralPartner } from "../../core/gate.js";
+import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, triage } from "../../core/gate.js";
+import type { AppConfig } from "../../config/schema.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
 import { ACTION_STATUSES, needsAction } from "../../core/needs-action.js";
@@ -62,8 +63,17 @@ const NO_FORM: LeadForm = { services: [], source: "unknown", spam: false, indivi
 const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 /** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
 export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
-function researchSummary(rows: ResearchRecord[] = [], company?: string | null) {
+/** Never-researched lead: the same free form-only tier the gate would give (no AI, nothing stored), so every lead shows A/B/C. */
+function formOnlyTier(lead: ListedLead | undefined, cfg: AppConfig | undefined) {
+  if (!lead || !cfg) return null;
+  try {
+    const g = decideGate({ lead, tier0: triage(lead, cfg), cfg, now: new Date() });
+    return g.priority ? { priority: g.priority, tierReason: `Form-only tier (not researched yet)${g.tierReason ? `: ${g.tierReason}` : ""}` } : null;
+  } catch { return null; }
+}
+function researchSummary(rows: ResearchRecord[] = [], company?: string | null, lead?: ListedLead, cfg?: AppConfig) {
   const r = effectiveRow(rows);
+  const guess = r ? null : formOnlyTier(lead, cfg);
   const latest = rows[0];
   const done = rows.find((x) => x.status === "done");
   const d = done?.data;
@@ -77,8 +87,8 @@ function researchSummary(rows: ResearchRecord[] = [], company?: string | null) {
     status: r?.status ?? "none",
     gate: r?.gate?.outcome ?? null,
     preScore: r?.gate?.preScore ?? null,
-    priority: r?.gate?.priority ?? null,
-    tierReason: r?.gate?.tierReason ?? null,
+    priority: r?.gate?.priority ?? guess?.priority ?? null,
+    tierReason: r?.gate?.tierReason ?? guess?.tierReason ?? null,
     formOnly: r?.status === "skipped",
     individual: !!r?.gate?.matchedSignals?.includes("individual_track"),
     dm: r?.gate?.dm ?? null,
@@ -373,7 +383,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
-          research: researchSummary(rhist[l.id], (l as { company?: string }).company),
+          research: researchSummary(rhist[l.id], (l as { company?: string }).company, l, deps.config),
           titleRole: titleRole(l.title),
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
@@ -507,7 +517,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Tier / score / timer order needs Sales OS data, so those sorts list researched leads from Sales OS (any gate when no tab).
     const dbSort = q.sort === "tier" || q.sort === "score" || q.sort === "timer";
     const dbGate = q.gate === "stale" || q.gate === "formonly" ? "pass" : q.gate === "offservice" ? "hold" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
-    if ((dbGate || tierP || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
+    if ((dbGate || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
       const f: { gate?: "hold" | "pass" | "pending" | "review" | "todo"; priority?: string } = { ...(dbGate ? { gate: dbGate as "pass" } : {}), ...(tierP ? { priority: tierP } : {}) };
       const byScore = await deps.stores.research.leadIdsByGate(f);
       let all: string[];
@@ -612,7 +622,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     })();
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
