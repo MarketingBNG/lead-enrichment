@@ -221,7 +221,7 @@ export class OverlayCrm implements CrmPort {
     if (opts.ownerId) {
       // A reassignment saved locally is not in Zoho's owner filter: drop leads moved away, add leads moved here (first page, no other filters).
       items = items.filter((l) => l.ownerId === opts.ownerId);
-      if (!opts.cursor && !opts.search && !opts.status && !opts.createdAfter && !opts.createdBefore) {
+      if (!opts.cursor && !opts.search && !opts.status && !opts.createdAfter && !opts.createdBefore && !opts.ids?.length && !opts.excludeStatuses?.length) {
         const have = new Set(items.map((l) => l.id));
         for (const rec of await this.store.listRecords("lead")) {
           if (rec.local || have.has(rec.id) || rec.patch.ownerId !== opts.ownerId) continue;

@@ -301,7 +301,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const have = new Set(take.map((l) => l.id));
       return { items: [...take, ...r.items.filter((l) => !have.has(l.id))], nextCursor: r.nextCursor === null ? null : String((parseInt(r.nextCursor, 10) || 0) + n) };
     };
-    const needForm = !!(q.service || q.source);
+    // A tier filter also needs the form text: the form-only tier of never-researched leads reads the description.
+    const needForm = !!(q.service || q.source || q.tier);
     const names = await ownerNames();
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
     /** Last contact: newest of Zoho Last_Activity_Time, Last_Contacted_At, dialer call logs and (when read) Zoho Calls that already happened. */

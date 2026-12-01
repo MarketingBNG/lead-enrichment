@@ -13,7 +13,7 @@ import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
 import { mirrorReady } from "./lead-mirror.js";
-import { isKnownDuplicate } from "./duplicates.js";
+import { findResearchedDuplicate } from "./duplicates.js";
 import { removedUsers } from "../http/auth.js";
 import type { GateResult } from "../core/gate.js";
 import type { ListedLead, ResearchRecord } from "../ports/index.js";
@@ -117,7 +117,13 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const lead = await deps.crm.getLead(leadId).catch(() => null);
   if (!lead || closedInCrm(deps, lead)) return null; // converted / Junk / Lost in Zoho: nothing to call
   // Same person as an already researched open lead (services/duplicates.ts): never allocated twice. Best effort; a failed check allocates as before.
-  if (await isKnownDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone })) return null;
+  // An already-assigned lead is never re-checked. Of two unassigned leads for one person (double form submit) the older one
+  // (lower Zoho id) is allocated: they used to see each other as "already researched" and neither was ever assigned.
+  const before = await loadAll(deps).catch(() => ({} as Awaited<ReturnType<typeof loadAll>>));
+  if (!before[leadId]) {
+    const dup = await findResearchedDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone }).catch(() => null);
+    if (dup && (before[dup.leadId] || dup.leadId < leadId)) return null;
+  }
   const q: Note[] = [];
   let cfgOut: AllocConfig | null = null;
   const result = await locked(async () => {

@@ -23,7 +23,12 @@ export async function effectiveOwnerId(deps: Deps, leadId: string, zohoOwnerId: 
     const a = (await loadAllocations(deps))[leadId];
     if (a && allocIsOpen(a)) {
       const rep = (await loadAllocConfig(deps)).reps.find((r) => r.key === a.rep);
-      const key = rep?.zohoUserId || rep?.email?.toLowerCase();
+      // A signed-in rep is matched by Zoho user id, so an email-only rep resolves to their CRM id by email (same as outreach).
+      let key = rep?.zohoUserId;
+      if (!key && rep?.email) {
+        const email = rep.email.trim().toLowerCase();
+        key = (await deps.crm.listUsers().catch(() => [])).find((u) => u.active !== false && u.email?.trim().toLowerCase() === email)?.id ?? email;
+      }
       if (key) return key;
     }
   } catch (e) {

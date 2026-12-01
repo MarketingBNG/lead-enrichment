@@ -117,9 +117,10 @@ export async function enrichmentBackfill(deps: Deps): Promise<{ scanned: number;
  * A row that never reached the AI (no dispatch marker, e.g. rate-limited and dead-lettered) gets its reserved credit back.
  */
 const STUCK_REQUEUE_MAX = 50;
-export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string; requeue?: boolean } = {}): Promise<number> {
+export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string; requeue?: boolean; skipDispatchedAfter?: string } = {}): Promise<number> {
   const before = opts.before ?? new Date(deps.clock.now().getTime() - 3_600_000).toISOString();
-  const stuck = (await deps.stores.research.stuckRequested(before)).filter((r) => !opts.onDemandOnly || r.reason === "on_demand");
+  const stuck = (await deps.stores.research.stuckRequested(before)).filter((r) => !opts.onDemandOnly || r.reason === "on_demand")
+    .filter((r) => !(opts.skipDispatchedAfter && r.dispatchedAt && r.dispatchedAt > opts.skipDispatchedAfter));
   let n = 0;
   const requeue: { id: string; reason: "new" | "backfill" }[] = [];
   for (const rec of stuck) {

@@ -334,6 +334,6 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
     const totals = rows.reduce((t, r) => ({ open: t.open + r.open, untouched: t.untouched + r.untouched, untouchedOver7d: t.untouchedOver7d + r.untouchedOver7d, followUpsDue: t.followUpsDue + r.followUpsDue }), empty);
     data = { available: true, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: cursor !== null, rows, totals };
   }
-  wcache.set(deps.stores, { at: nowMs, data });
+  if (data.available) wcache.set(deps.stores, { at: nowMs, data });
   return data;
 }
