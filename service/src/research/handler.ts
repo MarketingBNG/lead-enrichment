@@ -5,6 +5,7 @@
  *   - any other error => failed, gate held with "research_failed" (a human can still click "Enrich anyway").
  * On success the gate is decided in code; a pass enqueues enrichment (Apollo first). Nothing is written to Zoho.
  */
+import { withInferredCompany } from "./identity.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
@@ -33,7 +34,8 @@ export const handle: Handler = async (deps, event) => {
     await deps.stores.research.complete(rec.id, { status: "failed", error: "redelivered after the LLM was called; outcome unknown. Research again on demand." });
     return;
   }
-  const lead = await deps.crm.getLead(rec.zohoLeadId);
+  const rawLead = await deps.crm.getLead(rec.zohoLeadId);
+  const lead = rawLead ? await withInferredCompany(deps, rawLead) : rawLead;
   if (!lead) {
     if (await deps.stores.research.complete(rec.id, { status: "failed", error: "lead not found in Zoho" })) {
       await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
@@ -93,7 +95,8 @@ export const handle: Handler = async (deps, event) => {
 };
 
 /** The research prompt the app sends for a lead (also served to outside research runs so they match exactly). */
-export async function researchPromptFor(deps: Parameters<Handler>[0], lead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>) {
+export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>) {
+  const lead = await withInferredCompany(deps, rawLead);
   const cfg = deps.config;
   const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);

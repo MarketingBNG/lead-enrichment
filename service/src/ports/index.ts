@@ -146,6 +146,8 @@ export interface LeadSourceBatch { items: { raw: unknown; input: EnrichedLeadInp
 export interface ApolloPersonHit {
   apolloId: string; firstName: string; lastName?: string; title?: string; linkedinUrl?: string;
   hasEmail?: boolean; hasDirectPhone?: boolean;
+  /** Employer as Apollo has it (free search). */
+  orgName?: string; orgDomain?: string;
 }
 /** Revealed contact (People Enrichment; CONSUMES an Apollo credit). */
 export interface ApolloRevealed {
@@ -155,6 +157,8 @@ export interface ApolloPort {
   pull(cursor: string | null): Promise<LeadSourceBatch>;
   /** People API Search: FREE (no credits), never reveals email/phone. Senior people at a company domain. */
   searchPeople?(q: { domain: string; seniorities: string[]; perPage?: number }): Promise<ApolloPersonHit[]>;
+  /** People API Search by LinkedIn profile URL: FREE. The person and their current employer, or null. */
+  searchPersonByLinkedin?(linkedinUrl: string): Promise<ApolloPersonHit | null>;
   /** People Enrichment by Apollo id / LinkedIn / name+domain: 1 credit when found. null = not found (no charge). */
   revealPerson?(q: { apolloId?: string; linkedinUrl?: string; firstName?: string; lastName?: string; domain?: string }): Promise<ApolloRevealed | null>;
 }

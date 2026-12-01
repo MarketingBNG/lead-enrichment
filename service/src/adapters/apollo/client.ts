@@ -35,6 +35,14 @@ export interface ApolloOptions {
 
 type Raw = Record<string, unknown>;
 const s_ = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
+/** A search hit's current employer: name and bare domain (from primary_domain or website_url). */
+function orgOf(raw: Raw): { name?: string; domain?: string } {
+  const o = (raw.organization && typeof raw.organization === "object" ? raw.organization : {}) as Raw;
+  const site = s_(o.primary_domain) ?? s_(o.website_url);
+  const domain = site?.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0];
+  const name = s_(o.name) ?? s_(raw.organization_name);
+  return { ...(name ? { name } : {}), ...(domain ? { domain } : {}) };
+}
 
 export function createApollo(opts: ApolloOptions): ApolloPort {
   const base = opts.baseUrl.replace(/\/+$/, "");
@@ -54,8 +62,11 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
   return {
     async searchPeople(q): Promise<ApolloPersonHit[]> {
       // FREE: People API Search never reveals email/phone and does not consume credits.
+      // A junk domain ("no", "na") makes Apollo drop the company filter and return famous people from anywhere.
+      const want = q.domain.trim().toLowerCase().replace(/^www\./, "");
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(want)) return [];
       const res = await post("/api/v1/mixed_people/api_search", {
-        q_organization_domains_list: [q.domain], person_seniorities: q.seniorities, page: 1, per_page: Math.min(q.perPage ?? 10, 25),
+        q_organization_domains_list: [want], person_seniorities: q.seniorities, page: 1, per_page: Math.min(q.perPage ?? 10, 25),
       });
       if (!res.ok) throw new Error(`apollo search ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const json = (await res.json()) as Raw;
@@ -65,6 +76,9 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
         if (!id || !first) continue;
         const last = s_(raw.last_name) ?? s_(raw.last_name_obfuscated);
         const title = s_(raw.title), li = s_(raw.linkedin_url);
+        // Keep only people whose employer is that domain, when Apollo says which employer it is.
+        const org = orgOf(raw);
+        if (org.domain && org.domain !== want && !org.domain.endsWith("." + want) && !want.endsWith("." + org.domain)) continue;
         out.push({
           apolloId: id, firstName: first, ...(last ? { lastName: last } : {}), ...(title ? { title } : {}), ...(li ? { linkedinUrl: li } : {}),
           ...(typeof raw.has_email === "boolean" ? { hasEmail: raw.has_email } : {}),
@@ -72,6 +86,19 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
         });
       }
       return out;
+    },
+    async searchPersonByLinkedin(linkedinUrl): Promise<ApolloPersonHit | null> {
+      // FREE: People API Search by profile URL (no credits, never reveals email/phone).
+      const url = linkedinUrl.trim();
+      if (!/linkedin\.com\/in\//i.test(url)) return null;
+      const res = await post("/api/v1/mixed_people/api_search", { person_linkedin_urls: [url], page: 1, per_page: 1 });
+      if (!res.ok) throw new Error(`apollo search ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      const raw = ((((await res.json()) as Raw).people as Raw[] | undefined) ?? [])[0];
+      const id = raw ? s_(raw.id) : undefined, first = raw ? s_(raw.first_name) : undefined;
+      if (!raw || !id || !first) return null;
+      const org = orgOf(raw), title = s_(raw.title), last = s_(raw.last_name) ?? s_(raw.last_name_obfuscated);
+      return { apolloId: id, firstName: first, ...(last ? { lastName: last } : {}), ...(title ? { title } : {}), linkedinUrl: url,
+        ...(org.name ? { orgName: org.name } : {}), ...(org.domain ? { orgDomain: org.domain } : {}) };
     },
     async revealPerson(q): Promise<ApolloRevealed | null> {
       // CONSUMES 1 credit when a person is found (People Enrichment). Phone reveal stays off (needs a webhook; ~8 credits).

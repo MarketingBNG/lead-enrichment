@@ -10,6 +10,7 @@
  *   7. "requested" row + research.requested event; the handler researches, decides the gate and enqueues on pass.
  * Nothing is ever written to Zoho.
  */
+import { withInferredCompany } from "./identity.js";
 import type { Deps } from "../deps.js";
 import type { EnrichmentReason, ListedLead, ResearchRecord } from "../ports/index.js";
 import type { Lead } from "../schemas/canonical.js";
@@ -99,8 +100,10 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   const cfg = deps.config.enrichment;
   const now = deps.clock.now();
   const day = utcDay(now);
-  const lead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
-  if (!lead) return { status: "not_found" };
+  const rawLead = opts.lead ?? (await deps.crm.getLead(zohoLeadId));
+  if (!rawLead) return { status: "not_found" };
+  // Company from the job title or the LinkedIn profile (free Apollo search) when Zoho has none; in memory only.
+  const lead = await withInferredCompany(deps, rawLead);
   const force = !!opts.force;
   if (!opts.includeExcluded && isExcluded(deps, lead)) return { status: "excluded" };
   if (!cfg.gate.enabled) return { status: "passed", enrichment: await enqueueEnrichment(deps, zohoLeadId, { ...opts, lead }) };
