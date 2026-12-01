@@ -474,7 +474,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
     <div className={narrow ? "flex flex-col gap-4 [&>*]:min-w-0" : "flex flex-col gap-4 lg:block lg:columns-2 lg:gap-x-4 [&>*]:min-w-0 lg:[&>*]:mb-4 lg:[&>*]:break-inside-avoid"}>
       <Card>
         <CardHeader>
-          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={companyConfidence(rec.data)} />{fb("company")}</CardTitle>
+          <CardTitle className="flex flex-wrap items-center gap-2">Company <ConfidenceBadge value={companyConfidence(rec.data)} label="Company identified" />{fb("company")}</CardTitle>
           <CardDescription>AI research from public web sources. Verify before you rely on it.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">

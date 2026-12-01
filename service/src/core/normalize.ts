@@ -14,6 +14,9 @@ export function normalizeDomain(s: string | undefined | null): string | undefine
   d = d.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
   d = d.split(/[/?#]/)[0] ?? "";
   d = d.replace(/:\d+$/, "").replace(/^www\./, "").replace(/\.$/, "");
+  // Hand-typed website typos: "wwwname.com" (no dot), "ww." / "wwe." / "wwww.", ".cpm" / ".con" / ".coms" / ".comm", "name,com".
+  d = d.replace(/,/g, ".").replace(/^(ww|wwe|wwww)\.(?=[a-z0-9-]+\.[a-z])/, "").replace(/^www(?=[a-z0-9-]+\.[a-z]{2,})/, "");
+  d = d.replace(/\.(cpm|con|coms|comm|cmo|ocm)$/, ".com");
   return d || undefined;
 }
 

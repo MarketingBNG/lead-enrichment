@@ -72,7 +72,8 @@ export const isPlatformDomain = (d: string) => PLATFORM_DOMAINS.test(d);
 
 export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string[]): string | undefined {
   const site = normalizeDomain(lead.domain);
-  if (site && !isPlatformDomain(site)) return site;
+  // A free-mail domain typed into Website (gmail.com) is not the company site.
+  if (site && !isPlatformDomain(site) && !freeMailDomains.includes(site)) return site;
   const email = lead.email?.trim().toLowerCase();
   if (!email || !email.includes("@") || isFreeMail(email, freeMailDomains)) return undefined;
   return normalizeDomain(email.split("@")[1]);

@@ -21,8 +21,9 @@ export function normalizeSiteUrl(website: string | null | undefined): string | u
 
 /** Classify a fetched page (exported for tests). */
 export function classifyPage(httpStatus: number, html: string): SiteStatus {
-  if (httpStatus === 404 || httpStatus === 410 || httpStatus >= 500) return "dead";
-  if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429) return "unknown";
+  if (httpStatus === 404 || httpStatus === 410) return "dead";
+  // 5xx is often a bot wall or a busy server on a real site: inconclusive, not dead.
+  if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429 || httpStatus >= 500) return "unknown";
   const text = html.slice(0, 200_000);
   if (PARKED.test(text)) return "parked";
   // A placeholder: the phrase is there and the page has almost no other content.
@@ -34,6 +35,17 @@ export function classifyPage(httpStatus: number, html: string): SiteStatus {
 export async function checkSite(website: string | null | undefined, now: Date, fetchFn: typeof fetch = fetch, timeoutMs = 10_000): Promise<SiteCheck | undefined> {
   const url = normalizeSiteUrl(website);
   if (!url) return undefined;
+  const first = await checkOne(url, now, fetchFn, timeoutMs);
+  // Many sites answer only on www (the bare domain has no DNS record): try www before calling a bare domain dead.
+  const host = new URL(url).hostname;
+  if (first.status === "dead" && !host.startsWith("www.") && host.split(".").length >= 2) {
+    const www = await checkOne(url.replace(`//${host}`, `//www.${host}`), now, fetchFn, timeoutMs);
+    if (www.status !== "dead") return www;
+  }
+  return first;
+}
+
+async function checkOne(url: string, now: Date, fetchFn: typeof fetch, timeoutMs: number): Promise<SiteCheck> {
   const at = now.toISOString();
   const get = async (u: string) => fetchFn(u, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; SalesOS site check)", accept: "text/html" } });
   try {

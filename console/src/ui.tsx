@@ -126,9 +126,9 @@ export function Badge({ tone = "neutral", children, className }: { tone?: Tone; 
   return <UiBadge variant={TONE[tone]} className={className}>{children}</UiBadge>;
 }
 
-export function ConfidenceBadge({ value }: { value: Confidence }) {
+export function ConfidenceBadge({ value, label }: { value: Confidence; label?: string }) {
   const tone: Tone = value === "high" ? "ok" : value === "medium" ? "warn" : "danger";
-  return <Badge tone={tone}>{value} confidence</Badge>;
+  return <Badge tone={tone}>{label ? `${label} · ${value} confidence` : `${value} confidence`}</Badge>;
 }
 
 export function PageHeader({ id, title, children, before }: { id: string; title: ReactNode; children?: ReactNode; before?: ReactNode }) {

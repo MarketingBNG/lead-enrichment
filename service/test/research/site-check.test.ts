@@ -10,7 +10,7 @@ describe("site check", () => {
     expect(classifyPage(200, "<title>imps.com</title> This domain is for sale! Make an offer")).toBe("parked");
     expect(classifyPage(200, "<h1>Launching Soon</h1>")).toBe("coming_soon");
     expect(classifyPage(404, "")).toBe("dead");
-    expect(classifyPage(503, "")).toBe("dead");
+    expect(classifyPage(503, "")).toBe("unknown");
     expect(classifyPage(403, "")).toBe("unknown");
   });
   it("normalizes urls", () => {
