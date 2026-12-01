@@ -233,7 +233,7 @@ export function TodayPage() {
       <ErrorBox error={q.error} onRetry={q.reload} />
       {q.error ? null : q.loading && !q.data ? <Loading rows={6} /> : (
         <>
-          {total === 0 && waiting.length === 0 && hidden.length === 0 && !unlinked && <Empty>Nothing to do today. Nice work.</Empty>}
+          {total === 0 && pending.length === 0 && waiting.length === 0 && hidden.length === 0 && !unlinked && <Empty>Nothing to do today. Nice work.</Empty>}
           {total === 0 && (waiting.length > 0 || hidden.length > 0) && <Empty className="mb-6">Nothing overdue or due today.</Empty>}
           {pending.length > 0 && (
             <section aria-label="Pick an outcome" className="mb-6">

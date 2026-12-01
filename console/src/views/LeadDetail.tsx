@@ -237,7 +237,9 @@ function Thumbs({ leadId, rec, part }: { leadId: string; rec: ResearchRecord; pa
   const [busy, setBusy] = useState(false);
   const send = async (v: "correct" | "wrong") => {
     const next = cur === v ? null : v;
-    const note = next === "wrong" ? window.prompt("What was wrong? (optional)") ?? undefined : undefined;
+    const asked = next === "wrong" ? window.prompt("What was wrong? (optional)") : undefined;
+    if (asked === null) return; // Cancel: no "wrong" verdict is saved
+    const note = asked || undefined;
     setBusy(true);
     try { await api.researchFeedback(leadId, rec.id, part, next, note); setCur(next); } catch (e) { toastError(e); } finally { setBusy(false); }
   };
@@ -412,8 +414,10 @@ export interface LinkedinLinks { manual?: string | null; research?: string | nul
 
 /** The contact's LinkedIn: a rep's pasted link wins, then research, Apollo, Zoho. Reps can paste or change it. */
 function LinkedinRow({ leadId, links, reload }: { leadId: string; links: LinkedinLinks; reload: () => void }) {
-  const found = links.manual ? { url: links.manual, src: "added by your team" } : links.research ? { url: links.research, src: "found by research" }
-    : links.apollo ? { url: links.apollo, src: "found by Apollo" } : links.zoho ? { url: links.zoho, src: "from Zoho" } : null;
+  // The first usable link wins ("linkedin.com/in/x" with no https:// is completed, not thrown away).
+  const fix = (u: string | null | undefined) => (u && !/^[a-z]+:/i.test(u.trim()) ? `https://${u.trim().replace(/^\/+/, "")}` : u ?? undefined);
+  const found = ([[links.manual, "added by your team"], [links.research, "found by research"], [links.apollo, "found by Apollo"], [links.zoho, "from Zoho"]] as const)
+    .map(([u, src]) => ({ url: fix(u) ?? "", src })).find((c) => c.url && safeUrl(c.url)) ?? null;
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);

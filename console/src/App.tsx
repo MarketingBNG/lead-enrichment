@@ -45,6 +45,8 @@ function useTheme(): [Theme, (t: Theme) => void] {
     const root = document.documentElement;
     root.classList.remove("light", "dark");
     if (theme !== "system") root.classList.add(theme);
+    // The pre-paint script sets an inline color-scheme; keep it in step.
+    if (theme === "system") root.style.removeProperty("color-scheme"); else root.style.colorScheme = theme;
     try {
       localStorage.setItem("sos-theme", theme);
     } catch { /* ignore */ }
@@ -133,7 +135,10 @@ export function App() {
     return meError
       ? <main className="mx-auto max-w-xl p-4">
           <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error((meError.body as { message?: string } | null)?.message ?? "Your Google account's domain isn't allowed.") : meError} />
-          <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>
+          <div className="flex flex-wrap gap-2">
+            {!(meError instanceof ApiError && meError.status === 403) && <Button onClick={() => window.location.reload()}>Try again</Button>}
+            <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>
+          </div>
         </main>
       : <ShellSkeleton label="Redirecting to sign-in" />;
   }
@@ -142,7 +147,7 @@ export function App() {
 
   let page: JSX.Element;
   switch (section) {
-    case "leads": page = route.path[1] ? <LeadDetailPage id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
+    case "leads": page = route.path[1] ? <LeadDetailPage key={route.path[1]} id={route.path[1]} me={me} /> : <LeadsPage me={me} />; break;
     case "today": page = me.role === "salesperson" ? <TodayPage /> : <ManagerTodayPage />; break;
     case "queue": page = <QueuePage />; break;
     case "allocation":

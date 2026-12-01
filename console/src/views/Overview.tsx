@@ -118,7 +118,7 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
         <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research all held leads
       </Button>
       <ConfirmDialog open={ask} onOpenChange={setAsk} title="Re-research all held leads?" confirmLabel="Re-research" onConfirm={() => void run()}
-        description={`Held leads from the past year that were researched with older checks are researched again (website and Apollo title): ${cost} Apollo credits are not used.`} />
+        description={`Held leads from the past year that were researched with older checks are researched again (website and Apollo title): ${cost} Leads that now pass are then looked up on Apollo (paid, within the daily limit).`} />
     </>
   );
 }

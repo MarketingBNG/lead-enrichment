@@ -16,7 +16,8 @@ export function HeldPage() {
   const page = useAsync(() => api.listLeads({ gate: "todo", ...(cursor ? { cursor } : {}) }), [cursor]);
   const [done, setDone] = useState<Record<string, "approve" | "reject">>({});
   const [reason, setReason] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+  const busy = { has: (id: string) => busyIds.has(id) };
   const [busyKind, setBusyKind] = useState<"approve" | "reject">("approve");
   const items = (page.data?.items ?? []).filter((l) => !done[l.id]);
   const counts = new Map<string, number>();
@@ -24,12 +25,13 @@ export function HeldPage() {
   const shown = reason ? items.filter((l) => l.research?.reasons.includes(reason)) : items;
 
   const decide = async (l: LeadRow, d: "approve" | "reject") => {
-    setBusy(l.id); setBusyKind(d);
+    if (busyIds.has(l.id)) return;
+    setBusyIds((x) => new Set(x).add(l.id)); setBusyKind(d);
     try {
       await api.reviewHeld(l.id, d);
       setDone((x) => ({ ...x, [l.id]: d }));
       toastOk(d === "approve" ? "Approved: ready to call" : "Rejected", leadName(l));
-    } catch (e) { toastError(e); } finally { setBusy(null); }
+    } catch (e) { toastError(e); } finally { setBusyIds((x) => { const n = new Set(x); n.delete(l.id); return n; }); }
   };
 
   return (
@@ -70,11 +72,11 @@ export function HeldPage() {
                 </div>
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button size="sm" className="disabled:opacity-70" onClick={() => decide(l, "approve")} disabled={busy === l.id}>
-                  {busy === l.id && busyKind === "approve" ? <Loader2 className="animate-spin" /> : <Check />} {busy === l.id && busyKind === "approve" ? "Approving…" : "Approve"}
+                <Button size="sm" className="disabled:opacity-70" onClick={() => decide(l, "approve")} disabled={busy.has(l.id)}>
+                  {busy.has(l.id) && busyKind === "approve" ? <Loader2 className="animate-spin" /> : <Check />} {busy.has(l.id) && busyKind === "approve" ? "Approving…" : "Approve"}
                 </Button>
-                <Button size="sm" variant="outline" className="disabled:opacity-70" onClick={() => decide(l, "reject")} disabled={busy === l.id}>
-                  {busy === l.id && busyKind === "reject" ? <Loader2 className="animate-spin" /> : <X />} {busy === l.id && busyKind === "reject" ? "Rejecting…" : "Reject"}
+                <Button size="sm" variant="outline" className="disabled:opacity-70" onClick={() => decide(l, "reject")} disabled={busy.has(l.id)}>
+                  {busy.has(l.id) && busyKind === "reject" ? <Loader2 className="animate-spin" /> : <X />} {busy.has(l.id) && busyKind === "reject" ? "Rejecting…" : "Reject"}
                 </Button>
               </div>
             </Card>

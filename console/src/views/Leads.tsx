@@ -1062,6 +1062,8 @@ export function LeadsPage({ me }: { me: Me }) {
   const stripMask = edges.l || edges.r ? (() => { const m = `linear-gradient(to right, ${edges.l ? "transparent 0, #000 28px" : "#000 0"}, ${edges.r ? "#000 calc(100% - 28px), transparent 100%" : "#000 100%"})`; return { maskImage: m, WebkitMaskImage: m }; })() : undefined;
   const [selectMode, setSelectMode] = useState(false);
   const allPicked = items.length > 0 && items.every((l) => picked.has(l.id));
+  const visibleIds = items.map((l) => l.id).join(",");
+  useEffect(() => { setPicked((p) => { const here = new Set(visibleIds.split(",")); const n = new Set([...p].filter((id) => here.has(id))); return n.size === p.size ? p : n; }); }, [visibleIds]);
   const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   const runBulk = async (action: "research" | "enrich") => {
     const ids = [...picked];

@@ -44,7 +44,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       });
     } catch (e) {
       // Network error: the console server itself is restarting (the request never reached the service).
-      if (last) throw new ApiError(0, UPDATING_MESSAGE, undefined);
+      // A change may already have reached the server before the connection dropped: never send it twice.
+      if (last || !read) throw new ApiError(0, read ? UPDATING_MESSAGE : "Connection lost. Check whether the change was saved before trying again.", undefined);
       await sleep(RETRY_WAITS_MS[attempt]!);
       continue;
     }
@@ -62,6 +63,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   if (text) {
     try { parsed = JSON.parse(text); } catch { parsed = text; }
   }
+  // Session expired in an open tab: back to sign-in instead of a raw "unauthorized" on every click.
+  if (res.status === 401 && typeof window !== "undefined" && !/\/me$/.test(path) && window.location.pathname !== "/login") window.location.assign("/login");
   if (!res.ok) throw new ApiError(res.status, messageFrom(parsed, `${res.status} ${res.statusText}`), parsed);
   return parsed as T;
 }

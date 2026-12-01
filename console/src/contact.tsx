@@ -23,8 +23,10 @@ function firstNumber(raw: string): string {
 function parsePhone(raw: string): { digits: string; intl: boolean } | null {
   const first = firstNumber(raw);
   let digits = first.replace(/\D/g, "");
-  const intl = /^\W*\+/.test(first) || digits.startsWith("00");
+  let intl = /^\W*\+/.test(first) || digits.startsWith("00");
   if (digits.startsWith("00")) digits = digits.slice(2);
+  // Country code typed without "+": 91 + a 10-digit Indian mobile, or 1 + a 10-digit US number.
+  if (!intl && ((digits.length === 12 && /^91[6-9]/.test(digits)) || (digits.length === 11 && /^1[2-9]/.test(digits)))) intl = true;
   if (intl && digits.startsWith("910")) digits = `91${digits.slice(3)}`;
   return digits.length >= 7 && digits.length <= 15 ? { digits, intl } : null;
 }

@@ -17,6 +17,7 @@ type Ctx = { params: Promise<{ path: string[] }> };
 
 async function proxy(req: Request, ctx: Ctx): Promise<Response> {
   const { path } = await ctx.params;
+  if (path.some((s) => s === "." || s === "..")) return Response.json({ error: "not_found" }, { status: 404 });
   const segs = path.map(encodeURIComponent);
   const isAuth = segs[0] === "auth";
   const isProd = process.env.NODE_ENV === "production";
