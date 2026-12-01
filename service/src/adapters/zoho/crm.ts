@@ -147,6 +147,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   function ensureFields(): Promise<void> {
     fieldsChecked ??= (async () => {
       const lists: [string, string[]][] = [[M.lead, leadFields], [M.contact, contactFields], [M.account, accountFields], [M.opportunity, oppFields]];
+      let failed = false;
       for (const [module, list] of lists) {
         try {
           // https://www.zoho.com/crm/developer/docs/api/v8/field-meta.html  GET /settings/fields?module=  VERIFY: response shape
@@ -159,8 +160,11 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
           }
         } catch (err) {
           log.warn({ module, err: err instanceof Error ? err.message : String(err) }, "zoho field metadata unavailable; reading the mapped fields unfiltered");
+          failed = true;
         }
       }
+      // A blip here must not stick for the whole process: check again after a minute.
+      if (failed) setTimeout(() => { fieldsChecked = null; }, 60_000).unref?.();
       if (absentFields.size) log.warn({ absent: [...absentFields] }, "zoho: mapped fields missing in this org are not read (read-only mode)");
     })();
     return fieldsChecked;

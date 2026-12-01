@@ -670,6 +670,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   api.post<{ Params: { id: string }; Body: { apolloId?: string; linkedinUrl?: string; name?: string } | undefined }>("/leads/:id/contacts/reveal", async (req, reply) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Revealing contacts (1 Apollo credit each) is for managers and admins only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }) as never as Parameters<typeof companyDomainOf>[0];
     const b = req.body ?? {};
     const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 300) : undefined);

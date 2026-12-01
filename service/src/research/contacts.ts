@@ -86,7 +86,17 @@ export type RevealResult =
   | { status: "already_revealed"; contact: RevealedContact }
   | { status: "not_found" | "capped" | "unavailable" | "invalid" };
 
+/** One reveal per lead at a time: a double click must not buy the same person twice, and two reveals must not overwrite each other. */
+const revealLocks = new Map<string, Promise<unknown>>();
 export async function revealContact(
+  deps: Deps, leadId: string, q: { apolloId?: string; linkedinUrl?: string; name?: string; domain?: string }, userId: string,
+): Promise<RevealResult> {
+  const prev = revealLocks.get(leadId) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(() => revealContactInner(deps, leadId, q, userId));
+  revealLocks.set(leadId, run);
+  try { return await run; } finally { if (revealLocks.get(leadId) === run) revealLocks.delete(leadId); }
+}
+async function revealContactInner(
   deps: Deps, leadId: string, q: { apolloId?: string; linkedinUrl?: string; name?: string; domain?: string }, userId: string,
 ): Promise<RevealResult> {
   if (!deps.apollo.revealPerson) return { status: "unavailable" };

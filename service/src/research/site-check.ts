@@ -6,6 +6,7 @@
  *   live        = anything else
  *   unknown     = the check could not decide (timeout, bot wall, 403)
  */
+import { assertPublicUrl, pinnedFetch } from "./website.js";
 export type SiteStatus = "live" | "dead" | "parked" | "coming_soon" | "unknown";
 export interface SiteCheck { status: SiteStatus; url: string; httpStatus?: number; checkedAt: string; note?: string }
 
@@ -47,7 +48,22 @@ export async function checkSite(website: string | null | undefined, now: Date, f
 
 async function checkOne(url: string, now: Date, fetchFn: typeof fetch, timeoutMs: number): Promise<SiteCheck> {
   const at = now.toISOString();
-  const get = async (u: string) => fetchFn(u, { redirect: "follow", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; SalesOS site check)", accept: "text/html" } });
+  const init = { signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "Mozilla/5.0 (compatible; SalesOS site check)", accept: "text/html" } };
+  // The real fetch never reaches a private / internal address (lead-typed or AI-returned URLs): each hop is checked and the
+  // connection is pinned to the checked IP. Injected fetches (tests) keep the plain behaviour.
+  const guarded = fetchFn === globalThis.fetch;
+  const pinned = guarded ? pinnedFetch() : fetchFn;
+  const get = async (u: string): Promise<Response> => {
+    if (!guarded) return fetchFn(u, { ...init, redirect: "follow" });
+    let cur = u;
+    for (let hop = 0; ; hop++) {
+      await assertPublicUrl(cur);
+      const res = await pinned(cur, { ...init, redirect: "manual" });
+      const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (!loc || hop >= 5) return res;
+      cur = new URL(loc, cur).toString();
+    }
+  };
   try {
     let res: Response;
     try { res = await get(url); } catch (e) {

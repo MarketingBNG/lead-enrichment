@@ -52,7 +52,8 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
           // newer ones. Leads already done are skipped by the recent-research check. The backfill would reach them only after weeks.
           capped++;
           const t = lead.createdAt ? Date.parse(lead.createdAt) : NaN;
-          if (Number.isFinite(t)) { const before = new Date(t - 1000).toISOString(); if (before > maxCreated) maxCreated = before; }
+          // Always before the capped lead, even when an earlier lead shares its second (Created_Time > cursor is strict).
+          if (Number.isFinite(t)) maxCreated = new Date(t - 1000).toISOString();
           stop = true;
           break;
         }
@@ -129,14 +130,15 @@ export async function failStuckResearch(deps: Deps, opts: { before?: string; onD
     if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); re-queued automatically" })) {
       n++;
       // No dispatch marker: the AI was never called, so nothing was billed.
-      if (!rec.dispatchedAt) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+      if (!rec.dispatchedAt && !rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
       if ((rec.reason === "new" || rec.reason === "backfill") && opts.requeue !== false) requeue.push({ id: rec.zohoLeadId, reason: rec.reason });
     }
   }
   let requeued = 0;
   if (deps.config.enrichment.gate.enabled && researchAvailable(deps) && requeue.length && await aiKeyUsable(deps)) {
     for (const q of requeue.slice(0, STUCK_REQUEUE_MAX)) {
-      const res = await evaluateLead(deps, q.id, { reason: q.reason }).catch(() => null);
+      // retryCreditFailure: the row was failed a moment ago, so the "recently researched" wait would skip the re-queue.
+      const res = await evaluateLead(deps, q.id, { reason: q.reason, retryCreditFailure: true }).catch(() => null);
       if (res?.status === "research_capped") break;
       if (res?.status === "queued" || res?.status === "passed") requeued++;
     }

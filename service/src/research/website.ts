@@ -22,14 +22,16 @@ export function siteWorthOpening(domain: string | undefined): domain is string {
   return true;
 }
 
+/** "&#NNN;" from a lead's site; an out-of-range number ("&#99999999;") is dropped instead of throwing. */
+const codePoint = (n: string): string => { const c = Number(n); return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : ""; };
 export function htmlToText(html: string): { title: string; text: string } {
-  const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n))).replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  const title = (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/&#(\d+);/g, (_, n: string) => codePoint(n)).replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
   const metaDesc = /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)/i.exec(html)?.[1] ?? "";
   const body = html
     .replace(/<(script|style|noscript|svg|iframe|nav|header)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section|footer|header)>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n))).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&#(\d+);/g, (_, n: string) => codePoint(n)).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">")
     .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
   return { title, text: [metaDesc, body].filter(Boolean).join("\n") };
 }

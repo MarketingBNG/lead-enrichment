@@ -43,6 +43,8 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
       continue;
     }
     if (gate.outcome !== "pass") continue;
+    // The gate rules never see the fact check: a hold it caused (company disproved, or the check errored) is not undone here.
+    if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || rec.gate.reasons.includes("needs_review"))) continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
       if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }

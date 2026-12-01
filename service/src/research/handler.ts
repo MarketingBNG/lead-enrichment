@@ -38,7 +38,7 @@ export const handle: Handler = async (deps, event) => {
   const lead = rawLead ? await withInferredCompany(deps, rawLead) : rawLead;
   if (!lead) {
     if (await deps.stores.research.complete(rec.id, { status: "failed", error: "lead not found in Zoho" })) {
-      await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+      if (!rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
     }
     return;
   }
@@ -87,7 +87,7 @@ export const handle: Handler = async (deps, event) => {
     const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? `${RAW_SEP}${raw}` : "");
     const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
     // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
-    if (completed && err instanceof AllKeysExhaustedError) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+    if (completed && err instanceof AllKeysExhaustedError && !usage) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
   }

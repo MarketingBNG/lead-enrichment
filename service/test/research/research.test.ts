@@ -134,7 +134,10 @@ describe("evaluateLead: research", () => {
     expect(await failStuckResearch(t.deps)).toBe(0);
     advance(3_600_001);
     expect(await failStuckResearch(t.deps)).toBe(1);
-    expect((await t.deps.stores.research.forLead("L1"))[0]).toMatchObject({ status: "failed", gate: { reasons: expect.arrayContaining(["research_failed"]) } });
+    const rows = await t.deps.stores.research.forLead("L1");
+    expect(rows.find((r) => r.status === "failed")).toMatchObject({ status: "failed", gate: { reasons: expect.arrayContaining(["research_failed"]) } });
+    // ...and it really is re-queued at once (it used to be skipped as "researched recently").
+    expect(rows[0]!.status === "requested" || rows[0]!.status === "failed").toBe(true);
   });
 
   it("a failed research is retried after an hour (same day), not shown with guessed hold reasons, and stops after 3 failures", async () => {

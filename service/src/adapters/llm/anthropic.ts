@@ -130,6 +130,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         }
       };
 
+      try {
       for (let attempt = 0; attempt < 2; attempt++) {
         let res = await send();
         for (let c = 0; res.stop_reason === "pause_turn"; c++) {
@@ -151,7 +152,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           }
           lastIssues = [res.stop_reason === "max_tokens" ? "output truncated (max_tokens)" : "no tool call returned"];
           opts.log.warn({ task: args.task, attempt, stop: res.stop_reason }, "llm: no structured tool call");
-          messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
+          if (res.content.length) messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
           messages.push({ role: "user", content: `You must call the \`${TOOL_NAME}\` tool with the complete result.` });
           continue;
         }
@@ -181,6 +182,11 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         });
       }
       throw new LlmValidationError(`LLM output for ${args.task} failed validation after retry (stop: ${lastStop}; ${lastIssues.slice(0, 3).join("; ")})`, args.task, lastIssues, lastRaw);
+      } catch (err) {
+        // A failed run (cut short, refused, bad output) was still billed: report what it used.
+        if (usage.inputTokens || usage.outputTokens) args.onUsage?.(usage);
+        throw err;
+      }
     },
   };
 }
