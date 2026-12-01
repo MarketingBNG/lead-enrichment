@@ -116,6 +116,8 @@ export interface CrmPort {
   listActiveLeads(): Promise<Lead[]>;
   listActiveOpportunities(): Promise<Opportunity[]>;
   listUsers(): Promise<CrmUser[]>;
+  /** Id -> name for every Zoho user, including disabled and deleted ones (for naming owners of old leads). Optional. */
+  userNamesAll?(): Promise<Map<string, string>>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
   /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */

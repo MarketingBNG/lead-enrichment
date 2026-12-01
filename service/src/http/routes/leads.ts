@@ -117,6 +117,14 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return owners;
   };
   const ownerNames = async () => (await loadOwners()).map;
+  let allNames: { at: number; map: Map<string, string> } | null = null;
+  const allUserNames = async (): Promise<Map<string, string>> => {
+    if (!deps.crm.userNamesAll) return new Map();
+    if (!allNames || Date.now() - allNames.at > 600_000) {
+      try { allNames = { at: Date.now(), map: await deps.crm.userNamesAll() }; } catch { return allNames?.map ?? new Map(); }
+    }
+    return allNames.map;
+  };
   // Owner filter = the app's own sales team: people in Users with the salesperson or manager role (not removed), matched
   // to their Zoho user by email. Without a role store (dev/tests) it falls back to the Zoho business development team.
   api.get("/leads/owners", async (req) => {
@@ -125,7 +133,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const mirror = deps.stores.leadMirror;
     if (!isSalesperson(req) && mirror) {
       const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v));
-      if (ids.size) return [...ids].map((id) => ({ id, name: map.get(id) ?? `Unknown owner ·${id.slice(-4)}` })).sort((a, b) => a.name.localeCompare(b.name));
+      if (ids.size) {
+        // Owners of older leads may be disabled or deleted in Zoho: name them from the all-users list (cached 10 minutes).
+        const missing = [...ids].some((id) => !map.has(id));
+        const all = missing ? await allUserNames() : new Map<string, string>();
+        const name = (id: string) => map.get(id) || (all.get(id) ? `${all.get(id)} (former)` : `Unknown owner ·${id.slice(-4)}`);
+        return [...ids].map((id) => ({ id, name: name(id) })).sort((a, b) => a.name.localeCompare(b.name));
+      }
     }
     const roleStore = deps.stores.roles;
     if (!roleStore) return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));

@@ -301,6 +301,19 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     return out;
   }
 
+  /** GET /users?type=AllUsers: names for every user, including disabled and deleted ones. Read only. */
+  async function userNamesAll(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (let page = 1; page < 100; page++) {
+      const res = await http.request<{ users?: { id: string; full_name?: string; email?: string }[]; info?: { more_records?: boolean } }>(
+        { method: "GET", path: "/users", query: { type: "AllUsers", page, per_page: 200 } },
+      );
+      for (const u of res?.users ?? []) out.set(String(u.id), u.full_name || u.email || "");
+      if (!res?.info?.more_records) break;
+    }
+    return out;
+  }
+
   function seModule(linked: RecordRef): Record<string, unknown> {
     // Contacts link via Who_Id; Leads/Deals/Accounts via What_Id + $se_module.
     if (linked.type === "contact") return { [F.task.whoId]: { id: linked.id } };
@@ -651,6 +664,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     },
 
     listUsers,
+    userNamesAll,
 
     /**
      * Read-only paged lead listing via COQL (POST /coql is a read). Selects only the READ_KEYS fields that exist in
