@@ -19,7 +19,7 @@ describe("research import (subscription runs)", () => {
   it("prep returns the app's prompt and schema; import stores research through the gate without AI or enrichment", async () => {
     const t = setup();
     const mgr = await t.login("mgr_1");
-    const prep = (await t.app.inject({ method: "POST", url: "/api/research/import-prep", payload: { ids: ["R1"] }, cookies: mgr })).json();
+    const prep = (await t.app.inject({ method: "POST", url: "/api/research/import", payload: { kind: "prompts", ids: ["R1"] }, cookies: mgr })).json();
     expect(prep.schema.type).toBe("object");
     expect(prep.leads[0].prompt).toContain("Acme");
     // A valid answer: what the fake research model produces for this prompt.
@@ -40,5 +40,14 @@ describe("research import (subscription runs)", () => {
     expect(bad.status).toBe("failed");
     const rep = await t.login("rep_1");
     expect((await t.app.inject({ method: "POST", url: "/api/research/import", payload: { zohoLeadId: "R1", output: {} }, cookies: rep })).statusCode).toBe(403);
+  });
+  it("free search facts and Clay company records come in through the same endpoint; an unknown kind is refused", async () => {
+    const t = setup();
+    const mgr = await t.login("mgr_1");
+    const post = (payload: object) => t.app.inject({ method: "POST", url: "/api/research/import", payload, cookies: mgr });
+    expect((await post({ kind: "free_facts", items: [{ zohoLeadId: "R1", title: "CFO", org: "Acme" }, { title: "no id" }] })).json()).toMatchObject({ stored: 1 });
+    // Clay's record is kept on the lead's latest research: none yet, so it is reported, not stored.
+    expect((await post({ kind: "clay_facts", items: [{ zohoLeadId: "R1", name: "Acme Inc" }] })).json()).toEqual({ stored: 0, noResearch: 1 });
+    expect((await post({ kind: "something" })).statusCode).toBe(400);
   });
 });

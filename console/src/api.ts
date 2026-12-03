@@ -71,6 +71,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 
 const enc = encodeURIComponent;
 
+interface RerunResult { set: string; eligible: number; willRun: number; limit: number; queued: number; skipped: number; capped: boolean }
+const rerun = (body: { set: "held" | "passed" | "role_unknown"; limit?: number; dryRun?: boolean }) => request<RerunResult>("POST", "/sapi/research/rerun", body);
 export const api = {
   me: () => request<Me>("GET", "/sapi/me"),
   devLogin: (userId: string) => request<unknown>("POST", "/sapi/auth/dev-login", { userId }),
@@ -173,8 +175,9 @@ export const api = {
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
   overview: () => request<Overview>("GET", "/sapi/overview"),
   enrichReady: () => request<{ waiting: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/enrichment/enrich-ready", {}),
-  rerunHeldPreview: () => request<{ eligible: number; willRun: number; limit: number }>("GET", "/sapi/research/rerun-held/preview?limit=500"),
-  rerunHeld: () => request<{ eligible: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/rerun-held", { limit: 500 }),
-  refreshRoleUnknown: () => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-role-unknown", {}),
-  refreshPassed: (limit = 100) => request<{ outdated: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/research/refresh-passed", { limit }),
+  // Re-research a set of leads (POST /research/rerun). The screens keep the result shapes they always had.
+  rerunHeldPreview: () => rerun({ set: "held", limit: 500, dryRun: true }).then((r) => ({ eligible: r.eligible, willRun: r.willRun, limit: r.limit })),
+  rerunHeld: () => rerun({ set: "held", limit: 500 }).then((r) => ({ eligible: r.willRun, queued: r.queued, skipped: r.skipped, capped: r.capped })),
+  refreshRoleUnknown: () => rerun({ set: "role_unknown" }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
+  refreshPassed: (limit = 100) => rerun({ set: "passed", limit }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
 };

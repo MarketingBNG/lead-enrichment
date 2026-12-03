@@ -112,12 +112,33 @@ describe("GET /api/overview", () => {
     expect(o.enrichedLeads).toBeGreaterThanOrEqual(0);
   });
 
-  it("rerun-held preview is manager-only and counts without spending", async () => {
+  it("rerun dry run is manager-only and counts without spending; an unknown set is refused", async () => {
     const t = setup();
-    expect((await t.app.inject({ method: "GET", url: "/api/research/rerun-held/preview", cookies: await t.login("rep_1") })).statusCode).toBe(403);
-    const r = await t.app.inject({ method: "GET", url: "/api/research/rerun-held/preview", cookies: await t.login("mgr_1") });
+    const url = "/api/research/rerun";
+    expect((await t.app.inject({ method: "POST", url, payload: { set: "held", dryRun: true }, cookies: await t.login("rep_1") })).statusCode).toBe(403);
+    const mgr = await t.login("mgr_1");
+    const before = t.llm.calls.length;
+    const r = await t.app.inject({ method: "POST", url, payload: { set: "held", limit: 500, dryRun: true }, cookies: mgr });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toMatchObject({ eligible: expect.any(Number), willRun: expect.any(Number), limit: 500 });
+    expect(r.json()).toMatchObject({ set: "held", eligible: expect.any(Number), willRun: expect.any(Number), limit: 500, queued: 0 });
+    expect(t.llm.calls.length).toBe(before);
+    for (const set of ["passed", "role_unknown"]) {
+      expect((await t.app.inject({ method: "POST", url, payload: { set, dryRun: true }, cookies: mgr })).json()).toMatchObject({ set, queued: 0, capped: false });
+    }
+    expect((await t.app.inject({ method: "POST", url, payload: { set: "everyone" }, cookies: mgr })).statusCode).toBe(400);
+    expect((await t.app.inject({ method: "POST", url, payload: { set: "passed", batch: true }, cookies: mgr })).statusCode).toBe(400);
+  });
+
+  it("the old research maintenance paths are gone; recheck and batch status answer managers only", async () => {
+    const t = setup();
+    const mgr = await t.login("mgr_1"), rep = await t.login("rep_1");
+    for (const [method, url] of [["GET", "/api/research/rerun-held/preview"], ["POST", "/api/research/rerun-held"], ["POST", "/api/research/refresh-passed"], ["POST", "/api/research/recheck-held"], ["GET", "/api/research/held-ids"]] as const) {
+      expect((await t.app.inject({ method, url, cookies: mgr, ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(404);
+    }
+    expect((await t.app.inject({ method: "POST", url: "/api/research/recheck", payload: { noEnrich: true }, cookies: rep })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "POST", url: "/api/research/recheck", payload: { noEnrich: true }, cookies: mgr })).json()).toMatchObject({ checked: expect.any(Number), nowPass: expect.any(Number) });
+    expect((await t.app.inject({ method: "GET", url: "/api/research/batch", cookies: rep })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: "/api/research/batch", cookies: mgr })).statusCode).toBe(200);
   });
 
   it("requires sign-in", async () => {
