@@ -1,11 +1,11 @@
 /** The allocation rules before the revised plan (Dec 2026). Tests of timers, re-open and tier moves use them; the plan has its own tests. */
-import type { AllocConfig, Rep } from "../../src/core/allocation.js";
+import { ALLOC_PLAN_VERSION, type AllocConfig, type Rep } from "../../src/core/allocation.js";
 
 const R = (key: string, name: string): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 } });
 /** Defaults from the brief (CFO3 conversion report, Aug–Oct 2026). Editable from Ops; stored in Sales OS. */
 export function previousAllocConfig(): AllocConfig {
   return {
-    version: 1, planVersion: 2, enabled: false, cursor: {}, workHours: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 }, // Mon-Sat 10:00-19:00 IST // off until a manager fills in emails and switches it on
+    version: 1, planVersion: ALLOC_PLAN_VERSION, enabled: false, cursor: {}, workHours: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 }, // Mon-Sat 10:00-19:00 IST // off until a manager fills in emails and switches it on
     reps: [R("sadhana", "Sadhana"), R("nafis", "Nafis Sir"), R("ravi", "Ravi"), R("prateek", "Prateek"), R("hardik", "Hardik"),
       R("kansingh", "KanSingh"), R("hemlata", "Hemlata"), R("madhu", "Madhu"), R("nikhil", "Nikhil")],
     rows: [

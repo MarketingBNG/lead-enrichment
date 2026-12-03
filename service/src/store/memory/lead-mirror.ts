@@ -8,7 +8,7 @@ interface Row { lead: ListedLead; cols: MirrorColumns; syncedAt: string }
 
 function matches(lead: ListedLead, c: MirrorColumns, o: LeadMirrorQuery, s: string[]): boolean {
   const t = (v: string) => new Date(v).toISOString();
-  return (!o.status || c.status === o.status)
+  return (!o.status || (o.status === "-" ? c.status === null : c.status === o.status))
     && (!o.excludeStatuses?.length || c.status === null || !o.excludeStatuses.includes(c.status))
     && (!o.includeStatuses?.length || c.status === null || o.includeStatuses.includes(c.status))
     && (!o.excludeConverted || !c.converted)
@@ -63,6 +63,15 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       const want = new Set(digits.map(last10).filter((d) => d.length === 10));
       if (!want.size) return [];
       return [...rows.values()].filter((r) => want.has(last10(r.lead.phone ?? ""))).map((r) => clone(r.lead)).slice(0, 20);
+    },
+    async sourceCounts() {
+      const m = new Map<string | null, number>();
+      for (const r of rows.values()) {
+        if (r.cols.converted) continue;
+        const s = typeof r.lead.leadSource === "string" && r.lead.leadSource.trim() ? r.lead.leadSource : null;
+        m.set(s, (m.get(s) ?? 0) + 1);
+      }
+      return [...m].map(([source, n]) => ({ source, n }));
     },
     async statusOwnerCounts() {
       const m = new Map<string, { status: string | null; ownerId: string | null; converted: boolean; n: number }>();

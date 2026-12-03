@@ -15,6 +15,8 @@ describe("follow-up uses the open Zoho task date", () => {
   it("manager workload count matches", () => {
     expect(followUpIsDue({ followUpAt: "2026-03-11" }, now.getTime())).toBe(false);
     expect(followUpIsDue({ followUpAt: "2026-03-10" }, now.getTime())).toBe(true);
-    expect(followUpIsDue({ followUpAt: null }, now.getTime())).toBe(true);
+    // no open task: the same 7-day rule as Needs action (contact yesterday: not due; nothing for 9 days: due)
+    expect(followUpIsDue({ followUpAt: null, lastActivityAt: "2026-03-09T00:00:00Z" }, now.getTime())).toBe(false);
+    expect(followUpIsDue({ followUpAt: null, lastActivityAt: "2026-03-01T00:00:00Z" }, now.getTime())).toBe(true);
   });
 });

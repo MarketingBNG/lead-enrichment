@@ -22,7 +22,7 @@ import { searchWords } from "../../store/lead-mirror-shared.js";
 import { HttpError } from "../types.js";
 import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
-import { loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
+import { closedInCrm, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { assignedLeadIds, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
@@ -47,6 +47,17 @@ const actionCaches = new WeakMap<object, Map<string, { at: number; ids: string[]
 const countCaches = new WeakMap<object, Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>>();
 /** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
 export const STALE_DAYS = 30;
+/**
+ * "Follow-up due" on a lead row. Closed leads (Dead, Lost, converted...) never. A lead in Zoho status Follow-up: the same rule as Needs
+ * action (its earliest open Zoho task is due today or earlier; with no open task, 7 days without contact). Any other open lead: one or
+ * more calls made, none for 7 days and none booked (call history).
+ */
+function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string } | null, calls: string[], booked: boolean, now: Date): boolean {
+  if (closed) return false;
+  if ((l.rawStatus ?? l.legacyStatus) === "Follow-up") return action?.kind === "followup";
+  return !booked && followUpDue(calls, now);
+}
+
 /** Zoho record ids grow with creation time: sorting them newest-first gives "newest lead first" without reading Zoho. */
 const newestFirst = (ids: string[]) => /^\d+$/.test(ids[0] ?? "") ? [...ids].sort((a, b) => (BigInt(b) > BigInt(a) ? 1 : BigInt(b) < BigInt(a) ? -1 : 0)) : ids;
 /** With a Sales-OS-side filter on, read at most this many Zoho pages (200 leads each) per request. */
@@ -147,8 +158,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   // Owner filter = the app's own sales team: people in Users with the salesperson or manager role (not removed), matched
   // to their Zoho user by email. Without a role store (dev/tests) it falls back to the Zoho business development team.
   /**
-   * Every Zoho Lead Status and Lead Source (the Zoho picklists, read once an hour), plus any status found on copied leads that is
-   * not in the picklist any more, so the Leads filters can offer all of them.
+   * Every Zoho Lead Status (the Zoho picklist, read once an hour, plus any status found on copied leads that is not in it) and every
+   * Lead Source that leads actually have (from the copy, most leads first, with counts; picklist values no lead uses are left out),
+   * so the Leads filters can offer all of them. Without the copy, the Zoho picklist sources.
    */
   let picklists: { at: number; data: { statuses: string[]; sources: string[] } } | null = null;
   api.get("/leads/options", async () => {
@@ -159,7 +171,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     const seen = (await deps.stores.leadMirror?.statusOwnerCounts().catch(() => []) ?? []).map((r) => r.status).filter((s): s is string => !!s);
     const statuses = [...picklists.data.statuses, ...[...new Set(seen)].filter((s) => !picklists!.data.statuses.includes(s)).sort()];
-    return { statuses, sources: picklists.data.sources };
+    const counted = await deps.stores.leadMirror?.sourceCounts().catch(() => null) ?? null;
+    if (!counted?.length) return { statuses, sources: picklists.data.sources, sourceCounts: {} };
+    const sourceCounts: Record<string, number> = {};
+    for (const r of counted) sourceCounts[r.source ?? "-"] = (sourceCounts[r.source ?? "-"] ?? 0) + r.n;
+    const sources = Object.keys(sourceCounts).filter((s) => s !== "-").sort((a, b) => sourceCounts[b]! - sourceCounts[a]! || a.localeCompare(b));
+    return { statuses, sources, sourceCounts };
   });
 
   api.get("/leads/owners", async (req) => {
@@ -304,7 +321,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const st = l.rawStatus ?? l.legacyStatus ?? null;
         const created = l.createdAt ? Date.parse(l.createdAt) : NaN;
         return (!o.ids || o.ids.includes(l.id))
-          && (!o.status || st === o.status)
+          && (!o.status || (o.status === "-" ? st === null : st === o.status))
           && (!o.leadSource || (o.leadSource === "-" ? !l.leadSource : l.leadSource === o.leadSource))
           && (!o.excludeStatuses?.length || st === null || !o.excludeStatuses.includes(st))
           && (!o.excludeConverted || !l.converted)
@@ -353,7 +370,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       // Held leads from trademark / hiring campaigns have their own tab ("Not our service"), not Held / Needs review.
       if (gate === "offservice" && !(i.research.gate === "hold" && i.offService)) return false;
       if ((gate === "hold" || gate === "review" || gate === "todo") && i.offService) return false;
-      if (gate === "pass" && (i.stale || i.closedInZoho || i.assignment?.closed)) return false;
+      if (gate === "pass" && (i.stale || i.outOfScope || i.assignment?.closed)) return false;
       if (gate === "stale" && !i.stale) return false;
       if (gate === "action" && !i.action) return false;
       if (gate === "pending" && i.research.status !== "requested") return false;
@@ -399,16 +416,19 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const h = hist[l.id] ?? [];
         const done = lastDone(h);
         const lastAt = lastContact(l, ct) ?? undefined;
-        const closed = isExcluded(deps, l);
+        const closed = closedInCrm(deps, l);
         const offService = isOffService(l as { leadSource?: string }, deps.config);
+        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt }, now);
         return {
           ...l,
           lastActivityAt: lastAt,
           /** Needs the rep's action now (Untouched, Not Reachable 2+ days, Follow-up: its next open Zoho task is due, or 7+ days without contact when it has none known); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
-          action: l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt }, now),
+          action,
           assignment: assignment(l.id),
-          /** Closed / lost / converted in Zoho since research: no longer one to call. */
+          /** Closed in Zoho: converted, or Dead / Lost / Junk / Looking for job (enrichment.excludedStatuses). Nothing left to call. */
           closedInZoho: closed,
+          /** Outside the research statuses (e.g. moved on to Contacted or Follow-up): leaves the Ready tab, but is not closed. */
+          outOfScope: isExcluded(deps, l),
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
@@ -419,7 +439,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
           offService,
-          followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) },
+          followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: followUpIsDueFor(l, closed, action, ct, booked, now) },
           enrichment: {
             status: h[0]?.status ?? "none",
             lastEnrichedAt: done ? (done.completedAt ?? done.requestedAt) : null,
@@ -437,7 +457,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const all = calls[r.id] ?? [];
         const ct = all.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
         const booked = all.some((t) => Date.parse(t) > now.getTime());
-        return { ...r, lastActivityAt: latestIso(r.lastActivityAt, ct[ct.length - 1]) ?? undefined, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: !booked && followUpDue(ct, now) } };
+        return { ...r, lastActivityAt: latestIso(r.lastActivityAt, ct[ct.length - 1]) ?? undefined, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: followUpIsDueFor(r, r.closedInZoho, r.action, ct, booked, now) } };
       });
     }
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
@@ -546,7 +566,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
     // Tier / score / timer order needs Sales OS data, so those sorts list researched leads from Sales OS (any gate when no tab).
-    const dbSort = q.sort === "tier" || q.sort === "score" || q.sort === "timer";
+    // With a Zoho status or source filter most matching leads were never researched: those sorts would hide them, so newest first.
+    const dbSort = (q.sort === "tier" || q.sort === "score" || q.sort === "timer") && !q.status && !q.zsource;
     const dbGate = q.gate === "stale" || q.gate === "formonly" ? "pass" : q.gate === "offservice" ? "hold" : q.gate === "pass" || q.gate === "hold" || q.gate === "review" || q.gate === "pending" || q.gate === "todo" ? q.gate : undefined;
     if ((dbGate || dbSort) && q.gate !== "none" && (!q.cursor || q.cursor.startsWith("db:"))) {
       const f: { gate?: "hold" | "pass" | "pending" | "review" | "todo"; priority?: string } = { ...(dbGate ? { gate: dbGate as "pass" } : {}), ...(tierP ? { priority: tierP } : {}) };
@@ -651,9 +672,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         return mergeContactTimes(undefined, now, [l.lastActivityAt, l.lastContactedAt, ...dialer, ...zc].filter((x): x is string => !!x)) ?? undefined;
       } catch { return (lead as { lastActivityAt?: string }).lastActivityAt; }
     })();
+    // The copy of Zoho holds what a single live read does not: the next follow-up (open Tasks) and the converted Deal.
+    const copy = (await deps.stores.leadMirror?.query({ ids: [req.params.id], limit: 1 }).catch(() => null))?.items[0];
+    const COPY_KEYS = ["followUpAt", "deal", "dealId", "convertedAt", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment",
+      "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"] as const;
+    const extra: Record<string, unknown> = {};
+    for (const k of COPY_KEYS) if (copy && copy[k] !== undefined && (lead as Record<string, unknown>)[k] === undefined) extra[k] = copy[k];
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, ...extra, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,

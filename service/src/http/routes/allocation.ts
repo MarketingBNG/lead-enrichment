@@ -18,7 +18,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
-import { isOpen, openCounts, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { capToday, isOpen, openCounts, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
@@ -35,14 +35,30 @@ const fail = (e: unknown): never => {
 const safeEq = (a: unknown, b: string): boolean => typeof a === "string" && a !== "" && timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
 const by = (req: FastifyRequest) => { const u = user(req); return u.name ?? u.email ?? u.id; };
 
-function validConfig(c: unknown): c is AllocConfig {
+/** null when the config is valid; otherwise what is wrong, naming the row or person, in plain words. */
+function configProblem(c: unknown): string | null {
   const x = c as AllocConfig;
-  if (!x || !Array.isArray(x.reps) || !Array.isArray(x.rows)) return false;
-  if (x.workHours !== undefined && !validWorkHours(x.workHours)) return false;
+  if (!x || !Array.isArray(x.reps) || !Array.isArray(x.rows)) return "The rules are incomplete: reload the page and try again.";
+  if (x.workHours !== undefined && !validWorkHours(x.workHours)) return "Working hours need days 0-6 and an end hour after the start hour.";
   const keys = new Set(x.reps.map((r) => r.key));
-  return x.reps.every((r) => typeof r.key === "string" && r.key && typeof r.name === "string" && STATUSES.includes(r.status) && TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0))
-    && x.rows.every((r) => typeof r.id === "string" && Array.isArray(r.reps) && r.reps.every((k) => keys.has(k)) && r.tiers.every((t) => TIERS.includes(t))
-      && Number.isFinite(r.firstCallMin) && Number.isFinite(r.reassignMin) && r.firstCallMin >= 0 && r.reassignMin >= r.firstCallMin);
+  for (const r of x.reps) {
+    const who = typeof r.name === "string" && r.name ? r.name : String(r.key);
+    if (typeof r.key !== "string" || !r.key || typeof r.name !== "string") return "Every person needs a name.";
+    if (!STATUSES.includes(r.status)) return `${who}: pick a status.`;
+    if (!TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0)) return `${who}: limits must be 0 or more.`;
+    if (r.dailyCap !== undefined && r.dailyCap !== null && !(Number.isFinite(r.dailyCap) && r.dailyCap >= 0)) return `${who}: the daily cap must be 0 (no cap) or more.`;
+  }
+  for (const r of x.rows) {
+    const row = typeof r.label === "string" && r.label ? `"${r.label}"` : "A row";
+    if (typeof r.id !== "string" || !Array.isArray(r.reps) || !Array.isArray(r.tiers) || !r.tiers.every((t) => TIERS.includes(t))) return `${row} is incomplete: reload the page and try again.`;
+    const unknown = r.reps.find((k) => !keys.has(k));
+    if (unknown) return `${row}: "${unknown}" is not in People.`;
+    const badOverflow = (r.overflow ?? []).find((k) => !keys.has(k));
+    if (badOverflow) return `${row}: overflow person "${badOverflow}" is not in People.`;
+    if (!Number.isFinite(r.firstCallMin) || !Number.isFinite(r.reassignMin) || r.firstCallMin < 0) return `${row}: minutes must be numbers, 0 or more.`;
+    if (r.reassignMin < r.firstCallMin) return `${row}: "move to next rep" must be at least the first-call minutes.`;
+  }
+  return null;
 }
 
 export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
@@ -60,8 +76,13 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.get("/allocation/config", mgr, async () => loadConfig(deps));
   api.put<{ Body: AllocConfig }>("/allocation/config", mgr, async (req) => {
     const cur = await loadConfig(deps);
-    const next = { ...req.body, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
-    if (!validConfig(next)) throw new HttpError(400, "invalid_config", { message: "Working hours need days 0-6 and an end hour after the start hour. Every row needs known reps, tiers A/B/C and reassign time ≥ first-call time; every rep needs a status and limits." });
+    // A page opened before the rules were upgraded to a newer plan would put the old rows back: refuse, the manager reloads first.
+    if ((req.body?.planVersion ?? 0) < (cur.planVersion ?? 0)) {
+      throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
+    }
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
+    const problem = configProblem(next);
+    if (problem) throw new HttpError(400, "invalid_config", { message: problem });
     await saveConfig(deps, next);
     return next;
   });
@@ -84,9 +105,14 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const list = Object.values(all);
     const now = deps.clock.now();
     const counts = openCounts(list);
+    const loads = repLoads(list, now);
     return {
+      // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
-        atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]) })),
+        atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]),
+        today: loads.today[r.key] ?? 0, month: loads.month[r.key] ?? 0,
+        ...(r.dailyCap ? { dailyCap: r.dailyCap, todayCap: capToday(r.dailyCap, loads.day) } : {}),
+        rows: cfg.rows.filter((x) => x.reps.includes(r.key)).map((x) => x.label) })),
       atRisk: list.filter((a) => isOpen(a) && (slaAction(a, now, cfg.workHours) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       managerQueue: list.filter((a) => !a.rep && !a.closed),
       open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),

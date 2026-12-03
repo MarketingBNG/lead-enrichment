@@ -16,7 +16,7 @@ export interface Assignment {
   repName?: string | null; row?: string | null;
 }
 export interface Board {
-  reps: Array<{ key: string; name: string; status: RepStatus; open: Record<Tier, number>; limits: Record<Tier, number>; atLimit: Tier[] }>;
+  reps: Array<{ key: string; name: string; status: RepStatus; open: Record<Tier, number>; limits: Record<Tier, number>; atLimit: Tier[]; today?: number; month?: number; dailyCap?: number; todayCap?: number; rows?: string[] }>;
   atRisk: Assignment[]; managerQueue: Assignment[]; open: Assignment[];
   overrides: Array<{ leadId: string; leadName?: string; overrides: AllocEvent[] }>;
 }

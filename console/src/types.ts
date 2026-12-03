@@ -240,6 +240,14 @@ export interface LeadRow {
   ageDays?: number | null;
   stale?: boolean;
   closedInZoho?: boolean;
+  /** Outside the research statuses (moved on to Contacted, Follow-up...): not in Ready, but still open. */
+  outOfScope?: boolean;
+  /** Earliest due date (yyyy-MM-dd) of the lead's open Zoho Tasks; "0000-00-00" = a task with no date; null = no open task. */
+  followUpAt?: string | null;
+  /** The Zoho Deal a converted lead became (stage = Zoho Stage label). */
+  deal?: { id: string; name?: string; stage?: string; amount?: number; closeTarget?: string; lossReason?: string } | null;
+  lostReason?: string; conversionFailureReason?: string; qualificationTags?: string; leadSegment?: string;
+  utmSource?: string; utmMedium?: string; utmCampaign?: string; adCampaign?: string; adSet?: string; formName?: string; campaignName?: string;
   /** Sales OS assignment: who has it, last call outcome. */
   assignment?: { rep: string | null; outcome: "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number" | null; closed: boolean; called: boolean; callbackAt?: string | null } | null;
   status: string | null;

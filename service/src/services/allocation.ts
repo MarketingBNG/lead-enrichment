@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, isOpen, leadTypeOf, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timers,
+  defaultAllocConfig, isOpen, leadTypeOf, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timers,
   type AllocConfig, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
@@ -40,7 +40,10 @@ export async function loadConfig(deps: Deps): Promise<AllocConfig> {
   const raw = await deps.stores.kv.get(CFG_KEY);
   if (!raw) return defaultAllocConfig();
   // A config saved before the revised plan (Dec 2026) takes its rows once; reps' emails, statuses and limits are kept.
-  const { cfg, changed } = migrateAllocConfig({ ...defaultAllocConfig(), ...(JSON.parse(raw) as AllocConfig) });
+  // planVersion must come from the STORED config: the defaults carry the current plan's, so merging them first would hide an old config.
+  const stored = JSON.parse(raw) as AllocConfig;
+  const { planVersion: _p, ...defaults } = defaultAllocConfig();
+  const { cfg, changed } = migrateAllocConfig({ ...defaults, ...stored });
   if (changed) {
     await saveConfig(deps, cfg);
     deps.log.info({ version: cfg.version }, "allocation: rules updated to the revised plan (fewest leads this month, daily caps, 60-minute move)");
@@ -297,7 +300,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         counts[missed] && counts[missed]![a.tier]--;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy, loads) : { rep: null, skipped: [] };
-        if (pick.rep) { loads.month[pick.rep] = (loads.month[pick.rep] ?? 0) + 1; loads.today[pick.rep] = (loads.today[pick.rep] ?? 0) + 1; }
+        if (pick.rep) addLoad(loads, pick.rep, row?.id ?? null);
         a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
         a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
         if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.` }); }

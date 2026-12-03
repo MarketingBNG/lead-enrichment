@@ -18,7 +18,7 @@ export interface Rep {
   status: RepStatus;
   /** Max open (not yet called) leads per tier; 0 = no limit. */
   limits: Record<Tier, number>;
-  /** Most new leads a day (India day); unset or 0 = no daily cap. 4.5 = blocked once 4.5 are reached, so at most 5 a day. */
+  /** Most new leads a day (India day); unset or 0 = no daily cap. A fraction alternates (4.5 = 4, 5, 4, 5 ...: 4.5 a day on average). */
   dailyCap?: number;
 }
 export interface AllocRow {
@@ -32,13 +32,11 @@ export interface AllocRow {
   reassignMin: number;
   /** Equal turns among the reps (Tier C) instead of first-in-row. */
   roundRobin?: boolean;
-  /** The next lead goes to whoever in the row has the fewest leads this month (India month); ties by row order. */
+  /** The next lead goes to whoever has the fewest leads from this row this month (India month); a rep listed twice has a double share; ties by row order. */
   fewestThisMonth?: boolean;
   /** With fewestThisMonth: when the rep due next is at their daily cap, the lead goes to the fewest-this-month rep of this list instead. */
   overflow?: string[];
 }
-/** Leads assigned per rep this month and today (India time), for fewestThisMonth rows and daily caps. */
-export interface RepLoads { month: Record<string, number>; today: Record<string, number> }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }
 export interface AllocConfig {
@@ -95,11 +93,11 @@ export interface Assignment {
 
 const R = (key: string, name: string, dailyCap?: number): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 }, ...(dailyCap ? { dailyCap } : {}) });
 /** Config version of the revised allocation plan (CFO3 Lead Allocation revised, Dec 2026). Stored configs below it get these rows. */
-export const ALLOC_PLAN_VERSION = 2;
+export const ALLOC_PLAN_VERSION = 3; // 3: also re-applies the plan where a buggy load marked old rows as version 2
 const ALL_TYPES: LeadType[] = ["direct", "form", "canada", "us_tax", "meta", "linkedin", "google", "website", "other"];
 /**
  * Defaults: the revised plan (CFO3 Lead Allocation revised, Dec 2026). Every row: the next lead goes to whoever has the fewest leads
- * this month. Debesh, Narpat and Hemlata are capped at 4.5 a day; their overflow goes to Prateek and Ravi. A lead not called within
+ * from that row this month. Debesh, Narpat and Hemlata are capped at 4.5 a day; their overflow goes to Prateek and Ravi. A lead not called within
  * 60 working minutes moves to the next rep. Canada leads go to Nikhil. Editable from Allocation; stored in Sales OS.
  */
 export function defaultAllocConfig(): AllocConfig {
@@ -116,7 +114,7 @@ export function defaultAllocConfig(): AllocConfig {
       row("b_meta", "Tier B Meta (ig, fb, WhatsApp, no source)", ["B"], ["meta", "form"], ["prateek", "ravi", "debesh", "narpat", "hemlata", "madhu"], 15, ["prateek", "ravi"]),
       row("c_meta", "Tier C Meta (ig, fb, WhatsApp, no source)", ["C"], ["meta", "form"], ["prateek", "ravi", "madhu", "debesh", "narpat", "hemlata"], 30, ["prateek", "ravi"]),
       row("ab_linkedin", "Tier A/B LinkedIn", ["A", "B"], ["linkedin"], ["amit", "sadhana"], 5),
-      row("c_linkedin", "Tier C LinkedIn", ["C"], ["linkedin"], ["sadhana", "amit", "ravi"], 30),
+      row("c_linkedin", "Tier C LinkedIn", ["C"], ["linkedin"], ["sadhana", "amit", "sadhana", "ravi"], 30), // Sadhana twice in the plan: a double share
       row("ab_google", "Tier A/B Google Ads", ["A", "B"], ["google"], ["ravi"], 5),
       row("c_google", "Tier C Google Ads", ["C"], ["google"], ["kansingh"], 30),
       row("website", "Landing page / website", ["A", "B", "C"], ["website", "other", "us_tax"], ["hardik"], 15),
@@ -143,35 +141,65 @@ export function migrateAllocConfig(cfg: AllocConfig): { cfg: AllocConfig; change
   return { cfg: { ...cfg, version: (cfg.version ?? 0) + 1, planVersion: ALLOC_PLAN_VERSION, reps, rows: d.rows, cursor: {} }, changed: true };
 }
 
-export interface LeadFacts { tier: Tier; source?: string; services: string[]; text: string; bigDeal?: boolean; bigCompanyLinkedin?: boolean }
+export interface LeadFacts { tier: Tier; source?: string; services: string[]; text: string }
 /**
  * Lead type from the Zoho Lead Source (revised plan, Dec 2026): Canada (service or a Canada campaign), Calendly / referral / call /
- * email (manual), Google Ads, LinkedIn, Meta (ig, fb, WhatsApp), landing page / website; no source = "form" (Meta row); else "other".
+ * email (manual), Google Ads, LinkedIn, Meta (ig, fb, WhatsApp), landing page / website; no source = "form" (Meta row); else "other"
+ * (events, Excel imports, Smartlead...: the landing page / website row).
  */
 export function leadTypeOf(f: LeadFacts): LeadType {
   const src = (f.source ?? "").trim().toLowerCase();
   if (f.services.includes("canada") || /canada/.test(src)) return "canada";
-  if (/calendly|referr|\bref\b|reference|partner|associate|existing client|zoho bookings|^(phone )?call$|phone call|e-?mail/.test(src)) return "direct";
+  if (/calendly|zoho bookings|referr|\bref\b|reference|^partner$|associate|existing client|(^|\b)(cold |phone )?call$|e-?mail|mail alias/.test(src)) return "direct";
   if (/google|adwords/.test(src)) return "google";
-  // Zoho's source list spells it both ways ("Incorporation LinkdIn").
-  if (/linke?d ?in|linkdin/.test(src)) return "linkedin";
-  if (/^(ig|fb)$|\bmeta\b|facebook|instagram|whats ?app/.test(src)) return "meta";
-  if (/landing ?page|website|\bsite\b|web chat|seo/.test(src)) return "website";
+  // Zoho's source list has several spellings ("Incorporation LinkdIn", "LinkediIn").
+  if (/link\w{0,3}in\b/.test(src)) return "linkedin";
+  // "meta" also after an underscore or hyphen ("Trademark_Meta", "Meta-VCFO"), but not inside another word.
+  if (/^(ig|fb)$|(^|[^a-z])meta($|[^a-z])|facebook|instagram|whats ?app/.test(src)) return "meta";
+  if (/landing ?page|website|\bsite\b|web ?chat|seo/.test(src)) return "website";
   return src && src !== "-none-" ? "other" : "form";
 }
 
-/** Leads assigned to each rep this India month and India day (an assignment counts for the rep it was last given to). */
+/**
+ * Leads given to each rep this India month (in total and per row) and today. Every time a rep was given a lead counts (assigned,
+ * moved to them after a miss, tier move, manager override), once per lead and rep: a lead moved away after a miss still counts for
+ * the rep who missed it, so ignoring leads never makes a rep look less loaded.
+ */
+export interface RepLoads { month: Record<string, number>; today: Record<string, number>; byRow: Record<string, Record<string, number>>; day: string }
+const istIso = (t: number) => new Date(t + 330 * 60_000).toISOString();
 export function repLoads(all: Assignment[], now: Date): RepLoads {
-  const ist = (t: number) => new Date(t + 330 * 60_000).toISOString();
-  const day = ist(now.getTime()).slice(0, 10), month = day.slice(0, 7);
-  const out: RepLoads = { month: {}, today: {} };
+  const day = istIso(now.getTime()).slice(0, 10), month = day.slice(0, 7);
+  const out: RepLoads = { month: {}, today: {}, byRow: {}, day };
   for (const a of all) {
-    if (!a.rep) continue;
-    const d = ist(Date.parse(a.assignedAt)).slice(0, 10);
-    if (d.slice(0, 7) === month) out.month[a.rep] = (out.month[a.rep] ?? 0) + 1;
-    if (d === day) out.today[a.rep] = (out.today[a.rep] ?? 0) + 1;
+    const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>();
+    for (const e of a.log) {
+      if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;
+      const ms = Date.parse(e.at);
+      if (!Number.isFinite(ms)) continue;
+      const d = istIso(ms).slice(0, 10);
+      if (d.slice(0, 7) !== month) continue;
+      const row = e.rowId ?? a.rowId ?? "";
+      if (!repMonth.has(e.rep)) { repMonth.add(e.rep); out.month[e.rep] = (out.month[e.rep] ?? 0) + 1; }
+      if (row && !repRow.has(`${e.rep}|${row}`)) { repRow.add(`${e.rep}|${row}`); (out.byRow[row] ??= {})[e.rep] = (out.byRow[row]![e.rep] ?? 0) + 1; }
+      if (d === day && !repToday.has(e.rep)) { repToday.add(e.rep); out.today[e.rep] = (out.today[e.rep] ?? 0) + 1; }
+    }
   }
   return out;
+}
+/** Record one more lead given to `rep` in `rowId` (callers that pick several leads in one pass). */
+export function addLoad(loads: RepLoads, rep: string, rowId: string | null): void {
+  loads.month[rep] = (loads.month[rep] ?? 0) + 1;
+  loads.today[rep] = (loads.today[rep] ?? 0) + 1;
+  if (rowId) (loads.byRow[rowId] ??= {})[rep] = (loads.byRow[rowId]![rep] ?? 0) + 1;
+}
+/**
+ * Leads allowed today under a daily cap. A whole cap is used as is; a fractional one alternates so the month averages it
+ * (4.5 = 4 on the 1st, 5 on the 2nd, 4 on the 3rd ...: about 117 in 26 working days).
+ */
+export function capToday(cap: number, istDay: string): number {
+  if (Number.isInteger(cap)) return cap;
+  const d = Number(istDay.slice(8, 10)) || 1;
+  return Math.floor(cap * d) - Math.floor(cap * (d - 1));
 }
 
 export function rowFor(cfg: AllocConfig, tier: Tier, type: LeadType): AllocRow | null {
@@ -180,8 +208,10 @@ export function rowFor(cfg: AllocConfig, tier: Tier, type: LeadType): AllocRow |
 
 /**
  * Pick the rep, with every skipped rep and why. Rows are tried in row order, in equal turns (roundRobin), or by fewest leads this
- * month (fewestThisMonth, needs `loads`). A rep on leave, in a meeting, at an open-lead limit or at the daily cap is skipped; a
- * fewestThisMonth row with `overflow` gives a capped rep's lead to the fewest-this-month rep of the overflow list.
+ * month (fewestThisMonth, needs `loads`): the rep with the fewest leads from THIS row this month gets the next one. A rep listed
+ * twice in a row has a double share (count / times listed); ties go to the earlier name. A rep on leave, in a meeting, at an
+ * open-lead limit or at the daily cap is skipped; a fewestThisMonth row with `overflow` gives a capped rep's lead to the overflow
+ * reps (fewest first).
  */
 export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Record<string, Record<Tier, number>>, exclude: string[] = [], loads?: RepLoads):
   { rep: string | null; skipped: Skip[]; cursor?: number } {
@@ -195,18 +225,21 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (r.status === "meeting") return "meeting";
     const lim = r.limits[tier] ?? 0;
     if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
-    if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= r.dailyCap!) return "at_daily_cap";
+    if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= capToday(r.dailyCap!, loads.day)) return "at_daily_cap";
     return null;
   };
   if (row.fewestThisMonth && loads) {
-    const byFewest = (keys: string[]) => keys.map((k, i) => ({ k, i })).sort((x, y) => (loads.month[x.k] ?? 0) - (loads.month[y.k] ?? 0) || x.i - y.i).map((x) => x.k);
+    const counts = loads.byRow[row.id] ?? {};
+    const share = (k: string) => Math.max(1, row.reps.filter((x) => x === k).length);
+    const byFewest = (keys: string[]) => [...new Set(keys)].map((k, i) => ({ k, i, v: (counts[k] ?? 0) / share(k) }))
+      .sort((x, y) => x.v - y.v || x.i - y.i).map((x) => x.k);
     for (const key of byFewest(row.reps)) {
       if (skipped.some((s) => s.rep === key)) continue;
       const w = why(key);
       if (!w) return { rep: key, skipped };
       skipped.push({ rep: key, why: w });
       if (w === "at_daily_cap" && row.overflow?.length) {
-        // The capped rep's lead goes to the overflow reps (e.g. Prateek and Ravi), fewest this month first.
+        // The capped rep's lead goes to the overflow reps (e.g. Prateek and Ravi), fewest first.
         for (const o of byFewest(row.overflow)) {
           if (skipped.some((s) => s.rep === o)) continue;
           const wo = why(o);
@@ -222,6 +255,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
   for (let i = 0; i < n; i++) {
     const idx = (start + i) % n;
     const key = row.reps[idx]!;
+    if (skipped.some((s) => s.rep === key)) continue;
     const w = why(key);
     if (w) { skipped.push({ rep: key, why: w }); continue; }
     return { rep: key, skipped, ...(row.roundRobin ? { cursor: (idx + 1) % n } : {}) };

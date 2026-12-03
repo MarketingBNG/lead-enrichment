@@ -587,7 +587,9 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const ids = recordIds ? [...new Set(recordIds.filter((x) => /^\d+$/.test(x)))].slice(0, 50) : undefined;
       if (ids && !ids.length) return {};
       const where = [`${F.task.status} != ${coqlStr(F.task.doneStatus)}`, ids ? `${F.task.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.task.whatId} is not null`];
-      const rows = await coqlAll(`select ${F.task.whatId}, ${F.task.dueDate} from ${M.task} where ${where.join(" and ")} order by id asc`, ids ? 2000 : 100_000);
+      const max = ids ? 2000 : 100_000;
+      const rows = await coqlAll(`select ${F.task.whatId}, ${F.task.dueDate} from ${M.task} where ${where.join(" and ")} order by id asc`, max);
+      if (rows.length >= max) log.warn({ max }, "zoho: more open tasks than one read takes; some follow-up dates may be missing");
       const out: Record<string, string> = {};
       for (const r of rows) {
         const id = lookupId(r[F.task.whatId]);
@@ -694,7 +696,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const fields = [...new Set(["id", "Created_Time", ...READ_KEYS.map((k) => lf[k]).filter((v): v is string => !!v && present(M.lead, v))])];
       const statusF = req(lf, "status");
       const where: string[] = [];
-      if (o.status) where.push(`${statusF} = ${coqlStr(o.status)}`);
+      if (o.status) where.push(o.status === "-" ? `${statusF} is null` : `${statusF} = ${coqlStr(o.status)}`);
       if (o.excludeStatuses?.length) where.push(`(${statusF} not in (${o.excludeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.includeStatuses?.length) where.push(`(${statusF} in (${o.includeStatuses.map(coqlStr).join(", ")}) or ${statusF} is null)`);
       if (o.excludeConverted && lf.converted) where.push(`${lf.converted} = false`);

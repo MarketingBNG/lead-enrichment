@@ -805,7 +805,7 @@ function PillSelect({ label, value, options, onChange, block = false }: { label:
         <span>{on ? options.find(([k]) => k === value)?.[1] ?? value : label}</span>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="__any">Any {label.toLowerCase()}</SelectItem>
+        <SelectItem value="__any">{/^any\b/i.test(label) ? label : `Any ${label.toLowerCase()}`}</SelectItem>
         {options.map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
       </SelectContent>
     </Select>
@@ -866,7 +866,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const fromUrl = pickGate(q);
   const fromStore = (() => { if (fromUrl !== undefined) return undefined; try { return pickGate(localStorage.getItem(tabKey)); } catch { return undefined; } })();
   // A link that carries any filter (owner, status, open, dates, range) keeps exactly that view: no first-visit pick.
-  const linkHasFilter = ["owner", "status", "open", "from", "to", "range"].some((k) => query.get(k));
+  const linkHasFilter = ["owner", "status", "zsource", "followup", "open", "from", "to", "range"].some((k) => query.get(k));
   const [autoPick, setAutoPick] = useState(fromUrl === undefined && fromStore === undefined && !linkHasFilter);
   const initialGate: "" | GateFilter = fromUrl ?? fromStore ?? "pass";
   // Filters can come from the link (Manager tiles, owner workload): owner, status, open, range=all or from / to dates.
@@ -876,13 +876,15 @@ export function LeadsPage({ me }: { me: Me }) {
   const [range, setRange] = useState<Range>(urlFrom || urlTo ? "custom" : noDates ? "all" : "month");
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   // Every Zoho status and Lead Source; the three working statuses stay first-class if the list cannot be read.
-  const zohoOptions = useAsync(() => api.leadOptions().catch(() => ({ statuses: [] as string[], sources: [] as string[] })), []);
+  const zohoOptions = useAsync(() => api.leadOptions().catch(() => ({ statuses: [] as string[], sources: [] as string[], sourceCounts: {} as Record<string, number> })), []);
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>(() => ({
     ...(initialGate ? { gate: initialGate } : {}),
     ...(urlFrom || urlTo ? { ...(urlFrom ? { from: urlFrom } : {}), ...(urlTo ? { to: urlTo } : {}) } : noDates ? {} : rangeDates("month")),
     ...(me.role !== "salesperson" && query.get("owner") ? { owner: query.get("owner")! } : {}),
     ...(query.get("status") ? { status: query.get("status")! } : {}),
+    ...(query.get("zsource") ? { zsource: query.get("zsource")! } : {}),
+    ...(query.get("followup") === "due" ? { followup: "due" as const } : {}),
     ...(query.get("open") === "1" ? { open: "1" as const } : {}),
   }));
   const [open, setOpen] = useState<string | null>(query.get("lead"));
@@ -954,17 +956,19 @@ export function LeadsPage({ me }: { me: Me }) {
     try {
       const u = new URL(window.location.href);
       const before = u.search;
-      for (const k of ["owner", "status", "open", "from", "to", "range", "gate"]) u.searchParams.delete(k);
+      for (const k of ["owner", "status", "zsource", "followup", "open", "from", "to", "range", "gate"]) u.searchParams.delete(k);
       if (applied.gate !== undefined) u.searchParams.set("gate", applied.gate || "all");
       if (applied.owner) u.searchParams.set("owner", applied.owner);
       if (applied.status) u.searchParams.set("status", applied.status);
+      if (applied.zsource) u.searchParams.set("zsource", applied.zsource);
+      if (applied.followup) u.searchParams.set("followup", applied.followup);
       if (applied.open) u.searchParams.set("open", "1");
       const month = rangeDates("month");
       if (!applied.from && !applied.to) u.searchParams.set("range", "all");
       else if (applied.from !== month.from || applied.to !== month.to) { if (applied.from) u.searchParams.set("from", applied.from); if (applied.to) u.searchParams.set("to", applied.to); }
       if (u.search !== before) window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
     } catch { /* address bar sync is a convenience only */ }
-  }, [applied.owner, applied.status, applied.open, applied.from, applied.to, applied.gate]);
+  }, [applied.owner, applied.status, applied.zsource, applied.followup, applied.open, applied.from, applied.to, applied.gate]);
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
   const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts
@@ -973,7 +977,7 @@ export function LeadsPage({ me }: { me: Me }) {
 
   const ownerName = (id?: string) => owners.data?.find((o) => o.id === id)?.name ?? leads.data?.items.find((l) => l.ownerId === id)?.ownerName ?? "Unknown owner";
   const without = (...ks: Array<keyof Filters>) => { const f = { ...applied }; for (const k of ks) delete f[k]; return f; };
-  const active: Array<{ key: string; label: string; clear: () => void }> = [
+  const active: Array<{ key: string; label: string; short?: string; clear: () => void }> = [
     ...(applied.search ? [{ key: "search", label: `Search: ${applied.search}`, clear: () => { setSearch(""); set(without("search")); } }] : []),
     ...(applied.from || applied.to ? [{ key: "date", label: range !== "custom" && range !== "all" ? RANGE_LABEL[range] : `${applied.from ?? "…"} to ${applied.to ?? "…"}`, clear: () => { setRange("all"); set(without("from", "to")); } }] : []),
     ...(applied.tier ? [{ key: "tier", label: `Tier ${applied.tier}`, clear: () => set(without("tier")) }] : []),
@@ -982,8 +986,8 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
-    ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, clear: () => set(without("zsource")) }] : []),
-    ...(applied.status ? [{ key: "status", label: `Status: ${ZOHO_STATUS[applied.status]?.label ?? applied.status}`, clear: () => set(without("status")) }] : []),
+    ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, short: applied.zsource === "-" ? "No source" : applied.zsource, clear: () => set(without("zsource")) }] : []),
+    ...(applied.status ? [{ key: "status", label: `Status: ${applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status}`, short: applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status, clear: () => set(without("status")) }] : []),
     ...(applied.open ? [{ key: "open", label: "Open leads only", clear: () => set(without("open")) }] : []),
   ];
   // Phones: filters live in a bottom sheet. The sheet edits a draft; Apply copies it into the real filters.
@@ -1008,9 +1012,12 @@ export function LeadsPage({ me }: { me: Me }) {
   const BASE_STATUSES: Array<[string, string]> = [["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]];
   const zStatuses = zohoOptions.data?.statuses ?? [];
   const statusOptions: Array<[string, string]> = [...BASE_STATUSES, ...zStatuses.filter((s) => !BASE_STATUSES.some(([k]) => k === s)).map((s) => [s, ZOHO_STATUS[s]?.label ?? s] as [string, string]),
-    ...(applied.status && applied.status !== "" && !zStatuses.includes(applied.status) && !BASE_STATUSES.some(([k]) => k === applied.status) ? [[applied.status, applied.status] as [string, string]] : [])];
+    ["-", "No status"],
+    ...(applied.status && applied.status !== "-" && !zStatuses.includes(applied.status) && !BASE_STATUSES.some(([k]) => k === applied.status) ? [[applied.status, applied.status] as [string, string]] : [])];
   const zSources = zohoOptions.data?.sources ?? [];
-  const zsourceOptions: Array<[string, string]> = [["-", "No source"], ...zSources.map((s) => [s, s] as [string, string]),
+  const zCounts = zohoOptions.data?.sourceCounts ?? {};
+  const withCount = (label: string, n?: number) => (n ? `${label} (${n.toLocaleString()})` : label);
+  const zsourceOptions: Array<[string, string]> = [...zSources.map((s) => [s, withCount(s, zCounts[s])] as [string, string]), ["-", withCount("No source", zCounts["-"])],
     ...(applied.zsource && applied.zsource !== "-" && !zSources.includes(applied.zsource) ? [[applied.zsource, applied.zsource] as [string, string]] : [])];
   const showOwner = me.role !== "salesperson" && ((owners.data?.length ?? 0) > 0 || !!applied.owner);
   const datePresets = (["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }));
@@ -1018,7 +1025,8 @@ export function LeadsPage({ me }: { me: Me }) {
   <>
             {(() => {
             // Needs action has its own two orders (by wait time); other tabs use the normal sorts.
-            const opts = tab === "action" ? ACTION_SORTS : SORTS;
+            // With a Zoho status or source filter most leads were never researched, so the research-based sorts are not offered.
+            const opts = tab === "action" ? ACTION_SORTS : applied.status || applied.zsource ? SORTS.filter(([k]) => k === "newest" || k === "oldest") : SORTS;
             const cur = opts.some(([k]) => k === applied.sort) ? applied.sort! : "newest";
             return (
             <Select value={cur} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
@@ -1157,7 +1165,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 <span key={f.key} className={chipCls}>
                   <DropdownMenu>
                     <DropdownMenuTrigger className="rounded-l-full py-1 pl-3 pr-1.5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <span className="opacity-70">{f.label}:</span> <span className="max-w-[12rem] truncate">{f.options.find(([k]) => k === applied[f.key])?.[1] ?? applied[f.key]}</span>
+                      <span className="opacity-70">{f.label}:</span> <span className="max-w-[16rem] truncate">{f.key === "zsource" ? (applied.zsource === "-" ? "No source" : applied.zsource) : f.options.find(([k]) => k === applied[f.key])?.[1] ?? applied[f.key]}</span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="max-h-[60vh] overflow-y-auto">
                       <DropdownMenuRadioGroup value={applied[f.key] as string} onValueChange={(v) => pick(f.key, v)}>
@@ -1204,7 +1212,7 @@ export function LeadsPage({ me }: { me: Me }) {
             {filterChips.map((c) => (
               <button key={c.key} type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
                 className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 pl-3 pr-2 text-sm font-medium text-primary">
-                <span className="max-w-[11rem] truncate">{c.label}</span><X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="max-w-[15rem] truncate" title={c.label}>{c.short ?? c.label}</span><X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             ))}
           </div>

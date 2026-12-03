@@ -101,12 +101,15 @@ describe("sales report", () => {
     const t = await setup();
     const day = 86_400_000, now = t.deps.clock.now().getTime();
     const ago = (d: number) => new Date(now - d * day).toISOString();
-    const add = (id: string, o: { owner?: string; status: string; at: string; converted?: boolean; next?: string }) =>
-      t.crm.addLead({ id, lastName: id, company: id, ownerId: o.owner, rawStatus: o.status, createdAt: o.at, converted: o.converted ?? false, nextActionAt: o.next, modifiedAt: "2026-03-11T00:00:00.000Z" } as never);
+    const istDay = (t0: number) => new Date(t0 + 330 * 60_000).toISOString().slice(0, 10);
+    const add = (id: string, o: { owner?: string; status: string; at: string; converted?: boolean; fu?: string | null; modified?: string }) =>
+      t.crm.addLead({ id, lastName: id, company: id, ownerId: o.owner, rawStatus: o.status, createdAt: o.at, converted: o.converted ?? false, ...(o.fu !== undefined ? { followUpAt: o.fu } : {}), modifiedAt: o.modified ?? new Date(now).toISOString() } as never);
     add("W1", { owner: "rep_1", status: "Untouched Lead", at: ago(10) });
     add("W2", { owner: "rep_1", status: "Untouched Lead", at: ago(2) });
-    add("W3", { owner: "rep_1", status: "Follow-up", at: ago(20), next: ago(1) });
-    add("W4", { owner: "rep_1", status: "Follow-up", at: ago(20), next: new Date(now + 3 * day).toISOString() }); // not due yet
+    add("W3", { owner: "rep_1", status: "Follow-up", at: ago(20), fu: istDay(now - day) }); // open Zoho task due yesterday: due
+    add("W4", { owner: "rep_1", status: "Follow-up", at: ago(20), fu: istDay(now + 3 * day) }); // task due in 3 days: not due yet
+    add("W8", { owner: "rep_1", status: "Follow-up", at: ago(20), fu: null, modified: ago(2) }); // no open task, changed 2 days ago: not due (7-day rule)
+    add("W9", { owner: "rep_1", status: "Follow-up", at: ago(20), fu: null, modified: ago(9) }); // no open task, nothing for 9 days: due
     add("W5", { owner: "rep_1", status: "Dead Lead", at: ago(30) }); // closed: not counted
     add("W6", { owner: "rep_2", status: "Untouched Lead", at: ago(9), converted: true }); // converted: not counted
     add("W7", { status: "Not Reachable", at: ago(5) }); // no owner
@@ -120,7 +123,7 @@ describe("sales report", () => {
     const r = (await t.app.inject({ method: "GET", url: "/api/owner-workload?fresh=1", cookies: mgr })).json();
     expect(r.available).toBe(true);
     const one = r.rows.find((x: { owner: string }) => x.owner === "rep_1");
-    expect(one).toMatchObject({ name: "Riya Rep", untouched: 2, untouchedOver7d: 1, followUpsDue: 1 });
+    expect(one).toMatchObject({ name: "Riya Rep", untouched: 2, untouchedOver7d: 1, followUpsDue: 2 });
     expect(one.open).toBeGreaterThanOrEqual(4);
     expect(r.rows.find((x: { owner: string }) => x.owner === "unassigned")).toMatchObject({ name: "No owner", open: 1 });
     expect(r.rows[0].owner).toBe("rep_1"); // most untouched-over-7-days first

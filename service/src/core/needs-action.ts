@@ -38,17 +38,19 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
   // No contact on record (or the copy of the lead has no contact time yet): the wait starts when the lead last changed in Zoho
   // (usually when it was set to this status), else when it was added. Never earlier than that, so no lead looks overdue just for missing data.
   const from = last ?? ts(l.modifiedAt) ?? created;
+  // A dated open Zoho task decides on its own (no contact time needed). A task with no date is due now (counted from the last change).
+  if (l.status === "Follow-up" && l.followUpAt && l.followUpAt !== "0000-00-00") {
+    if (l.followUpAt > istDay(t)) return null;
+    const dueAt = Date.parse(`${l.followUpAt}T00:00:00+05:30`);
+    return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString() };
+  }
   if (from === null) return null;
   const sinceAt = new Date(from).toISOString();
   if (l.status === "Not Reachable") {
     return t - from >= ACTION_RULES.notReachableDays * DAY ? { kind: "cnr", days: daysSince(from), urgent: false, sinceAt } : null;
   }
   if (l.status === "Follow-up") {
-    if (l.followUpAt) {
-      if (l.followUpAt > istDay(t)) return null;
-      const dueAt = l.followUpAt === "0000-00-00" ? from : Date.parse(`${l.followUpAt}T00:00:00+05:30`);
-      return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString() };
-    }
+    if (l.followUpAt === "0000-00-00") return { kind: "followup", days: daysSince(from), urgent: false, sinceAt };
     return followUpDue([sinceAt], now, ACTION_RULES.followUpDays) ? { kind: "followup", days: daysSince(from), urgent: false, sinceAt } : null;
   }
   return null;

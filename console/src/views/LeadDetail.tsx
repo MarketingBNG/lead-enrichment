@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api } from "../api";
 import { href, useRoute } from "../router";
-import type { Confidence, DecisionMakerContact, LeadDetail, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
+import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -48,6 +48,31 @@ function revenueText(d: { revenueRange?: string | null; annualRevenueUsd?: numbe
   const text = d.revenueRange || (typeof usd === "number" ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(usd) : null);
   if (!text) return null;
   return d.revenueBasis === "estimated" ? `${text} (estimated)` : text;
+}
+
+/** Zoho facts the copy of Zoho adds to the record card (only the ones the lead has): next follow-up, the Deal, why lost, campaign. */
+function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  if (lead.followUpAt !== undefined) {
+    const f = lead.followUpAt;
+    out.push(["Next follow-up", f === null ? "No open task in Zoho" : f === "0000-00-00" ? "Open task with no date (due now)"
+      : `${new Date(`${f}T12:00:00+05:30`).toLocaleDateString(undefined, { dateStyle: "medium" })}${f < today ? " (overdue)" : f === today ? " (today)" : ""}`]);
+  }
+  if (lead.deal) {
+    const amt = typeof lead.deal.amount === "number" && lead.deal.amount > 1 ? ` · ${lead.deal.amount.toLocaleString()}` : "";
+    out.push(["Deal", `${lead.deal.name ?? "Deal"} · ${lead.deal.stage ?? "no stage"}${amt}`]);
+    if (lead.deal.lossReason) out.push(["Deal lost because", lead.deal.lossReason]);
+  } else if (lead.converted) out.push(["Deal", "Converted without a Deal in Zoho"]);
+  if (lead.lostReason) out.push(["Lead lost because", lead.lostReason]);
+  if (lead.conversionFailureReason) out.push(["Did not convert because", lead.conversionFailureReason]);
+  if (lead.qualificationTags) out.push(["Qualification tags", lead.qualificationTags]);
+  if (lead.leadSegment) out.push(["Segment", lead.leadSegment]);
+  const campaign = [lead.adCampaign, lead.adSet, lead.utmCampaign, lead.campaignName, lead.formName].filter((v, i, a) => !!v && a.indexOf(v) === i).join(" · ");
+  if (campaign) out.push(["Campaign / form", campaign]);
+  const utm = [lead.utmSource, lead.utmMedium].filter(Boolean).join(" / ");
+  if (utm) out.push(["UTM source / medium", utm]);
+  return out;
 }
 
 function show(v: unknown): string {
@@ -656,6 +681,9 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   ))}
                   <TableRow><TableHead scope="row" className={rowHead}>Last contact</TableHead><TableCell>{lead.lastActivityAt ? `${agoText(lead.lastActivityAt)} (${fmtDate(lead.lastActivityAt)})` : "No contact recorded"}</TableCell></TableRow>
                   <TableRow><TableHead scope="row" className={rowHead}>Created</TableHead><TableCell>{lead.createdAt ? fmtDate(lead.createdAt) : "—"}</TableCell></TableRow>
+                  {zohoExtraRows(lead).map(([label, value]) => (
+                    <TableRow key={label}><TableHead scope="row" className={rowHead}>{label}</TableHead><TableCell className="break-words">{value}</TableCell></TableRow>
+                  ))}
                 </TableBody></Table>
               </CardContent>
             </Card>

@@ -247,9 +247,11 @@ async function dealRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
 
 /**
  * Lead rows are replaced whole by each Zoho read, which carries neither the Deal snapshot nor the follow-up date (those come from
- * the Deal and Task reads). Keeps them from the current copy unless the incoming lead sets them.
+ * the Deal and Task reads). Keeps them from the current copy unless the incoming lead sets them. With `fillNew` (after the first
+ * load), a lead copied for the first time gets its follow-up date read now (open Tasks, 50 leads per read): a task seen before
+ * the lead was copied would otherwise leave it without a date until the next daily task pass.
  */
-async function keepCopiedExtras(deps: MirrorDeps, items: ListedLead[]): Promise<ListedLead[]> {
+async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: ListedLead[], fillNew = false): Promise<ListedLead[]> {
   const store = deps.stores.leadMirror!;
   const need = items.filter((l) => l.followUpAt === undefined || (l.dealId && !l.deal));
   if (!need.length) return items;
@@ -258,9 +260,21 @@ async function keepCopiedExtras(deps: MirrorDeps, items: ListedLead[]): Promise<
     const ids = need.slice(i, i + 500).map((l) => l.id);
     for (const l of (await store.query({ ids, limit: ids.length })).items) prev.set(l.id, l);
   }
+  const fresh = fillNew && deps.crm.openTaskDueDates ? need.filter((l) => !prev.has(l.id) && l.followUpAt === undefined).map((l) => l.id) : [];
+  const due: Record<string, string | null> = {};
+  for (let i = 0; i < fresh.length; i += 50) {
+    const chunk = fresh.slice(i, i + 50);
+    try {
+      const got = await deps.crm.openTaskDueDates!(chunk);
+      for (const id of chunk) due[id] = got[id] ?? null;
+    } catch (err) {
+      deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead mirror: follow-up dates of new leads not read; the next task pass fills them");
+      break;
+    }
+  }
   return items.map((l) => {
     const p = prev.get(l.id);
-    if (!p) return l;
+    if (!p) return l.id in due ? { ...l, followUpAt: due[l.id] } : l;
     const out = { ...l };
     if (out.followUpAt === undefined && p.followUpAt !== undefined) out.followUpAt = p.followUpAt;
     if (out.dealId && !out.deal && p.deal && p.deal.id === out.dealId) out.deal = p.deal;
@@ -305,6 +319,7 @@ async function taskRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
         cursor = r.nextCursor;
         if (!cursor) break;
       }
+      if (cursor) deps.log.info({ tasks: ids.size }, "lead mirror: more task changes than one pass reads; the rest are read next pass");
       const all = [...ids];
       for (let i = 0; i < all.length; i += 50) {
         const chunk = all.slice(i, i + 50);
@@ -374,7 +389,9 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const store = deps.stores.leadMirror;
   if (!cfg.enabled || !store) return { mode: "disabled", read: 0, reconciled: false, deleted: 0 };
   const nowIso = () => deps.clock.now().toISOString();
-  const upsert = async (items: ListedLead[]) => { await store.upsertMany(await keepCopiedExtras(deps, items), nowIso()); };
+  // New leads get their follow-up date at once only after the first load (the first task pass covers the whole first load).
+  let fillNew = false;
+  const upsert = async (items: ListedLead[]) => { await store.upsertMany(await keepCopiedExtras(deps, items, fillNew), nowIso()); };
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const state = await readMirrorState(deps);
   const startedAt = nowIso();
@@ -403,6 +420,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
       return { mode: "initial", read: r.read + conv.read, reconciled: false, deleted: 0 };
     }
 
+    fillNew = true;
     // Incremental: everything modified since the newest Modified_Time copied (minus the overlap).
     const from = new Date(Date.parse(state.modifiedCursor ?? state.fullLoadStartedAt ?? state.fullLoadCompletedAt) - cfg.overlapMinutes * 60_000).toISOString();
     const inc = await readAll(deps, "modified", from, upsert);

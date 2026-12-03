@@ -126,7 +126,7 @@ function WorkloadSection() {
               <SortHead k="open" label="Open leads" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="untouched" label="Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="old" label="Untouched 7+ days" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
-              <SortHead k="due" label="In Follow-up" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+              <SortHead k="due" label="Follow-ups due" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
             </TableRow></TableHeader>
             <TableBody>
               {s.sorted.map((r) => (
@@ -135,7 +135,7 @@ function WorkloadSection() {
                   <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={r.open} link={{}} owner={r.owner} /></TableCell>
                   <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouched} link={{ status: "untouched" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                   <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} owner={r.owner} tone="font-semibold text-destructive" /></TableCell>
-                  <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}><N n={r.followUpsDue} link={{ status: "followup" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
+                  <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={r.followUpsDue} link={{ status: "followup", followupDue: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                 </TableRow>
               ))}
               <TableRow className={cn(mdRow, "max-md:grid-cols-2 font-medium")}>
@@ -143,11 +143,11 @@ function WorkloadSection() {
                 <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.open} link={{}} /></TableCell>
                 <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouched} link={{ status: "untouched" }} tone="font-semibold text-warning" /></TableCell>
                 <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} tone="font-semibold text-destructive" /></TableCell>
-                <TableCell data-label="In Follow-up" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.followUpsDue} link={{ status: "followup" }} tone="font-semibold text-warning" /></TableCell>
+                <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.followUpsDue} link={{ status: "followup", followupDue: true }} tone="font-semibold text-warning" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
-          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. In Follow-up = leads in Follow-up status whose next open Zoho task is due today or earlier, or that have no open task.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
         </>
       )}
     </section>
@@ -177,10 +177,13 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
                   <div className="min-w-0">
                     <div className="font-medium">{r.name}</div>
                     <div className="text-xs text-muted-foreground tabular-nums">Open: {TIERS.map((t) => `${t} ${r.open[t]}${r.limits[t] ? `/${r.limits[t]}` : ""}`).join(" · ")}</div>
+                    {r.today !== undefined && <div className="text-xs text-muted-foreground tabular-nums">New today: {r.today}{r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} · This month: {r.month ?? 0}</div>}
+                    {r.rows && r.rows.length === 0 && <div className="text-xs text-muted-foreground">In no row: gets no new leads</div>}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <Badge tone={r.status === "active" ? "ok" : r.status === "meeting" ? "info" : "neutral"}>{STATUS_LABEL[r.status]}</Badge>
                     {r.atLimit.length > 0 && <Badge tone="warn">At limit: {r.atLimit.join(", ")}</Badge>}
+                    {r.todayCap !== undefined && (r.today ?? 0) >= r.todayCap && <Badge tone="warn">Done for today</Badge>}
                   </div>
                 </Card>
               ))}
@@ -229,10 +232,12 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
     const parts = nameText(r).split(",").map((s) => s.trim()).filter(Boolean);
     const unknown = parts.filter((p) => !lookup(p));
     if (unknown.length) return `Not a person: ${unknown.join(", ")}`;
-    const keys = parts.map((p) => lookup(p)!.key);
-    const dup = keys.filter((k, i) => keys.indexOf(k) !== i);
-    return dup.length ? `Listed twice: ${[...new Set(dup)].map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(", ")}` : null;
+    // A name listed twice is allowed: it is a double share (the plan lists Sadhana twice in Tier C LinkedIn).
+    return null;
   };
+  const orderError = (r: AllocConfig["rows"][number]): string | null =>
+    WHOLE.test(numText(`${r.id}.first`, r.firstCallMin).trim()) && WHOLE.test(numText(`${r.id}.move`, r.reassignMin).trim()) && r.reassignMin < r.firstCallMin
+      ? "Must be at least the first-call minutes" : null;
   const numText = (key: string, v: number) => nums[key] ?? String(v);
   const numError = (key: string, v: number) => (WHOLE.test(numText(key, v).trim()) ? null : "Enter a whole number, 0 or more");
   const setNum = (key: string, v: string, apply: (d: AllocConfig, n: number) => void) => {
@@ -240,7 +245,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
     if (WHOLE.test(v.trim())) upd((d) => apply(d, parseInt(v, 10)));
   };
   const emailError = (e?: string) => (e && !EMAIL_RE.test(e) ? "Not a valid email" : null);
-  const invalid = draft.rows.some((r) => nameError(r) || numError(`${r.id}.first`, r.firstCallMin) || numError(`${r.id}.move`, r.reassignMin))
+  const invalid = draft.rows.some((r) => nameError(r) || numError(`${r.id}.first`, r.firstCallMin) || numError(`${r.id}.move`, r.reassignMin) || orderError(r))
     || draft.reps.some((r) => emailError(r.email) || TIERS.some((t) => numError(`${r.key}.${t}`, r.limits[t])));
   return (
     <div className="flex flex-col gap-6">
@@ -250,32 +255,32 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
       </div>
       <section>
         <h2 className="mb-1 text-sm font-semibold">Rows</h2>
-        <p className="mb-2 text-xs text-muted-foreground">Each lead goes to the first available person in its row (Tier C: equal turns). Names in order, comma-separated.</p>
+        <p className="mb-2 text-xs text-muted-foreground">In each row the next lead goes to the person with the fewest leads from that row this month; if tied, the first name listed. A name listed twice gets a double share. People on leave, in a meeting or done for today are skipped (their leads go to the names shown under the row). Names comma-separated.</p>
         <Table className={mdTable}>
-          <TableHeader><TableRow><TableHead className="min-w-[9rem]">Row</TableHead><TableHead>People, in order</TableHead><TableHead>First call (min)</TableHead><TableHead>Move after (min)</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead className="min-w-[9rem]">Row</TableHead><TableHead>People</TableHead><TableHead>First call within (min)</TableHead><TableHead>Move to next person after (min)</TableHead></TableRow></TableHeader>
           <TableBody>{draft.rows.map((r, i) => {
-            const ne = nameError(r), fe = numError(`${r.id}.first`, r.firstCallMin), me = numError(`${r.id}.move`, r.reassignMin);
+            const ne = nameError(r), fe = numError(`${r.id}.first`, r.firstCallMin), me = numError(`${r.id}.move`, r.reassignMin), oe = orderError(r);
             return (
               <TableRow key={r.id} className={cn(mdRow, "max-md:grid-cols-2")}>
-                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin ? " · equal turns" : ""}{r.fewestThisMonth ? " · fewest leads this month first" : ""}{r.overflow?.length ? ` · capped reps' leads go to ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" and ")}` : ""}</div></TableCell>
-                <TableCell data-label="People, in order" className={cn(mdCell, "max-md:col-span-2")}>
+                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · equal turns" : ""}{r.fewestThisMonth ? " · fewest this month first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
+                <TableCell data-label="People" className={cn(mdCell, "max-md:col-span-2")}>
                   <Input className="h-8 md:min-w-[14rem]" aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
                     onChange={(e) => { const v = e.target.value; setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
                   {ne && <Err>{ne}</Err>}
                 </TableCell>
-                <TableCell data-label="First call (min)" className={mdCell}>
+                <TableCell data-label="First call within (min)" className={mdCell}>
                   <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} first call minutes`} aria-invalid={!!fe} value={numText(`${r.id}.first`, r.firstCallMin)} onChange={(e) => setNum(`${r.id}.first`, e.target.value, (d, n) => { d.rows[i]!.firstCallMin = n; })} />
                   {fe && <Err>{fe}</Err>}
                 </TableCell>
-                <TableCell data-label="Move after (min)" className={mdCell}>
-                  <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} reassign minutes`} aria-invalid={!!me} value={numText(`${r.id}.move`, r.reassignMin)} onChange={(e) => setNum(`${r.id}.move`, e.target.value, (d, n) => { d.rows[i]!.reassignMin = n; })} />
-                  {me && <Err>{me}</Err>}
+                <TableCell data-label="Move to next person after (min)" className={mdCell}>
+                  <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} reassign minutes`} aria-invalid={!!(me || oe)} value={numText(`${r.id}.move`, r.reassignMin)} onChange={(e) => setNum(`${r.id}.move`, e.target.value, (d, n) => { d.rows[i]!.reassignMin = n; })} />
+                  {me ? <Err>{me}</Err> : oe ? <Err>{oe}</Err> : null}
                 </TableCell>
               </TableRow>
             );
           })}</TableBody>
         </Table>
-        <p className="mt-1 text-xs text-muted-foreground">0 and 0 = same day (by 7 pm IST).</p>
+        <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day.</p>
       </section>
       <section>
         <h2 className="mb-1 text-sm font-semibold">People</h2>
@@ -286,7 +291,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
             const ee = emailError(r.email);
             return (
               <TableRow key={r.key} className={cn(mdRow, "max-md:grid-cols-3")}>
-                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">Max {r.dailyCap} new leads a day</div> : null}</TableCell>
+                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only: {inRows[0]!.label}</div> : null; })()}</TableCell>
                 <TableCell data-label="Email" className={cn(mdCell, "max-md:col-span-3")}>
                   <Input className="h-8 md:min-w-[12rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
                   {ee && <Err>{ee}</Err>}

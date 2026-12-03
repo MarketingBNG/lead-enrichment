@@ -14,6 +14,8 @@ export interface LeadsLink {
   status?: keyof typeof LINK_STATUS;
   /** Added to Zoho more than 7 days ago. */
   olderThan7d?: boolean;
+  /** Only follow-ups that are due (same rule as the "Follow-ups due" counts). */
+  followupDue?: boolean;
 }
 
 /** Open leads (not converted, not Dead / Lost / Junk), every date, all tabs. */
@@ -24,6 +26,7 @@ export function leadsHref(l: LeadsLink = {}): string {
     ...(to ? { to } : { range: "all" }),
     ...(l.owner ? { owner: l.owner } : {}),
     ...(l.status ? { status: LINK_STATUS[l.status] } : {}),
+    ...(l.followupDue ? { followup: "due" } : {}),
   });
 }
 

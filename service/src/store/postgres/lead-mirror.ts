@@ -38,7 +38,7 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       const p = (v: unknown, cast = "") => { args.push(v); return `$${args.length}${cast}`; };
       const list = (v: string[]) => `ARRAY(SELECT jsonb_array_elements_text(${p(JSON.stringify(v), "::jsonb")}))`;
       const where: string[] = [];
-      if (o.status) where.push(`status = ${p(o.status)}`);
+      if (o.status) where.push(o.status === "-" ? "status IS NULL" : `status = ${p(o.status)}`);
       if (o.excludeStatuses?.length) where.push(`(status IS NULL OR status <> ALL(${list(o.excludeStatuses)}))`);
       if (o.includeStatuses?.length) where.push(`(status IS NULL OR status = ANY(${list(o.includeStatuses)}))`);
       if (o.excludeConverted) where.push("converted = false");
@@ -81,6 +81,10 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       return got.map((r) => r.data as ListedLead);
     },
     async count() { return Number((await rows<Row>("SELECT count(*)::int AS n FROM zoho_leads"))[0]!.n); },
+    async sourceCounts() {
+      return (await rows<Row>("SELECT NULLIF(data->>'leadSource', '') AS source, count(*)::int AS n FROM zoho_leads WHERE converted = false GROUP BY 1"))
+        .map((r) => ({ source: (r.source as string | null) ?? null, n: Number(r.n) }));
+    },
     async statusOwnerCounts() {
       return (await rows<Row>("SELECT status, owner_id, converted, count(*)::int AS n FROM zoho_leads GROUP BY status, owner_id, converted"))
         .map((r) => ({ status: (r.status as string | null) ?? null, ownerId: (r.owner_id as string | null) ?? null, converted: r.converted === true, n: Number(r.n) }));

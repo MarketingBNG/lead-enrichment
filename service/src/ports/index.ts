@@ -68,7 +68,7 @@ export class TransientError extends Error {
 export type ListedLead = Lead & { createdAt?: string; rawStatus?: string };
 export interface ListLeadsOptions {
   search?: string;
-  /** Raw Zoho Lead_Status value to match. */
+  /** Raw Zoho Lead_Status value to match ("-" = leads with no status). */
   status?: string;
   /** Raw Zoho Lead_Status values to exclude. */
   excludeStatuses?: string[];
@@ -407,6 +407,8 @@ export interface LeadMirrorStore {
   byPhoneDigits(digits: string[]): Promise<ListedLead[]>;
   /** Lead counts per (raw status, owner, converted), for the manager overview. */
   statusOwnerCounts(): Promise<{ status: string | null; ownerId: string | null; converted: boolean; n: number }[]>;
+  /** Not-converted leads per raw Zoho Lead_Source (null = no source), for the Leads filter list. */
+  sourceCounts(): Promise<{ source: string | null; n: number }[]>;
   /** Rows marked converted (0 = the converted pass has not brought any in). */
   countConverted(): Promise<number>;
   /** Rows not touched by any sync since `beforeIso`: candidates for "deleted in Zoho" (the caller confirms each one in Zoho). */

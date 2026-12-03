@@ -119,7 +119,7 @@ export const api = {
   snoozeLead: (id: string) => request<{ leadId: string; until: string }>("POST", `/sapi/leads/${enc(id)}/snooze`, {}),
   unsnoozeLead: (id: string) => request<{ leadId: string; until: null }>("DELETE", `/sapi/leads/${enc(id)}/snooze`),
   /** Every Zoho Lead Status and Lead Source (for the Leads filters). */
-  leadOptions: () => request<{ statuses: string[]; sources: string[] }>("GET", "/sapi/leads/options"),
+  leadOptions: () => request<{ statuses: string[]; sources: string[]; sourceCounts?: Record<string, number> }>("GET", "/sapi/leads/options"),
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
   listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
     const p = new URLSearchParams();

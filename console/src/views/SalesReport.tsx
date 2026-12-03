@@ -31,30 +31,51 @@ const PCT = (n: number | null) => (n === null ? "—" : `${n}%`);
 const MONEY = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 });
 const MIN = (n: number | null) => (n === null ? "—" : n < 60 ? `${n} min` : `${Math.floor(n / 60)}h ${n % 60}m`);
 
+/** Deals-by-stage rows for converted leads without a Deal snapshot (no outcome). "No deal data" = older servers. */
+const NO_DEAL_ROWS = ["Converted without a Deal", "Deal not copied yet", "No deal data"];
 const REASON_KIND = { lead_lost: "Lead lost", conversion_failed: "Did not convert", deal_lost: "Deal lost" } as const;
 
+/** Phones: one small card per row (label + numbers) instead of a table wider than the screen. */
+function PhoneCards({ items }: { items: Array<{ key: string; title: React.ReactNode; cells: Array<[string, React.ReactNode]> }> }) {
+  return (
+    <ul className="space-y-2 sm:hidden">
+      {items.map((it) => (
+        <li key={it.key} className="rounded-md border p-3">
+          <div className="mb-2 break-words font-medium">{it.title}</div>
+          <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
+            {it.cells.map(([k, val]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{val}</dd></div>)}
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Leads, deals, conversion and won numbers per campaign or lead source. */
-function SourceTable({ title, label, rows, conv, deals }: { title: string; label: string; rows: SourceRow[]; conv: boolean; deals: boolean }) {
+function SourceTable({ title, label, rows, conv, deals, value }: { title: string; label: string; rows: SourceRow[]; conv: boolean; deals: boolean; value: boolean }) {
+  const cells = (r: SourceRow): Array<[string, React.ReactNode]> => [["Leads", r.leads], ["Deals", conv ? r.converted : "—"], ["Conversion", conv ? PCT(r.pct) : "—"],
+    ...(deals ? [["Won", r.won], ["Won %", PCT(r.wonPct)], ...(value ? [["Won value", MONEY(r.wonValue)]] : [])] as Array<[string, React.ReactNode]> : [])];
   return (
     <Card className="p-4">
       <h2 className="mb-2 text-base font-semibold">{title}</h2>
-      <div className="overflow-x-auto">
+      <PhoneCards items={rows.map((r) => ({ key: r.key, title: r.key, cells: cells(r) }))} />
+      <div className="hidden overflow-x-auto sm:block">
         <Table>
           <TableHeader><TableRow>
             <TableHead scope="col">{label}</TableHead>
             <TableHead scope="col" className="text-right">Leads</TableHead>
             <TableHead scope="col" className="text-right">Deals</TableHead>
             <TableHead scope="col" className="text-right">Conversion</TableHead>
-            {deals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right">Won %</TableHead><TableHead scope="col" className="text-right">Won value</TableHead></>}
+            {deals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right" title="Won deals as a share of leads">Won %</TableHead>{value && <TableHead scope="col" className="text-right">Won value</TableHead>}</>}
           </TableRow></TableHeader>
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.key}>
-                <TableCell className="max-w-[18rem] truncate" title={r.key}>{r.key}</TableCell>
+                <TableCell className="max-w-[18rem] break-words" title={r.key}>{r.key}</TableCell>
                 <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
                 <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
-                {deals && <><TableCell className="text-right tabular-nums">{r.won}</TableCell><TableCell className="text-right tabular-nums">{PCT(r.wonPct)}</TableCell><TableCell className="text-right tabular-nums">{MONEY(r.wonValue)}</TableCell></>}
+                {deals && <><TableCell className="text-right tabular-nums">{r.won}</TableCell><TableCell className="text-right tabular-nums">{PCT(r.wonPct)}</TableCell>{value && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue)}</TableCell>}</>}
               </TableRow>
             ))}
           </TableBody>
@@ -62,6 +83,11 @@ function SourceTable({ title, label, rows, conv, deals }: { title: string; label
       </div>
     </Card>
   );
+}
+
+function outcomeBadge(s: { stage: string; outcome: "won" | "lost" | "open" }): React.ReactNode {
+  if (NO_DEAL_ROWS.includes(s.stage)) return <span className="text-muted-foreground">—</span>;
+  return <Badge tone={s.outcome === "won" ? "ok" : s.outcome === "lost" ? "danger" : "neutral"}>{s.outcome === "won" ? "Won" : s.outcome === "lost" ? "Lost" : "Open"}</Badge>;
 }
 
 function Hint({ children }: { children: React.ReactNode }) {
@@ -128,7 +154,9 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
   const people = useMemo(() => (d?.reps ?? []).filter((r) => r.rep !== "unassigned"), [d]);
   const unassigned = d?.reps.find((r) => r.rep === "unassigned");
   // Deal outcomes come from the Deal each converted lead became (copied from Zoho); hidden until the server sends them.
-  const hasDeals = conv && !!d?.dealStages?.some((s) => s.stage !== "No deal data");
+  const hasDeals = conv && !!d?.dealStages?.some((s) => !NO_DEAL_ROWS.includes(s.stage));
+  // Zoho may not let Sales OS read Deal amounts: then won value is "not available", never a row of zeros.
+  const valueOn = hasDeals && d?.wonValueAvailable !== false;
   const reps = useSort<RepRow>(people, {
     name: (r) => r.name, leads: (r) => r.leads, converted: (r) => r.converted, won: (r) => r.won ?? 0, wonPct: (r) => r.wonPct ?? null, value: (r) => r.wonValue ?? 0, pct: (r) => r.pct, speed: (r) => r.avgMinToFirstCall,
     sla: (r) => r.pctWithinSla, misses: (r) => r.misses,
@@ -173,7 +201,9 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />{d.tierFlag}
                   </p>
                 )}
-                <div className="overflow-x-auto">
+                <PhoneCards items={d.tiers.map((t) => ({ key: t.tier, title: <Badge tone={t.tier === "A" ? "danger" : t.tier === "B" ? "warn" : "neutral"}>{TIER_LABEL[t.tier]}</Badge>,
+                  cells: [["Leads", t.leads], ["Deals", conv ? t.converted : "—"], ["Conversion", conv ? PCT(t.pct) : "—"], ...(hasDeals ? [["Won", t.won ?? 0], ["Won %", PCT(t.wonPct ?? null)]] as Array<[string, React.ReactNode]> : [])] }))} />
+                <div className="hidden overflow-x-auto sm:block">
                   <Table>
                     <TableHeader><TableRow>
                       <TableHead scope="col">Tier</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
@@ -197,12 +227,13 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                 {d.hints.tiers && <Hint>{d.hints.tiers}</Hint>}
               </Card>
 
-              {!!d.campaigns?.length && <SourceTable title="Campaigns" label="Campaign" rows={d.campaigns} conv={conv} deals={hasDeals} />}
-              {!!d.sources?.length && <SourceTable title="Lead sources" label="Lead source" rows={d.sources} conv={conv} deals={hasDeals} />}
+              {!!d.campaigns?.length && <SourceTable title="Campaigns" label="Campaign" rows={d.campaigns} conv={conv} deals={hasDeals} value={valueOn} />}
+              {!!d.sources?.length && <SourceTable title="Lead sources" label="Lead source" rows={d.sources} conv={conv} deals={hasDeals} value={valueOn} />}
               {!!d.reasons?.length && (
                 <Card className="p-4">
                   <h2 className="mb-2 text-base font-semibold">Why leads were lost</h2>
-                  <div className="overflow-x-auto">
+                  <PhoneCards items={d.reasons.map((r) => ({ key: `${r.kind}|${r.reason}`, title: r.reason, cells: [["Where", <Badge key="k" tone={r.kind === "deal_lost" ? "danger" : "neutral"}>{REASON_KIND[r.kind]}</Badge>], ["Leads", r.leads]] }))} />
+                  <div className="hidden overflow-x-auto sm:block">
                     <Table>
                       <TableHeader><TableRow>
                         <TableHead scope="col">Reason in Zoho</TableHead><TableHead scope="col">Where</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
@@ -225,25 +256,27 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               {conv && !!d.dealStages?.length && (
                 <Card className="p-4">
                   <h2 className="mb-2 text-base font-semibold">Deals by stage</h2>
-                  <div className="overflow-x-auto">
+                  <PhoneCards items={d.dealStages.map((s) => ({ key: s.stage, title: s.stage, cells: [["Outcome", outcomeBadge(s)], ["Deals", s.deals], ...(valueOn ? [["Won value", s.outcome === "won" && !NO_DEAL_ROWS.includes(s.stage) ? MONEY(s.value) : "—"]] as Array<[string, React.ReactNode]> : [])] }))} />
+                  <div className="hidden overflow-x-auto sm:block">
                     <Table>
                       <TableHeader><TableRow>
                         <TableHead scope="col">Stage in Zoho</TableHead><TableHead scope="col">Outcome</TableHead>
-                        <TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Won value</TableHead>
+                        <TableHead scope="col" className="text-right">Deals</TableHead>{valueOn && <TableHead scope="col" className="text-right">Won value</TableHead>}
                       </TableRow></TableHeader>
                       <TableBody>
                         {d.dealStages.map((s) => (
                           <TableRow key={s.stage}>
                             <TableCell className="whitespace-nowrap">{s.stage}</TableCell>
-                            <TableCell>{s.stage === "No deal data" ? <span className="text-muted-foreground">—</span> : <Badge tone={s.outcome === "won" ? "ok" : s.outcome === "lost" ? "danger" : "neutral"}>{s.outcome === "won" ? "Won" : s.outcome === "lost" ? "Lost" : "Open"}</Badge>}</TableCell>
+                            <TableCell>{outcomeBadge(s)}</TableCell>
                             <TableCell className="text-right tabular-nums">{s.deals}</TableCell>
-                            <TableCell className="text-right tabular-nums">{s.outcome === "won" ? MONEY(s.value) : "—"}</TableCell>
+                            {valueOn && <TableCell className="text-right tabular-nums">{s.outcome === "won" && !NO_DEAL_ROWS.includes(s.stage) ? MONEY(s.value) : "—"}</TableCell>}
                           </TableRow>
                         ))}
                       </TableBody>
                     </Table>
                   </div>
-                  {d.dealStages.some((s) => s.stage === "No deal data") && <Hint>"No deal data": the Deal for these converted leads has not been copied from Zoho yet. It fills in on the next sync.</Hint>}
+                  {d.dealStages.some((s) => s.stage === "Converted without a Deal") && <Hint>"Converted without a Deal": these leads were converted in Zoho without creating a Deal, so there is no stage or amount to show.</Hint>}
+                  {d.dealStages.some((s) => s.stage === "Deal not copied yet" || s.stage === "No deal data") && <Hint>"Deal not copied yet": the Deal exists in Zoho and is copied on the next sync (a few minutes).</Hint>}
                 </Card>
               )}
 
@@ -255,7 +288,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ["Won value", MONEY(r.wonValue ?? 0)]] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ...(valueOn ? [["Won value", MONEY(r.wonValue ?? 0)]] as const : [])] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -272,7 +305,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                       <SortHead label="Conversion" k="pct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       {hasDeals && <SortHead label="Won" k="won" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Deals that reached Project In Progress or later" />}
                       {hasDeals && <SortHead label="Won %" k="wonPct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Won deals as a share of leads" />}
-                      {hasDeals && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
+                      {valueOn && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
                       <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
                       <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
                       <SortHead label="Missed" k="misses" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Timer ran out and the lead moved on" />
@@ -287,7 +320,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                           <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
                           {hasDeals && <TableCell className="text-right tabular-nums">{r.won ?? 0}</TableCell>}
                           {hasDeals && <TableCell className="text-right font-medium tabular-nums">{PCT(r.wonPct ?? null)}</TableCell>}
-                          {hasDeals && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue ?? 0)}</TableCell>}
+                          {valueOn && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue ?? 0)}</TableCell>}
                           <TableCell className="text-right tabular-nums">{MIN(r.avgMinToFirstCall)}</TableCell>
                           <TableCell className="text-right tabular-nums">{PCT(r.pctWithinSla)}</TableCell>
                           <TableCell className="text-right tabular-nums">{r.assigned || r.misses ? r.misses : "—"}</TableCell>

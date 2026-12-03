@@ -9,6 +9,7 @@ import type { Deps } from "../deps.js";
 import type { Assignment, Tier } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm, type ServiceTag } from "../core/lead-form.js";
+import { needsAction } from "../core/needs-action.js";
 import type { ListedLead, ListLeadsResult } from "../ports/index.js";
 import { effective, loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
@@ -35,6 +36,8 @@ export interface RepRow {
 export interface ReasonRow { reason: string; kind: "lead_lost" | "conversion_failed" | "deal_lost"; leads: number }
 /** Leads, deals and won value per campaign (ad campaign, else UTM campaign, else Zoho campaign name) or per lead source. */
 export interface SourceRow { key: string; leads: number; converted: number; pct: number | null; won: number; wonPct: number | null; wonValue: number }
+export const NO_DEAL = "Converted without a Deal";
+export const NOT_COPIED = "Deal not copied yet";
 export type DealOutcome = "won" | "lost" | "open";
 export interface DealStageRow { stage: string; outcome: DealOutcome; deals: number; value: number }
 export interface SalesReport {
@@ -50,8 +53,10 @@ export interface SalesReport {
   /** False while allocation is switched off: speed, on-time and missed columns stay empty until it is on. */
   allocationEnabled: boolean;
   reps: RepRow[];
-  /** The month's converted leads by the Zoho stage of their Deal ("No deal data" = Deal not copied yet). */
+  /** The month's converted leads by the Zoho stage of their Deal (NO_DEAL / NOT_COPIED rows for leads without a Deal snapshot). */
   dealStages: DealStageRow[];
+  /** False when no Deal has an amount (Zoho does not let Sales OS read Deals.Amount): show won value as not available, not 0. */
+  wonValueAvailable: boolean;
   reasons: ReasonRow[];
   /** Top campaigns by leads (the rest summed into "Other campaigns"). */
   campaigns: SourceRow[];
@@ -74,6 +79,28 @@ function topSources(m: Map<string, SourceRow>, n: number, otherLabel: string): S
   if (rest.length) top.push(rest.reduce((o, r) => ({ ...o, leads: o.leads + r.leads, converted: o.converted + r.converted, won: o.won + r.won, wonValue: o.wonValue + r.wonValue }),
     { key: otherLabel, leads: 0, converted: 0, pct: null, won: 0, wonPct: null, wonValue: 0 } as SourceRow));
   return top.map((r) => ({ ...r, pct: pct(r.converted, r.leads), wonPct: pct(r.won, r.leads), wonValue: Math.round(r.wonValue) }));
+}
+
+/**
+ * Display name for an owner key: the allocation rep's name, else the Zoho user's, else a disabled / deleted Zoho user's name marked
+ * "(former)", else "Unknown owner ·<last 4 digits>" (never a bare Zoho id).
+ */
+async function ownerNamer(deps: Deps, reps: { key: string; name: string }[], users: { id: string; name?: string }[]): Promise<(key: string) => string> {
+  let former: Map<string, string> | null = null;
+  const formerNames = async () => {
+    if (former) return former;
+    try { former = deps.crm.userNamesAll ? await deps.crm.userNamesAll() : new Map(); } catch { former = new Map(); }
+    return former;
+  };
+  const all = await formerNames();
+  return (key: string) => {
+    if (key === "unassigned") return "No owner";
+    const n = reps.find((r) => r.key === key)?.name ?? users.find((u) => u.id === key)?.name;
+    if (n) return n;
+    const f = all.get(key);
+    if (f) return `${f} (former)`;
+    return /^\d{6,}$/.test(key) ? `Unknown owner ·${key.slice(-4)}` : key;
+  };
 }
 
 const pct = (c: number, n: number): number | null => (n > 0 ? Math.round((c / n) * 1000) / 10 : null);
@@ -131,7 +158,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const tierOf = await tiersFor(deps, leads.map((l) => l.id));
   const ids = new Set(leads.map((l) => l.id));
   const keyOfOwner = (owner?: string) => cfg.reps.find((r) => r.zohoUserId && r.zohoUserId === owner)?.key ?? owner ?? "unassigned";
-  const nameOf = (key: string) => cfg.reps.find((r) => r.key === key)?.name ?? users.find((u) => u.id === key)?.name ?? (key === "unassigned" ? "No owner" : key);
+  const nameOf = await ownerNamer(deps, cfg.reps, users);
 
   const tiers = new Map<TierKey, Cell>(TIER_KEYS.map((t) => [t, cell()]));
   const reps = new Map<string, RepRow & { _min: number; _sla: number }>();
@@ -179,7 +206,8 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     }
     if (conv && l.deal && dealOutcome(l.deal.stage) === "lost") addReason(l.deal.lossReason, "deal_lost");
     if (conv) {
-      const stage = l.deal?.stage ?? (l.deal ? "No stage" : "No deal data");
+      // No Deal snapshot: the lead was converted without a Deal in Zoho (no Converted_Deal), or the Deal read has not run yet.
+      const stage = l.deal?.stage ?? (l.deal ? "No stage" : l.dealId ? NOT_COPIED : NO_DEAL);
       const outcome = l.deal ? dealOutcome(l.deal.stage) : "open";
       const value = outcome === "won" ? realAmount(l.deal?.amount) : 0;
       const s = stages.get(stage) ?? { stage, outcome, deals: 0, value: 0 };
@@ -226,15 +254,16 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const tierFlag = conversionAvailable && A.leads >= MIN_LEADS && B.leads >= MIN_LEADS && (A.pct ?? 0) <= (B.pct ?? 0)
     ? "Tier A converts no better than Tier B: tier rules need review." : null;
   const anyCall = rows.some((r) => r.called > 0);
+  const wonValueAvailable = leads.some((l) => l.converted === true && typeof l.deal?.amount === "number");
   return {
     month, from: b.from, to: b.to, generatedAt: deps.clock.now().toISOString(), source, capped, conversionAvailable, totalLeads: leads.length,
-    tiers: tierList, tierFlag, allocationEnabled: cfg.enabled, reps: rows, minLeads: MIN_LEADS,
+    tiers: tierList, tierFlag, allocationEnabled: cfg.enabled, reps: rows, minLeads: MIN_LEADS, wonValueAvailable,
     reasons: [...reasons.values()].sort((x, y) => y.leads - x.leads).slice(0, 30),
     campaigns: topSources(campaigns, 15, "Other campaigns"),
     sources: topSources(sources, 15, "Other sources"),
     dealStages: [...stages.values()].map((s) => ({ ...s, value: Math.round(s.value) })).sort((x, y) => y.deals - x.deals),
     hints: {
-      deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : "Deals = Zoho leads marked converted. Won = the Deal reached Project In Progress, Project Completed, Deal Complete or Commercials Accepted. Won value adds the Deal amounts; amounts of 1 or less are placeholders and are left out.",
+      deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : `Deals = Zoho leads marked converted. Won = the Deal reached Project In Progress, Project Completed, Deal Complete or Commercials Accepted; Won % = won deals out of all leads. ${wonValueAvailable ? "Won value adds the Deal amounts; amounts of 1 or less are placeholders and are left out." : "Won value is not available: Zoho does not let Sales OS read the Deal Amount field (a Zoho admin can give the API user's profile read access to Deals > Amount)."}`,
       calls: anyCall || !cfg.enabled ? null : "No calls logged yet for these leads (allocation or dialer). Speed and SLA show once reps call from Sales OS.",
       tiers: tierList[3]!.leads === leads.length && leads.length ? "No lead in this month has a research tier yet." : null,
     },
@@ -262,7 +291,7 @@ export interface OwnerWorkloadRow {
   untouched: number;
   /** Untouched and created more than 7 days ago. */
   untouchedOver7d: number;
-  /** Open leads in status "Follow-up" whose earliest open Zoho Task is due (or that have no open task). */
+  /** Open leads in status "Follow-up" that are due (same rule as Needs action: earliest open Zoho Task due; no task = 7 days without contact). */
   followUpsDue: number;
 }
 export interface OwnerWorkload {
@@ -277,12 +306,14 @@ export interface OwnerWorkload {
 
 const DAY_MS = 86_400_000;
 const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
-/** Follow-up lead is due: its earliest open Zoho Task is due today or earlier (India day), or it has no open task / no date at all. */
-export function followUpIsDue(l: { followUpAt?: string | null; nextActionAt?: string }, nowMs: number): boolean {
-  if (l.followUpAt) return l.followUpAt <= new Date(nowMs + 5.5 * 3_600_000).toISOString().slice(0, 10);
-  if (l.followUpAt === null) return true;
-  return !l.nextActionAt || Date.parse(l.nextActionAt) <= nowMs;
+/**
+ * Follow-up lead is due: the same rule as Needs action (core/needs-action.ts). Its earliest open Zoho Task is due today or earlier
+ * (India day); with no open task (or none known), no contact for 7 days.
+ */
+export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
+  return needsAction({ status: "Follow-up", createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs))?.kind === "followup";
 }
+const latest = (a?: string | null, b?: string | null): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b ?? undefined));
 
 export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWorkload> {
   const hit = wcache.get(deps.stores);
@@ -295,6 +326,10 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
     data = { available: false, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: false, rows: [], totals: empty };
   } else {
     const users = await deps.crm.listUsers().catch(() => []);
+    const nameOf = await ownerNamer(deps, cfg.reps, users);
+    // Calls made from Sales OS (dialer / console) count as contact for the 7-day rule, as on the Leads page.
+    const allocs = await loadAll(deps).catch(() => ({} as Awaited<ReturnType<typeof loadAll>>));
+    const lastCall = (id: string) => (allocs[id]?.calls ?? []).reduce<string | undefined>((m, c) => (!m || c.at > m ? c.at : m), undefined);
     const byOwner = new Map<string, OwnerWorkloadRow>();
     // Same rule as the "Untouched 7+ days" link (leads route: to=<IST day 7 days ago> -> createdBefore = end of that IST day), so count and list match.
     const day7 = new Date(nowMs - 7 * DAY_MS + 5.5 * 3_600_000).toISOString().slice(0, 10);
@@ -319,7 +354,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         const owner = cfg.reps.find((x) => x.zohoUserId && x.zohoUserId === l.ownerId)?.key ?? l.ownerId ?? "unassigned";
         let row = byOwner.get(owner);
         if (!row) {
-          const name = cfg.reps.find((x) => x.key === owner)?.name ?? users.find((u) => u.id === owner)?.name ?? (owner === "unassigned" ? "No owner" : owner);
+          const name = nameOf(owner);
           byOwner.set(owner, row = { owner, name, open: 0, untouched: 0, untouchedOver7d: 0, followUpsDue: 0 });
         }
         row.open++;
@@ -327,7 +362,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         if (status === "Untouched Lead") {
           row.untouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && followUpIsDue(l, nowMs)) row.followUpsDue++;
+        } else if (status === "Follow-up" && followUpIsDue({ ...l, lastActivityAt: latest(l.lastActivityAt, lastCall(l.id)) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);
