@@ -1,3 +1,4 @@
+import { AiBudgetBanner } from "./AiBudget";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
 import { OUTCOME_LABEL } from "../allocation";
@@ -343,6 +344,7 @@ export function evaluateMessage(r: EvaluateResult): string {
     case "held": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ")}. No credits spent.`;
     case "passed": return r.enrichment ? `Passed the gate. ${enqueueMessage(r.enrichment)}` : "Passed the gate.";
     case "research_capped": return "Research limit reached for now (daily or monthly). Try again later.";
+    case "ai_budget_reached": return "AI spend limit reached on every API key. Use 'Request more' on the Leads page; an admin approves it.";
     case "skipped_recent": return "Researched recently; skipped to save cost.";
     case "already_requested": return "Already researched today.";
     case "excluded": return "This lead's status is excluded.";
@@ -1275,6 +1277,7 @@ export function LeadsPage({ me }: { me: Me }) {
       </Dialog>
 
       <ErrorBox error={leads.error ?? usage.error} onRetry={reloadAll} />
+      <AiBudgetBanner reached={usage.data?.research?.aiBudgetReached} />
       {autoPick || (leads.loading && (!leads.data || items.length === 0)) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
         <Empty>
           No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.zsource || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.

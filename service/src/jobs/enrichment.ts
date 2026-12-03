@@ -47,7 +47,7 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
       seen++;
       if (deps.config.enrichment.gate.enabled) {
         const res = await evaluateLead(deps, lead.id, { reason: "new", lead });
-        if (res.status === "research_capped") {
+        if ((res.status === "research_capped" || res.status === "ai_budget_reached")) {
           // Daily/monthly cap hit: keep the cursor just before this lead (not past it) so the next run retries it and the
           // newer ones. Leads already done are skipped by the recent-research check. The backfill would reach them only after weeks.
           capped++;
@@ -140,7 +140,7 @@ export async function failStuckResearch(deps: Deps, opts: { before?: string; onD
     for (const q of requeue.slice(0, STUCK_REQUEUE_MAX)) {
       // retryCreditFailure: the row was failed a moment ago, so the "recently researched" wait would skip the re-queue.
       const res = await evaluateLead(deps, q.id, { reason: q.reason, retryCreditFailure: true }).catch(() => null);
-      if (res?.status === "research_capped") break;
+      if ((res?.status === "research_capped" || res?.status === "ai_budget_reached")) break;
       if (res?.status === "queued" || res?.status === "passed") requeued++;
     }
   }
@@ -186,7 +186,7 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
         || recentlyAttempted(ehist[lead.id] ?? [], now, e.refreshDays)) continue;
       const res = await evaluateLead(deps, lead.id, { reason: "backfill", lead });
       if (res.status === "queued" || res.status === "passed") queued++;
-      if (res.status === "research_capped") { remaining = 0; break; }
+      if ((res.status === "research_capped" || res.status === "ai_budget_reached")) { remaining = 0; break; }
       remaining = await remainingBudget();
     }
     page = r.nextCursor;

@@ -4,6 +4,7 @@
  * search, gate). No fact check and no enrichment (no extra paid calls). One batch at a time, tracked in kv.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { aiBudgetReached } from "./credit-retry.js";
 import type { z } from "zod";
 import type { Deps } from "../deps.js";
 import { zodToJsonSchema } from "../adapters/llm/zod-to-json.js";
@@ -78,6 +79,7 @@ const BUILD_CONCURRENCY = 8;
 export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
   const keys = batchKeys(deps);
   if (!keys.length) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
+  if (await aiBudgetReached(deps)) return { submitted: 0, reason: "AI spend limit reached on every API key; ask an admin to approve more" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const busy = await deps.stores.kv.get(SUBMITTING_KEY);
   if (busy && deps.clock.now().getTime() - Date.parse(busy) < SUBMITTING_STALE_MS) return { submitted: 0, reason: "a batch is already being submitted" };

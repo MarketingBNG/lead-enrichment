@@ -127,7 +127,7 @@ export async function retryNotFoundWithSite(deps: Deps, limit: number): Promise<
     out.checked++;
     if (!(await readCompanySite(deps.webFetch, domain)).length) continue;
     const r = await evaluateLead(deps, rec.zohoLeadId, { reason: "backfill", lead, force: true });
-    if (r.status === "research_capped") break;
+    if ((r.status === "research_capped" || r.status === "ai_budget_reached")) break;
     if (r.status === "queued") out.queued++;
   }
   return out;

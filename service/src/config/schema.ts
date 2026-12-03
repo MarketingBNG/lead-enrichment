@@ -247,6 +247,8 @@ export const EnrichmentConfig = z.object({
     monthlyReserveForNew: z.number().int().min(0).default(0),
     /** Shown on the dashboard next to the estimated AI spend (display only; monthlyCap is the hard stop). */
     monthlyBudgetUsd: z.number().min(0).default(150),
+    /** Monthly spend limit per AI API key in USD (estimated from token usage). At the limit the key is not used; an admin raises it (Admin page). */
+    keyMonthlyLimitUsd: z.number().min(0).default(20),
     refreshDays: z.number().int().min(0).default(90),
     /** Server-side web searches per lead (bounded by the API). */
     maxWebSearches: z.number().int().min(0).max(10).default(6),

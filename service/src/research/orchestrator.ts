@@ -10,6 +10,7 @@
  *   7. "requested" row + research.requested event; the handler researches, decides the gate and enqueues on pass.
  * Nothing is ever written to Zoho.
  */
+import { aiBudgetReached } from "./credit-retry.js";
 import { withInferredCompany } from "./identity.js";
 import type { Deps } from "../deps.js";
 import type { EnrichmentReason, ListedLead, ResearchRecord } from "../ports/index.js";
@@ -19,7 +20,7 @@ import { enqueueEnrichment, isExcluded, utcDay, type EnqueueResult, type EnrichD
 import { findResearchedDuplicate } from "../services/duplicates.js";
 import { makeEvent } from "../util/envelope.js";
 
-export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
+export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "ai_budget_reached" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
 export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
 export interface EvaluateOptions {
   reason: EnrichmentReason;
@@ -164,6 +165,8 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
   // Backfill stops monthlyReserveForNew short of the ceiling; that last slice is for new and on-demand leads only.
   const monthlyLimit = opts.reason === "backfill" ? Math.max(cfg.research.monthlyCap - cfg.research.monthlyReserveForNew, 0) : cfg.research.monthlyCap;
   if (await researchUsedThisMonth(deps) >= monthlyLimit) return { status: "research_capped" };
+  // Every AI key is at its monthly spend limit: nothing is queued (it would only fail); an admin has to approve more.
+  if (await aiBudgetReached(deps)) return { status: "ai_budget_reached" };
   if (!(await deps.stores.enrichment.reserveCredit("research", day, opts.reason, opts.dailyCapOverride ?? researchCapFor(deps, opts.reason)))) {
     return { status: "research_capped" };
   }
