@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/dist
+**/.next
+*.csv
+*.log
+*.pdf
+*.docx
+problems-and-fixes.md
+Nov-*.md
+.env
+.env.*
