@@ -58,6 +58,7 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
       return r ? toRecord(r) : null;
     },
     async setGate(id, gate) { await db.lead_research.updateMany({ where: { id }, data: { gate: j(gate) } }); },
+    async setData(id, data) { await db.lead_research.updateMany({ where: { id }, data: { data: j(data) } }); },
     async forLead(leadId, limit = 50) {
       return (await db.lead_research.findMany({ where: { zoho_lead_id: leadId }, orderBy: order, take: limit })).map(toRecord);
     },

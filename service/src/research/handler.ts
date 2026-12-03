@@ -17,7 +17,7 @@ import { checkSite } from "./site-check.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
-import { apolloDecisionMakers, findPocHit, mergeDecisionMakers } from "./contacts.js";
+import { applyApolloFacts } from "./contacts.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
 import { buildPreCallBrief } from "../services/brief.js";
@@ -132,20 +132,16 @@ async function finish(
   const cfg = deps.config;
   const r = cfg.enrichment.research;
   let usage = usageIn;
-  const apolloHits = apolloDecisionMakers(deps, tier0.companyDomain);
   const pocName = unreadable ? (emailNameHint(lead.email) ?? "") : [lead.firstName, lead.lastName].filter(Boolean).join(" ");
   let data: ResearchData = {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
-    decisionMakers: r.findDecisionMakers.enabled ? mergeDecisionMakers(llmOut.contacts, await apolloHits, pocName, cfg.icp.decisionMaker) : [],
   };
+  data = await applyApolloFacts(deps, lead, tier0.companyDomain, data, llmOut.contacts, pocName);
   // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
   const site = deps.webFetch
     ? await checkSite(data.company.website ?? (tier0.companyDomain ? `https://${tier0.companyDomain}` : undefined), deps.clock.now(), deps.webFetch).catch(() => undefined)
     : undefined;
   if (site) data = { ...data, siteCheck: site };
-  const pocHit = findPocHit(await apolloHits, pocName);
-  if (pocHit) data = { ...data, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
-    ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).

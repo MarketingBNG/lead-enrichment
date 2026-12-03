@@ -137,7 +137,11 @@ import type { FactCheckResult } from "../research/factcheck.js";
 type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
 export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { siteCheck?: import("../research/site-check.js").SiteCheck; decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult;
   /** The contact as found by Apollo's FREE people search (no credit): an independent title source, and whether Apollo has a work email. */
-  apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null };
+  apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null;
+  /** The company as Apollo's FREE search has it at the lead's website (name + how many senior people it lists). */
+  apolloCompany?: { name: string; people: number } | null;
+  /** When the free Apollo facts above were last looked up. */
+  apolloFactsAt?: string };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

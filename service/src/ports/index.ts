@@ -545,6 +545,8 @@ export interface ResearchStore {
   leadIdsByGate(f: { gate?: "pass" | "hold" | "review" | "pending" | "todo"; priority?: string }): Promise<string[]>;
   /** Replaces a completed record's gate (re-check of held leads under new rules). */
   setGate(id: string, gate: import("../core/gate.js").GateResult): Promise<void>;
+  /** Replace the stored research data of a finished row (free facts added later; no AI call). */
+  setData(id: string, data: import("../schemas/research.js").ResearchData): Promise<void>;
   /** Random completed ("done") research since the given time, with data (weekly fact-check audit). */
   sampleDone(sinceIso: string, limit: number): Promise<ResearchRecord[]>;
   /** Dashboard aggregates for research requested in [fromIso, toIso). */

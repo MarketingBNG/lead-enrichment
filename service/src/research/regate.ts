@@ -7,6 +7,7 @@ import type { Deps } from "../deps.js";
 import { decideGate, GATE_RULES_VERSION, triage, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
+import { applyApolloFacts } from "./contacts.js";
 import { readCompanySite, siteWorthOpening } from "./website.js";
 
 /** First prompt version that opens the company's website before searching. */
@@ -34,7 +35,23 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     if (!lead) continue;
     out.checked++;
     const t0 = triage(lead, deps.config);
+    // Research from before the free Apollo facts existed (own title by LinkedIn, company name, decision makers at the found website): add them once.
+    if (!rec.data.apolloFactsAt) {
+      const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+      const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, rec.data, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
+      if (fresh) {
+        // Keep what the earlier lookup had if this one came back empty (Apollo unavailable).
+        if (!fresh.decisionMakers?.length && rec.data.decisionMakers?.length) fresh.decisionMakers = rec.data.decisionMakers;
+        if (!fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
+        rec.data = fresh;
+        await deps.stores.research.setData(rec.id, fresh);
+      }
+    }
     const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
+    // Still held, but Apollo's facts now send it to a person (senior title / company known): save that so it reaches the review queue.
+    if (!wasPass && gate.outcome === "hold" && ["apollo_says_senior", "apollo_knows_company"].some((x) => gate.reasons.includes(x) && !rec.gate!.reasons.includes(x))) {
+      await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue;
+    }
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
     if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found", "bank_account_only", "visa_only", "wealth_management_only", "non_profit_or_course", "no_contact", "generic_company", "domain_mismatch", "website_not_live", "company_mismatch", "local_india_only"].includes(x))) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
     // Still passed, held now only for a softer reason: keep it passed but apply the new tier rules.

@@ -5,9 +5,10 @@
  */
 import type { Deps } from "../deps.js";
 import type { ApolloPersonHit, ApolloRevealed } from "../ports/index.js";
-import type { DecisionMakerContact, ResearchLlmData } from "../schemas/research.js";
+import type { DecisionMakerContact, ResearchData, ResearchLlmData } from "../schemas/research.js";
 import type { DecisionMakerConfig } from "../config/schema.js";
-import { classifyTitle } from "../core/gate.js";
+import { classifyTitle, isFreeMail, isPlatformDomain, sameCompanyName } from "../core/gate.js";
+import { normalizeDomain } from "../core/normalize.js";
 import { utcDay } from "../enrichment/orchestrator.js";
 
 const RANK: Record<DecisionMakerContact["decisionMaker"], number> = { yes: 0, likely: 1, unknown: 2, unlikely: 3 };
@@ -59,6 +60,45 @@ export function mergeDecisionMakers(
 export function findPocHit(hits: ApolloPersonHit[], pocName: string): ApolloPersonHit | undefined {
   const k = personKey(pocName);
   return k ? hits.find((h) => personKey([h.firstName, h.lastName].filter(Boolean).join(" ")) === k) : undefined;
+}
+
+/**
+ * Everything Apollo's FREE search adds to one lead's research (no credits, no AI):
+ *   - decision makers at the company's website (the lead's own, else the one research found),
+ *   - the contact's own Apollo title: by name at that website, else by LinkedIn profile when Apollo's employer is this company,
+ *   - the company name Apollo has at that website,
+ *   - a platform address (indiamart.com, facebook.com...) returned as the "website" is dropped.
+ */
+export async function applyApolloFacts(
+  deps: Deps, lead: { company?: string | null; email?: string | null; linkedinUrl?: string | null }, companyDomain: string | undefined,
+  data: ResearchData, web: ResearchLlmData["contacts"], pocName: string,
+): Promise<ResearchData> {
+  const cfg = deps.config;
+  const site = normalizeDomain(data.company.website ?? undefined);
+  const platform = !!site && isPlatformDomain(site);
+  const siteOk = !!site && !platform && !isFreeMail(`x@${site}`, cfg.enrichment.gate.freeMailDomains) && data.company.found && data.company.identityMatch !== "mismatch";
+  const domain = companyDomain ?? (siteOk ? site : undefined);
+  const hits = await apolloDecisionMakers(deps, domain);
+  let out: ResearchData = { ...data, apolloFactsAt: deps.clock.now().toISOString(),
+    decisionMakers: cfg.enrichment.research.findDecisionMakers.enabled ? mergeDecisionMakers(web, hits, pocName, cfg.icp.decisionMaker) : [] };
+  if (platform) out = { ...out, company: { ...out.company, website: null } };
+  const org = hits.map((h) => h.orgName).find(Boolean);
+  if (org) out = { ...out, apolloCompany: { name: org, people: hits.length } };
+  let pocHit = findPocHit(hits, pocName);
+  const url = lead.linkedinUrl?.trim() || data.poc.linkedinUrl?.trim();
+  if (!pocHit && url && deps.apollo.searchPersonByLinkedin) {
+    try {
+      const h = await deps.apollo.searchPersonByLinkedin(url);
+      // Only when it is the same person at the same employer: a senior title at another firm says nothing about this lead.
+      const sameOrg = !!h && ((!!h.orgDomain && !!domain && (h.orgDomain === domain || h.orgDomain.endsWith(`.${domain}`) || domain.endsWith(`.${h.orgDomain}`))) || sameCompanyName(h.orgName, lead.company) || sameCompanyName(h.orgName, org));
+      if (h && sameOrg && personKey([h.firstName, h.lastName].filter(Boolean).join(" ")) === personKey(pocName)) pocHit = h;
+    } catch (err) {
+      deps.log.warn({ err: String(err) }, "apollo linkedin lookup failed; continuing without it");
+    }
+  }
+  if (pocHit) out = { ...out, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
+    ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
+  return out;
 }
 
 export async function apolloDecisionMakers(deps: Deps, domain: string | undefined): Promise<ApolloPersonHit[]> {

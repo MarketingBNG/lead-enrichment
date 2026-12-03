@@ -293,7 +293,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-11-27.unknown-dm-review";
+export const GATE_RULES_VERSION = "2026-12-03.apollo-facts";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -331,6 +331,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (fromApollo) combined = { dm: apolloDm, source: "research" };
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
+  // The other way round: we would hold this person as "not a decision maker" but Apollo lists a founder / CEO / director title
+  // at the same company. A person checks the role instead of a silent hold.
+  const apolloSenior = apolloDm === "decision_maker" && combined.dm === "not_decision_maker";
   const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
@@ -339,7 +342,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
   if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
   if (g.requireDecisionMaker && !partner) {
-    if (dm === "not_decision_maker") reasons.push("not_decision_maker");
+    if (dm === "not_decision_maker" && apolloSenior) {
+      const i = reasons.indexOf("not_decision_maker"); if (i >= 0) reasons.splice(i, 1);
+      reasons.push("apollo_says_senior", "needs_review");
+    } else if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
     if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
   }
@@ -437,7 +443,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
   }
   // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
-  if (a.research && !a.research.company.found && !individual && !usAsk) reasons.push("company_not_found");
+  // ...unless Apollo lists that very company at the website: then a person checks it instead of a plain hold.
+  const apolloKnows = !!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company);
+  if (a.research && !a.research.company.found && !individual && !usAsk) reasons.push(...(apolloKnows ? ["apollo_knows_company", "needs_review"] : ["company_not_found"]));
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
@@ -501,4 +509,12 @@ export function failedResearchGate<G extends { reasons: string[]; priority?: unk
   const { priority: _p, ...rest } = base;
   return { ...rest, outcome: "hold" as const, reasons: [...new Set([...holdReasons, "research_failed"])],
     tierReason: "Research failed (retried automatically); no tier until it works" };
+}
+
+const NAME_STOP = new Set(["pvt", "ltd", "private", "limited", "llp", "llc", "inc", "the", "and", "company", "solutions", "services", "technologies", "technology", "india", "group", "global", "corp", "corporation", "enterprises", "international", "consultancy", "consulting"]);
+const nameTokens = (s: string | undefined | null): string[] => (s ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !NAME_STOP.has(t));
+/** Two company names share a distinctive word ("Finex private consultancy" / "Finex"). Generic words (Pvt, Solutions, India...) do not count. */
+export function sameCompanyName(a: string | undefined | null, b: string | undefined | null): boolean {
+  const A = nameTokens(a), B = new Set(nameTokens(b));
+  return A.some((t) => B.has(t));
 }

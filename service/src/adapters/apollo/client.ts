@@ -83,6 +83,7 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
           apolloId: id, firstName: first, ...(last ? { lastName: last } : {}), ...(title ? { title } : {}), ...(li ? { linkedinUrl: li } : {}),
           ...(typeof raw.has_email === "boolean" ? { hasEmail: raw.has_email } : {}),
           ...(raw.has_direct_phone !== undefined ? { hasDirectPhone: raw.has_direct_phone === true || raw.has_direct_phone === "Yes" } : {}),
+          ...(org.name ? { orgName: org.name } : {}),
         });
       }
       return out;

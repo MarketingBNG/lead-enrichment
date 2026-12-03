@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
-import { classifyTitle, isJunkCompany, combineDm, companyDomainOf, decideGate, isFreeMail, isOffService, triage } from "../../src/core/gate.js";
+import { classifyTitle, isJunkCompany, combineDm, companyDomainOf, decideGate, isFreeMail, isOffService, triage, sameCompanyName } from "../../src/core/gate.js";
 import type { ResearchData } from "../../src/schemas/research.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
@@ -174,6 +174,23 @@ describe("decideGate", () => {
     expect(withApollo("unknown", "Sales Intern").reasons).toContain("not_decision_maker");
     expect(withApollo("likely", "Junior Accountant").reasons).toContain("apollo_title_conflict");
     expect(withApollo("yes", "Junior Accountant").reasons).not.toContain("apollo_title_conflict");
+  });
+  it("Apollo lists a senior title for someone we would hold as not a decision maker: a person checks the role", () => {
+    const x = lead({ email: "ravi.rao@gmail.com", country: "US" });
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unlikely", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" } }, cfg, now });
+    expect(g.outcome).toBe("hold");
+    expect(g.reasons).toEqual(expect.arrayContaining(["apollo_says_senior", "needs_review"]));
+    expect(g.reasons).not.toContain("not_decision_maker");
+    const plain = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unlikely", range: "11-50" }), cfg, now });
+    expect(plain.reasons).toContain("not_decision_maker");
+  });
+  it("company not found by research but listed by Apollo under the same name: a person checks it; another name stays 'not found'", () => {
+    const x = lead({ email: "ravi.rao@gmail.com", country: "US", company: "Finex Private Consultancy" });
+    const g = (name: string) => decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ found: false, range: "11-50" }), apolloCompany: { name, people: 3 } }, cfg, now });
+    expect(g("Finex").reasons).toEqual(expect.arrayContaining(["apollo_knows_company", "needs_review"]));
+    expect(g("Finex").reasons).not.toContain("company_not_found");
+    expect(g("Snap Inc.").reasons).toContain("company_not_found");
+    expect(sameCompanyName("Acme Solutions Pvt Ltd", "Zenith Solutions Pvt Ltd")).toBe(false);
   });
   it("own-domain rule skips generic mailboxes, free mail, big companies and research that says 'unlikely'", () => {
     const at = (email: string, over: Parameters<typeof research>[0] = {}) => {
