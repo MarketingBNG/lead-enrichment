@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
-import { BottomSheetContent, Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { BottomSheetContent, Dialog, DialogDescription, DialogTitle, SidePanelContent } from "@/components/ui/dialog";
 import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../contact";
 import { MessageCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -653,9 +653,14 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   return (
     <div className={inline ? undefined : "min-h-0 flex-1 overflow-y-auto overscroll-contain"}>
       <div className="border-b p-6">
-        <Title className="pr-8 text-xl font-bold">{leadName(lead)}</Title>
-        <Desc className={[lead.title, lead.company].some(Boolean) ? "pr-8 text-sm text-muted-foreground" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
-        <p className="mt-1 text-xs text-muted-foreground">Added to Zoho {fmtDay(lead.createdAt ?? row?.createdAt)}{(row?.ownerName ?? lead.ownerName) ? ` · Owner: ${row?.ownerName ?? lead.ownerName}` : ""}</p>
+        <div className="flex items-start gap-3 pr-8">
+          <div className="min-w-0 flex-1">
+            <Title className="text-2xl font-bold leading-tight">{leadName(lead)}</Title>
+            <Desc className={[lead.title, lead.company].some(Boolean) ? "mt-1 text-base text-foreground/80" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
+            <p className="mt-1 text-sm text-muted-foreground">{[(lead.createdAt ?? row?.createdAt) ? `Added ${fmtDay(lead.createdAt ?? row?.createdAt)}` : "", (row?.ownerName ?? lead.ownerName) ? `Owner: ${row?.ownerName ?? lead.ownerName}` : ""].filter(Boolean).join(" · ")}</p>
+          </div>
+          {!inline && <Button size="sm" variant="outline" className="shrink-0 max-sm:hidden" onClick={() => window.open(href(`/leads/${id}`, { tab: "research" }), "_blank", "noopener")}><ExternalLink />New tab</Button>}
+        </div>
         <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <details className="group mt-3">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />Why this rating</summary>
@@ -1362,13 +1367,14 @@ export function LeadsPage({ me }: { me: Me }) {
           </Button>
         </div>
       )}
-      <Dialog open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
-        <DialogContent className="flex max-h-[90vh] max-w-5xl flex-col gap-0 overflow-hidden p-0 max-sm:left-0 max-sm:top-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0">
+      <Dialog modal={false} open={!!open} onOpenChange={(v) => { if (!v) setOpen(null); }}>
+        <SidePanelContent className="w-[46rem] max-w-[100vw] gap-0 overflow-hidden p-0 max-lg:w-[min(46rem,100vw)]"
+          onInteractOutside={(e) => e.preventDefault()}>
           {open && <>
             <LeadNav ids={items.map((x) => x.id)} current={open} onGo={setOpen} />
             <LeadPanel key={open} id={open} row={items.find((x) => x.id === open)} usage={usage.data} onChanged={reloadAll} canManage={canManage} />
           </>}
-        </DialogContent>
+        </SidePanelContent>
       </Dialog>
     </section>
   );

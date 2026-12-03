@@ -16,7 +16,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="min-w-0">
       <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-words text-sm">{children}</dd>
+      <dd className="mt-1 break-words text-[15px] leading-relaxed text-foreground">{children}</dd>
     </div>
   );
 }
@@ -43,25 +43,25 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   const why = research && research.gate ? whyFactors(research, role) : null;
   const tier = tierOf(research?.priority);
   return (
-    <section aria-label="Before you call" className="rounded-lg border bg-muted/30 p-4">
+    <section aria-label="Before you call" className="rounded-lg border bg-card p-5">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Before you call</h3>
       <div className={`mt-3 flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
         <ContactActions {...bestContact(lead, fields)} />
         {showZoho && <OpenInZoho id={lead.id} />}
       </div>
-      <div className="mt-4 space-y-3">
+      <div className="mt-5 space-y-4">
         <div className="min-w-0">
-          <p className="text-base font-bold">{why ? (research?.gate === "pass" && tier ? `Tier ${tier}${tier === "A" ? ": call first" : ""}` : why.headline) : "Not researched yet"}</p>
-          {why?.rule && <p className="text-sm text-muted-foreground">{why.rule}</p>}
+          <p className="text-lg font-bold">{why ? (research?.gate === "pass" && tier ? `Tier ${tier}${tier === "A" ? ": call first" : ""}` : why.headline) : "Not researched yet"}</p>
+          {why?.rule && <p className="mt-0.5 text-[15px] leading-relaxed text-foreground/80">{why.rule}</p>}
         </div>
-        <dl className="grid gap-3 sm:grid-cols-2">
+        <dl className="grid gap-4 sm:grid-cols-2">
           <Fact label="Services asked">{services.length ? services.join(", ") : <span className="text-muted-foreground">Not stated</span>}</Fact>
           <Fact label="Lead source">{source || <span className="text-muted-foreground">Unknown</span>}{form?.referrer ? ` (${form.referrer})` : ""}</Fact>
           <Fact label="Timeline">{timeline || <span className="text-muted-foreground">Not stated</span>}</Fact>
           <Fact label="Last contact">{lastContactLabel(lastContactAt).replace(/^Last contact: /, "")}</Fact>
         </dl>
         <Fact label="Say this first">
-          {opener ? <span className="italic">"{opener}"</span> : <span className="text-muted-foreground">No opening line yet. It appears after research.</span>}
+          {opener ? <span className="block border-l-2 border-primary/40 pl-3">"{opener}"</span> : <span className="text-muted-foreground">No opening line yet. It appears after research.</span>}
         </Fact>
         <Fact label="Ask for">
           {dms.length
