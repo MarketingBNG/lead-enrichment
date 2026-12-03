@@ -601,11 +601,12 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     },
 
     async leadPicklists() {
-      // GET /settings/fields?module=Leads (read). Picklist values in Zoho's own order.
+      // GET /settings/fields?module=Leads (read). Picklist values in Zoho's own order. Records (and COQL filters) carry the
+      // display_value: in this org many actual_values are old defaults ("Advertisement" shows as "Call", "Not Connected" as "Not Reachable").
       const res = await http.request<{ fields?: { api_name?: string; pick_list_values?: { display_value?: string; actual_value?: string }[] }[] }>({ method: "GET", path: "/settings/fields", query: { module: M.lead } });
       const values = (api: string | undefined) => {
         const f = (res?.fields ?? []).find((x) => x.api_name === api);
-        return [...new Set((f?.pick_list_values ?? []).map((p) => String(p.actual_value ?? p.display_value ?? "").trim()).filter((v) => v && v !== "-None-"))];
+        return [...new Set((f?.pick_list_values ?? []).map((p) => String(p.display_value ?? p.actual_value ?? "").trim()).filter((v) => v && v !== "-None-"))];
       };
       return { statuses: values(lf.status), sources: values(lf.leadSource) };
     },

@@ -8,6 +8,7 @@
 import type { Deps } from "../deps.js";
 import type { ApolloPort, ListedLead } from "../ports/index.js";
 import type { Lead } from "../schemas/canonical.js";
+import { loadFreeFacts, withFreeFacts } from "../services/free-facts.js";
 
 const TITLE_AT = /\s(?:at|@)\s+([A-Za-z0-9][\w&.,'()\- ]{1,60}?)\s*$/i;
 const NOT_A_COMPANY = /^(home|work|present|self|freelance|self[\s-]*employed|n\/?a|none)$/i;
@@ -23,6 +24,8 @@ type AnyLead = Lead | ListedLead;
 interface Found { company?: string; domain?: string; title?: string; source: "title" | "linkedin" }
 
 export async function withInferredCompany<T extends AnyLead>(deps: Pick<Deps, "stores" | "log"> & { apollo?: Partial<ApolloPort> }, lead: T): Promise<T> {
+  // Free Apollo / Clay facts loaded from outside fill a blank title or company first (Zoho values always win).
+  lead = withFreeFacts(lead, (await loadFreeFacts(deps).catch(() => ({} as Record<string, never>)))[lead.id]);
   if (lead.company?.trim() || lead.domain?.trim()) return lead;
   const fromTitle = companyFromTitle(lead.title);
   if (fromTitle) return { ...lead, company: fromTitle };

@@ -622,6 +622,14 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
+      {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
+        <p className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Found by free search: </span>
+          {[lead.freeFacts.title ? `${lead.freeFacts.title}${lead.freeFacts.org ? ` at ${lead.freeFacts.org}` : ""} (Apollo)` : lead.freeFacts.org ? `${lead.freeFacts.org} (Apollo)` : "",
+            lead.freeFacts.seniorPeople ? `${lead.freeFacts.seniorPeople} senior people at the company in Apollo` : "",
+            lead.freeFacts.clay ? `${lead.freeFacts.clay.name}${lead.freeFacts.clay.size ? `, ${lead.freeFacts.clay.size} staff` : ""}${lead.freeFacts.clay.country ? `, ${lead.freeFacts.clay.country}` : ""} (Clay)` : ""].filter(Boolean).join(" · ")}
+        </p>
+      )}
       <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />

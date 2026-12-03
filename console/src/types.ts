@@ -220,6 +220,8 @@ export type EnrichmentStatus = "none" | "requested" | "done" | "not_found" | "fa
 export interface LeadRow {
   /** Job title (enrichment first, else Zoho) classified by the gate title rules. */
   titleRole?: { title: string; dm: DmClass } | null;
+  /** Free Apollo / Clay search facts (no credits): the person's title and employer, Clay's company record. */
+  freeFacts?: { title?: string; org?: string; seniorPeople?: number; clay?: { name: string; size?: string | null; country?: string | null; industry?: string | null; linkedin?: string | null }; at: string } | null;
   id: string;
   company: string;
   firstName?: string;

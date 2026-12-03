@@ -2,6 +2,7 @@
  * GET /api/overview: the home dashboard. This month's research funnel, why leads were held, spend vs budget,
  * fact-check accuracy and the best leads ready for sales. Read-only; Zoho is only read for the ready list's names.
  */
+import { saveFreeFacts } from "../../services/free-facts.js";
 import type { FastifyInstance } from "fastify";
 import type { LlmUsage } from "../../ports/index.js";
 import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.js";
@@ -150,6 +151,20 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
     const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true });
     return { checked: r.checked, nowPass: r.nowPass.length };
+  });
+  // Free Apollo / Clay search facts for leads the app has not researched (title, employer, senior people, Clay company).
+  // They fill blank Zoho fields in memory for tiering and for later research. No credits, no AI, Zoho untouched.
+  api.post<{ Body: { items?: { zohoLeadId?: string; title?: string; org?: string; seniorPeople?: number; clay?: { name?: string; size?: string | null; country?: string | null; industry?: string | null; linkedin?: string | null } }[] } | undefined }>("/research/free-facts", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const str = (v: unknown, max = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+    const items = (req.body?.items ?? []).slice(0, 10_000).flatMap((it) => {
+      const id = str(it.zohoLeadId, 40); if (!id) return [];
+      const title = str(it.title), org = str(it.org), cn = str(it.clay?.name);
+      if (!title && !org && !cn) return [];
+      return [{ id, ...(title ? { title } : {}), ...(org ? { org } : {}), ...(typeof it.seniorPeople === "number" && it.seniorPeople > 0 ? { seniorPeople: Math.min(it.seniorPeople, 999) } : {}),
+        ...(cn ? { clay: { name: cn, size: str(it.clay?.size, 40) ?? null, country: str(it.clay?.country, 80) ?? null, industry: str(it.clay?.industry, 120) ?? null, linkedin: str(it.clay?.linkedin, 300) ?? null } } : {}) }];
+    });
+    return { stored: await saveFreeFacts(deps, items, deps.clock.now().toISOString()) };
   });
   // Company matches from Clay's FREE company search (looked up outside the app, no credits): stored on the lead's latest
   // research so the gate can use them ("company not found" is dropped when Clay lists the same company). Re-check held leads after.

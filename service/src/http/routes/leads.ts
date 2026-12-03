@@ -29,6 +29,7 @@ import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type Research
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, triage } from "../../core/gate.js";
 import type { AppConfig } from "../../config/schema.js";
+import { freeFactsNote, loadFreeFacts, withFreeFacts, type FreeFacts } from "../../services/free-facts.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
 import { ACTION_STATUSES, needsAction } from "../../core/needs-action.js";
@@ -64,16 +65,19 @@ const lastDone = (h: EnrichmentRecord[]) => h.find(hasContact);
 /** The row that decides the lead's state: the newest finished one. A re-research that is running or failed does not hide it. */
 export const effectiveRow = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
 /** Never-researched lead: the same free form-only tier the gate would give (no AI, nothing stored), so every lead shows A/B/C. */
-function formOnlyTier(lead: ListedLead | undefined, cfg: AppConfig | undefined) {
-  if (!lead || !cfg) return null;
+function formOnlyTier(lead0: ListedLead | undefined, cfg: AppConfig | undefined, facts?: FreeFacts) {
+  if (!lead0 || !cfg) return null;
   try {
+    // Apollo's / Clay's free facts fill a blank title or company, so a founder with an empty Zoho title is not tiered as "unknown".
+    const lead = withFreeFacts(lead0, facts);
     const g = decideGate({ lead, tier0: triage(lead, cfg), cfg, now: new Date() });
-    return g.priority ? { priority: g.priority, tierReason: `Form-only tier (not researched yet)${g.tierReason ? `: ${g.tierReason}` : ""}` } : null;
+    const note = freeFactsNote(facts);
+    return g.priority ? { priority: g.priority, tierReason: `Form-only tier (not researched yet)${g.tierReason ? `: ${g.tierReason}` : ""}${note ? ` · ${note}` : ""}` } : null;
   } catch { return null; }
 }
-function researchSummary(rows: ResearchRecord[] = [], company?: string | null, lead?: ListedLead, cfg?: AppConfig) {
+function researchSummary(rows: ResearchRecord[] = [], company?: string | null, lead?: ListedLead, cfg?: AppConfig, facts?: FreeFacts) {
   const r = effectiveRow(rows);
-  const guess = r ? null : formOnlyTier(lead, cfg);
+  const guess = r ? null : formOnlyTier(lead, cfg, facts);
   const latest = rows[0];
   const done = rows.find((x) => x.status === "done");
   const d = done?.data;
@@ -377,6 +381,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     /** slim (counting / scanning many leads): research and enrichment rows without their payloads; the form is parsed only when a filter needs it. */
     async function decorate(leads: ListedLead[], withCalls = !!q.followup, slim = false) {
       const ids = leads.map((l) => l.id);
+      const freeFacts = await loadFreeFacts(deps);
       const [hist, rhist, calls] = await Promise.all([
         deps.stores.enrichment.forLeads(ids, slim ? { slim: true } : undefined), deps.stores.research.forLeads(ids, slim ? { slim: true } : undefined),
         withCalls ? callTimes(ids) : Promise.resolve({} as Record<string, string[]>)]);
@@ -402,8 +407,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
           ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
-          research: researchSummary(rhist[l.id], (l as { company?: string }).company, l, deps.config),
-          titleRole: titleRole(l.title),
+          research: researchSummary(rhist[l.id], (l as { company?: string }).company, l, deps.config, freeFacts[l.id]),
+          titleRole: titleRole(l.title?.trim() ? l.title : freeFacts[l.id]?.title),
+          /** Apollo / Clay free-search facts for this lead (title, employer, Clay company), when known. */
+          freeFacts: freeFacts[l.id] ?? null,
           form: slim && !needForm ? NO_FORM : parseLeadForm(l),
           referralPartner: slim ? false : isReferralPartner(l),
           offService,
@@ -641,7 +648,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     })();
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config), titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
