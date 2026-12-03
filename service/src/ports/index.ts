@@ -77,6 +77,8 @@ export interface ListLeadsOptions {
   excludeConverted?: boolean;
   /** Only converted leads. Zoho COQL hides converted leads unless Converted__s is in the where clause, so the lead mirror asks for them separately. */
   onlyConverted?: boolean;
+  /** Exact raw Zoho Lead_Source value ("-" = leads with no source). */
+  leadSource?: string;
   ownerId?: string;
   /** Only these lead ids (at most 50). */
   ids?: string[];
@@ -130,6 +132,8 @@ export interface CrmPort {
   tasksModifiedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }>;
   /** Read-only: earliest due date (yyyy-MM-dd; "0000-00-00" = no date) of open Tasks per linked record; all open tasks when ids are omitted. */
   openTaskDueDates?(recordIds?: string[]): Promise<Record<string, string>>;
+  /** Read-only: every value of the Zoho Lead Status and Lead Source picklists, in Zoho's order (without "-None-"). */
+  leadPicklists?(): Promise<{ statuses: string[]; sources: string[] }>;
   /** Read-only: Deal snapshots by id (at most 50 ids per call). */
   dealsByIds?(ids: string[]): Promise<DealSnapshot[]>;
   /** Read-only: Deals modified strictly after `afterIso`, oldest change first, one page (offset cursor). */

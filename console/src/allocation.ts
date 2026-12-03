@@ -4,9 +4,9 @@ import { request } from "./api";
 export type Tier = "A" | "B" | "C";
 export type RepStatus = "active" | "leave" | "meeting";
 export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
-export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number> }
-export interface AllocRow { id: string; label: string; tiers: Tier[]; types: string[]; reps: string[]; firstCallMin: number; reassignMin: number; roundRobin?: boolean }
-export interface AllocConfig { version: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number> }
+export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number>; /** Most new leads a day; 4.5 = at most 5. */ dailyCap?: number }
+export interface AllocRow { id: string; label: string; tiers: Tier[]; types: string[]; reps: string[]; firstCallMin: number; reassignMin: number; roundRobin?: boolean; fewestThisMonth?: boolean; overflow?: string[] }
+export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number> }
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }
 export interface Assignment {
   leadId: string; leadName?: string; company?: string; tier: Tier; tierReason?: string; formOnly?: boolean; leadType: string; rowId: string | null; rep: string | null;

@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { allocateLead, allocationSweep, loadAll, loadConfig, saveConfig, startCall } from "../../src/services/allocation.js";
 import { MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { addWorkMinutes, defaultAllocConfig, normalizeDialNumber, slaAction, timers, workMinutesBetween, type Assignment } from "../../src/core/allocation.js";
+import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
 // 2026-11-24 is a Tuesday; 05:00Z = 10:30 IST (inside the default Mon-Sat 10:00-19:00 IST).
 const setup = async (now = "2026-11-24T05:00:00.000Z") => {
   const t = makeTestDeps({ now });
   t.crm.addLead({ id: "L1", firstName: "Asha", lastName: "Rao", company: "Acme", leadSource: "Calendly", phone: "+919800000000", email: "a@acme.com" });
-  const c = await loadConfig(t.deps); c.enabled = true; await saveConfig(t.deps, c);
+  const c = { ...previousAllocConfig(), enabled: true }; await saveConfig(t.deps, c);
   return t;
 };
 const gates = (t: Awaited<ReturnType<typeof setup>>, g: Record<string, { outcome: string; priority?: string } | undefined>, fresh: string[] = []) => {
@@ -140,7 +141,7 @@ describe("#6 a lead that left Ready and came back keeps its row", () => {
 
 describe("#19 SLA clock runs only in working hours (Mon-Sat 10:00-19:00 IST)", () => {
   it("timers(): default config is Mon-Sat 10-19", () => {
-    expect(defaultAllocConfig().workHours).toEqual({ days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 });
+    expect(previousAllocConfig().workHours).toEqual({ days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 });
   });
   it("a Tier A lead at 23:00 IST Saturday starts at Monday 10:00 IST and is not reassigned overnight or on Sunday", async () => {
     const t = await setup("2026-11-28T17:30:00.000Z"); // Sat 23:00 IST
@@ -168,18 +169,18 @@ describe("#19 SLA clock runs only in working hours (Mon-Sat 10:00-19:00 IST)", (
   });
   it("Tier C (same day) due at 19:00 IST in hours, next working day when assigned in the last hour or on Sunday", () => {
     const h = { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 };
-    const c = defaultAllocConfig().rows.find((r) => r.id === "c_all")!;
+    const c = previousAllocConfig().rows.find((r) => r.id === "c_all")!;
     expect(timers(c, new Date("2026-11-24T05:00:00Z"), h).slaDueAt).toBe("2026-11-24T13:30:00.000Z"); // Tue 19:00 IST
     expect(timers(c, new Date("2026-11-24T12:45:00Z"), h).slaDueAt).toBe("2026-11-25T13:30:00.000Z"); // Tue 18:15 IST -> Wed 19:00
     expect(timers(c, new Date("2026-11-29T06:00:00Z"), h).slaDueAt).toBe("2026-11-30T13:30:00.000Z"); // Sunday -> Mon 19:00
   });
   it("without working hours the timers are wall-clock (old behaviour)", () => {
-    const row = defaultAllocConfig().rows[0]!;
+    const row = previousAllocConfig().rows[0]!;
     expect(timers(row, new Date("2026-11-28T17:30:00Z")).reassignAt).toBe("2026-11-28T18:00:00.000Z");
   });
   it("slaAction warn fractions use working minutes", () => {
     const h = { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 };
-    const row = defaultAllocConfig().rows[0]!;
+    const row = previousAllocConfig().rows[0]!;
     const tm = timers(row, new Date("2026-11-28T17:30:00Z"), h);
     const a = { assignedAt: "2026-11-28T17:30:00.000Z", ...tm, rep: "sadhana", missedBy: [], warned: {}, calls: [], log: [] } as unknown as Assignment;
     expect(slaAction(a, new Date("2026-11-29T05:00:00Z"), h)).toBe("none"); // Sunday midday

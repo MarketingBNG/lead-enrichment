@@ -13,6 +13,7 @@ function matches(lead: ListedLead, c: MirrorColumns, o: LeadMirrorQuery, s: stri
     && (!o.includeStatuses?.length || c.status === null || o.includeStatuses.includes(c.status))
     && (!o.excludeConverted || !c.converted)
     && (!o.onlyConverted || c.converted)
+    && (!o.leadSource || (o.leadSource === "-" ? !lead.leadSource : lead.leadSource === o.leadSource))
     && (!o.ownerId || c.ownerId === o.ownerId)
     && (!o.ids || o.ids.includes(c.id))
     && (!o.dealIds || (typeof lead.dealId === "string" && o.dealIds.includes(lead.dealId)))

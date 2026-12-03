@@ -1,30 +1,45 @@
 import { describe, expect, it } from "vitest";
 import { defaultAllocConfig, leadTypeOf, pickRep, rowFor, slaAction, speedReport, timers, type Assignment } from "../../src/core/allocation.js";
 import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, saveConfig, setOutcome, startCall } from "../../src/services/allocation.js";
+import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
 describe("allocation rules", () => {
-  it("lead type: direct enquiry, Canada, US tax, channels", () => {
-    expect(leadTypeOf({ tier: "A", source: "Calendly", services: [], text: "" })).toBe("direct");
-    expect(leadTypeOf({ tier: "A", source: "Meta", services: ["canada"], text: "" })).toBe("canada");
-    expect(leadTypeOf({ tier: "B", source: "Meta", services: ["tax_accounting"], text: "need ITIN" })).toBe("us_tax");
-    expect(leadTypeOf({ tier: "B", source: "LinkedIn", services: [], text: "" })).toBe("linkedin");
+  it("lead type from the Zoho Lead Source (revised plan)", () => {
+    const t = (source: string | undefined, services: string[] = []) => leadTypeOf({ tier: "B", source, services, text: "" });
+    expect(t("Calendly")).toBe("direct");
+    expect(t("Ref by AA")).toBe("direct");
+    expect(t("Reference")).toBe("direct");
+    expect(t("Meta", ["canada"])).toBe("canada");
+    expect(t("Canada Meta Ads")).toBe("canada");
+    expect(t("ig")).toBe("meta");
+    expect(t("fb")).toBe("meta");
+    expect(t("Meta - Landing Page")).toBe("meta");
+    expect(t("WhatsApp - USAINDIACFO-+917232075551")).toBe("meta");
+    expect(t(undefined)).toBe("form"); // no source: the Meta row
+    expect(t("Incorporation LinkdIn")).toBe("linkedin");
+    expect(t("LinkedIn")).toBe("linkedin");
+    expect(t("Google Landing Page")).toBe("google");
+    expect(t("Incorporation Google Ads")).toBe("google");
+    expect(t("Landing Page")).toBe("website");
+    expect(t("USAIndiaCFO Site")).toBe("website");
+    expect(t("Smartlead")).toBe("other");
   });
   it("Tier A direct goes to Sadhana; in a meeting it goes to Nafis Sir with the reason logged", () => {
-    const cfg = defaultAllocConfig();
+    const cfg = previousAllocConfig();
     const row = rowFor(cfg, "A", "direct")!;
     expect(pickRep(cfg, row, "A", {}).rep).toBe("sadhana");
     cfg.reps.find((r) => r.key === "sadhana")!.status = "meeting";
     expect(pickRep(cfg, row, "A", {})).toMatchObject({ rep: "nafis", skipped: [{ rep: "sadhana", why: "meeting" }] });
   });
   it("skips reps at their limit; everyone skipped means manager queue (never outside the row)", () => {
-    const cfg = defaultAllocConfig();
+    const cfg = previousAllocConfig();
     const row = rowFor(cfg, "A", "direct")!;
     const full = Object.fromEntries(row.reps.map((k) => [k, { A: 15, B: 0, C: 0 }]));
     expect(pickRep(cfg, row, "A", full).rep).toBeNull();
   });
   it("Tier C takes equal turns", () => {
-    const cfg = defaultAllocConfig();
+    const cfg = previousAllocConfig();
     const row = rowFor(cfg, "C", "other")!;
     const a = pickRep(cfg, row, "C", {}); cfg.cursor[row.id] = a.cursor!;
     const b = pickRep(cfg, row, "C", {});
@@ -32,7 +47,7 @@ describe("allocation rules", () => {
   });
   it("SLA: warn rep at 50%, manager at 80%, reassign at the reassign time", () => {
     const now = new Date("2026-11-24T05:00:00Z");
-    const row = rowFor(defaultAllocConfig(), "A", "direct")!;
+    const row = rowFor(previousAllocConfig(), "A", "direct")!;
     const a = { rep: "sadhana", assignedAt: now.toISOString(), ...timers(row, now), warned: {}, missedBy: [], log: [], calls: [] } as unknown as Assignment;
     expect(slaAction(a, new Date(now.getTime() + 10 * 60_000))).toBe("none");
     expect(slaAction(a, new Date(now.getTime() + 16 * 60_000))).toBe("warn_rep");
@@ -48,7 +63,7 @@ describe("allocation service", () => {
     t.crm.addLead({ id: "L1", firstName: "Asha", lastName: "Rao", company: "Acme", leadSource: "Calendly", phone: "+919800000000", email: "a@acme.com" });
     return t;
   };
-  const on = async (t: ReturnType<typeof makeTestDeps>) => { const c = await loadConfig(t.deps); c.enabled = true; await saveConfig(t.deps, c); };
+  const on = async (t: ReturnType<typeof makeTestDeps>) => { const c = { ...previousAllocConfig(), enabled: true }; await saveConfig(t.deps, c); };
   it("assigns, reassigns on a miss at 30 min with the miss logged, then the call stops the timer", async () => {
     const t = setup(); await on(t);
     const a = await allocateLead(t.deps, "L1", { priority: "P1", tierReason: "Tier A: direct enquiry" });

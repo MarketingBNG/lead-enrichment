@@ -600,6 +600,16 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return out;
     },
 
+    async leadPicklists() {
+      // GET /settings/fields?module=Leads (read). Picklist values in Zoho's own order.
+      const res = await http.request<{ fields?: { api_name?: string; pick_list_values?: { display_value?: string; actual_value?: string }[] }[] }>({ method: "GET", path: "/settings/fields", query: { module: M.lead } });
+      const values = (api: string | undefined) => {
+        const f = (res?.fields ?? []).find((x) => x.api_name === api);
+        return [...new Set((f?.pick_list_values ?? []).map((p) => String(p.actual_value ?? p.display_value ?? "").trim()).filter((v) => v && v !== "-None-"))];
+      };
+      return { statuses: values(lf.status), sources: values(lf.leadSource) };
+    },
+
     async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
       const want = [...new Set(ids.filter((x) => /^\d+$/.test(x)))].slice(0, 50);
       if (!want.length) return [];
@@ -692,6 +702,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
         if (!lf.converted) return { items: [], nextCursor: null };
         where.push(`${lf.converted} = true`);
       }
+      if (o.leadSource && lf.leadSource) where.push(o.leadSource === "-" ? `${lf.leadSource} is null` : `${lf.leadSource} = ${coqlStr(o.leadSource)}`);
       if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
       if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");
       if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);

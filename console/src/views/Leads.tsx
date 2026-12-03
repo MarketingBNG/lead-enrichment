@@ -690,7 +690,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 }
 
 type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "longwait";
 const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["longwait", "Longest wait first"]];
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
@@ -868,6 +868,8 @@ export function LeadsPage({ me }: { me: Me }) {
   const noDates = !urlFrom && !urlTo && (query.get("range") === "all" || (!autoPick && (initialGate === "action" || initialGate === "stale")));
   const [range, setRange] = useState<Range>(urlFrom || urlTo ? "custom" : noDates ? "all" : "month");
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
+  // Every Zoho status and Lead Source; the three working statuses stay first-class if the list cannot be read.
+  const zohoOptions = useAsync(() => api.leadOptions().catch(() => ({ statuses: [] as string[], sources: [] as string[] })), []);
   const [search, setSearch] = useState("");
   const [applied, setApplied] = useState<Filters>(() => ({
     ...(initialGate ? { gate: initialGate } : {}),
@@ -973,6 +975,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
+    ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, clear: () => set(without("zsource")) }] : []),
     ...(applied.status ? [{ key: "status", label: `Status: ${ZOHO_STATUS[applied.status]?.label ?? applied.status}`, clear: () => set(without("status")) }] : []),
     ...(applied.open ? [{ key: "open", label: "Open leads only", clear: () => set(without("open")) }] : []),
   ];
@@ -980,7 +983,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [draft, setDraft] = useState<Filters>({});
-  const SHEET_KEYS = ["from", "to", "tier", "service", "source", "owner", "status", "enriched", "followup"] as const;
+  const SHEET_KEYS = ["from", "to", "tier", "service", "source", "zsource", "owner", "status", "enriched", "followup"] as const;
   const filterChips = active.filter((a) => a.key !== "search");
   const openSheet = () => { setDraft({ ...applied }); setCustomOpen(false); setSheetOpen(true); };
   const applySheet = () => {
@@ -995,6 +998,13 @@ export function LeadsPage({ me }: { me: Me }) {
     setRange("all"); set(next); setSheetOpen(false);
   };
   const ownerOptions: Array<[string, string]> = [...(owners.data ?? []).map((o) => [o.id, o.name] as [string, string]), ...(applied.owner && !owners.data?.some((o) => o.id === applied.owner) ? [[applied.owner, ownerName(applied.owner)] as [string, string]] : [])];
+  const BASE_STATUSES: Array<[string, string]> = [["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]];
+  const zStatuses = zohoOptions.data?.statuses ?? [];
+  const statusOptions: Array<[string, string]> = [...BASE_STATUSES, ...zStatuses.filter((s) => !BASE_STATUSES.some(([k]) => k === s)).map((s) => [s, ZOHO_STATUS[s]?.label ?? s] as [string, string]),
+    ...(applied.status && applied.status !== "" && !zStatuses.includes(applied.status) && !BASE_STATUSES.some(([k]) => k === applied.status) ? [[applied.status, applied.status] as [string, string]] : [])];
+  const zSources = zohoOptions.data?.sources ?? [];
+  const zsourceOptions: Array<[string, string]> = [["-", "No source"], ...zSources.map((s) => [s, s] as [string, string]),
+    ...(applied.zsource && applied.zsource !== "-" && !zSources.includes(applied.zsource) ? [[applied.zsource, applied.zsource] as [string, string]] : [])];
   const showOwner = me.role !== "salesperson" && ((owners.data?.length ?? 0) > 0 || !!applied.owner);
   const datePresets = (["today", "yesterday", "7d", "30d", "month", "lastmonth"] as Range[]).map((r) => ({ key: r, label: RANGE_LABEL[r], ...(rangeDates(r) as { from: string; to: string }) }));
   const sortEl = (
@@ -1119,12 +1129,13 @@ export function LeadsPage({ me }: { me: Me }) {
         <div className="contents max-sm:hidden">
         {(() => {
           // Linear / Notion style: "+ Filter" opens a menu (filter, then value); each active filter is a chip you can change or remove.
-          type Spec = { key: "status" | "tier" | "service" | "source" | "owner"; label: string; options: Array<[string, string]> };
+          type Spec = { key: "status" | "tier" | "service" | "source" | "zsource" | "owner"; label: string; options: Array<[string, string]> };
           const specs: Spec[] = [
-            { key: "status", label: "Status", options: [["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]] },
+            { key: "status", label: "Status", options: statusOptions },
             { key: "tier", label: "Tier", options: [["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]] },
             { key: "service", label: "Service", options: Object.entries(SERVICE_LABEL) },
             { key: "source", label: "Source", options: Object.entries(SOURCE_LABEL) },
+            { key: "zsource", label: "Zoho source", options: zsourceOptions },
             ...(showOwner ? [{ key: "owner" as const, label: "Owner", options: ownerOptions }] : []),
           ];
           const pick = (k: Spec["key"], v?: string) => set({ ...applied, [k]: v } as Filters);
@@ -1238,10 +1249,11 @@ export function LeadsPage({ me }: { me: Me }) {
                 </FilterSection>
               );
             })()}
-            <FilterSection title="Zoho status"><ChipChoice value={draft.status} options={[["Untouched Lead", "Untouched"], ["Not Reachable", "CNR"], ["Follow-up", "Follow-up"]]} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} /></FilterSection>
+            <FilterSection title="Zoho status"><PillSelect block label="Any status" value={draft.status} options={statusOptions} onChange={(v) => setDraft((d) => ({ ...d, status: v }))} /></FilterSection>
             <FilterSection title="Tier"><ChipChoice value={draft.tier} options={[["A", "Tier A"], ["B", "Tier B"], ["C", "Tier C"]]} onChange={(v) => setDraft((d) => ({ ...d, tier: v as "A" | "B" | "C" | undefined }))} /></FilterSection>
             <FilterSection title="Service"><ChipChoice value={draft.service} options={Object.entries(SERVICE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, service: v }))} /></FilterSection>
             <FilterSection title="Source"><ChipChoice value={draft.source} options={Object.entries(SOURCE_LABEL)} onChange={(v) => setDraft((d) => ({ ...d, source: v }))} /></FilterSection>
+            <FilterSection title="Zoho source"><PillSelect block label="Any Zoho source" value={draft.zsource} options={zsourceOptions} onChange={(v) => setDraft((d) => ({ ...d, zsource: v }))} /></FilterSection>
             {showOwner && <FilterSection title="Owner"><PillSelect block label="Any owner" value={draft.owner} options={ownerOptions} onChange={(v) => setDraft((d) => ({ ...d, owner: v }))} /></FilterSection>}
             <FilterSection title="Only show">
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"><span>Leads with a phone or email</span>
@@ -1260,7 +1272,7 @@ export function LeadsPage({ me }: { me: Me }) {
       <ErrorBox error={leads.error ?? usage.error} onRetry={reloadAll} />
       {autoPick || (leads.loading && (!leads.data || items.length === 0)) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
         <Empty>
-          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.
+          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.zsource || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.
           {otherTab && (
             <div className="mt-3">
               <Button type="button" variant="outline" className="h-11" onClick={() => goTab(otherTab.key)}>

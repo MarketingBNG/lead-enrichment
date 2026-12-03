@@ -43,6 +43,7 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       if (o.includeStatuses?.length) where.push(`(status IS NULL OR status = ANY(${list(o.includeStatuses)}))`);
       if (o.excludeConverted) where.push("converted = false");
       if (o.onlyConverted) where.push("converted = true");
+      if (o.leadSource) where.push(o.leadSource === "-" ? "coalesce(data->>'leadSource', '') = ''" : `data->>'leadSource' = ${p(o.leadSource)}`);
       if (o.ownerId) where.push(`owner_id = ${p(o.ownerId)}`);
       if (o.dealIds) where.push(`data->>'dealId' = ANY(${list(o.dealIds)})`);
       if (o.ids) where.push(`id = ANY(${list(o.ids)})`);

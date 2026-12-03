@@ -137,6 +137,22 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   };
   // Owner filter = the app's own sales team: people in Users with the salesperson or manager role (not removed), matched
   // to their Zoho user by email. Without a role store (dev/tests) it falls back to the Zoho business development team.
+  /**
+   * Every Zoho Lead Status and Lead Source (the Zoho picklists, read once an hour), plus any status found on copied leads that is
+   * not in the picklist any more, so the Leads filters can offer all of them.
+   */
+  let picklists: { at: number; data: { statuses: string[]; sources: string[] } } | null = null;
+  api.get("/leads/options", async () => {
+    const now = Date.now();
+    if (!picklists || now - picklists.at > 3_600_000) {
+      const fromZoho = await deps.crm.leadPicklists?.().catch(() => null) ?? null;
+      if (fromZoho || !picklists) picklists = { at: fromZoho ? now : now - 3_000_000, data: fromZoho ?? { statuses: [], sources: [] } };
+    }
+    const seen = (await deps.stores.leadMirror?.statusOwnerCounts().catch(() => []) ?? []).map((r) => r.status).filter((s): s is string => !!s);
+    const statuses = [...picklists.data.statuses, ...[...new Set(seen)].filter((s) => !picklists!.data.statuses.includes(s)).sort()];
+    return { statuses, sources: picklists.data.sources };
+  });
+
   api.get("/leads/owners", async (req) => {
     const { map, bd } = await loadOwners();
     // Managers and admins see every lead, so they can filter by every Zoho owner who has leads (named from the Zoho users list).
@@ -221,7 +237,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return { action, total: ids.length, counts, results };
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: string; open?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: string; open?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -237,6 +253,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const base = {
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
       ...(q.status ? { status: String(q.status) } : {}),
+      ...(q.zsource ? { leadSource: String(q.zsource).slice(0, 200) } : {}),
       ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
       ...(from ? { createdAfter: from } : {}),
       ...(to ? { createdBefore: to } : {}),
@@ -279,6 +296,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const created = l.createdAt ? Date.parse(l.createdAt) : NaN;
         return (!o.ids || o.ids.includes(l.id))
           && (!o.status || st === o.status)
+          && (!o.leadSource || (o.leadSource === "-" ? !l.leadSource : l.leadSource === o.leadSource))
           && (!o.excludeStatuses?.length || st === null || !o.excludeStatuses.includes(st))
           && (!o.excludeConverted || !l.converted)
           && (!o.createdAfter || created > Date.parse(o.createdAfter))

@@ -118,15 +118,17 @@ export const api = {
   todaySnoozes: () => request<{ snoozed: Record<string, string> }>("GET", "/sapi/today/snoozes"),
   snoozeLead: (id: string) => request<{ leadId: string; until: string }>("POST", `/sapi/leads/${enc(id)}/snooze`, {}),
   unsnoozeLead: (id: string) => request<{ leadId: string; until: null }>("DELETE", `/sapi/leads/${enc(id)}/snooze`),
+  /** Every Zoho Lead Status and Lead Source (for the Leads filters). */
+  leadOptions: () => request<{ statuses: string[]; sources: string[] }>("GET", "/sapi/leads/options"),
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
     return request<LeadPage>("GET", `/sapi/leads${s ? `?${s}` : ""}`);
   },
   /** Per-tab counts for the same filters as listLeads (gate and cursor ignored). capped = more than 10,000 leads matched. */
-  leadCounts: (q: { search?: string; status?: string; open?: "1"; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; followup?: "due" } = {}) => {
+  leadCounts: (q: { search?: string; status?: string; open?: "1"; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due" } = {}) => {
     const p = new URLSearchParams({ counts: "1" });
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     return request<{ counts: Record<"action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "all", number>; capped: boolean }>("GET", `/sapi/leads?${p.toString()}`);

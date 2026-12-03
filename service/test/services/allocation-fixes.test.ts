@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { allocateLead, allocationSweep, loadAll, loadConfig, recordDialerCall, saveConfig, setOutcome, startCall, syncZohoOwner } from "../../src/services/allocation.js";
 import { setRemoved } from "../../src/http/auth.js";
+import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
 const setup = async () => {
   const t = makeTestDeps({ now: "2026-11-24T05:00:00.000Z" });
   t.crm.addLead({ id: "L1", firstName: "Asha", lastName: "Rao", company: "Acme", leadSource: "Calendly", phone: "+919800000000", email: "a@acme.com" });
-  const c = await loadConfig(t.deps); c.enabled = true; await saveConfig(t.deps, c);
+  const c = { ...previousAllocConfig(), enabled: true }; await saveConfig(t.deps, c);
   return t;
 };
 /** Make the sweep see these gates for the given leads (the research store is not what is under test). */

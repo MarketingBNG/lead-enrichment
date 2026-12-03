@@ -5,7 +5,7 @@
  */
 
 export type Tier = "A" | "B" | "C";
-export type LeadType = "direct" | "form" | "canada" | "us_tax" | "meta" | "linkedin" | "website" | "other";
+export type LeadType = "direct" | "form" | "canada" | "us_tax" | "meta" | "linkedin" | "google" | "website" | "other";
 export type RepStatus = "active" | "leave" | "meeting";
 export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
 
@@ -18,6 +18,8 @@ export interface Rep {
   status: RepStatus;
   /** Max open (not yet called) leads per tier; 0 = no limit. */
   limits: Record<Tier, number>;
+  /** Most new leads a day (India day); unset or 0 = no daily cap. 4.5 = blocked once 4.5 are reached, so at most 5 a day. */
+  dailyCap?: number;
 }
 export interface AllocRow {
   id: string;
@@ -30,12 +32,22 @@ export interface AllocRow {
   reassignMin: number;
   /** Equal turns among the reps (Tier C) instead of first-in-row. */
   roundRobin?: boolean;
+  /** The next lead goes to whoever in the row has the fewest leads this month (India month); ties by row order. */
+  fewestThisMonth?: boolean;
+  /** With fewestThisMonth: when the rep due next is at their daily cap, the lead goes to the fewest-this-month rep of this list instead. */
+  overflow?: string[];
 }
+/** Leads assigned per rep this month and today (India time), for fewestThisMonth rows and daily caps. */
+export interface RepLoads { month: Record<string, number>; today: Record<string, number> }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }
-export interface AllocConfig { version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean; workHours?: WorkHours }
+export interface AllocConfig {
+  version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean; workHours?: WorkHours;
+  /** Allocation plan the rows come from (2 = revised plan, Dec 2026). `version` counts saves, so it cannot tell. */
+  planVersion?: number;
+}
 
-export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "unknown_rep" | "missed" }
+export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
 export interface AllocEvent {
   at: string;
   kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync" | "reopened";
@@ -81,61 +93,137 @@ export interface Assignment {
   calls: Array<{ id: string; /** The dialer's own call id, when it differs from the console id. */ dialerId?: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" }>;
 }
 
-const R = (key: string, name: string): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 } });
-/** Defaults from the brief (CFO3 conversion report, Aug–Oct 2026). Editable from Ops; stored in Sales OS. */
+const R = (key: string, name: string, dailyCap?: number): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 }, ...(dailyCap ? { dailyCap } : {}) });
+/** Config version of the revised allocation plan (CFO3 Lead Allocation revised, Dec 2026). Stored configs below it get these rows. */
+export const ALLOC_PLAN_VERSION = 2;
+const ALL_TYPES: LeadType[] = ["direct", "form", "canada", "us_tax", "meta", "linkedin", "google", "website", "other"];
+/**
+ * Defaults: the revised plan (CFO3 Lead Allocation revised, Dec 2026). Every row: the next lead goes to whoever has the fewest leads
+ * this month. Debesh, Narpat and Hemlata are capped at 4.5 a day; their overflow goes to Prateek and Ravi. A lead not called within
+ * 60 working minutes moves to the next rep. Canada leads go to Nikhil. Editable from Allocation; stored in Sales OS.
+ */
 export function defaultAllocConfig(): AllocConfig {
+  const row = (id: string, label: string, tiers: Tier[], types: LeadType[], reps: string[], firstCallMin: number, overflow?: string[]): AllocRow =>
+    ({ id, label, tiers, types, reps, firstCallMin, reassignMin: 60, fewestThisMonth: true, ...(overflow ? { overflow } : {}) });
   return {
-    version: 1, enabled: false, cursor: {}, workHours: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 }, // Mon-Sat 10:00-19:00 IST // off until a manager fills in emails and switches it on
+    version: 1, planVersion: ALLOC_PLAN_VERSION, enabled: false, cursor: {}, workHours: { days: [1, 2, 3, 4, 5, 6], startHour: 10, endHour: 19 }, // Mon-Sat 10:00-19:00 IST // off until a manager fills in emails and switches it on
     reps: [R("sadhana", "Sadhana"), R("nafis", "Nafis Sir"), R("ravi", "Ravi"), R("prateek", "Prateek"), R("hardik", "Hardik"),
-      R("kansingh", "KanSingh"), R("hemlata", "Hemlata"), R("madhu", "Madhu"), R("nikhil", "Nikhil")],
+      R("kansingh", "KanSingh"), R("hemlata", "Hemlata", 4.5), R("madhu", "Madhu"), R("nikhil", "Nikhil"),
+      R("debesh", "Debesh", 4.5), R("narpat", "Narpat", 4.5), R("amit", "Amit Sir")],
     rows: [
-      { id: "a_direct", label: "Tier A direct enquiry / big deal", tiers: ["A"], types: ["direct"], reps: ["sadhana", "nafis", "prateek", "ravi"], firstCallMin: 5, reassignMin: 30 },
-      { id: "ab_canada", label: "Canada", tiers: ["A", "B"], types: ["canada"], reps: ["ravi", "hardik"], firstCallMin: 5, reassignMin: 30 },
-      { id: "ab_ustax", label: "US tax (ITIN, 5472, FBAR, 1120)", tiers: ["A", "B"], types: ["us_tax"], reps: ["ravi", "kansingh"], firstCallMin: 5, reassignMin: 30 },
-      { id: "a_form", label: "Tier A form lead", tiers: ["A"], types: ["form", "meta", "linkedin", "website", "other"], reps: ["prateek", "madhu", "ravi", "kansingh"], firstCallMin: 5, reassignMin: 30 },
-      { id: "b_meta", label: "Tier B Meta", tiers: ["B"], types: ["meta"], reps: ["ravi", "prateek", "madhu", "kansingh"], firstCallMin: 15, reassignMin: 45 },
-      { id: "b_linkedin", label: "Tier B LinkedIn", tiers: ["B"], types: ["linkedin"], reps: ["madhu", "prateek", "hemlata"], firstCallMin: 15, reassignMin: 45 },
-      { id: "b_website", label: "Tier B website / landing page", tiers: ["B"], types: ["website", "form", "direct", "other"], reps: ["sadhana", "madhu"], firstCallMin: 15, reassignMin: 45 },
-      { id: "c_all", label: "Tier C", tiers: ["C"], types: ["direct", "form", "canada", "us_tax", "meta", "linkedin", "website", "other"], reps: ["hemlata", "hardik", "nikhil"], firstCallMin: 0, reassignMin: 0, roundRobin: true },
+      row("canada", "Canada", ["A", "B", "C"], ["canada"], ["nikhil"], 5),
+      row("a_meta", "Tier A Meta (ig, fb, WhatsApp, no source)", ["A"], ["meta", "form"], ["prateek", "ravi"], 5),
+      row("b_meta", "Tier B Meta (ig, fb, WhatsApp, no source)", ["B"], ["meta", "form"], ["prateek", "ravi", "debesh", "narpat", "hemlata", "madhu"], 15, ["prateek", "ravi"]),
+      row("c_meta", "Tier C Meta (ig, fb, WhatsApp, no source)", ["C"], ["meta", "form"], ["prateek", "ravi", "madhu", "debesh", "narpat", "hemlata"], 30, ["prateek", "ravi"]),
+      row("ab_linkedin", "Tier A/B LinkedIn", ["A", "B"], ["linkedin"], ["amit", "sadhana"], 5),
+      row("c_linkedin", "Tier C LinkedIn", ["C"], ["linkedin"], ["sadhana", "amit", "ravi"], 30),
+      row("ab_google", "Tier A/B Google Ads", ["A", "B"], ["google"], ["ravi"], 5),
+      row("c_google", "Tier C Google Ads", ["C"], ["google"], ["kansingh"], 30),
+      row("website", "Landing page / website", ["A", "B", "C"], ["website", "other", "us_tax"], ["hardik"], 15),
+      row("direct", "Calendly / referral (manual)", ["A", "B", "C"], ["direct"], ["sadhana"], 5),
     ],
   };
 }
+/** Every tier x type has its own row in the plan; ALL_TYPES is kept for callers that list them. */
+export const LEAD_TYPES = ALL_TYPES;
+
+/**
+ * A stored config from before the revised plan: takes the plan's rows, adds the new reps (Debesh, Narpat, Amit Sir) and the daily caps,
+ * and keeps everything a manager set on existing reps (email, Zoho user, status, limits) and the on/off switch and working hours.
+ * Reps no longer in any row are kept (they may still hold open leads).
+ */
+export function migrateAllocConfig(cfg: AllocConfig): { cfg: AllocConfig; changed: boolean } {
+  if ((cfg.planVersion ?? 0) >= ALLOC_PLAN_VERSION) return { cfg, changed: false };
+  const d = defaultAllocConfig();
+  const reps = cfg.reps.map((r) => {
+    const def = d.reps.find((x) => x.key === r.key);
+    return def?.dailyCap && r.dailyCap === undefined ? { ...r, dailyCap: def.dailyCap } : r;
+  });
+  for (const r of d.reps) if (!reps.some((x) => x.key === r.key)) reps.push(r);
+  return { cfg: { ...cfg, version: (cfg.version ?? 0) + 1, planVersion: ALLOC_PLAN_VERSION, reps, rows: d.rows, cursor: {} }, changed: true };
+}
 
 export interface LeadFacts { tier: Tier; source?: string; services: string[]; text: string; bigDeal?: boolean; bigCompanyLinkedin?: boolean }
-const US_TAX = /\b(itin|5472|fbar|1120|1040|us tax|irs)\b/i;
-/** Lead type from the source and form (direct enquiry beats channel; Canada and US tax are specialist rows). */
+/**
+ * Lead type from the Zoho Lead Source (revised plan, Dec 2026): Canada (service or a Canada campaign), Calendly / referral / call /
+ * email (manual), Google Ads, LinkedIn, Meta (ig, fb, WhatsApp), landing page / website; no source = "form" (Meta row); else "other".
+ */
 export function leadTypeOf(f: LeadFacts): LeadType {
-  const src = (f.source ?? "").toLowerCase();
-  if (f.services.includes("canada")) return "canada";
-  if (US_TAX.test(f.text) && !f.services.includes("incorporation")) return "us_tax";
-  if (/call|phone|calendly|e-?mail|referr/.test(src) || f.bigDeal || f.bigCompanyLinkedin) return "direct";
-  if (/meta|facebook|instagram/.test(src)) return "meta";
-  if (/linkedin/.test(src)) return "linkedin";
-  if (/website|landing|google|seo/.test(src)) return "website";
-  return src ? "other" : "form";
+  const src = (f.source ?? "").trim().toLowerCase();
+  if (f.services.includes("canada") || /canada/.test(src)) return "canada";
+  if (/calendly|referr|\bref\b|reference|partner|associate|existing client|zoho bookings|^(phone )?call$|phone call|e-?mail/.test(src)) return "direct";
+  if (/google|adwords/.test(src)) return "google";
+  // Zoho's source list spells it both ways ("Incorporation LinkdIn").
+  if (/linke?d ?in|linkdin/.test(src)) return "linkedin";
+  if (/^(ig|fb)$|\bmeta\b|facebook|instagram|whats ?app/.test(src)) return "meta";
+  if (/landing ?page|website|\bsite\b|web chat|seo/.test(src)) return "website";
+  return src && src !== "-none-" ? "other" : "form";
+}
+
+/** Leads assigned to each rep this India month and India day (an assignment counts for the rep it was last given to). */
+export function repLoads(all: Assignment[], now: Date): RepLoads {
+  const ist = (t: number) => new Date(t + 330 * 60_000).toISOString();
+  const day = ist(now.getTime()).slice(0, 10), month = day.slice(0, 7);
+  const out: RepLoads = { month: {}, today: {} };
+  for (const a of all) {
+    if (!a.rep) continue;
+    const d = ist(Date.parse(a.assignedAt)).slice(0, 10);
+    if (d.slice(0, 7) === month) out.month[a.rep] = (out.month[a.rep] ?? 0) + 1;
+    if (d === day) out.today[a.rep] = (out.today[a.rep] ?? 0) + 1;
+  }
+  return out;
 }
 
 export function rowFor(cfg: AllocConfig, tier: Tier, type: LeadType): AllocRow | null {
   return cfg.rows.find((r) => r.tiers.includes(tier) && r.types.includes(type)) ?? cfg.rows.find((r) => r.tiers.includes(tier)) ?? null;
 }
 
-/** Pick the rep: first eligible in row order (or next in equal turns), with every skipped rep and why. */
-export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Record<string, Record<Tier, number>>, exclude: string[] = []):
+/**
+ * Pick the rep, with every skipped rep and why. Rows are tried in row order, in equal turns (roundRobin), or by fewest leads this
+ * month (fewestThisMonth, needs `loads`). A rep on leave, in a meeting, at an open-lead limit or at the daily cap is skipped; a
+ * fewestThisMonth row with `overflow` gives a capped rep's lead to the fewest-this-month rep of the overflow list.
+ */
+export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Record<string, Record<Tier, number>>, exclude: string[] = [], loads?: RepLoads):
   { rep: string | null; skipped: Skip[]; cursor?: number } {
   const skipped: Skip[] = [];
   const reps = new Map(cfg.reps.map((r) => [r.key, r]));
+  const why = (key: string): Skip["why"] | null => {
+    const r = reps.get(key);
+    if (!r) return "unknown_rep";
+    if (exclude.includes(key)) return "missed";
+    if (r.status === "leave") return "leave";
+    if (r.status === "meeting") return "meeting";
+    const lim = r.limits[tier] ?? 0;
+    if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
+    if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= r.dailyCap!) return "at_daily_cap";
+    return null;
+  };
+  if (row.fewestThisMonth && loads) {
+    const byFewest = (keys: string[]) => keys.map((k, i) => ({ k, i })).sort((x, y) => (loads.month[x.k] ?? 0) - (loads.month[y.k] ?? 0) || x.i - y.i).map((x) => x.k);
+    for (const key of byFewest(row.reps)) {
+      if (skipped.some((s) => s.rep === key)) continue;
+      const w = why(key);
+      if (!w) return { rep: key, skipped };
+      skipped.push({ rep: key, why: w });
+      if (w === "at_daily_cap" && row.overflow?.length) {
+        // The capped rep's lead goes to the overflow reps (e.g. Prateek and Ravi), fewest this month first.
+        for (const o of byFewest(row.overflow)) {
+          if (skipped.some((s) => s.rep === o)) continue;
+          const wo = why(o);
+          if (!wo) return { rep: o, skipped };
+          skipped.push({ rep: o, why: wo });
+        }
+      }
+    }
+    return { rep: null, skipped };
+  }
   const n = row.reps.length;
   const start = row.roundRobin ? (cfg.cursor[row.id] ?? 0) % Math.max(n, 1) : 0;
   for (let i = 0; i < n; i++) {
     const idx = (start + i) % n;
     const key = row.reps[idx]!;
-    const r = reps.get(key);
-    if (!r) { skipped.push({ rep: key, why: "unknown_rep" }); continue; }
-    if (exclude.includes(key)) { skipped.push({ rep: key, why: "missed" }); continue; }
-    if (r.status === "leave") { skipped.push({ rep: key, why: "leave" }); continue; }
-    if (r.status === "meeting") { skipped.push({ rep: key, why: "meeting" }); continue; }
-    const lim = r.limits[tier] ?? 0;
-    if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) { skipped.push({ rep: key, why: "at_limit" }); continue; }
+    const w = why(key);
+    if (w) { skipped.push({ rep: key, why: w }); continue; }
     return { rep: key, skipped, ...(row.roundRobin ? { cursor: (idx + 1) % n } : {}) };
   }
   return { rep: null, skipped };
