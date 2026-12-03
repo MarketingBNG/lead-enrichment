@@ -12,14 +12,6 @@ export function topDecisionMakers(list?: DecisionMakerContact[] | null): Decisio
   return [...(list ?? [])].filter((c) => c.name?.trim() && c.decisionMaker !== "unlikely").sort((a, b) => rank(a) - rank(b)).slice(0, 3);
 }
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className="mt-1 break-words text-[15px] leading-relaxed text-foreground">{children}</dd>
-    </div>
-  );
-}
 
 /** Everything a rep needs in the first 30 seconds before dialling. Research details stay below this block. */
 export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true }: {
@@ -42,33 +34,36 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   const dms = topDecisionMakers(data?.decisionMakers);
   const why = research && research.gate ? whyFactors(research, role) : null;
   const tier = tierOf(research?.priority);
+  const tierLabel = why ? (research?.gate === "pass" && tier ? `Tier ${tier}${tier === "A" ? " · call first" : ""}` : why.headline) : "Not researched yet";
+  const tierTone = research?.gate === "pass" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : why ? "bg-amber-500/10 text-amber-800 dark:text-amber-300" : "bg-muted text-muted-foreground";
+  const last = lastContactLabel(lastContactAt).replace(/^Last contact: /, "");
+  const known: Array<[string, string]> = [];
+  const missing: string[] = [];
+  (services.length ? known.push(["Wants", services.join(", ")]) : missing.push("service"));
+  (source ? known.push(["Came from", source + (form?.referrer ? ` (${form.referrer})` : "")]) : missing.push("source"));
+  (timeline ? known.push(["Timeline", timeline]) : missing.push("timeline"));
+  known.push(["Last contact", last]);
   return (
-    <section aria-label="Before you call" className="rounded-lg border bg-card p-5">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Before you call</h3>
-      <div className={`mt-3 flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
+    <section aria-label="Before you call" className="space-y-5">
+      <div className={`flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
         <ContactActions {...bestContact(lead, fields)} />
         {showZoho && <OpenInZoho id={lead.id} />}
       </div>
-      <div className="mt-5 space-y-4">
-        <div className="min-w-0">
-          <p className="text-lg font-bold">{why ? (research?.gate === "pass" && tier ? `Tier ${tier}${tier === "A" ? ": call first" : ""}` : why.headline) : "Not researched yet"}</p>
-          {why?.rule && <p className="mt-0.5 text-[15px] leading-relaxed text-foreground/80">{why.rule}</p>}
-        </div>
-        <dl className="grid gap-4 sm:grid-cols-2">
-          <Fact label="Services asked">{services.length ? services.join(", ") : <span className="text-muted-foreground">Not stated</span>}</Fact>
-          <Fact label="Lead source">{source || <span className="text-muted-foreground">Unknown</span>}{form?.referrer ? ` (${form.referrer})` : ""}</Fact>
-          <Fact label="Timeline">{timeline || <span className="text-muted-foreground">Not stated</span>}</Fact>
-          <Fact label="Last contact">{lastContactLabel(lastContactAt).replace(/^Last contact: /, "")}</Fact>
-        </dl>
-        <Fact label="Say this first">
-          {opener ? <span className="block border-l-2 border-primary/40 pl-3">"{opener}"</span> : <span className="text-muted-foreground">No opening line yet. It appears after research.</span>}
-        </Fact>
-        <Fact label="Ask for">
-          {dms.length
-            ? <ul className="space-y-0.5">{dms.map((c, i) => <li key={`${c.name}-${i}`}><span className="font-medium">{c.name}</span>{c.title ? <span className="text-muted-foreground"> · {c.title}</span> : null}</li>)}</ul>
-            : <span className="text-muted-foreground">No decision maker found yet.</span>}
-        </Fact>
+      <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>
+      <div className="rounded-lg bg-primary/5 p-4 ring-1 ring-primary/15">
+        <p className="text-sm font-medium text-muted-foreground">Say this first</p>
+        <p className="mt-1 text-base leading-relaxed">{opener ? `"${opener}"` : <span className="text-muted-foreground">No opening line yet. It appears after research.</span>}</p>
       </div>
+      <div>
+        <p className="text-sm font-medium text-muted-foreground">Ask for</p>
+        {dms.length
+          ? <ul className="mt-1 space-y-1">{dms.map((c, i) => <li key={`${c.name}-${i}`} className="text-base"><span className="font-semibold">{c.name}</span>{c.title ? <span className="text-muted-foreground">, {c.title}</span> : null}</li>)}</ul>
+          : <p className="mt-1 text-base text-muted-foreground">No decision maker found yet.</p>}
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-base">
+        {known.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
+      </dl>
+      {missing.length > 0 && <p className="text-sm text-muted-foreground">Not given on the form: {missing.join(", ")}.</p>}
     </section>
   );
 }
