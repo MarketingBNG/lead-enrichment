@@ -3,7 +3,7 @@ import { evalRule } from "../../src/core/rules.js";
 import { normalizeDialNumber } from "../../src/core/allocation.js";
 import { normalizeDomain } from "../../src/core/normalize.js";
 import { sourceOf } from "../../src/core/lead-form.js";
-import { isJunkLead } from "../../src/core/gate.js";
+import { isJunkCompany, isJunkLead } from "../../src/core/gate.js";
 import { loadAppConfig } from "../../src/config/load.js";
 import { fileURLToPath } from "node:url";
 
@@ -30,5 +30,7 @@ describe("round 6 core fixes", () => {
     expect(isJunkLead({ lastName: "Meena Infotech", company: "Meena Infotech", email: "info@meenainfotech.com" })).toBe(false);
     expect(isJunkLead({ lastName: "RS FINANCE SERVICES INDIA", company: "RS Finance Services" })).toBe(false);
     expect(isJunkLead({ lastName: "Sharma Traders", company: "" })).toBe(true);
+    expect(isJunkCompany({ lastName: "Meena Infotech", company: "Meena Infotech" })).toBe(false);
+    expect(isJunkCompany({ firstName: "Ravi", lastName: "Rao", company: "Ravi Rao" })).toBe(true);
   });
 });

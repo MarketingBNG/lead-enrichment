@@ -79,6 +79,7 @@ export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string
   return normalizeDomain(email.split("@")[1]);
 }
 
+const BUSINESS_WORDS = /\b(pvt|private limited|ltd|limited|llp|llc|inc|solutions|technologies|enterprises|services|mart|traders|industries|consultancy|infotech|hire|kart)\b/i;
 const JUNK_COMPANY = /^(business\s*[-:–].*|self[\s-]*employed|freelanc\w*|independent|individual|personal|private|own business|business ?owner|student|unemployed|home ?maker|housewife|retired|na|n\/a|none|nil|null|test|not applicable|no company|company|[-.\s]*)$/i;
 /** "Self-Employed", "NA", or the person's own name typed as the company (only matters when there is no company domain). */
 export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastName">): boolean {
@@ -86,6 +87,8 @@ export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastNa
   if (JUNK_COMPANY.test(c)) return true;
   const sq = squash(c);
   const first = squash(lead.firstName), last = squash(lead.lastName);
+  // A business name sitting in the name field ("Meena Infotech" / Meena Infotech) is the company's name, not a person's: not generic.
+  if (BUSINESS_WORDS.test(`${lead.firstName ?? ""} ${lead.lastName ?? ""}`)) return false;
   return !!sq && (sq === first + last || sq === last + first || (!!first && sq === first) || (!!last && last.length > 2 && sq === last));
 }
 
@@ -105,7 +108,6 @@ export function domainMismatch(company: string | undefined, domain: string): boo
 
 const squash = (s: string | undefined | null) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 const JUNK_LEAD_COMPANY = /^(need to create|will disclose later|to be (decided|updated)|tbd|not disclosed|moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
-const BUSINESS_WORDS = /\b(pvt|private limited|ltd|limited|llp|llc|inc|solutions|technologies|enterprises|services|mart|traders|industries|consultancy|infotech|hire|kart)\b/i;
 const FAKE_EMAIL_DOMAIN = /^(noways?|example|test|abc|xyz|none|na|asdf|fake)\.[a-z.]+$/i;
 /** Test records, a city or placeholder as the company, a fake email, or a business name where the person's name should be. */
 export function isJunkLead(lead: Pick<Lead, "company" | "firstName" | "lastName" | "email">): boolean {

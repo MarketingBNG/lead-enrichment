@@ -61,6 +61,12 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
       if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, { ...rec.gate, priority: gate.priority, tierReason: gate.tierReason, preScore: gate.preScore }); out.retiered++; }
       continue;
     }
+    // Still held but for different reasons under today's rules: save them, so the lead shows why it is held now (not a reason since fixed).
+    if (!wasPass && gate.outcome === "hold") {
+      const now = [...new Set([...gate.reasons, ...rec.gate.reasons.filter((x) => x === "fact_check_failed")])];
+      if ([...now].sort().join() !== [...rec.gate.reasons].sort().join()) { await deps.stores.research.setGate(rec.id, { ...gate, reasons: now }); out.retiered++; }
+      continue;
+    }
     if (gate.outcome !== "pass") continue;
     // The gate rules never see the fact check: a hold it caused (company disproved, or the check errored) is not undone here.
     if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || rec.gate.reasons.includes("needs_review"))) continue;
