@@ -140,6 +140,8 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null;
   /** The company as Apollo's FREE search has it at the lead's website (name + how many senior people it lists). */
   apolloCompany?: { name: string; people: number } | null;
+  /** The company as Clay's FREE company search has it at the lead's website (added from outside, no credits). */
+  clayCompany?: { name: string; size?: string | null; employees?: number | null; country?: string | null; industry?: string | null; linkedin?: string | null; at: string } | null;
   /** When the free Apollo facts above were last looked up. */
   apolloFactsAt?: string;
   /** False when that lookup failed (Apollo busy): the free refresh tries again. */

@@ -191,6 +191,9 @@ describe("decideGate", () => {
     expect(g("Finex").reasons).not.toContain("company_not_found");
     expect(g("Finex").matchedSignals).toContain("apollo_knows_company");
     expect(g("Snap Inc.").reasons).toContain("company_not_found");
+    const clay = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ found: false, range: "11-50" }), clayCompany: { name: "Finex Advisors", at: "2026-12-03T00:00:00Z" } }, cfg, now });
+    expect(clay.reasons).not.toContain("company_not_found");
+    expect(clay.matchedSignals).toContain("clay_knows_company");
     expect(sameCompanyName("Acme Solutions Pvt Ltd", "Zenith Solutions Pvt Ltd")).toBe(false);
   });
   it("own-domain rule skips generic mailboxes, free mail, big companies and research that says 'unlikely'", () => {

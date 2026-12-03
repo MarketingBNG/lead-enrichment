@@ -15,7 +15,7 @@ export const SITE_PROMPT_VERSION = "2026-11-17.2";
 
 export const regateKey = (v: string): string => `research:regate:${v}`;
 
-export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Promise<{ checked: number; nowPass: string[]; retiered: number }> {
+export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean } = {}): Promise<{ checked: number; nowPass: string[]; retiered: number }> {
   const key = regateKey(GATE_RULES_VERSION);
   if (!opts.force && (await deps.stores.kv.get(key))) return { checked: 0, nowPass: [], retiered: 0 };
   const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
@@ -51,7 +51,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     }
     const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // Still held, but Apollo's facts removed a wrong reason (role / company not found): save the corrected reasons.
-    if (!wasPass && gate.outcome === "hold" && ["apollo_title_overrides", "apollo_knows_company"].some((x) => gate.matchedSignals.includes(x) && !rec.gate!.matchedSignals?.includes(x))) {
+    if (!wasPass && gate.outcome === "hold" && ["apollo_title_overrides", "apollo_knows_company", "clay_knows_company"].some((x) => gate.matchedSignals.includes(x) && !rec.gate!.matchedSignals?.includes(x))) {
       await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue;
     }
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
@@ -73,6 +73,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     out.nowPass.push(rec.zohoLeadId);
     // Role still unknown: ready to call, but no paid Apollo/Clay lookup until someone clicks Enrich.
     if (gate.dm === "unknown" || gate.matchedSignals.includes("individual_track") || gate.matchedSignals.includes("incorporation_track")) { deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "held lead passes (role unknown), not enriched"); continue; }
+    if (opts.noEnrich) continue; // free re-check only: no paid Apollo/Clay lookup is queued
     const res = await enqueueEnrichment(deps, rec.zohoLeadId, { reason: "backfill", lead });
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }

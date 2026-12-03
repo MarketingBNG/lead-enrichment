@@ -336,7 +336,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && a.research?.poc.decisionMaker !== "yes";
   // The other way round: we would hold this person as "not a decision maker" but Apollo lists a founder / CEO / director title
   // at the same company (same person, same employer: research/contacts.ts). Apollo's current title wins at once, no review wait.
-  const apolloKnows = !!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company);
+  const clayKnows = !!a.research?.clayCompany?.name && sameCompanyName(a.research.clayCompany.name, a.lead.company);
+  const apolloKnows = clayKnows || (!!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company));
   const apolloSenior = apolloDm === "decision_maker" && combined.dm === "not_decision_maker";
   if (apolloSenior) {
     combined = { dm: "decision_maker", source: "research" };
@@ -433,7 +434,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const priority = tier;
   const icp = {
     ...base, score, priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(a.research && !a.research.company.found && apolloKnows ? ["apollo_knows_company"] : []),
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(a.research && !a.research.company.found && apolloKnows ? [clayKnows ? "clay_knows_company" : "apollo_knows_company"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),

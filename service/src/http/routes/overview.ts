@@ -146,10 +146,28 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const s = await batchStatus(deps);
     return s ? { batchId: s.batchId, model: s.model, leads: s.ids.length, submittedAt: s.submittedAt } : null;
   });
-  api.post("/research/recheck-held", async (req) => {
+  api.post<{ Body: { noEnrich?: boolean } | undefined }>("/research/recheck-held", async (req) => {
     if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
-    const r = await regateHeld(deps, { force: true });
+    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true });
     return { checked: r.checked, nowPass: r.nowPass.length };
+  });
+  // Company matches from Clay's FREE company search (looked up outside the app, no credits): stored on the lead's latest
+  // research so the gate can use them ("company not found" is dropped when Clay lists the same company). Re-check held leads after.
+  api.post<{ Body: { items?: { zohoLeadId?: string; name?: string; size?: string | null; employees?: number | null; country?: string | null; industry?: string | null; linkedin?: string | null }[] } | undefined }>("/research/clay-facts", async (req) => {
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    const items = (req.body?.items ?? []).slice(0, 1000);
+    const str = (v: unknown, max = 200) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+    let stored = 0, noResearch = 0;
+    for (const it of items) {
+      const id = str(it.zohoLeadId, 40), name = str(it.name);
+      if (!id || !name) continue;
+      const rec = (await deps.stores.research.forLead(id, 5)).find((r) => r.status === "done" && r.data);
+      if (!rec?.data) { noResearch++; continue; }
+      await deps.stores.research.setData(rec.id, { ...rec.data, clayCompany: { name, size: str(it.size, 40), employees: typeof it.employees === "number" ? it.employees : null,
+        country: str(it.country, 80), industry: str(it.industry, 120), linkedin: str(it.linkedin, 300), at: deps.clock.now().toISOString() } });
+      stored++;
+    }
+    return { stored, noResearch };
   });
   // Company-wide numbers, spend and other owners' leads: managers and ops only (reps get their own scoped Leads tabs).
   api.get("/overview", { preHandler: requireRole("manager", "ops_admin") }, async () => {
