@@ -80,7 +80,6 @@ export function companyDomainOf(lead: Lead | ListedLead, freeMailDomains: string
 }
 
 const JUNK_COMPANY = /^(business\s*[-:–].*|self[\s-]*employed|freelanc\w*|independent|individual|personal|private|own business|business ?owner|student|unemployed|home ?maker|housewife|retired|na|n\/a|none|nil|null|test|not applicable|no company|company|[-.\s]*)$/i;
-const squash = (s: string | undefined) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 /** "Self-Employed", "NA", or the person's own name typed as the company (only matters when there is no company domain). */
 export function isJunkCompany(lead: Pick<Lead, "company" | "firstName" | "lastName">): boolean {
   const c = lead.company?.trim() ?? "";
@@ -104,6 +103,7 @@ export function domainMismatch(company: string | undefined, domain: string): boo
   return true;
 }
 
+const squash = (s: string | undefined | null) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
 const JUNK_LEAD_COMPANY = /^(need to create|will disclose later|to be (decided|updated)|tbd|not disclosed|moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
 const BUSINESS_WORDS = /\b(pvt|private limited|ltd|limited|llp|llc|inc|solutions|technologies|enterprises|services|mart|traders|industries|consultancy|infotech|hire|kart)\b/i;
 const FAKE_EMAIL_DOMAIN = /^(noways?|example|test|abc|xyz|none|na|asdf|fake)\.[a-z.]+$/i;
@@ -114,7 +114,10 @@ export function isJunkLead(lead: Pick<Lead, "company" | "firstName" | "lastName"
   if (JUNK_LEAD_COMPANY.test(lead.company?.trim() ?? "")) return true;
   const dom = lead.email?.split("@")[1]?.trim().toLowerCase();
   if (dom && FAKE_EMAIL_DOMAIN.test(dom)) return true;
-  return BUSINESS_WORDS.test(name);
+  if (!BUSINESS_WORDS.test(name)) return false;
+  // The company's own name typed into the name field (Facebook forms) is a real business, not junk: "Meena Infotech" at Meena Infotech.
+  const n = squash(name), c = squash(lead.company);
+  return !(c.length > 4 && (n === c || n.includes(c) || c.includes(n)));
 }
 
 // Professional title (not in-house junior staff) or an accounting/law firm name. CA/CPA only as a credential in the
