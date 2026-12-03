@@ -72,6 +72,10 @@ function formOnlyTier(lead0: ListedLead | undefined, cfg: AppConfig | undefined,
     const lead = withFreeFacts(lead0, facts);
     const g = decideGate({ lead, tier0: triage(lead, cfg), cfg, now: new Date() });
     const note = freeFactsNote(facts);
+    // Senior title AND a real company, both from the free search: better than an unknown lead even before research (provisional Tier B).
+    if (g.priority === "P3" && facts?.title && (facts.org || facts.clay) && classifyTitle(facts.title, cfg.icp.decisionMaker) === "decision_maker") {
+      return { priority: "P2", tierReason: `Provisional Tier B (not researched yet): senior title and a real company found by free search · ${note}` };
+    }
     return g.priority ? { priority: g.priority, tierReason: `Form-only tier (not researched yet)${g.tierReason ? `: ${g.tierReason}` : ""}${note ? ` · ${note}` : ""}` } : null;
   } catch { return null; }
 }
@@ -648,7 +652,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     })();
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,
