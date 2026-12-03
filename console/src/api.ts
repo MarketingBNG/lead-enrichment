@@ -3,7 +3,7 @@ import type {
   AdminUser, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, AiBudgetRequest, AiBudgetState } from "./types";
+  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -171,11 +171,6 @@ export const api = {
   researchFeedback: (id: string, rid: string, part: FeedbackPart, verdict: "correct" | "wrong" | null, note?: string) =>
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
-  /** Monthly spend limit per AI API key: state, ask for more, admin decisions. */
-  aiBudget: () => request<AiBudgetState>("GET", "/sapi/ai-budget"),
-  requestAiBudget: (body: { amountUsd: number; note?: string; label?: string }) => request<AiBudgetRequest>("POST", "/sapi/ai-budget/requests", body),
-  decideAiBudget: (id: string, body: { decision: "approve" | "reject"; amountUsd?: number }) => request<AiBudgetRequest>("POST", `/sapi/ai-budget/requests/${enc(id)}/decision`, body),
-  setAiLimit: (label: string, limitUsd: number) => request<{ label: string; spentUsd: number; limitUsd: number; blocked: boolean }>("PUT", `/sapi/ai-budget/limits/${enc(label)}`, { limitUsd }),
   overview: () => request<Overview>("GET", "/sapi/overview"),
   enrichReady: () => request<{ waiting: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/enrichment/enrich-ready", {}),
   rerunHeldPreview: () => request<{ eligible: number; willRun: number; limit: number }>("GET", "/sapi/research/rerun-held/preview?limit=500"),

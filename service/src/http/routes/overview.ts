@@ -25,8 +25,18 @@ import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
 import { utcDay } from "../../enrichment/orchestrator.js";
 import { makeEvent } from "../../util/envelope.js";
 
-export { usageUsd } from "../../core/llm-cost.js";
-import { usageUsd } from "../../core/llm-cost.js";
+/** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
+const PRICES: Array<[RegExp, { in: number; out: number }]> = [
+  [/haiku-5-5/, { in: 0.1, out: 0.5 }],
+  [/sonnet-5/, { in: 2, out: 10 }],
+  [/opus-5-5/, { in: 4, out: 20 }],
+  [/opus/, { in: 5, out: 25 }],
+  [/fable/, { in: 10, out: 50 }],
+];
+export function usageUsd(u: LlmUsage & { model: string }): number {
+  const p = PRICES.find(([re]) => re.test(u.model))?.[1] ?? { in: 2, out: 10 };
+  return (u.inputTokens * p.in + u.cacheWriteTokens * p.in * 1.25 + u.cacheReadTokens * p.in * 0.1 + u.outputTokens * p.out) / 1e6 + u.webSearches * 0.01;
+}
 
 export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -43,7 +53,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const out = { outdated: ids.length, queued: 0, skipped: 0, capped: false };
     for (const id of ids.slice(0, limit)) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: true });
-      if ((r.status === "research_capped" || r.status === "ai_budget_reached")) { out.capped = true; break; }
+      if (r.status === "research_capped") { out.capped = true; break; }
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     return out;
@@ -59,7 +69,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const out = { outdated: ids.length, queued: 0, skipped: 0, capped: false };
     for (const id of ids) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true });
-      if ((r.status === "research_capped" || r.status === "ai_budget_reached")) { out.capped = true; break; }
+      if (r.status === "research_capped") { out.capped = true; break; }
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     return out;
@@ -90,7 +100,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const out = { eligible: ids.length, queued: 0, skipped: 0, capped: false };
     for (const id of ids) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, noEnrich: false, dailyCapOverride: 10_000 });
-      if ((r.status === "research_capped" || r.status === "ai_budget_reached")) { out.capped = true; break; }
+      if (r.status === "research_capped") { out.capped = true; break; }
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     deps.log.info(out, "re-research of held leads queued");

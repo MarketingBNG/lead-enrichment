@@ -49,7 +49,6 @@ research:
   monthlyCap: 3600             # hard stop: ~$190/month on Haiku incl. fact checks (budget $200/month)
   monthlyReserveForNew: 600    # last 600 of the 3600 are for new + on-demand leads only: backfill stops at 3000 so a backlog cannot starve new leads
   monthlyBudgetUsd: 190        # dashboard shows estimated AI spend against this
-  keyMonthlyLimitUsd: 20       # monthly spend limit per AI API key (USD); an admin raises it on the Admin page
   refreshDays: 90
   maxWebSearches: 3             # includes 1 registry lookup; tested Nov 2026: 2 vs 4 searches gave the same verdicts, lower confidence on 20%
   # Leads that would pass get a second AI pass that re-checks company, registry, contact role, finance head and

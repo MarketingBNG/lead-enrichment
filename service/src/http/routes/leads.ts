@@ -12,7 +12,6 @@
  *   POST /api/leads/:id/research/:rid/feedback {part, verdict: correct|wrong|null, note?}  accuracy tracking
  *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
-import { aiBudgetReached } from "../../research/credit-retry.js";
 import { latestAudit } from "../../research/audit.js";
 import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
@@ -238,7 +237,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (action === "research") {
         const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never, ...(overrideCap ? { dailyCapOverride: 10_000 } : {}) });
         return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
-          : r.status === "research_capped" || r.status === "ai_budget_reached" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
+          : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
       }
       const gate = deps.config.enrichment.gate.enabled ? effectiveRow(await deps.stores.research.forLead(id, 20))?.gate : undefined;
       // Leads of the manager's choosing: any Zoho status (e.g. Semi-Qualified). Recently enriched leads are still not paid for twice.
@@ -709,7 +708,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "force is manager or ops only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     const res = await evaluateLead(deps, req.params.id, { reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never });
-    const code = res.status === "queued" ? 202 : res.status === "research_capped" || res.status === "ai_budget_reached" ? 429 : 200;
+    const code = res.status === "queued" ? 202 : res.status === "research_capped" ? 429 : 200;
     return reply.code(code).send(res);
   });
 
@@ -798,8 +797,6 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
         caps: { new: e.research.newLeadDailyCap, backfill: e.research.backfillDailyCap, on_demand: e.research.onDemandDailyCap, monthly: e.research.monthlyCap },
         usedThisMonth: await researchUsedThisMonth(deps),
-        /** Per-key monthly AI spend limit: true when every key is at its limit (research is paused until an admin approves more). */
-        aiBudgetReached: await aiBudgetReached(deps),
         month: monthRange(deps.clock.now())[0].slice(0, 7),
         maxWebSearches: e.research.maxWebSearches, refreshDays: e.research.refreshDays,
         /** Human feedback per part: correct / wrong counts (accuracy = correct / (correct + wrong)). */

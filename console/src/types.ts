@@ -367,7 +367,7 @@ export interface ResearchRecord {
 export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" | "triggers" | "outreach";
 export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
 export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
-export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "ai_budget_reached" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
+export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
 export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
 export interface LeadPage { items: LeadRow[]; nextCursor: string | null }
 export interface EnrichedField { value: unknown; source: EnrichmentProvider; at: string }
@@ -400,8 +400,6 @@ export interface EnrichmentUsage {
     enabled: boolean; available: boolean; model: string;
     caps: { new: number; backfill: number; on_demand: number; monthly: number };
     usedThisMonth: number; month: string; maxWebSearches: number; refreshDays: number;
-    /** Every AI API key is at its monthly spend limit: research is paused until an admin approves more. */
-    aiBudgetReached?: boolean;
     accuracy?: Record<FeedbackPart, { correct: number; wrong: number }>;
     audit?: { at: string; sampled: number; claims: number; confirmed: number; contradicted: number; unverified: number; pct: number | null;
       wrong: Array<{ zohoLeadId: string; claim: string; note: string }> } | null;
@@ -415,13 +413,3 @@ export interface EnrichmentUsage {
 export type BulkOutcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
 /** POST /leads/bulk: how many leads ended in each state. */
 export interface BulkResult { action: "research" | "enrich"; total: number; counts: Record<BulkOutcome, number>; results: Array<{ id: string; status: BulkOutcome }> }
-
-/** Monthly spend limit per AI API key (Admin page; "Request more" banner). */
-export interface AiBudgetRequest {
-  id: string; label: string; amountUsd: number; note?: string; by: string; byName?: string; at: string;
-  status: "pending" | "approved" | "rejected"; decidedBy?: string; decidedAt?: string; newLimitUsd?: number;
-}
-export interface AiBudgetState {
-  keys: { label: string; spentUsd: number; limitUsd: number; blocked: boolean }[];
-  reached: boolean; defaultLimitUsd: number; month: string; canDecide: boolean; requests: AiBudgetRequest[];
-}

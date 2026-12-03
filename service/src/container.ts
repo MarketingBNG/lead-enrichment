@@ -2,7 +2,6 @@
  * Composition root. Picks real adapters when credentials exist, otherwise fakes (development/test
  * only, with a loud warning). Production refuses to start without the required credentials.
  */
-import { AiBudget } from "./services/ai-budget.js";
 import { pino } from "pino";
 import type { Deps } from "./deps.js";
 import type { AppConfig, EnvConfig } from "./config/schema.js";
@@ -89,14 +88,13 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   };
   const keyDefs = llmKeyDefs(env);
   if (overrides.llm) llm = overrides.llm;
-  else if (llmOk && keyDefs.length >= 1) {
+  else if (llmOk && keyDefs.length > 1) {
     // Several keys: use them in order; a credit/quota error on one moves to the next (see adapters/llm/failover.ts).
     failover = true;
     const adapters = Object.fromEntries(keyDefs.map((k) => [k.label, createAnthropicLlm({ apiKey: k.apiKey, ...(k.workspaceId ? { workspaceId: k.workspaceId } : {}), model: env.LLM_MODEL, log, taskModels })]));
     llm = createFailoverLlm({
       keys: keyDefs, adapters,
       state: new KeyState(() => stores.kv, clock, keyDefs.map((k) => k.label)),
-      budget: new AiBudget(() => stores.kv, clock, config.enrichment.research.keyMonthlyLimitUsd),
       onSwitch: makeSwitchAlert({ crm: () => crm, notifier: () => notifier, stores: () => stores, log, env }),
     });
     log.info({ keys: keyDefs.map((k) => k.label) }, "[sales-os] LLM key failover enabled");
