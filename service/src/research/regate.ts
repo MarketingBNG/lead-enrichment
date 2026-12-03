@@ -48,8 +48,8 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
       }
     }
     const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
-    // Still held, but Apollo's facts now send it to a person (senior title / company known): save that so it reaches the review queue.
-    if (!wasPass && gate.outcome === "hold" && ["apollo_says_senior", "apollo_knows_company"].some((x) => gate.reasons.includes(x) && !rec.gate!.reasons.includes(x))) {
+    // Still held, but Apollo's facts removed a wrong reason (role / company not found): save the corrected reasons.
+    if (!wasPass && gate.outcome === "hold" && ["apollo_title_overrides", "apollo_knows_company"].some((x) => gate.matchedSignals.includes(x) && !rec.gate!.matchedSignals?.includes(x))) {
       await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue;
     }
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.

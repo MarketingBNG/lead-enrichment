@@ -175,20 +175,21 @@ describe("decideGate", () => {
     expect(withApollo("likely", "Junior Accountant").reasons).toContain("apollo_title_conflict");
     expect(withApollo("yes", "Junior Accountant").reasons).not.toContain("apollo_title_conflict");
   });
-  it("Apollo lists a senior title for someone we would hold as not a decision maker: a person checks the role", () => {
+  it("Apollo lists a senior title for someone we would hold as not a decision maker: Apollo wins at once", () => {
     const x = lead({ email: "ravi.rao@gmail.com", country: "US" });
     const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unlikely", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" } }, cfg, now });
-    expect(g.outcome).toBe("hold");
-    expect(g.reasons).toEqual(expect.arrayContaining(["apollo_says_senior", "needs_review"]));
     expect(g.reasons).not.toContain("not_decision_maker");
+    expect(g.reasons).not.toContain("needs_review");
+    expect(g.dm).toBe("decision_maker");
+    expect(g.matchedSignals).toContain("apollo_title_overrides");
     const plain = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unlikely", range: "11-50" }), cfg, now });
     expect(plain.reasons).toContain("not_decision_maker");
   });
-  it("company not found by research but listed by Apollo under the same name: a person checks it; another name stays 'not found'", () => {
+  it("company not found by research but listed by Apollo under the same name: the hold is dropped; another name stays 'not found'", () => {
     const x = lead({ email: "ravi.rao@gmail.com", country: "US", company: "Finex Private Consultancy" });
     const g = (name: string) => decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ found: false, range: "11-50" }), apolloCompany: { name, people: 3 } }, cfg, now });
-    expect(g("Finex").reasons).toEqual(expect.arrayContaining(["apollo_knows_company", "needs_review"]));
     expect(g("Finex").reasons).not.toContain("company_not_found");
+    expect(g("Finex").matchedSignals).toContain("apollo_knows_company");
     expect(g("Snap Inc.").reasons).toContain("company_not_found");
     expect(sameCompanyName("Acme Solutions Pvt Ltd", "Zenith Solutions Pvt Ltd")).toBe(false);
   });

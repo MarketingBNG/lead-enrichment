@@ -332,20 +332,22 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
   // The other way round: we would hold this person as "not a decision maker" but Apollo lists a founder / CEO / director title
-  // at the same company. A person checks the role instead of a silent hold.
+  // at the same company (same person, same employer: research/contacts.ts). Apollo's current title wins at once, no review wait.
+  const apolloKnows = !!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company);
   const apolloSenior = apolloDm === "decision_maker" && combined.dm === "not_decision_maker";
+  if (apolloSenior) {
+    combined = { dm: "decision_maker", source: "research" };
+    const i = reasons.indexOf("not_decision_maker"); if (i >= 0) reasons.splice(i, 1);
+  }
   const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
-  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? "own_domain_email" : fromApollo ? "apollo_title"
+  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? "own_domain_email" : fromApollo || apolloSenior ? "apollo_title"
     : partner ? "referral_partner" : dm === "decision_maker" ? source
     : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
   if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
   if (g.requireDecisionMaker && !partner) {
-    if (dm === "not_decision_maker" && apolloSenior) {
-      const i = reasons.indexOf("not_decision_maker"); if (i >= 0) reasons.splice(i, 1);
-      reasons.push("apollo_says_senior", "needs_review");
-    } else if (dm === "not_decision_maker") reasons.push("not_decision_maker");
+    if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
     if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
   }
@@ -428,7 +430,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const priority = tier;
   const icp = {
     ...base, score, priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []),
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(a.research && !a.research.company.found && apolloKnows ? ["apollo_knows_company"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
@@ -443,9 +445,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     if (g.holdOnFailedGates.includes(f.name)) reasons.push(`gate:${f.name}`);
   }
   // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
-  // ...unless Apollo lists that very company at the website: then a person checks it instead of a plain hold.
-  const apolloKnows = !!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company);
-  if (a.research && !a.research.company.found && !individual && !usAsk) reasons.push(...(apolloKnows ? ["apollo_knows_company", "needs_review"] : ["company_not_found"]));
+  // ...unless Apollo lists that very company (same name) at the website: then it exists, and the "not found" is dropped at once.
+  if (a.research && !a.research.company.found && !individual && !usAsk) { if (!apolloKnows) reasons.push("company_not_found"); }
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
