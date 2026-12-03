@@ -78,7 +78,9 @@ export async function applyApolloFacts(
   const platform = !!site && isPlatformDomain(site);
   const siteOk = !!site && !platform && !isFreeMail(`x@${site}`, cfg.enrichment.gate.freeMailDomains) && data.company.found && data.company.identityMatch !== "mismatch";
   const domain = companyDomain ?? (siteOk ? site : undefined);
-  const hits = await apolloDecisionMakers(deps, domain);
+  // A failed lookup (Apollo busy / rate limited) is not "Apollo has nothing": apolloFactsOk stays false so the free refresh tries again.
+  let failed = false;
+  const hits = await apolloDecisionMakers(deps, domain, () => { failed = true; });
   let out: ResearchData = { ...data, apolloFactsAt: deps.clock.now().toISOString(),
     decisionMakers: cfg.enrichment.research.findDecisionMakers.enabled ? mergeDecisionMakers(web, hits, pocName, cfg.icp.decisionMaker) : [] };
   if (platform) out = { ...out, company: { ...out.company, website: null } };
@@ -93,20 +95,23 @@ export async function applyApolloFacts(
       const sameOrg = !!h && ((!!h.orgDomain && !!domain && (h.orgDomain === domain || h.orgDomain.endsWith(`.${domain}`) || domain.endsWith(`.${h.orgDomain}`))) || sameCompanyName(h.orgName, lead.company) || sameCompanyName(h.orgName, org));
       if (h && sameOrg && personKey([h.firstName, h.lastName].filter(Boolean).join(" ")) === personKey(pocName)) pocHit = h;
     } catch (err) {
+      failed = true;
       deps.log.warn({ err: String(err) }, "apollo linkedin lookup failed; continuing without it");
     }
   }
+  out = { ...out, apolloFactsOk: !failed };
   if (pocHit) out = { ...out, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
     ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   return out;
 }
 
-export async function apolloDecisionMakers(deps: Deps, domain: string | undefined): Promise<ApolloPersonHit[]> {
+export async function apolloDecisionMakers(deps: Deps, domain: string | undefined, onError?: () => void): Promise<ApolloPersonHit[]> {
   const f = deps.config.enrichment.research.findDecisionMakers;
   if (!f.enabled || !domain || !deps.apollo.searchPeople || f.maxApolloResults === 0) return [];
   try {
     return await deps.apollo.searchPeople({ domain, seniorities: f.apolloSeniorities, perPage: f.maxApolloResults });
   } catch (err) {
+    onError?.();
     deps.log.warn({ domain, err: String(err) }, "apollo people search failed; continuing with web contacts only");
     return [];
   }

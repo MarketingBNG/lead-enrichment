@@ -141,7 +141,9 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** The company as Apollo's FREE search has it at the lead's website (name + how many senior people it lists). */
   apolloCompany?: { name: string; people: number } | null;
   /** When the free Apollo facts above were last looked up. */
-  apolloFactsAt?: string };
+  apolloFactsAt?: string;
+  /** False when that lookup failed (Apollo busy): the free refresh tries again. */
+  apolloFactsOk?: boolean };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

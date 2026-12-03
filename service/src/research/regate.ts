@@ -36,10 +36,12 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean } = {}): Pr
     out.checked++;
     const t0 = triage(lead, deps.config);
     // Research from before the free Apollo facts existed (own title by LinkedIn, company name, decision makers at the found website): add them once.
-    if (!rec.data.apolloFactsAt) {
+    if (!rec.data.apolloFactsOk) {
       const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
       const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, rec.data, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
-      if (fresh) {
+      // Apollo refused (rate limit): wait a little, leave this lead for the next run instead of saving "nothing found".
+      if (fresh && !fresh.apolloFactsOk) { await new Promise((r) => setTimeout(r, deps.env.NODE_ENV === "test" ? 0 : 5_000)); }
+      else if (fresh) {
         // Keep what the earlier lookup had if this one came back empty (Apollo unavailable).
         if (!fresh.decisionMakers?.length && rec.data.decisionMakers?.length) fresh.decisionMakers = rec.data.decisionMakers;
         if (!fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
