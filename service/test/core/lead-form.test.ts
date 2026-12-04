@@ -429,6 +429,26 @@ describe("audit 4 Dec 2026: rules that held good leads", () => {
     const other = gate(l, r("dead", { company: { ...research().company, found: true, website: "https://expansivetek.com", summary: "Its founder, Rahul Shah, runs it." } }));
     expect(other.reasons).toContain("website_not_live");
   });
+  it("role unknown but the lead's own phone (or own email) is on their own website: they run it, decision maker", () => {
+    // Furniture Port: no title in Zoho, research could not find Shubham Sachdeva online; his mobile is the site's 'Call Us' number.
+    const l = lead({ lastName: "Shubham Sachdeva", company: "Furniture port", domain: "furnitureport.in", email: "furnitureportsrs@gmail.com", phone: "7988379292", country: "India", industry: "Retail" });
+    const r = (cos?: { phone: boolean; email: boolean }, dm = "unknown") => research({
+      poc: { decisionMaker: dm, confirmedTitle: null, reasoning: "No source ties him to the company", linkedinFound: false },
+      ...(cos ? { contactOnSite: { ...cos, at: "x" } } : {}),
+    } as never, "https://furnitureport.in");
+    const g = gate(l, r({ phone: true, email: false }));
+    expect(g.dm).toBe("decision_maker");
+    expect(g.dmBasis).toBe("contact_on_site");
+    expect(g.matchedSignals).toContain("contact_on_own_site");
+    for (const x of ["dm_unknown", "needs_review"]) expect(g.reasons, x).not.toContain(x);
+    // No match: still unknown, a person checks.
+    expect(gate(l, r({ phone: false, email: false })).reasons).toContain("dm_unknown");
+    expect(gate(l, r()).reasons).toContain("dm_unknown");
+    // A junior title still wins.
+    expect(gate(lead({ ...l, title: "Sales Executive" } as never), r({ phone: true, email: false })).dm).not.toBe("decision_maker");
+    // An info@-style mailbox on the site is not the person.
+    expect(gate(lead({ ...l, email: "info@furnitureport.in", phone: "1" } as never), r({ phone: false, email: true })).reasons).toContain("dm_unknown");
+  });
   it("local India-only: a Canada ask is cross-border", () => {
     const r = research({ details: { legalForm: "proprietorship", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never);
     const base = { title: "Owner", email: "a@acme.com", country: "India", industry: "Architecture" };

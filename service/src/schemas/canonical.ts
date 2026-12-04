@@ -107,6 +107,8 @@ export const Lead = z.object({
   title: z.string().optional(),
   email: z.string().optional(),
   phone: z.string().optional(),
+  /** Zoho Mobile when Phone is also filled and differs (phone holds Phone then). Used to match the lead with their website. */
+  mobile: z.string().optional(),
   linkedinUrl: z.string().optional(),
   industry: z.string().optional(),
   employeeCount: z.number().optional(),

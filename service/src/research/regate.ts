@@ -8,7 +8,7 @@ import { decideGate, GATE_RULES_VERSION, triage, waiveOffService } from "../core
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
 import { applyApolloFacts } from "./contacts.js";
-import { readCompanySite, siteWorthOpening } from "./website.js";
+import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { factCheck } from "./factcheck.js";
 import { checkSite } from "./site-check.js";
 
@@ -68,6 +68,14 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
         if (!fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
         rec.data = fresh;
         await deps.stores.research.setData(rec.id, fresh);
+      }
+    }
+    // Held because the role is unknown, researched before the website match existed: is their phone/email on their own site? (free)
+    if (!wasPass && rec.data.contactOnSite === undefined && rec.gate.reasons.includes("dm_unknown") && deps.webFetch && siteWorthOpening(t0.companyDomain)) {
+      const { pages, contacts } = await readCompanySiteWithContacts(deps.webFetch, t0.companyDomain).catch(() => ({ pages: [], contacts: { phones: [], emails: [] } }));
+      if (pages.length) {
+        rec.data = { ...rec.data, contactOnSite: { ...leadContactOnSite(lead, contacts), at: deps.clock.now().toISOString() } };
+        if (!dry) await deps.stores.research.setData(rec.id, rec.data);
       }
     }
     let gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });

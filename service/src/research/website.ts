@@ -175,18 +175,53 @@ async function getPage(f0: typeof fetch, url: string, timeoutMs: number, lookup:
 }
 
 export async function readCompanySite(f: typeof fetch | undefined, domain: string | undefined, timeoutMs = 12_000, lookup: HostLookup = defaultLookup): Promise<SitePages[]> {
-  if (!f || !siteWorthOpening(domain)) return [];
+  return (await readCompanySiteWithContacts(f, domain, timeoutMs, lookup)).pages;
+}
+
+/** Phone numbers (last 10 digits) and email addresses shown anywhere on the site's pages (full pages, tel:/mailto: links too). */
+export interface SiteContacts { phones: string[]; emails: string[] }
+
+export function contactsIn(html: string): SiteContacts {
+  const phones = new Set<string>(), emails = new Set<string>();
+  // Numbers written with spaces, dashes, dots or brackets ("+91-78764 52608", "(415) 555-0100"), and tel: links.
+  for (const m of html.matchAll(/(?:tel:)?\+?[\d][\d\s().-]{8,18}\d/g)) {
+    const d = m[0].replace(/\D/g, "");
+    if (d.length >= 10 && d.length <= 13) phones.add(d.slice(-10));
+  }
+  for (const m of html.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) emails.add(m[0].toLowerCase());
+  return { phones: [...phones], emails: [...emails] };
+}
+
+/** The pages for research, plus the phones and emails on them (read from the full pages, not the shortened text). */
+export async function readCompanySiteWithContacts(f: typeof fetch | undefined, domain: string | undefined, timeoutMs = 12_000,
+  lookup: HostLookup = defaultLookup): Promise<{ pages: SitePages[]; contacts: SiteContacts }> {
+  const none = { pages: [], contacts: { phones: [], emails: [] } };
+  if (!f || !siteWorthOpening(domain)) return none;
   const home = (await getPage(f, `https://${domain}`, timeoutMs, lookup)) ?? (await getPage(f, `http://${domain}`, timeoutMs, lookup));
-  if (!home) return [];
+  if (!home) return none;
   const first = htmlToText(home.html);
-  if (first.text.length < 40) return [];
+  if (first.text.length < 40) return none;
   const pages: SitePages[] = [{ url: home.url, title: first.title, text: first.text.slice(0, PAGE_CHARS) }];
+  const phones = new Set<string>(), emails = new Set<string>();
+  const collect = (html: string) => { const c = contactsIn(html); c.phones.forEach((p) => phones.add(p)); c.emails.forEach((e) => emails.add(e)); };
+  collect(home.html);
   const subs = await Promise.all(subpageLinks(home.html, new URL(home.url)).map((u) => getPage(f, u, timeoutMs, lookup)));
   for (const s of subs) {
     if (!s) continue;
     const t = htmlToText(s.html);
+    collect(s.html);
     pages.push({ url: s.url, title: t.title, text: t.text.slice(0, PAGE_CHARS) });
   }
   let left = TOTAL_CHARS;
-  return pages.map((p) => { const text = p.text.slice(0, Math.max(0, left)); left -= text.length; return { ...p, text }; }).filter((p) => p.text);
+  return {
+    pages: pages.map((p) => { const text = p.text.slice(0, Math.max(0, left)); left -= text.length; return { ...p, text }; }).filter((p) => p.text),
+    contacts: { phones: [...phones], emails: [...emails] },
+  };
+}
+
+/** The lead's own phone/mobile (last 10 digits) or email is shown on their own website: they are that business's contact. */
+export function leadContactOnSite(lead: { phone?: string | null; mobile?: string | null; email?: string | null }, c: SiteContacts): { phone: boolean; email: boolean } {
+  const mine = [lead.phone, lead.mobile].map((p) => (p ?? "").replace(/\D/g, "")).filter((d) => d.length >= 10).map((d) => d.slice(-10));
+  const email = (lead.email ?? "").trim().toLowerCase();
+  return { phone: mine.some((p) => c.phones.includes(p)), email: !!email && c.emails.includes(email) };
 }

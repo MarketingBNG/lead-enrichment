@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertPublicUrl, htmlToText, isPrivateIp, readCompanySite, siteWorthOpening, subpageLinks } from "../../src/research/website.js";
+import { assertPublicUrl, contactsIn, htmlToText, isPrivateIp, leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening, subpageLinks } from "../../src/research/website.js";
 
 const pub = async () => ["93.184.216.34"];
 const page = (html: string, url: string, status = 200) =>
@@ -55,6 +55,22 @@ describe("company website reader", () => {
     const down = (async () => { throw new Error("ENOTFOUND"); }) as typeof fetch;
     expect(await readCompanySite(down, "deadsite.in")).toEqual([]);
     expect(await readCompanySite(undefined, "mygolftours.com")).toEqual([]);
+  });
+  it("finds the lead's own phone/email on their site, anywhere on the page (Furniture Port: the lead's mobile is the 'Call Us' number)", async () => {
+    const footer = "x".repeat(5000); // past the text research sees: contacts are read from the full page
+    const pages: Record<string, string> = {
+      "https://furnitureport.in": `<title>Furniture Port</title><p>Handcrafted furniture.</p>${footer}<a href="tel:+917876452608">Call</a><a href="/pages/contact">Contact</a>`,
+      "https://furnitureport.in/pages/contact": `<p>Call Us +91-78764 52608 Mon-Sat. Email <a href="mailto:Hello@FurniturePort.in">us</a>. Order 1796370077398.</p>`,
+    };
+    const f = (async (u: string | URL) => { const k = String(u).replace(/\/$/, ""); return pages[k] ? page(pages[k]!, k) : page("", k, 404); }) as typeof fetch;
+    const { pages: got, contacts } = await readCompanySiteWithContacts(f, "furnitureport.in", 12_000, pub);
+    expect(got).toHaveLength(2);
+    expect(contacts.phones).toContain("7876452608");
+    expect(contacts.emails).toContain("hello@furnitureport.in");
+    expect(leadContactOnSite({ phone: "7988379292", mobile: "+917876452608", email: "furnitureportsrs@gmail.com" }, contacts)).toEqual({ phone: true, email: false });
+    expect(leadContactOnSite({ phone: "+91 79883 79292", email: "hello@furnitureport.in" }, contacts)).toEqual({ phone: false, email: true });
+    expect(leadContactOnSite({ phone: "12345" }, contacts)).toEqual({ phone: false, email: false });
+    expect(contactsIn("call 415-555-0100 or (415) 555 0199").phones).toEqual(["4155550100", "4155550199"]);
   });
 });
 

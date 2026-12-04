@@ -138,6 +138,8 @@ type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verifica
 export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { siteCheck?: import("../research/site-check.js").SiteCheck; decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult;
   /** The contact as found by Apollo's FREE people search (no credit): an independent title source, and whether Apollo has a work email. */
   apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null;
+  /** The lead's own phone/mobile or email appears on the lead's own website (free check when the site is read). */
+  contactOnSite?: { phone: boolean; email: boolean; at: string };
   /** The company as Apollo's FREE search has it at the lead's website (name + how many senior people it lists). */
   apolloCompany?: { name: string; people: number } | null;
   /** The company as Clay's FREE company search has it at the lead's website (added from outside, no credits). */

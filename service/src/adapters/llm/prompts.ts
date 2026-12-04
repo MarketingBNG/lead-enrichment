@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-12-04.website-is-identity";
+export const RESEARCH_PROMPT_VERSION = "2026-12-04.copied-sites";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -168,6 +168,11 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "When the lead's own website or work-email domain shows a real operating business, THAT business is the lead's company even if the CRM name differs: " +
       "company.found is true, describe it fully, and note the different CRM name in signals. Check whether the POC's name appears among its founders, " +
       "owners or team, including as part of a longer name (POC 'Arif Khan', founder 'Farah Arif Khan': likely family-run): say so in poc.reasoning.",
+    "Copied websites: small sellers often copy a big brand's site (its About page, legal entity name, store count, founders, even its stylesheet). " +
+      "When the lead's site text names a different, larger company as if it were itself (a site called 'Furniture Port' whose About page is Wooden Street's), " +
+      "do NOT give the lead that company's size, revenue, funding, news, IPO plans or people: describe the business at the lead's own domain on its own evidence, " +
+      "set employeeRange to what you can show for that business (else unknown), put the copied brand's founders nowhere in contacts, " +
+      "and add a signal 'Site copies <brand>'s pages'. A real franchise or dealer that says so is that franchise, not the brand.",
     "company.identityMatch: match when the business you describe is at the lead's own website or work-email domain, or its name clearly agrees with the CRM name; " +
       "mismatch ONLY when the lead's domain itself is not theirs: a for-sale/parked page, a platform or marketplace (facebook.com, indiamart, a link shortener), " +
       "or a well-known large company the person plainly does not run; unsure otherwise. A CRM name that differs from the website is NOT a mismatch.",

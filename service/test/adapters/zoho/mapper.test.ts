@@ -21,6 +21,17 @@ describe("zoho mapper", () => {
     expect(back).toEqual(lead);
   });
 
+  it("keeps the Mobile too when Phone is also filled with another number; one number when they are the same", () => {
+    const both = fromZohoLead(mapping, { id: "1", Last_Name: "X", Company: "Y", Phone: "7988379292", Mobile: "+917876452608" });
+    expect(both.phone).toBe("7988379292");
+    expect(both.mobile).toBe("+917876452608");
+    const same = fromZohoLead(mapping, { id: "2", Last_Name: "X", Company: "Y", Phone: "7876452608", Mobile: "+91 78764 52608" });
+    expect(same.mobile).toBeUndefined();
+    const onlyMobile = fromZohoLead(mapping, { id: "3", Last_Name: "X", Company: "Y", Mobile: "+917876452608" });
+    expect(onlyMobile.phone).toBe("+917876452608");
+    expect(onlyMobile.mobile).toBeUndefined();
+  });
+
   it("maps legacy lead statuses on read and keeps the raw value", () => {
     const l = fromZohoLead(mapping, { id: "1", Last_Name: "X", Company: "Y", Lead_Status: "Not Reachable" });
     expect(l.status).toBe("contacted");

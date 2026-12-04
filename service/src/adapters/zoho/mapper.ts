@@ -191,6 +191,8 @@ export function fromZohoLead(m: ZohoMapping, rec: ZohoRecord): Lead {
     ...rest,
     // Lead forms fill Mobile; Phone is often empty.
     phone: (typeof o.phone === "string" && o.phone.trim()) ? o.phone : (typeof mobile === "string" && mobile.trim() ? mobile : undefined),
+    // Both filled and different: keep the mobile too (it is often the number on the lead's own website).
+    ...(typeof o.phone === "string" && o.phone.trim() && typeof mobile === "string" && mobile.trim() && mobile.replace(/\D/g, "").slice(-10) !== o.phone.replace(/\D/g, "").slice(-10) ? { mobile } : {}),
     id: String(rec.id),
     source: (o.source as Lead["source"] | undefined) ?? "legacy",
     company: (o.company as string | undefined) ?? "",

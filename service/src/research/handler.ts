@@ -10,7 +10,7 @@ import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
-import { readCompanySite } from "./website.js";
+import { leadContactOnSite, readCompanySiteWithContacts } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { RAW_SEP } from "./orchestrator.js";
 import { checkSite, normalizeSiteUrl } from "./site-check.js";
@@ -91,7 +91,7 @@ export const handle: Handler = async (deps, event) => {
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
   }
-  await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined);
+  await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined, prompt.contactOnSite);
 };
 
 /** The research prompt the app sends for a lead (also served to outside research runs so they match exactly). */
@@ -101,7 +101,7 @@ export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: N
   const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);
   const unreadable = isUnreadableName([lead.firstName, lead.lastName].filter(Boolean).join(" "));
-  const site = await readCompanySite(deps.webFetch, tier0.companyDomain);
+  const { pages: site, contacts: siteContacts } = await readCompanySiteWithContacts(deps.webFetch, tier0.companyDomain);
   const p = buildResearchPrompt({
     company: {
       ...(lead.company ? { name: lead.company } : {}),
@@ -121,13 +121,16 @@ export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: N
     ...(site.length ? { website: site } : {}),
     form: (({ services, reason, timeline }) => ({ services, ...(reason ? { reason } : {}), ...(timeline ? { timeline } : {}) }))(parseLeadForm(lead)),
   });
-  return { tier0, unreadable, p };
+  // Free: is the lead's own phone or email on their own website? (Read from the pages above; only when the site loaded.)
+  const contactOnSite = site.length ? { ...leadContactOnSite(lead, siteContacts), at: deps.clock.now().toISOString() } : undefined;
+  return { tier0, unreadable, p, contactOnSite };
 }
 
 async function finish(
   deps: Parameters<Handler>[0], event: Parameters<Handler>[1], rec: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["stores"]["research"]["get"]>>>,
   lead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>, tier0: ReturnType<typeof triage>, unreadable: boolean,
   llmOut: import("../schemas/research.js").ResearchLlmData, usageIn: LlmUsage | undefined, importedModel: string | undefined,
+  contactOnSite?: ResearchData["contactOnSite"],
 ): Promise<void> {
   const cfg = deps.config;
   const r = cfg.enrichment.research;
@@ -139,6 +142,7 @@ async function finish(
   // A website with notes in it ("x.com (not verified; not found in search)") is not one research confirmed: drop it (the summary
   // keeps the note), so the gate does not take it as the company's site and the site check below tests the lead's own domain.
   if (data.company.website && !normalizeSiteUrl(data.company.website)) data = { ...data, company: { ...data.company, website: null } };
+  if (contactOnSite) data = { ...data, contactOnSite };
   data = await applyApolloFacts(deps, lead, tier0.companyDomain, data, llmOut.contacts, pocName);
   // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
   const site = deps.webFetch
