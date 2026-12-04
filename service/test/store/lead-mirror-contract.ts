@@ -79,6 +79,19 @@ export function leadMirrorContract(name: string, make: MakeStores): void {
       expect(got.company).toBe("Co A");
     });
 
+    it("setStatus changes only the status (column and stored value); null clears it; unknown ids are skipped", async () => {
+      await s.leadMirror!.upsertMany([lead("S1", { rawStatus: "Untouched Lead", ownerId: "u1", followUpAt: "2026-02-01" }), lead("S2", { rawStatus: "Untouched Lead" })], T0);
+      expect(await s.leadMirror!.setStatus(["S1", "nope"], "Follow-up")).toBe(1);
+      const got = (await s.leadMirror!.query({ ids: ["S1"], limit: 1 })).items[0]!;
+      expect(got).toMatchObject({ rawStatus: "Follow-up", ownerId: "u1", followUpAt: "2026-02-01", modifiedAt: "2026-01-02T00:00:00.000Z" });
+      expect(await ids({ status: "Follow-up" })).toEqual(["S1"]);
+      expect(await ids({ status: "Untouched Lead" })).toEqual(["S2"]);
+      await s.leadMirror!.setStatus(["S1"], null);
+      expect((await s.leadMirror!.query({ ids: ["S1"], limit: 1 })).items[0]!.rawStatus).toBeUndefined();
+      expect(await ids({ status: "-" })).toEqual(["S1"]);
+      expect(await s.leadMirror!.setStatus([], "X")).toBe(0);
+    });
+
     it("upsert is idempotent and an older read never overwrites a newer one; syncedAt is kept either way", async () => {
       await s.leadMirror!.upsertMany([lead("A", { company: "new", modifiedAt: "2026-02-01T00:00:00.000Z" })], "2026-01-01T10:00:00.000Z");
       await s.leadMirror!.upsertMany([lead("A", { company: "new", modifiedAt: "2026-02-01T00:00:00.000Z" })], "2026-01-01T10:00:00.000Z");

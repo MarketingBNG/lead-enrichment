@@ -477,14 +477,18 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const nowIso = () => deps.clock.now().toISOString();
   // New leads get their follow-up date at once only after the first load (the first task pass covers the whole first load).
   let fillNew = false;
-  const upsert = async (read: ListedLead[]) => {
+  const write = async (read: ListedLead[], fromCopy: boolean) => {
     // A status picked in Sales OS and not in Zoho yet stays the lead's status (Zoho wins when its own status changed since).
-    const items = await applyLocalStatuses(deps, read);
+    const items = await applyLocalStatuses(deps, read, fromCopy);
     const { items: rows, changes } = await keepCopiedExtras(deps, items, fillNew);
     await store.upsertMany(rows, nowIso());
     // Status changes are logged after the copy is written; a failure to log never stops the sync.
     if (changes.length && deps.stores.statusLog) await deps.stores.statusLog.append(changes).catch((err) => deps.log.warn({ err: err instanceof Error ? err.message : String(err), n: changes.length }, "lead mirror: status changes not logged"));
   };
+  /** Leads just read from Zoho. */
+  const upsert = (read: ListedLead[]) => write(read, false);
+  /** Stored rows written again with calls, tasks or a Deal added: their status is the copy's own, not a fresh Zoho read. */
+  const upsertCopy = (read: ListedLead[]) => write(read, true);
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const state = await readMirrorState(deps);
   const startedAt = nowIso();
@@ -529,13 +533,13 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     read += conv.read;
     if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
     // Deals changed in Zoho after conversion (won, amount, ...). A failure is recorded but does not stop the sync.
-    read += await dealRefresh(deps, state, upsert);
+    read += await dealRefresh(deps, state, upsertCopy);
     // Follow-up dates from open Zoho Tasks: every open task once a day (and the first time), else only leads whose Tasks changed.
     const taskFullDue = !state.lastTaskFullAt || ageMs(state.lastTaskFullAt) >= cfg.reconcileHours * 3_600_000;
-    read += await taskRefresh(deps, state, upsert, taskFullDue);
+    read += await taskRefresh(deps, state, upsertCopy, taskFullDue);
     // Calls logged in Zoho (a called lead is "called" even when its status still says Untouched): same pattern as tasks.
     const callFullDue = !state.lastCallFullAt || ageMs(state.lastCallFullAt) >= cfg.reconcileHours * 3_600_000;
-    read += await callRefresh(deps, state, upsert, callFullDue);
+    read += await callRefresh(deps, state, upsertCopy, callFullDue);
     // Old-lead moves (off unless switched on; at most every 10 minutes) run on the freshest copy. Loaded here, not imported at the
     // top: old-leads uses the allocation and report services, which use this module.
     // Not awaited: the moves (Zoho timeline reads, owner changes) must not hold up the 20-second sync.

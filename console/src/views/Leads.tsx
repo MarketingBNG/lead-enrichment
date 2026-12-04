@@ -670,7 +670,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </div>
           {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>
-        <div className="mt-3"><LeadStatusPicker lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
+        <div className="mt-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
         <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <div className="mt-4 flex flex-wrap items-start gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
@@ -756,9 +756,13 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
 export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawStatus?: string; legacyStatus?: string; status: string | null; converted?: boolean; statusWaiting?: LeadRow["statusWaiting"] }; onChanged: () => void }) {
   const opts = useAsync(() => api.leadOptions().catch(() => ({ statuses: [] as string[], sources: [] as string[] })), []);
   const [saving, setSaving] = useState<string>();
+  // The status just saved, shown until the reloaded lead carries it.
+  const [picked, setPicked] = useState<string>();
   const [waiting, setWaiting] = useState(lead.statusWaiting);
-  const current = saving ?? lead.rawStatus ?? lead.legacyStatus ?? "";
+  const shown = lead.rawStatus ?? lead.legacyStatus ?? "";
+  const current = saving ?? picked ?? shown;
   useEffect(() => { setWaiting(lead.statusWaiting); }, [lead.statusWaiting?.at, lead.statusWaiting?.zohoStatus]);
+  useEffect(() => { setPicked(undefined); }, [lead.id, shown]);
   if (lead.converted) return <ZohoStatus lead={lead} />;
   const list = [...new Set([...(opts.data?.statuses ?? []), ...(current ? [current] : [])])];
   const pick = async (to: string) => {
@@ -766,6 +770,7 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
     setSaving(to);
     try {
       const r = await api.setLeadStatus(lead.id, to);
+      setPicked(to);
       toastOk(`Status: ${to}`, r.waitingForZoho ? "Saved in Sales OS. Zoho is updated when writing to Zoho is switched on." : undefined);
       onChanged();
     } catch (e) { toastError(e, "Status not saved"); }
@@ -786,7 +791,7 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
           </SelectContent>
         </Select>
       </div>
-      {waiting && !saving && (
+      {waiting && !saving && !picked && (
         <p className="mt-1 text-xs text-muted-foreground">Saved in Sales OS. Zoho still shows {waiting.zohoStatus ?? "no status"}; it is updated when writing to Zoho is switched on.</p>
       )}
     </div>

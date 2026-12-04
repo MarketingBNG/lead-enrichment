@@ -38,6 +38,17 @@ export function createMemoryLeadMirrorStore(): LeadMirrorStore {
       }
       return leads.length;
     },
+    async setStatus(ids, status) {
+      let n = 0;
+      for (const id of ids) {
+        const r = rows.get(id);
+        if (!r) continue;
+        if (status) r.lead.rawStatus = status; else delete r.lead.rawStatus;
+        r.cols = { ...r.cols, status };
+        n++;
+      }
+      return n;
+    },
     async query(o) {
       const s = searchWords(o.search);
       const list = [...rows.values()].filter((r) => matches(r.lead, r.cols, o, s));

@@ -741,7 +741,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Changes made in Sales OS (audit log): who picked the status. Shown with the Zoho timeline until Zoho has them.
     const picked = (await deps.stores.audit.forRecord({ type: "lead", id }, 200).catch(() => [])).filter((a) => a.action === "lead.status" && a.fields.leadStatus)
-      .map((a) => ({ at: a.at, from: (a.fields.leadStatus!.before as string | null) ?? null, to: (a.fields.leadStatus!.after as string | null) ?? null, by: a.actorId, source: "sales_os" }));
+      .map((a) => ({ at: a.at, from: (a.fields.leadStatus!.before as string | null) ?? null, to: (a.fields.leadStatus!.after as string | null) ?? null, by: (a.fields.leadStatus as { by?: string }).by ?? a.actorId, source: "sales_os" }));
     return { zoho, zohoError, local: local.map((c) => ({ at: c.changedAt, from: c.from, to: c.to, detectedAt: c.detectedAt })), salesOs: picked };
   });
 

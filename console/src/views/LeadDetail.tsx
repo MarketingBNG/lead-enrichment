@@ -59,7 +59,9 @@ const HOW: Record<string, string> = {
 function StatusHistoryCard({ id, version }: { id: string; version?: string }) {
   const h = useAsync(() => api.statusHistory(id), [id, version]);
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const picked = h.data?.salesOs ?? [];
+  // A pick that Zoho has by now (written to Zoho later, or set there as well) is in Zoho's timeline: it is listed once, from Zoho.
+  const picked = (h.data?.salesOs ?? []).filter((p) => !(h.data?.zoho ?? []).some((z) => z.to === p.to && z.from === p.from && z.at >= p.at))
+    .map((p) => ({ ...p, by: p.by.includes("@") ? p.by.split("@")[0]! : p.by }));
   // Zoho's timeline, with the statuses picked in Sales OS (Zoho does not have those while it is read-only), newest first.
   const fromZoho = h.data?.zoho ?? (h.data?.local ?? []).filter((c) => !picked.some((p) => p.from === c.from && p.to === c.to && Math.abs(Date.parse(p.at) - Date.parse(c.at)) < 60_000))
     .map((c) => ({ at: c.at, from: c.from, to: c.to, by: undefined as string | undefined, source: undefined as string | undefined }));
@@ -689,7 +691,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
-      <div className="mb-3"><LeadStatusPicker lead={lead} onChanged={d.refresh} /></div>
+      <div className="mb-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={d.refresh} /></div>
       {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
         <p className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">Found by free search: </span>

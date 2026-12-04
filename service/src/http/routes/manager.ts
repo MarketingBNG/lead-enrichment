@@ -28,7 +28,10 @@ export function hasManagedRecords(crm: CrmPort): crm is CrmPort & ManagedRecords
 export async function leadCountRows(deps: Deps): Promise<{ status: string | null; ownerId: string | null; converted: boolean; n: number }[]> {
   const mirror = deps.stores.leadMirror!;
   const patches = await deps.crm.leadPatchSnapshot?.();
-  if (!deps.crm.applyLeadPatches || !patches?.size) return mirror.statusOwnerCounts();
+  // Only a local owner change, or a status patch that is not a Sales OS status pick, is missing from the copy's own columns.
+  // A status pick is written into the copy (services/lead-status.ts): the cheap grouped count already has it.
+  const needTally = [...(patches?.values() ?? [])].some((r) => !r.local && ("ownerId" in r.patch || "converted" in r.patch || (("status" in r.patch || "legacyStatus" in r.patch) && !r.patch._localStatus)));
+  if (!deps.crm.applyLeadPatches || !needTally) return mirror.statusOwnerCounts();
   const tally = new Map<string, { status: string | null; ownerId: string | null; converted: boolean; n: number }>();
   let cursor: string | null = "0";
   let seen = 0;

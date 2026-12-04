@@ -33,6 +33,14 @@ export function createPgLeadMirrorStore(db: Db): LeadMirrorStore {
       return leads.length;
     },
 
+    async setStatus(ids, status) {
+      if (!ids.length) return 0;
+      return exec(
+        `UPDATE zoho_leads SET status = $2::text,
+                data = CASE WHEN $2::text IS NULL THEN data - 'rawStatus' ELSE jsonb_set(data, '{rawStatus}', to_jsonb($2::text)) END
+          WHERE id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb)))`, JSON.stringify(ids), status);
+    },
+
     async query(o: LeadMirrorQuery) {
       const args: unknown[] = [];
       const p = (v: unknown, cast = "") => { args.push(v); return `$${args.length}${cast}`; };

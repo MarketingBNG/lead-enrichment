@@ -72,6 +72,9 @@ export class OverlayCrm implements CrmPort {
     if (base.discovery || rec.patch.discovery) {
       out.discovery = { ...((base.discovery as object) ?? {}), ...((rec.patch.discovery as object) ?? {}) };
     }
+    // A listed lead carries Zoho's raw status, which is shown before the patched one: a status picked in Sales OS replaces it.
+    const picked = (rec.patch._localStatus as { to?: unknown } | undefined)?.to;
+    if (typeof picked === "string" && picked && base.rawStatus !== undefined) out.rawStatus = picked;
     return publicView<T>(out);
   }
 

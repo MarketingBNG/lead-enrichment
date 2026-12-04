@@ -5,7 +5,8 @@ import { buildServer } from "../../src/http/server.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { leadMirrorSync } from "../../src/services/lead-mirror.js";
-import { LeadStatusError, pendingLocalStatuses, setLeadStatus, syncLocalStatuses } from "../../src/services/lead-status.js";
+import { applyLocalStatuses, LeadStatusError, pendingLocalStatuses, setLeadStatus, syncLocalStatuses } from "../../src/services/lead-status.js";
+import { leadCountRows } from "../../src/http/routes/manager.js";
 
 const STATUSES = ["Untouched Lead", "Not Reachable", "Follow-up", "Semi-Qualified Lead", "Dead Lead"];
 const actor = { id: "rep_1", name: "Riya Rep", source: "console" };
@@ -75,6 +76,47 @@ describe("lead status picked in Sales OS", () => {
     expect(t.zohoWrites()).toEqual([]);
   });
 
+  it("Zoho gets the same status itself: nothing is left waiting, and a later Zoho change shows", async () => {
+    const t = setup();
+    t.lead("L1", { rawStatus: "Untouched Lead" });
+    await t.sync();
+    await setLeadStatus(t.deps, "L1", "Follow-up", actor);
+    t.lead("L1", { rawStatus: "Follow-up" });
+    await t.sync();
+    expect((await pendingLocalStatuses(t.deps)).size).toBe(0);
+    expect(await t.copyStatus("L1")).toBe("Follow-up");
+    t.lead("L1", { rawStatus: "Untouched Lead" }); // set back in Zoho: Zoho's value, not the old pick
+    await t.sync();
+    expect(await t.copyStatus("L1")).toBe("Untouched Lead");
+    expect(t.zohoWrites()).toEqual([]);
+  });
+
+  it("a pick is taken against what Zoho has right now, not a copy that is one sync behind", async () => {
+    const t = setup();
+    t.lead("L1", { rawStatus: "Untouched Lead" });
+    await t.sync();
+    t.lead("L1", { rawStatus: "Not Reachable" }); // changed in Zoho a moment ago; the copy still says Untouched
+    await setLeadStatus(t.deps, "L1", "Follow-up", actor);
+    expect((await pendingLocalStatuses(t.deps)).get("L1")).toMatchObject({ to: "Follow-up", baseline: "Not Reachable" });
+    await t.sync();
+    expect(await t.copyStatus("L1")).toBe("Follow-up"); // the pick was made after Zoho's change: it stays
+  });
+
+  it("the Manager counts stay one grouped query after a status pick (no read of every lead)", async () => {
+    const t = setup();
+    t.lead("L1", { rawStatus: "Untouched Lead" });
+    t.lead("L2", { rawStatus: "Untouched Lead" });
+    await t.sync();
+    await setLeadStatus(t.deps, "L1", "Follow-up", actor);
+    const mirror = t.deps.stores.leadMirror!;
+    let scans = 0;
+    const query = mirror.query.bind(mirror);
+    mirror.query = async (o) => { scans++; return query(o); };
+    const rows = await leadCountRows(t.deps);
+    expect(scans).toBe(0);
+    expect(Object.fromEntries(rows.map((r) => [r.status, r.n]))).toEqual({ "Follow-up": 1, "Untouched Lead": 1 });
+  });
+
   it("picked twice, then back to Zoho's status: one waiting record, and none when it matches Zoho again", async () => {
     const t = setup();
     t.lead("L1", { rawStatus: "Untouched Lead" });
@@ -84,7 +126,10 @@ describe("lead status picked in Sales OS", () => {
     expect((await pendingLocalStatuses(t.deps)).get("L1")).toMatchObject({ to: "Follow-up", baseline: "Untouched Lead", was: ["Not Reachable"] });
     expect(await t.copyStatus("L1")).toBe("Follow-up");
     // a row read back from the copy before the second pick still carries the first pick: it is not taken for a Zoho change
-    await t.deps.stores.leadMirror!.upsertMany([{ ...(await t.deps.stores.leadMirror!.query({ ids: ["L1"], limit: 1 })).items[0]!, rawStatus: "Not Reachable" }], t.clock.now().toISOString());
+    const stale = { ...(await t.deps.stores.leadMirror!.query({ ids: ["L1"], limit: 1 })).items[0]!, rawStatus: "Not Reachable" };
+    expect((await applyLocalStatuses(t.deps, [stale], true))[0]!.rawStatus).toBe("Follow-up");
+    expect((await pendingLocalStatuses(t.deps)).size).toBe(1);
+    await t.deps.stores.leadMirror!.upsertMany([stale], t.clock.now().toISOString());
     expect(await syncLocalStatuses(t.deps, { force: true })).toMatchObject({ waiting: 1, repaired: 1 });
     // the safety net runs every 10 minutes, not on every 20-second sync
     await t.deps.stores.leadMirror!.upsertMany([{ ...(await t.deps.stores.leadMirror!.query({ ids: ["L1"], limit: 1 })).items[0]!, rawStatus: "Not Reachable" }], t.clock.now().toISOString());

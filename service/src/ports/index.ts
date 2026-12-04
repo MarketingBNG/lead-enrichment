@@ -441,6 +441,8 @@ export interface LeadMirrorStore {
    * overwrites a newer one); `syncedAt` is recorded either way, so a lead that Zoho still returns is never "stale".
    */
   upsertMany(leads: ListedLead[], syncedAt: string): Promise<number>;
+  /** Sets only the status of the given leads (column and the stored rawStatus; null = no status). Nothing else of a row changes. Returns rows changed. */
+  setStatus(ids: string[], status: string | null): Promise<number>;
   /** Same filters, order and result shape as CrmPort.listLeads (search matches last/first name, company, email, case-insensitively). */
   query(o: LeadMirrorQuery): Promise<ListLeadsResult>;
   count(): Promise<number>;

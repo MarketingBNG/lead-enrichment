@@ -38,9 +38,10 @@ export interface LocalStatus {
   byName?: string;
   /** The patch's own status keys before the first pick (put back when the waiting record is dropped). */
   prev: Record<string, unknown>;
-  /** Failed tries to write Zoho, and the last error. */
+  /** Failed tries to write Zoho, the last error and when it happened. After 5 failures it is tried once a day. */
   tries?: number;
   error?: string;
+  triedAt?: string;
 }
 
 type StatusDeps = Pick<Deps, "crm" | "stores" | "config" | "clock" | "log" | "env">;
@@ -52,7 +53,7 @@ export function localStatusOf(rec: OverlayRecord | null | undefined): LocalStatu
   if (typeof p.to !== "string" || !p.to) return null;
   return { to: p.to, baseline: typeof p.baseline === "string" ? p.baseline : null, was: Array.isArray(p.was) ? p.was.map(String) : [], at: String(p.at ?? ""), by: String(p.by ?? ""),
     ...(p.byName ? { byName: String(p.byName) } : {}), prev: p.prev && typeof p.prev === "object" ? p.prev : {},
-    ...(typeof p.tries === "number" ? { tries: p.tries } : {}), ...(p.error ? { error: String(p.error) } : {}) };
+    ...(typeof p.tries === "number" ? { tries: p.tries } : {}), ...(p.error ? { error: String(p.error) } : {}), ...(p.triedAt ? { triedAt: String(p.triedAt) } : {}) };
 }
 
 /** Zoho writable (no OverlayCrm snapshot): the waiting list is read from the store at most every 5 seconds. */
@@ -79,9 +80,15 @@ export async function pendingLocalStatuses(deps: Pick<Deps, "crm" | "stores">): 
   return map;
 }
 
-/** The statuses a lead can be given: Zoho's Lead Status list, plus any status leads already have. */
+const picklistCache = new WeakMap<object, { at: number; statuses: string[] }>();
+/** The statuses a lead can be given: Zoho's Lead Status list (read once an hour; the last good list is kept), plus any status leads already have. */
 export async function allowedLeadStatuses(deps: Pick<Deps, "crm" | "stores">): Promise<string[]> {
-  const picklist = (await deps.crm.leadPicklists?.().catch(() => null))?.statuses ?? [];
+  let hit = picklistCache.get(deps.crm);
+  if (!hit || Date.now() - hit.at > 3_600_000) {
+    const got = (await deps.crm.leadPicklists?.().catch(() => null))?.statuses;
+    if (got?.length) { hit = { at: Date.now(), statuses: got }; picklistCache.set(deps.crm, hit); }
+  }
+  const picklist = hit?.statuses ?? [];
   const seen = ((await deps.stores.leadMirror?.statusOwnerCounts().catch(() => [])) ?? []).map((r) => r.status).filter((s): s is string => !!s);
   return [...new Set([...picklist, ...seen])];
 }
@@ -90,20 +97,18 @@ export async function allowedLeadStatuses(deps: Pick<Deps, "crm" | "stores">): P
 async function dropPending(deps: Pick<Deps, "crm" | "stores">, id: string, p: LocalStatus): Promise<void> {
   const store = deps.stores.overlay;
   if (!store) return;
-  const restore = Object.fromEntries(PATCH_KEYS.filter((k) => p.prev[k] !== undefined).map((k) => [k, p.prev[k]]));
-  await store.unpatch("lead", id, [LOCAL_STATUS_KEY, ...PATCH_KEYS.filter((k) => !(k in restore))]);
+  // Only keys that still hold what the pick wrote: a later local change of one of them (another feature) is kept.
+  const cur = (await store.getRecord("lead", id))?.patch ?? {};
+  const mine = PATCH_KEYS.filter((k) => (k === "modifiedAt" ? cur.modifiedAt === p.at : cur.legacyStatus === p.to));
+  const restore = Object.fromEntries(mine.filter((k) => p.prev[k] !== undefined).map((k) => [k, p.prev[k]]));
+  await store.unpatch("lead", id, [LOCAL_STATUS_KEY, ...mine.filter((k) => !(k in restore))]);
   if (Object.keys(restore).length) await store.patch("lead", id, restore);
   forget(deps);
 }
 
-/** Sets the status column of the lead's copy (no-op when the lead is not in the copy). */
-async function writeCopyStatus(deps: Pick<Deps, "stores" | "clock">, id: string, status: string | null): Promise<void> {
-  const mirror = deps.stores.leadMirror;
-  const row = (await mirror?.query({ ids: [id], limit: 1 }))?.items[0];
-  if (!mirror || !row || (row.rawStatus ?? null) === status) return;
-  const next = { ...row } as ListedLead;
-  if (status) next.rawStatus = status; else delete next.rawStatus;
-  await mirror.upsertMany([next], deps.clock.now().toISOString());
+/** Sets the status of the lead's copy, and nothing else of the row (no-op when the lead is not in the copy). */
+async function writeCopyStatus(deps: Pick<Deps, "stores">, id: string, status: string | null): Promise<void> {
+  await deps.stores.leadMirror?.setStatus([id], status);
 }
 
 const systemCtx = (reason: string) => ({ actorType: "system" as const, actorId: "sales-os", reason, source: "job:leadStatusSync" });
@@ -129,10 +134,18 @@ export async function setLeadStatus(deps: StatusDeps, id: string, status: string
   const rec = (await deps.stores.overlay?.getRecord("lead", id)) ?? null;
   const pend = localStatusOf(rec);
   const copyRow = (await deps.stores.leadMirror?.query({ ids: [id], limit: 1 }).catch(() => null))?.items[0];
-  // What the lead shows now: the waiting status, else the copy of Zoho (as of the last sync), else the live read.
-  const from = pend?.to ?? copyRow?.rawStatus ?? rawZohoStatus(lead, deps.config.zoho) ?? null;
   const readOnly = deps.crm.readOnly === true;
-  if (from === to) return { from, to, changed: false, waitingForZoho: readOnly && !!pend };
+  // What the lead shows now: the waiting status; else what Zoho has right now (this live read; the copy can be one sync behind,
+  // and a status that Zoho changed a moment ago must not be taken for "changed after the pick"). An older local patch of the
+  // status keys hides Zoho's value in the live read: then the copy.
+  const patched = !!rec && !rec.local && ("status" in rec.patch || "legacyStatus" in rec.patch);
+  const live = rawZohoStatus(lead, deps.config.zoho) ?? null;
+  const from = pend?.to ?? (patched ? copyRow?.rawStatus ?? live : live);
+  if (from === to) {
+    // Zoho already has it and the copy is behind: show it now.
+    if (!pend) await writeCopyStatus(deps, id, to).catch(() => undefined);
+    return { from, to, changed: false, waitingForZoho: readOnly && !!pend };
+  }
   const now = deps.clock.now().toISOString();
   let waiting = false;
   if (readOnly) {
@@ -156,17 +169,20 @@ export async function setLeadStatus(deps: StatusDeps, id: string, status: string
   const leadName = [lead.firstName, lead.lastName].filter(Boolean).join(" ").trim() || lead.company || undefined;
   await deps.stores.statusLog?.append([{ leadId: id, from, to, changedAt: now, detectedAt: now, ownerId: lead.ownerId ?? null, ...(leadName ? { leadName } : {}) }])
     .catch((err) => deps.log.warn({ err: err instanceof Error ? err.message : String(err), leadId: id }, "lead status: change not logged"));
-  await appendAudit(deps, { type: "lead", id }, "lead.status", { leadStatus: { before: from, after: to } },
+  await appendAudit(deps, { type: "lead", id }, "lead.status", { leadStatus: { before: from, after: to, ...(actor.name ? { by: actor.name } : {}) } as { before: unknown; after: unknown } },
     { actorType: "human", actorId: actor.id, reason: waiting ? "Lead status set in Sales OS (Zoho is read-only: sent to Zoho when writing is switched on)" : "Lead status set in Sales OS", source: actor.source });
   return { from, to, changed: true, waitingForZoho: waiting };
 }
 
 /**
- * For leads about to be written to the copy: a lead whose status waits for Zoho keeps the picked status while Zoho still shows the
- * status it had (or the lead's own earlier pick, from a row read back from the copy). A different status means Zoho changed it
- * since: Zoho wins, the waiting record is dropped. Converted leads drop it too.
+ * For leads about to be written to the copy.
+ * Read from Zoho (fromCopy false): a lead whose status waits for Zoho keeps the picked status while Zoho still shows the status it
+ * had. Zoho showing the picked status = Zoho has it: nothing is left to send, the waiting record is dropped quietly. Any other
+ * status = Zoho changed it since: Zoho wins, the waiting record is dropped. Converted leads drop it too.
+ * Read back from the copy (fromCopy true; a pass that adds calls, tasks or deals to stored rows): the row may be older than the
+ * pick, so the picked status is put on it; nothing is ever dropped from such a row (it says nothing about Zoho).
  */
-export async function applyLocalStatuses(deps: StatusDeps, items: ListedLead[]): Promise<ListedLead[]> {
+export async function applyLocalStatuses(deps: StatusDeps, items: ListedLead[], fromCopy = false): Promise<ListedLead[]> {
   if (!items.length || !deps.stores.overlay) return items;
   const pending = await pendingLocalStatuses(deps);
   if (!pending.size) return items;
@@ -174,8 +190,10 @@ export async function applyLocalStatuses(deps: StatusDeps, items: ListedLead[]):
   for (const l of items) {
     const p = pending.get(l.id);
     const s = l.rawStatus ?? null;
-    if (!p || (s === p.to && !l.converted)) { out.push(l); continue; }
-    if (!l.converted && (s === p.baseline || p.was.includes(s ?? ""))) { out.push({ ...l, rawStatus: p.to }); continue; }
+    if (!p) { out.push(l); continue; }
+    if (fromCopy) { out.push(!l.converted && s !== p.to && (s === p.baseline || p.was.includes(s ?? "")) ? { ...l, rawStatus: p.to } : l); continue; }
+    if (!l.converted && s === p.baseline && s !== p.to) { out.push({ ...l, rawStatus: p.to }); continue; }
+    if (!l.converted && s === p.to) { await dropPending(deps, l.id, p); out.push(l); continue; } // Zoho has it
     await dropPending(deps, l.id, p);
     await appendAudit(deps, { type: "lead", id: l.id }, "lead.status_sync", { leadStatus: { before: p.to, after: s } },
       systemCtx(l.converted ? "Lead converted in Zoho: the status picked in Sales OS is dropped" : "Zoho's status changed after one was picked in Sales OS: Zoho's status is kept"));
@@ -210,14 +228,14 @@ export async function syncLocalStatuses(deps: StatusDeps, o: { force?: boolean }
     const ids = [...pending.keys()];
     for (let i = 0; i < ids.length; i += 500) {
       const rows = (await mirror.query({ ids: ids.slice(i, i + 500), limit: 500 })).items;
-      const fix = rows.filter((l) => { const p = pending.get(l.id)!; const s = l.rawStatus ?? null; return !l.converted && s !== p.to && (s === p.baseline || p.was.includes(s ?? "")); })
-        .map((l) => ({ ...l, rawStatus: pending.get(l.id)!.to }));
-      if (fix.length) { await mirror.upsertMany(fix, deps.clock.now().toISOString()); res.repaired += fix.length; }
+      const fix = rows.filter((l) => { const p = pending.get(l.id)!; const s = l.rawStatus ?? null; return !l.converted && s !== p.to && (s === p.baseline || p.was.includes(s ?? "")); });
+      for (const l of fix) res.repaired += await mirror.setStatus([l.id], pending.get(l.id)!.to);
     }
     return res;
   }
   if (!deps.crm.setLeadRawStatus) return res;
-  const batch = [...pending].filter(([, p]) => (p.tries ?? 0) < MAX_PUSH_TRIES).slice(0, PUSH_PER_RUN);
+  const nowMs = deps.clock.now().getTime();
+  const batch = [...pending].filter(([, p]) => (p.tries ?? 0) < MAX_PUSH_TRIES || !p.triedAt || nowMs - Date.parse(p.triedAt) > 86_400_000).slice(0, PUSH_PER_RUN);
   if (!batch.length) return res;
   const live = new Map((await deps.crm.listLeads({ ids: batch.map(([id]) => id), limit: 50 })).items.map((l) => [l.id, l] as const));
   for (const [id, p] of batch) {
@@ -241,8 +259,10 @@ export async function syncLocalStatuses(deps: StatusDeps, o: { force?: boolean }
     } catch (err) {
       const error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
       res.failed++;
-      deps.log.warn({ err: error, leadId: id, status: p.to }, "lead status: not written to Zoho; tried again on the next sync");
-      await deps.stores.overlay.patch("lead", id, { [LOCAL_STATUS_KEY]: { ...p, tries: (p.tries ?? 0) + 1, error } }).catch(() => undefined);
+      const tries = (p.tries ?? 0) + 1;
+      if (tries >= MAX_PUSH_TRIES) deps.log.error({ err: error, leadId: id, status: p.to, tries }, "lead status: Zoho keeps refusing this status; it is tried once a day");
+      else deps.log.warn({ err: error, leadId: id, status: p.to }, "lead status: not written to Zoho; tried again on the next sync");
+      await deps.stores.overlay.patch("lead", id, { [LOCAL_STATUS_KEY]: { ...p, tries, error, triedAt: deps.clock.now().toISOString() } }).catch(() => undefined);
       forget(deps);
     }
   }
