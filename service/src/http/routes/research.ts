@@ -58,11 +58,16 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     role_unknown: { ids: async () => outdatedRoleUnknown(await deps.stores.research.sampleDone(since(365), 20_000)), defaultLimit: 20_000, maxLimit: 20_000, opts: {} },
   };
 
-  /** Free: apply the current rules to held leads again. noEnrich: leads that now pass are not sent to paid enrichment. */
-  api.post<{ Body: { noEnrich?: boolean } | undefined }>("/research/recheck", async (req) => {
+  /**
+   * Free: apply the current rules to held leads again. noEnrich: leads that now pass are not sent to paid enrichment.
+   * dryRun: change nothing; return how many held leads would pass (and which old reasons held them) under today's rules.
+   */
+  api.post<{ Body: { noEnrich?: boolean; dryRun?: boolean } | undefined }>("/research/recheck", async (req) => {
     managersOnly(req);
-    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true });
-    return { checked: r.checked, nowPass: r.nowPass.length };
+    const dryRun = req.body?.dryRun === true;
+    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun });
+    return dryRun ? { dryRun: true, checked: r.checked, wouldPass: r.nowPass.length, wouldPassIds: r.nowPass.slice(0, 500), byOldReason: r.wouldPassByOldReason ?? {} }
+      : { checked: r.checked, nowPass: r.nowPass.length };
   });
 
   /**

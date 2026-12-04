@@ -233,6 +233,10 @@ export const EnrichmentConfig = z.object({
       "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.in", "ymail.com", "hotmail.com", "outlook.com",
       "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me", "rediffmail.com", "rediff.com",
       "zohomail.com", "zoho.com", "yandex.com", "mail.com", "gmx.com",
+      // Typos of free mail (gamil.com) and other free providers: not a company's domain.
+      "gamil.com", "gmial.com", "gmai.com", "gmal.com", "gmaill.com", "gmail.co", "gmail.con", "gmail.cm", "gmail.in", "gnail.com",
+      "yahoo.co", "yaho.com", "yahooo.com", "hotmial.com", "hotmail.co", "hotmai.com", "outlok.com", "outlook.co",
+      "email.com", "workmail.com", "inbox.com", "tutanota.com", "fastmail.com", "hey.com",
     ]),
   }).prefault({}),
   /** Claude + web search per lead, before enrichment. Caps are per UTC day per reason (credits provider "research"). */

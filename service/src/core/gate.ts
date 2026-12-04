@@ -51,9 +51,16 @@ function anyMatch(patterns: string[], s: string): boolean {
   return patterns.some((p) => { try { return new RegExp(p, "i").test(s); } catch { return false; } });
 }
 
+/** Owner / top-boss words. They beat soft junior words ("Founder & Sales Executive", "Associate Managing Director", "CEO & Executive Coach"). */
+const OWNER_WORD = /\b(founder|co-?founder|owner|proprietor|ceo|managing director|chief executive)\b/i;
+/** Hard junior words always win, and so does working FOR the owner ("Assistant to the CEO", "Founder's Office Associate"). */
+const HARD_JUNIOR = /\b(intern|internship|trainee|student|fresher|apprentice|junior|jr\.?|clerk|receptionist|job ?seeker|looking for)\b/i;
+const WORKS_FOR_OWNER = /\b(to|for|of)\s+(the\s+|our\s+)?(founder|co-?founder|owner|proprietor|ceo|md|managing director|chairman|director|president)\b|\bfounder'?s\s+office\b|\bchief of staff\b/i;
+
 export function classifyTitle(title: string | undefined, cfg: DecisionMakerConfig): DmClass {
   const t = title?.trim();
   if (!t) return "unknown";
+  if (OWNER_WORD.test(t) && !HARD_JUNIOR.test(t) && !WORKS_FOR_OWNER.test(t)) return "decision_maker";
   if (anyMatch(cfg.notDecisionMakerPatterns, t)) return "not_decision_maker";
   if (anyMatch(cfg.decisionMakerPatterns, t)) return "decision_maker";
   if (anyMatch(cfg.influencerPatterns, t)) return "influencer";
@@ -240,12 +247,25 @@ export function buildPreScoreInput(lead: Lead | ListedLead, now: Date, research?
   return { source: "legacy", sourceRecordId: lead.id, enrichedAt: now.toISOString(), person, company, signals: {} };
 }
 
+/**
+ * Research says "unlikely" but has nothing junior to show for it: its own title for the person is senior (CTO, Director...),
+ * or it found no title and Zoho has no clear title either. (A Zoho "Finance Manager" plus "unlikely" agree: that is a finding.)
+ */
+export function roleDoubtOnly(research: ResearchData | undefined, titleDm: DmClass = "unknown"): boolean {
+  if (research?.poc.decisionMaker !== "unlikely") return false;
+  const t = research.poc.confirmedTitle?.trim();
+  return t ? DM_TITLE_HINT.test(t) : titleDm === "unknown";
+}
+const DM_TITLE_HINT = /\b(ceo|cfo|coo|cto|cmo|cxo|chief\b.*\bofficer|founder|co-?founder|owner|proprietor|partner|president|chairman|managing director|director)\b/i;
+
 /** An explicit decision-maker title wins; research yes/likely upgrades; research "unlikely" downgrades. */
 export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmClass; source: GateResult["dmSource"] } {
   if (!research) return { dm: titleDm, source: "title" };
   const v = research.poc.decisionMaker;
   if (titleDm === "decision_maker") return { dm: "decision_maker", source: v === "yes" || v === "likely" ? "both" : "title" };
   if (v === "yes" || v === "likely") return { dm: "decision_maker", source: "research" };
+  // "Unlikely" while research's own title for the person is senior, or with no title found, is a doubt, not a finding: a person checks.
+  if (v === "unlikely" && roleDoubtOnly(research, titleDm)) return { dm: "unknown", source: "research" };
   if (v === "unlikely") return { dm: "not_decision_maker", source: "research" };
   return { dm: titleDm, source: "title" };
 }
@@ -255,8 +275,11 @@ export function combineDm(titleDm: DmClass, research?: ResearchData): { dm: DmCl
  * e.g. "?????? ????? ???????". True when there are 2+ "?" or under half the characters are letters.
  */
 export function isUnreadableName(name: string | undefined): boolean {
-  const s = (name ?? "").trim();
-  if (!s) return false;
+  const raw = (name ?? "").trim();
+  if (!raw) return false;
+  // "░S░O░H░A░I░L░" or "Priya💖💖": decoration around a readable name (block/box characters, emoji, symbols) is dropped first.
+  const s = raw.replace(/[\u2500-\u259F\uFE0F\u200D]|\p{Extended_Pictographic}|\p{So}/gu, "").trim();
+  if (!s) return true;
   if ((s.match(/\?/g) ?? []).length >= 2) return true;
   const letters = (s.match(/\p{L}/gu) ?? []).length;
   return letters / s.replace(/\s/g, "").length < 0.5;
@@ -277,6 +300,17 @@ const COMPLIANCE_GAP = /\b(ODI|FEMA|5472|BE-?13|compliance gap)\b|\bform\s*1120|
 const INVESTOR = /\b(investors?|funding|venture|vc|raise|raising|seed round|series [a-d])\b/i;
 
 export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|wound|winding|closed|defunct|revoked|cancel)/i;
+
+/**
+ * Research writes the registry status as prose. "Strike Off" is closed; "struck-off status not stated", "Active per X; Y lists
+ * inactive for e-filing" or "conflicting: struck off / active" is not proof of a closed company: a person checks.
+ */
+export function registryState(status: string | null | undefined): "active" | "closed" | "unclear" {
+  const s = (status ?? "").trim();
+  if (!s || !INACTIVE_COMPANY.test(s)) return "active";
+  if (/not (stated|shown|listed|found|available|clear)|unknown|unclear|conflict|e-?filing|\bactive\b/i.test(s.replace(/\binactive\b/gi, ""))) return "unclear";
+  return "closed";
+}
 
 const GENERIC_MAILBOX = /^(info|contact|contactus|hello|hi|hr|careers?|jobs|sales|support|admin|office|enquir(y|ies)|inquir(y|ies)|reservations?|bookings?|accounts?|billing|team|mail|marketing|pr|media|help|service|services|noreply|no-reply|webmaster|director|ceo|founder)$/i;
 /**
@@ -324,15 +358,37 @@ export function researchOnLeadDomain(r: ResearchData | undefined, companyDomain:
   return host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`);
 }
 
-/** Research described a different business than the lead's (not just another name for the business at the lead's own domain). */
-export function realCompanyMismatch(r: ResearchData | undefined, companyDomain: string | undefined): boolean {
-  return companyMismatch(r) && !researchOnLeadDomain(r, companyDomain);
+/** The registry lists an open company whose name is the lead's (Zoho company name, or the name in the lead's own domain). */
+export function registryNamesLead(r: ResearchData | undefined, leadCompany: string | undefined, companyDomain: string | undefined): boolean {
+  const reg = r?.verification?.registry;
+  if (!r?.company.found || reg?.found !== "yes" || registryState(reg.status) !== "active" || !reg.legalName) return false;
+  const host = companyDomain?.split(".")[0];
+  return sameCompanyName(reg.legalName, leadCompany) || (!!host && host.length > 3 && sameCompanyName(reg.legalName, host));
+}
+
+/** Research found the lead's company and a second source backs it: the registry, or a live site at the lead's own domain. */
+export function researchConfirmsLeadCompany(r: ResearchData | undefined, leadCompany: string | undefined, companyDomain: string | undefined): boolean {
+  if (!r?.company.found) return false;
+  const reg = r.verification?.registry;
+  if (researchOnLeadDomain(r, companyDomain) && (r.siteCheck?.status === "live" || (reg?.found === "yes" && registryState(reg.status) === "active"))) return true;
+  return registryNamesLead(r, leadCompany, companyDomain);
+}
+
+/** Research described a different business than the lead's: not just another name for the business at the lead's own domain,
+ *  and not the lead's own company confirmed by the registry while some domain on file belongs elsewhere. */
+export function realCompanyMismatch(r: ResearchData | undefined, companyDomain: string | undefined, leadCompany?: string): boolean {
+  return companyMismatch(r) && !researchOnLeadDomain(r, companyDomain) && !registryNamesLead(r, leadCompany, companyDomain);
 }
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   if (a.research) a = { ...a, research: withProvenUsPresence(a.research) };
   const g = a.cfg.enrichment.gate;
   const reasons = [...a.tier0.holdReasons];
+  // No company in Zoho, but research found a company that the registry lists as open: a person checks it (it was found
+  // from the person's name, so it could be a namesake) instead of a silent "missing company" hold.
+  const noDataIdx = reasons.indexOf("insufficient_data");
+  const foundReg = a.research?.verification?.registry;
+  if (noDataIdx >= 0 && a.research?.company.found && foundReg?.found === "yes" && registryState(foundReg.status) === "active") reasons.splice(noDataIdx, 1, "company_found_by_name", "needs_review");
   const form = parseLeadForm(a.lead);
   // Incorporation track: the lead asked us for a US company or US market access (what we sell). A small or brand-new
   // business, or one research cannot find yet, is still a buyer: no score or company-not-found hold, and no automatic
@@ -342,6 +398,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const individual = !!a.tier0.individual;
   const partner = a.tier0.referralPartner ?? isReferralPartner(a.lead);
   let combined = combineDm(a.tier0.dm, a.research);
+  const roleDoubt = roleDoubtOnly(a.research, a.tier0.dm);
   // Apollo's free search title for this person is an independent second source: it settles "unknown",
   // and a junior Apollo title against a guessed ("likely") web verdict sends the lead to a person.
   const apolloDm = a.research?.apolloPoc?.title ? classifyTitle(a.research.apolloPoc.title, a.cfg.icp.decisionMaker) : "unknown";
@@ -354,12 +411,14 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // at the same company (same person, same employer: research/contacts.ts). Apollo's current title wins at once, no review wait.
   const clayKnows = !!a.research?.clayCompany?.name && sameCompanyName(a.research.clayCompany.name, a.lead.company);
   const apolloKnows = clayKnows || (!!a.research?.apolloCompany?.name && sameCompanyName(a.research.apolloCompany.name, a.lead.company));
-  const apolloSenior = apolloDm === "decision_maker" && combined.dm === "not_decision_maker";
+  // Also when research's doubtful "unlikely" was already settled by Apollo's senior title (fromApollo above).
+  const apolloSenior = apolloDm === "decision_maker" && (combined.dm === "not_decision_maker" || (fromApollo && roleDoubt));
   if (apolloSenior) {
     combined = { dm: "decision_maker", source: "research" };
     const i = reasons.indexOf("not_decision_maker"); if (i >= 0) reasons.splice(i, 1);
   }
-  const ownDomain = combined.dm === "unknown" && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
+  // Research doubted the role ("unlikely" with a senior or no title): the own-domain shortcut does not settle that, a person does.
+  const ownDomain = combined.dm === "unknown" && !roleDoubt && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
   const dmBasis: DmBasis = individual ? "individual" : ownDomain ? "own_domain_email" : fromApollo || apolloSenior ? "apollo_title"
@@ -369,6 +428,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (g.requireDecisionMaker && !partner) {
     if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
+    // Research said "unlikely" without a junior title to show for it: never an automatic pass, never a silent hold either.
+    if (dm === "unknown" && roleDoubt) reasons.push("dm_unknown", "needs_review");
     if (dm === "influencer" && g.treatInfluencerAs === "hold") reasons.push("influencer");
   }
   const base = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
@@ -454,7 +515,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(realCompanyMismatch(a.research, a.tier0.companyDomain) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -485,18 +546,23 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && a.research.company.usPresence !== "yes" && a.research.company.usPresence !== "likely"
     && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")
     // Asking us for a US company or US market access is the US link: that is what we sell.
-    && !form.services.includes("incorporation") && !form.services.includes("all") && form.reason !== "us_market") reasons.push("local_india_only");
+    // A Canada ask is cross-border too (we set up Canadian companies).
+    && !form.services.includes("incorporation") && !form.services.includes("all") && !form.services.includes("canada") && form.reason !== "us_market") reasons.push("local_india_only");
   // The website does not work or is not theirs (for sale / parked): the company facts cannot be trusted.
   // Incorporation-track leads are still called (the person asked us for a US company), so it is only flagged there.
   const site = a.research?.siteCheck?.status;
   const siteDown = site === "dead" || site === "parked";
-  if (siteDown && !usAsk) reasons.push("website_not_live");
+  // A dead (not parked) site does not matter when the registry lists the lead's company as open: the facts come from the registry.
+  if (siteDown && !usAsk && !(site === "dead" && registryNamesLead(a.research, a.lead.company, a.tier0.companyDomain))) reasons.push("website_not_live");
   // Research described a different business than the lead's: a person checks before anyone relies on it.
-  const mismatch = realCompanyMismatch(a.research, a.tier0.companyDomain);
+  const mismatch = realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company);
   if (mismatch && !usAsk && !individual) reasons.push("company_mismatch");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
-  if (reg?.found === "yes" && reg.status && INACTIVE_COMPANY.test(reg.status)) reasons.push("company_inactive");
+  // Status prose that mentions closing but is not clear ("not stated", "inactive for e-filing", conflicting sources): a person checks.
+  const regState = reg?.found === "yes" ? registryState(reg.status) : "active";
+  if (regState === "closed") reasons.push("company_inactive");
+  else if (regState === "unclear") reasons.push("company_status_unclear", "needs_review");
   // Unreadable name and the contact's role is not backed by 2 independent sources: a person must check who this is.
   if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
     && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
@@ -504,12 +570,18 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // No phone and no email: nobody can call it, so it cannot be Ready.
   if (!hasContact) reasons.push("no_contact");
   // A generic company name ("Self Employed") next to a real domain, or a website that does not match the company: a person checks.
-  if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) reasons.push("generic_company", "needs_review");
+  // A generic name is fine when research found the company at the lead's own domain and a second source backs it.
+  const emailDomain = a.lead.email && !isFreeMail(a.lead.email, g.freeMailDomains) ? normalizeDomain(a.lead.email.split("@")[1]) : undefined;
+  if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) {
+    if (!researchConfirmsLeadCompany(a.research, undefined, a.tier0.companyDomain)) reasons.push("generic_company", "needs_review");
+  }
   // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
   else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)
-    && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !realCompanyMismatch(a.research, a.tier0.companyDomain))
+    && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company))
     // Research found the company at the lead's own domain and the registry lists it: the Zoho name is just wrong.
-    && !(researchOnLeadDomain(a.research, a.tier0.companyDomain) && a.research?.verification?.registry?.found === "yes")) reasons.push("domain_mismatch", "needs_review");
+    && !(researchOnLeadDomain(a.research, a.tier0.companyDomain) && a.research?.verification?.registry?.found === "yes")
+    // The person's own work email matches the company name (ceo@ntpl.world for "NTPL world"): the Website field is the odd one out.
+    && !(emailDomain && emailDomain !== a.tier0.companyDomain && !domainMismatch(a.lead.company, emailDomain))) reasons.push("domain_mismatch", "needs_review");
   // Strong company, role still unknown (whether the setting holds it or would pass it): a person decides (seconds)
   // instead of the lead passing on an unverified contact. Needs no dm_unknown reason; skipped when anything else holds it.
   if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && icp.score >= g.reviewUnknownRoleAtScore

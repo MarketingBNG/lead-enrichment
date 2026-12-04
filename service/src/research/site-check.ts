@@ -1,6 +1,6 @@
 /**
  * Free check that a lead's website is a real, live company site (no AI call):
- *   dead        = the domain does not resolve, the connection fails, or the server answers 404/410/5xx
+ *   dead        = the domain does not resolve, nothing listens there, or the home page answers 404/410
  *   parked      = a "domain for sale" / parking page (the company does not own or use it)
  *   coming_soon = a "launching soon" / under-construction placeholder (a brand-new business)
  *   live        = anything else
@@ -36,7 +36,14 @@ export function classifyPage(httpStatus: number, html: string): SiteStatus {
 export async function checkSite(website: string | null | undefined, now: Date, fetchFn: typeof fetch = fetch, timeoutMs = 10_000): Promise<SiteCheck | undefined> {
   const url = normalizeSiteUrl(website);
   if (!url) return undefined;
-  const first = await checkOne(url, now, fetchFn, timeoutMs);
+  let first = await checkOne(url, now, fetchFn, timeoutMs);
+  // A deep link ("/home", "/about-us.html") that 404s says nothing about the company's site: check the home page instead.
+  const u = new URL(url);
+  if (first.status === "dead" && first.httpStatus !== undefined && (u.pathname.length > 1 || u.search)) {
+    const root = await checkOne(`${u.protocol}//${u.host}/`, now, fetchFn, timeoutMs);
+    if (root.status !== "dead") return root;
+    first = root;
+  }
   // Many sites answer only on www (the bare domain has no DNS record): try www before calling a bare domain dead.
   const host = new URL(url).hostname;
   if (first.status === "dead" && !host.startsWith("www.") && host.split(".").length >= 2) {
@@ -74,8 +81,9 @@ async function checkOne(url: string, now: Date, fetchFn: typeof fetch, timeoutMs
     return { status: classifyPage(res.status, html), url, httpStatus: res.status, checkedAt: at };
   } catch (err) {
     const msg = err instanceof Error ? `${err.name}: ${(err as { cause?: { code?: string } }).cause?.code ?? err.message}` : String(err);
-    // Timeouts are inconclusive; DNS / refused / reset mean nobody runs a site there.
-    const timeout = /timeout|abort/i.test(msg);
-    return { status: timeout ? "unknown" : "dead", url, checkedAt: at, note: msg.slice(0, 160) };
+    // Only "no such domain" and "nothing listening" mean nobody runs a site there. Timeouts, resets and TLS errors are what
+    // bot walls and fussy servers produce on real sites: inconclusive.
+    const gone = /ENOTFOUND|ECONNREFUSED/i.test(msg);
+    return { status: gone ? "dead" : "unknown", url, checkedAt: at, note: msg.slice(0, 160) };
   }
 }

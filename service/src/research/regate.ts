@@ -15,9 +15,19 @@ export const SITE_PROMPT_VERSION = "2026-11-17.2";
 
 export const regateKey = (v: string): string => `research:regate:${v}`;
 
-export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean } = {}): Promise<{ checked: number; nowPass: string[]; retiered: number }> {
+export interface RegateResult {
+  checked: number; nowPass: string[]; retiered: number;
+  /** dryRun only: for the leads that would pass, how many were held by each old reason. */
+  wouldPassByOldReason?: Record<string, number>;
+}
+
+/** dryRun: decide every held lead again but save nothing, queue nothing and call nobody (no Apollo lookups either). */
+export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean; dryRun?: boolean } = {}): Promise<RegateResult> {
   const key = regateKey(GATE_RULES_VERSION);
-  if (!opts.force && (await deps.stores.kv.get(key))) return { checked: 0, nowPass: [], retiered: 0 };
+  if (!opts.force && !opts.dryRun && (await deps.stores.kv.get(key))) return { checked: 0, nowPass: [], retiered: 0 };
+  const dry = !!opts.dryRun;
+  const byOld: Record<string, number> = {};
+  const save = async (id: string, gate: Parameters<typeof deps.stores.research.setGate>[1]) => { if (!dry) await deps.stores.research.setGate(id, gate); };
   const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
   const latest = new Map<string, Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]>();
   for (const r of await deps.stores.research.sampleDone(since, 20_000)) {
@@ -36,7 +46,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     out.checked++;
     const t0 = triage(lead, deps.config);
     // Research from before the free Apollo facts existed (own title by LinkedIn, company name, decision makers at the found website): add them once.
-    if (!rec.data.apolloFactsOk) {
+    if (!rec.data.apolloFactsOk && !dry) {
       const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
       const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, rec.data, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
       // Apollo refused (rate limit): wait a little, leave this lead for the next run instead of saving "nothing found".
@@ -52,34 +62,35 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // Still held, but Apollo's facts removed a wrong reason (role / company not found): save the corrected reasons.
     if (!wasPass && gate.outcome === "hold" && ["apollo_title_overrides", "apollo_knows_company", "clay_knows_company"].some((x) => gate.matchedSignals.includes(x) && !rec.gate!.matchedSignals?.includes(x))) {
-      await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue;
+      await save(rec.id, gate); out.retiered++; continue;
     }
     // A passed lead that is now clearly junk (test record, fake email...) goes back to held.
-    if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found", "bank_account_only", "visa_only", "wealth_management_only", "non_profit_or_course", "no_contact", "generic_company", "domain_mismatch", "website_not_live", "company_mismatch", "local_india_only"].includes(x))) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
+    if (wasPass && gate.outcome === "hold" && gate.reasons.some((x) => ["junk_lead", "no_us_link", "company_not_found", "bank_account_only", "visa_only", "wealth_management_only", "non_profit_or_course", "no_contact", "generic_company", "domain_mismatch", "website_not_live", "company_mismatch", "local_india_only"].includes(x))) { await save(rec.id, gate); out.retiered++; continue; }
     // Still passed, held now only for a softer reason: keep it passed but apply the new tier rules.
     if (wasPass && gate.outcome !== "pass") {
-      if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, { ...rec.gate, priority: gate.priority, tierReason: gate.tierReason, preScore: gate.preScore }); out.retiered++; }
+      if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await save(rec.id, { ...rec.gate, priority: gate.priority, tierReason: gate.tierReason, preScore: gate.preScore }); out.retiered++; }
       continue;
     }
     // Still held but for different reasons under today's rules: save them, so the lead shows why it is held now (not a reason since fixed).
     if (!wasPass && gate.outcome === "hold") {
       const now = [...new Set([...gate.reasons, ...rec.gate.reasons.filter((x) => x === "fact_check_failed")])];
-      if ([...now].sort().join() !== [...rec.gate.reasons].sort().join()) { await deps.stores.research.setGate(rec.id, { ...gate, reasons: now }); out.retiered++; }
+      if ([...now].sort().join() !== [...rec.gate.reasons].sort().join()) { await save(rec.id, { ...gate, reasons: now }); out.retiered++; }
       continue;
     }
     if (gate.outcome !== "pass") continue;
     // The gate rules never see the fact check: a hold it caused (company disproved, or the check errored) is not undone here.
     // A "needs a person" hold that a gate rule added (website/company name, generic name, unknown role) is re-decided like any other;
     // only the one left by a fact check that could not run stays for a person.
-    const ruleReview = rec.gate.reasons.some((x) => x === "domain_mismatch" || x === "generic_company" || x === "dm_unknown");
+    const ruleReview = rec.gate.reasons.some((x) => ["domain_mismatch", "generic_company", "dm_unknown", "company_status_unclear", "company_found_by_name"].includes(x));
     if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || (rec.gate.reasons.includes("needs_review") && !ruleReview))) continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
-      if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }
+      if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await save(rec.id, gate); out.retiered++; }
       continue;
     }
-    await deps.stores.research.setGate(rec.id, gate);
+    await save(rec.id, gate);
     out.nowPass.push(rec.zohoLeadId);
+    if (dry) { for (const x of rec.gate.reasons) byOld[x] = (byOld[x] ?? 0) + 1; continue; }
     // Role still unknown: ready to call, but no paid Apollo/Clay lookup until someone clicks Enrich.
     if (gate.dm === "unknown" || gate.matchedSignals.includes("individual_track") || gate.matchedSignals.includes("incorporation_track")) { deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId }, "held lead passes (role unknown), not enriched"); continue; }
     if (opts.noEnrich) continue; // free re-check only: no paid Apollo/Clay lookup is queued
@@ -94,9 +105,10 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     if (!lead) continue;
     out.checked++;
     const gate = decideGate({ lead, tier0: waiveOffService(triage(lead, deps.config)), cfg: deps.config, now: deps.clock.now() });
-    if (gate.outcome === "hold") { await deps.stores.research.setGate(rec.id, gate); out.retiered++; continue; }
-    if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }
+    if (gate.outcome === "hold") { await save(rec.id, gate); out.retiered++; continue; }
+    if (gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await save(rec.id, gate); out.retiered++; }
   }
+  if (dry) return { ...out, wouldPassByOldReason: byOld };
   await deps.stores.kv.set(key, new Date().toISOString());
   return out;
 }

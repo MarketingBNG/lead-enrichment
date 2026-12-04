@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
-import { decideGate, isReferralPartner, triage } from "../../src/core/gate.js";
+import { classifyTitle, decideGate, isReferralPartner, isUnreadableName, registryState, triage } from "../../src/core/gate.js";
 import { followUpDue, parseLeadForm } from "../../src/core/lead-form.js";
 import { fromZohoLead } from "../../src/adapters/zoho/mapper.js";
 import type { ResearchData } from "../../src/schemas/research.js";
@@ -305,6 +305,93 @@ describe("gate: a wrong Zoho company name is not a different company", () => {
     const g = gate(l, found("othership.com"));
     expect(g.matchedSignals).toContain("company_mismatch");
     expect(g.reasons).toContain("domain_mismatch");
+  });
+});
+
+describe("audit 4 Dec 2026: rules that held good leads", () => {
+  const reg = (legalName: string, status = "Active") => ({ verification: { registry: { found: "yes", status, legalName, jurisdiction: "India" } } });
+  it("titles: an owner word beats a soft junior word; working for the owner stays junior", () => {
+    const dmc = cfg.icp.decisionMaker;
+    for (const t of ["Founder & Sales Executive", "Owner - Marketing Executive", "CEO & Executive Coach", "Chief Executive", "Associate Managing Director",
+      "Executive Coach/Master Trainer/Founder", "Proprietor | Account Executive", "Executive Director", "Managing Partner"]) expect(classifyTitle(t, dmc), t).toBe("decision_maker");
+    for (const t of ["Executive Assistant to the Founder", "Assistant to the CEO", "Associate - Founder's Office", "Founder's Office Intern", "Founder Office Intern",
+      "Sales Executive", "Jr Partner", "Associate", "Student Founder"]) expect(classifyTitle(t, dmc), t).toBe("not_decision_maker");
+  });
+  it("unreadable names: decoration is not unreadable, question marks and symbols still are", () => {
+    expect(isUnreadableName("\u2591S\u2591O\u2591H\u2591A\u2591I\u2591L\u2591 \u2591A\u2591H\u2591M\u2591E\u2591D\u2591")).toBe(false);
+    expect(isUnreadableName("Priya\u{1F496}\u{1F496}\u{1F496}")).toBe(false);
+    expect(isUnreadableName("Ravi Kumar")).toBe(false);
+    for (const n of ["?????", "?????? ?????", "who$$$$$???", "P.$", "\u{1F496}\u{1F496}"]) expect(isUnreadableName(n), n).toBe(true);
+  });
+  it("registry status: only a clear closed status is closed", () => {
+    expect(registryState("Strike Off")).toBe("closed");
+    expect(registryState("Dissolved")).toBe("closed");
+    expect(registryState("Active")).toBe("active");
+    expect(registryState("Listed as a proprietorship incorporated 13-Dec-2021; explicit active/struck-off status not stated")).toBe("unclear");
+    expect(registryState("Active per thecompanycheck and Instafinancials; Vakilsearch lists inactive for e-filing")).toBe("unclear");
+    expect(registryState("Conflicting: MCA shows struck off; Crunchbase and Tracxn show active")).toBe("unclear");
+    const l = lead({ title: "Founder", company: "Utech Enc", email: "a@utechenc.com", country: "India", industry: "Engineering" });
+    const unclear = gate(l, research(reg("Utech Enc", "explicit active/struck-off status not stated") as never, "utechenc.com"));
+    expect(unclear.reasons).not.toContain("company_inactive");
+    expect(unclear.reasons).toEqual(expect.arrayContaining(["company_status_unclear", "needs_review"]));
+    expect(gate(l, research(reg("Utech Enc", "Strike Off") as never, "utechenc.com")).reasons).toContain("company_inactive");
+  });
+  it("company mismatch: the registry names the lead's company, though the email domain is elsewhere", () => {
+    const l = lead({ title: "Founder", company: "Sofist Solutions Pvt.Ltd.", email: "a@codecresttech.com", country: "India", industry: "Software" });
+    const said = { ...research().company, website: "https://www.sofistsolutions.com/", summary: "The CRM domain (codecresttech.com) does not match the company's site" };
+    expect(gate(l, research({ company: said, ...reg("SOFIST SOLUTIONS PRIVATE LIMITED") } as never)).reasons).not.toContain("company_mismatch");
+    expect(gate(l, research({ company: said, ...reg("HERBALICIOUS FOODS PRIVATE LIMITED") } as never)).reasons).toContain("company_mismatch");
+    expect(gate(l, research({ company: said, ...reg("SOFIST SOLUTIONS PRIVATE LIMITED", "Strike Off") } as never)).reasons).toContain("company_mismatch");
+  });
+  it("generic Zoho name: fine when research found the company at the lead's own domain and backs it", () => {
+    const l = lead({ title: "Owner", company: "Self-employed", domain: "divinemetrology.in", email: "a@gmail.com", country: "India", industry: "Manufacturing" });
+    const live = { siteCheck: { status: "live", url: "https://www.divinemetrology.in/", checkedAt: "x" } };
+    expect(gate(l, research(live as never, "https://www.divinemetrology.in/")).reasons).not.toContain("generic_company");
+    expect(gate(l, research(live as never, "https://othersite.com/")).reasons).toContain("generic_company");
+    expect(gate(l, research({ ...live, company: { ...research().company, found: false } } as never, "https://www.divinemetrology.in/")).reasons).toContain("generic_company");
+    expect(gate(l).reasons).toContain("generic_company");
+  });
+  it("website down: a registry-confirmed company is not held for a dead site; a parked one still is", () => {
+    const l = lead({ title: "Director", company: "", email: "k@nuvvagen.in", country: "India", industry: "Pharma" });
+    const at = (status: string, legal = "NUVVAGEN BIOSCIENCE PRIVATE LIMITED") =>
+      gate(l, research({ siteCheck: { status, url: "https://nuvvagen.com", checkedAt: "x" }, ...reg(legal) } as never, "https://nuvvagen.com")).reasons;
+    expect(at("dead")).not.toContain("website_not_live");
+    expect(at("parked")).toContain("website_not_live");
+    expect(at("dead", "OTHER PHARMA PRIVATE LIMITED")).toContain("website_not_live");
+  });
+  it("domain mismatch: the person's work email matches the company name, the Website field does not", () => {
+    const base = { title: "CEO", company: "NTPL world", domain: "doctorondoor.in", country: "India", industry: "Software" };
+    expect(gate(lead({ ...base, email: "ceoaklesh@ntpl.world" })).reasons).not.toContain("domain_mismatch");
+    expect(gate(lead({ ...base, email: "aklesh@gmail.com" })).reasons).toContain("domain_mismatch");
+  });
+  it("role: research 'unlikely' with a senior title or no title goes to a person, with a junior title it holds", () => {
+    const l = lead({ company: "Terv", email: "s@terv.pro", country: "India", industry: "Software" });
+    const r = (confirmedTitle: string | null) => research({ poc: { decisionMaker: "unlikely", confirmedTitle, reasoning: "r", linkedinFound: true } }, "terv.pro");
+    for (const t of ["Chief Technical Officer", null]) {
+      const g = gate(l, r(t));
+      expect(g.outcome).toBe("hold");
+      expect(g.reasons).not.toContain("not_decision_maker");
+      expect(g.reasons).toEqual(expect.arrayContaining(["dm_unknown", "needs_review"]));
+    }
+    expect(gate(l, r("Sales Executive")).reasons).toContain("not_decision_maker");
+  });
+  it("no company in Zoho but research found a registered company: a person checks, not a silent hold", () => {
+    const l = lead({ title: "Co-Founder", company: "", email: "g@gmail.com", country: "India" });
+    const g = gate(l, research(reg("YBS INDUSTRIES LLP") as never, null));
+    expect(g.reasons).not.toContain("insufficient_data");
+    expect(g.reasons).toEqual(expect.arrayContaining(["company_found_by_name", "needs_review"]));
+    expect(gate(l).reasons).toContain("insufficient_data");
+    expect(gate(l, research({ company: { ...research().company, found: false } }, null)).reasons).toContain("insufficient_data");
+  });
+  it("typos of free mail are not a company domain", () => {
+    expect(triage(lead({ title: "Founder", company: "", email: "a@gamil.com", country: "India" }), cfg).holdReasons).toContain("insufficient_data");
+    expect(triage(lead({ title: "Founder", company: "", email: "a@email.com", country: "India" }), cfg).holdReasons).toContain("insufficient_data");
+  });
+  it("local India-only: a Canada ask is cross-border", () => {
+    const r = research({ details: { legalForm: "proprietorship", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never);
+    const base = { title: "Owner", email: "a@acme.com", country: "India", industry: "Architecture" };
+    expect(gate(lead({ ...base, servicesRequired: "Canada company setup" }), r).reasons).not.toContain("local_india_only");
+    expect(gate(lead(base), r).reasons).toContain("local_india_only");
   });
 });
 

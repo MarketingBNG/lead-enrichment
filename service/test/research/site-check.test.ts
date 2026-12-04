@@ -19,6 +19,18 @@ describe("site check", () => {
     expect(normalizeSiteUrl("not a site")).toBeUndefined();
     expect(normalizeSiteUrl("")).toBeUndefined();
   });
+  it("a dead deep link checks the home page; resets and TLS errors are not dead", async () => {
+    const byPath = (async (u: string) => new Response(new URL(u).pathname === "/" ? "<html>Welcome to Kaamkaj jobs</html>" : "nope",
+      { status: new URL(u).pathname === "/" ? 200 : 404, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    expect((await checkSite("https://kaamkaj.com/home", NOW, byPath))?.status).toBe("live");
+    const gone = (async () => new Response("nope", { status: 404, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    expect((await checkSite("https://gone.example/home", NOW, gone))?.status).toBe("dead");
+    const reset = (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }) as unknown as typeof fetch;
+    expect((await checkSite("walled.example", NOW, reset))?.status).toBe("unknown");
+    const refused = (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }) as unknown as typeof fetch;
+    expect((await checkSite("nobody.example", NOW, refused))?.status).toBe("dead");
+  });
+
   it("fetches: live, parked, dead on DNS failure, unknown on timeout", async () => {
     expect((await checkSite("acme.com", NOW, page(200, "<p>Acme makes things</p>")))?.status).toBe("live");
     expect((await checkSite("imps.com", NOW, page(200, "Buy this domain")))?.status).toBe("parked");

@@ -172,6 +172,23 @@ describe("evaluateLead: research", () => {
     expect((await regateHeld(t.deps)).checked).toBe(0); // once per rules version
   });
 
+  it("re-check dry run reports would-pass leads and changes nothing", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
+    await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "hold", reasons: ["domain_mismatch", "needs_review"] });
+    const before = (await t.deps.stores.enrichment.forLead("L1")).length;
+    const r = await regateHeld(t.deps, { dryRun: true });
+    expect(r.nowPass).toEqual(["L1"]);
+    expect(r.wouldPassByOldReason).toEqual({ domain_mismatch: 1, needs_review: 1 });
+    expect((await t.deps.stores.research.get(rec.id))!.gate!.outcome).toBe("hold");
+    await t.drain();
+    expect((await t.deps.stores.enrichment.forLead("L1")).length).toBe(before);
+    expect((await regateHeld(t.deps)).nowPass).toEqual(["L1"]); // the dry run did not use up this rules version
+  });
+
   it("re-check refreshes the tier of an already-passed lead without re-queueing it", async () => {
     const { t, add } = setup();
     add("L1");

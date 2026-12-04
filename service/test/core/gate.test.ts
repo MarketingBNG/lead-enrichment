@@ -182,8 +182,10 @@ describe("decideGate", () => {
     expect(g.reasons).not.toContain("needs_review");
     expect(g.dm).toBe("decision_maker");
     expect(g.matchedSignals).toContain("apollo_title_overrides");
+    // Without Apollo: research's "unlikely" with no title for the person is a doubt, so a person checks (no silent hold, no pass).
     const plain = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unlikely", range: "11-50" }), cfg, now });
-    expect(plain.reasons).toContain("not_decision_maker");
+    expect(plain.outcome).toBe("hold");
+    expect(plain.reasons).toEqual(expect.arrayContaining(["dm_unknown", "needs_review"]));
   });
   it("company not found by research but listed by Apollo under the same name: the hold is dropped; another name stays 'not found'", () => {
     const x = lead({ email: "ravi.rao@gmail.com", country: "US", company: "Finex Private Consultancy" });
@@ -204,7 +206,8 @@ describe("decideGate", () => {
     expect(at("hr@acme.com")).toContain("dm_unknown");
     expect(at("arun@gmail.com")).toContain("dm_unknown");
     expect(at("arun@acme.com", { range: "1001-5000" })).toContain("dm_unknown");
-    expect(at("arun@acme.com", { dm: "unlikely" })).toContain("not_decision_maker");
+    // Research said "unlikely" (no title found): the own-domain shortcut does not pass it; a person checks.
+    expect(at("arun@acme.com", { dm: "unlikely" })).toEqual(expect.arrayContaining(["dm_unknown", "needs_review"]));
   });
   it("holds a low pre-score", () => {
     const x = lead({ title: "CEO", company: "Tiny", email: "a@tiny.de", country: "Germany" });
