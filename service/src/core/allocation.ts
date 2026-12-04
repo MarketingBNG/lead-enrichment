@@ -165,7 +165,8 @@ export function leadTypeOf(f: LeadFacts): LeadType {
   // "meta" also after an underscore or hyphen ("Trademark_Meta", "Meta-VCFO"), but not inside another word.
   if (/^(ig|fb)$|(^|[^a-z])meta($|[^a-z])|facebook|instagram|whats ?app/.test(src)) return "meta";
   if (/landing ?page|website|\bsite\b|web ?chat|seo/.test(src)) return "website";
-  return src && src !== "-none-" ? "other" : "form";
+  // No Zoho source (the form parser calls it "unknown") = the Meta rows, as the plan says ("no source").
+  return src && src !== "-none-" && src !== "unknown" ? "other" : "form";
 }
 
 /**

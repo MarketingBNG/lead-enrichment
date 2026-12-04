@@ -277,7 +277,8 @@ describe("Leads route: mirror vs live Zoho", () => {
         const r = await t.deps.stores.enrichment.createRequest({ zohoLeadId: id, provider: "apollo", requestKey: `e:${id}`, reason: "backfill", day: "2026-02-20" });
         await t.deps.stores.enrichment.complete(r.record.id, { status: "done", data: { email: "x@y.com", raw: { big: 1 } } });
       }
-      if (i % 8 === 0) await t.crm.logActivity({ type: "call", channel: "call", timestamp: new Date(BASE - 40 * 86_400_000).toISOString(), linked: { type: "lead", id } } as never);
+      // calls: on some Untouched leads (now "Called, still Untouched") and some Not Reachable ones (follow-up due)
+      if (i % 8 === 0 || i % 8 === 5) await t.crm.logActivity({ type: "call", channel: "call", timestamp: new Date(BASE - 40 * 86_400_000).toISOString(), linked: { type: "lead", id } } as never);
     }
     const off: Deps = { ...t.deps, config: { ...t.config, enrichment: { ...t.config.enrichment, leadMirror: { ...t.config.enrichment.leadMirror, enabled: false } } } };
     const liveApp = buildServer(off, { dispatcher: t.dispatcher, services: {} as HttpServices });
@@ -306,7 +307,7 @@ describe("Leads route: mirror vs live Zoho", () => {
     const queries = [
       "", "?sort=oldest", "?search=acme", "?search=P01", "?search=GMAIL", "?status=Not%20Reachable", "?owner=rep_1", "?from=2026-01-10&to=2026-01-20",
       "?gate=pass", "?gate=hold", "?gate=none", "?gate=stale", "?gate=pending", "?gate=todo", "?gate=review", "?tier=A", "?tier=B&gate=pass", "?tier=C",
-      "?enriched=yes", "?enriched=no", "?service=tax_accounting", "?source=referral", "?source=meta&owner=rep_2", "?followup=due",
+      "?enriched=yes", "?enriched=no", "?service=tax_accounting", "?source=referral", "?source=meta&owner=rep_2", "?followup=due", "?called=1", "?status=Untouched%20Lead&called=1",
       "?sort=tier", "?sort=score", "?sort=timer", "?gate=pass&sort=oldest", "?enriched=no&gate=none&from=2026-01-01",
     ];
     for (const qs of queries) {
@@ -315,7 +316,9 @@ describe("Leads route: mirror vs live Zoho", () => {
       expect(mirror.ids, qs).toEqual(live.ids);
     }
     // sanity: the filters above are not all empty
+    // called leads: Not Reachable ones are "follow-up due"; Untouched ones are "Called, still Untouched" instead
     expect((await t.all(t.mirrorApp, "?followup=due")).ids.length).toBeGreaterThan(0);
+    expect((await t.all(t.mirrorApp, "?called=1")).ids.length).toBeGreaterThan(0);
     expect((await t.all(t.mirrorApp, "?gate=pass")).ids.length).toBeGreaterThan(0);
     expect((await t.all(t.mirrorApp, "?search=acme")).ids.length).toBeGreaterThan(5);
     // whole first-page rows are identical too (research summary, form, follow-up, owner, assignment...)

@@ -101,7 +101,7 @@ function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
   return (
     <div className="mt-4">
       <h3 className="mb-1 text-sm font-medium">{title}</h3>
-      <ul className="space-y-2 sm:hidden">
+      <ul className="grid gap-2 sm:grid-cols-2 lg:hidden">
         {rows.map((r) => (
           <li key={r.rep} className="rounded-md border p-3">
             <div className="mb-2 font-medium">{r.name}</div>
@@ -111,7 +111,7 @@ function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
           </li>
         ))}
       </ul>
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <Table>
           <TableHeader>
             <TableRow>

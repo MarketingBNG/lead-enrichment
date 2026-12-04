@@ -56,6 +56,8 @@ export const STALE_DAYS = 30;
 function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string } | null, calls: string[], booked: boolean, now: Date): boolean {
   if (closed) return false;
   if ((l.rawStatus ?? l.legacyStatus) === "Follow-up") return action?.kind === "followup";
+  // Still Untouched in Zoho: the next step is a first call, or (when called) updating the status; never "follow-up due".
+  if ((l.rawStatus ?? l.legacyStatus) === "Untouched Lead") return false;
   return !booked && followUpDue(calls, now);
 }
 
@@ -415,6 +417,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
     // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
     const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup || q.called);
+    /** Filters that need each lead's Zoho calls: Follow-up due, and Called-still-Untouched (when the copy of Zoho has no call data). */
+    const callFilter = !!(q.followup || q.called);
     /** Same rule for the list and for the tab counts (counts call it once per tab). */
     const keepFor = (i: Row, gate: string | undefined): boolean => {
       // "formonly" = Ready leads whose research was skipped (judged from the form alone): the same rules as Ready, only these leads.
@@ -451,13 +455,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         for (const r of await Promise.all(chunks.map((c) => deps.crm.callTimesForLeads!(c)))) Object.assign(out, r);
       } catch (err) {
         // With the follow-up filter on, an empty list would read as "nothing due": fail loudly instead.
-        if (q.followup) throw new HttpError(502, "calls_unavailable", { message: "Zoho call history is unavailable right now; try again shortly." });
+        if (callFilter) throw new HttpError(502, "calls_unavailable", { message: "Zoho call history is unavailable right now; try again shortly." });
         deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead call times unavailable");
       }
       return out;
     }
     /** slim (counting / scanning many leads): research and enrichment rows without their payloads; the form is parsed only when a filter needs it. */
-    async function decorate(leads: ListedLead[], withCalls = !!q.followup, slim = false) {
+    async function decorate(leads: ListedLead[], withCalls = callFilter, slim = false) {
       const ids = leads.map((l) => l.id);
       const freeFacts = await loadFreeFacts(deps);
       const [hist, rhist, calls] = await Promise.all([
@@ -506,7 +510,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     /** Rows were decorated without call history (no follow-up filter): add it now for just the rows being returned. */
     async function withFollowUp(rows: Row[]): Promise<Row[]> {
-      if (q.followup || !rows.length) return rows;
+      if (callFilter || !rows.length) return rows;
       const calls = await callTimes(rows.map((r) => r.id));
       const now = deps.clock.now();
       return rows.map((r) => {
@@ -525,7 +529,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     if (q.counts === "1") {
       // Same filters within 60 s (polling, tab switches, other people) reuse the last count instead of rescanning every lead.
-      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
+      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, q.called, useMirror]);
       const countCache = countCaches.get(deps) ?? countCaches.set(deps, new Map()).get(deps)!;
       const hit = countCache.get(ck);
       if (hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.value;
@@ -553,16 +557,16 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
         // run on slim rows (no research / enrichment payloads, no lead description unless a form filter needs it).
-        const chunk = q.followup ? FOLLOWUP_CHUNK : MIRROR_COUNT_CHUNK;
-        const par = q.followup ? 1 : 3;
-        const cap = q.followup ? COUNT_MAX_PAGES * 200 : Infinity;
+        const chunk = callFilter ? FOLLOWUP_CHUNK : MIRROR_COUNT_CHUNK;
+        const par = callFilter ? 1 : 3;
+        const cap = callFilter ? COUNT_MAX_PAGES * 200 : Infinity;
         const omit = needForm ? [] : ["description"];
         let offset = 0, scanned = 0, more = true;
         while (more && scanned < cap) {
           const got = await Promise.all(Array.from({ length: par }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * chunk), limit: chunk, omit })));
           for (const r of got) {
             scanned += r.items.length;
-            for (const row of await decorate(r.items, !!q.followup, true)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+            for (const row of await decorate(r.items, callFilter, true)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
             if (!r.nextCursor) { more = false; break; }
           }
           offset += par * chunk;
@@ -585,7 +589,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, oldest wait first. The three statuses are
     // read one at a time (so only those leads are scanned), sorted by when the wait started, and paged with cursor "act:<n>".
     if (q.gate === "action") {
-      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
+      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, q.called, useMirror]);
       const cache = actionCaches.get(deps) ?? actionCaches.set(deps, new Map()).get(deps)!;
       let list = cache.get(ck);
       // The 60 s cache serves the first page too: rebuilding (a scan of every Untouched / CNR / Follow-up lead) on each first-page load is slow.
@@ -675,13 +679,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       // worth matches, the cursor is the exact position after the last lead returned, then only those leads are decorated in full.
       let pos = parseInt(cursor ?? "0", 10) || 0;
       const kept: string[] = [];
-      let chunk = q.followup ? FOLLOWUP_CHUNK : MIRROR_SCAN_CHUNK, scanned = 0, more = true;
+      let chunk = callFilter ? FOLLOWUP_CHUNK : MIRROR_SCAN_CHUNK, scanned = 0, more = true;
       const omit = needForm ? [] : ["description"];
       // 3 chunks are read at once (1 with the follow-up filter) and used in order: the cursor only moves past leads actually tested.
-      const par = q.followup ? 1 : 3;
-      while (more && kept.length < PAGE && (!q.followup || scanned < MAX_SCAN * 200)) {
+      const par = callFilter ? 1 : 3;
+      while (more && kept.length < PAGE && (!callFilter || scanned < MAX_SCAN * 200)) {
         const got = await Promise.all(Array.from({ length: par }, (_, k) => listLeads({ ...base, cursor: String(pos + k * chunk), limit: chunk, omit })));
-        const decorated = await Promise.all(got.map((r) => decorate(r.items, !!q.followup, true)));
+        const decorated = await Promise.all(got.map((r) => decorate(r.items, callFilter, true)));
         for (let g = 0; g < got.length && kept.length < PAGE; g++) {
           const rows = decorated[g]!;
           let i = 0;
@@ -690,7 +694,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           more = i < rows.length || !!got[g]!.nextCursor;
           if (!more) break;
         }
-        if (!q.followup) chunk = Math.min(chunk * 2, MIRROR_COUNT_CHUNK);
+        if (!callFilter) chunk = Math.min(chunk * 2, MIRROR_COUNT_CHUNK);
       }
       const full = kept.length ? (await listLeads({ ids: kept, limit: kept.length })).items : [];
       const order = new Map(kept.map((id, i) => [id, i]));

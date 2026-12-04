@@ -705,7 +705,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
         </TabsList>
         <TabsContent value="overview">
           {gateOn && <div className="mb-4"><WhyCard research={summary} role={lead.titleRole} offService={!!lead.offService} /></div>}
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>
                 <CardTitle className="flex flex-wrap items-center gap-2">Zoho record <Badge tone="info"><Lock className="mr-1 h-3 w-3" aria-hidden="true" />From Zoho — read-only</Badge></CardTitle>
@@ -715,7 +715,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   {ZOHO_FIELDS.map(([k, label]) => (
                     <TableRow key={k}>
                       <TableHead scope="row" className={rowHead}>{label}</TableHead>
-                      <TableCell className="break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
+                      <TableCell className="whitespace-pre-line break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
                     </TableRow>
                   ))}
                   <TableRow><TableHead scope="row" className={rowHead}>Last contact</TableHead><TableCell>{lead.lastActivityAt ? `${agoText(lead.lastActivityAt)} (${fmtDate(lead.lastActivityAt)})` : "No contact recorded"}</TableCell></TableRow>

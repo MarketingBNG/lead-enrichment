@@ -533,7 +533,8 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     read += await callRefresh(deps, state, upsert, callFullDue);
     // Old-lead moves (off unless switched on; at most every 10 minutes) run on the freshest copy. Loaded here, not imported at the
     // top: old-leads uses the allocation and report services, which use this module.
-    await (await import("./old-leads.js")).maybeRunOldLeads(deps);
+    // Not awaited: the moves (Zoho timeline reads, owner changes) must not hold up the 20-second sync.
+    void import("./old-leads.js").then((m) => m.maybeRunOldLeads(deps)).catch(() => undefined);
     await writeState(deps, state);
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);

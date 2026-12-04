@@ -22,7 +22,7 @@ import { capToday, isOpen, openCounts, repLoads, slaAction, speedReport, validWo
 import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
-import { movedTo, oldLeadsPass } from "../../services/old-leads.js";
+import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 
 const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
 const STATUSES: RepStatus[] = ["active", "leave", "meeting"];
@@ -192,7 +192,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   /** Old-lead moves: what would move now (nothing is changed or read from Zoho), the receiving people, and the latest moves. */
   api.get("/allocation/old-leads", mgr, async () => oldLeadsPass(deps, false));
   /** Run the old-lead moves now (they also run after the lead sync, every 10 minutes, when switched on). */
-  api.post("/allocation/old-leads/run", { preHandler: requireRole("ops_admin") }, async () => oldLeadsPass(deps, true));
+  api.post("/allocation/old-leads/run", { preHandler: requireRole("ops_admin") }, async () => runOldLeadsNow(deps));
   /** Old leads moved to the signed-in rep in the last 14 days (their Today page). */
   api.get("/allocation/old-leads/mine", async (req) => {
     const cfg = await loadConfig(deps);

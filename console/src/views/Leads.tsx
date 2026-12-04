@@ -552,11 +552,18 @@ function LeadStatus({ l }: { l: LeadRow }) {
   if (!t || verdictShown) return main;
   return <span className="inline-flex flex-wrap items-center gap-1">{main}<Badge tone={t === "A" ? "ok" : t === "B" ? "info" : "neutral"}>Tier {t}</Badge></span>;
 }
+/** A status from a link, in any case or short form ("untouched", "cnr"), as Zoho names it; anything else as given. */
+function canonicalStatus(s: string): string {
+  const k = s.trim().toLowerCase();
+  const short: Record<string, string> = { untouched: "Untouched Lead", cnr: "Not Reachable", "not reachable": "Not Reachable", "follow-up": "Follow-up", followup: "Follow-up", dead: "Dead Lead", "dead lead": "Dead Lead", "untouched lead": "Untouched Lead" };
+  return short[k] ?? s;
+}
 function LeadStatusMain({ l }: { l: LeadRow }) {
   const r = l.research;
   if (r?.status === "requested" || r?.rerunning) return <Badge tone="info">Researching…</Badge>;
   if (l.closedInZoho) return <Badge tone="neutral">Closed in Zoho</Badge>;
   if (l.assignment?.closed && l.assignment.outcome) return <Badge tone="neutral">{OUTCOME_LABEL[l.assignment.outcome]}</Badge>;
+  if (l.action?.kind === "update_status") return <ActionBadge a={l.action} />;
   if (l.followUp?.due) return <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>;
   if (l.action) return <ActionBadge a={l.action} />;
   if (r?.lastRunFailed) return <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>;
@@ -874,7 +881,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(initialGate ? { gate: initialGate } : {}),
     ...(urlFrom || urlTo ? { ...(urlFrom ? { from: urlFrom } : {}), ...(urlTo ? { to: urlTo } : {}) } : noDates ? {} : rangeDates("month")),
     ...(me.role !== "salesperson" && query.get("owner") ? { owner: query.get("owner")! } : {}),
-    ...(query.get("status") ? { status: query.get("status")! } : {}),
+    ...(query.get("status") ? { status: canonicalStatus(query.get("status")!) } : {}),
     ...(query.get("zsource") ? { zsource: query.get("zsource")! } : {}),
     ...(query.get("followup") === "due" ? { followup: "due" as const } : {}),
     ...(query.get("called") === "1" ? { called: "1" as const } : {}),
@@ -977,7 +984,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.tier ? [{ key: "tier", label: `Tier ${applied.tier}`, clear: () => set(without("tier")) }] : []),
     ...(applied.service ? [{ key: "service", label: SERVICE_LABEL[applied.service] ?? applied.service, clear: () => set(without("service")) }] : []),
     ...(applied.source ? [{ key: "source", label: SOURCE_LABEL[applied.source] ?? applied.source, clear: () => set(without("source")) }] : []),
-    ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
+    ...(applied.owner ? [{ key: "owner", label: owners.loading && !owners.data ? "Owner…" : ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
     ...(applied.called ? [{ key: "called", label: "Called, still Untouched", clear: () => set(without("called")) }] : []),
@@ -1204,7 +1211,7 @@ export function LeadsPage({ me }: { me: Me }) {
         )}
         </div>
         <div className="flex w-full min-w-0 items-center gap-2 sm:hidden">
-          <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
             {filterChips.map((c) => (
               <button key={c.key} type="button" onClick={c.clear} aria-label={`Remove filter: ${c.label}`}
                 className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 pl-3 pr-2 text-sm font-medium text-primary">

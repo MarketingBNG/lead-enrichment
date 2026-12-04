@@ -57,7 +57,7 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
     const taskDue = a.kind === "followup" && !!l.followUpAt && l.followUpAt !== "0000-00-00";
     const why = a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
-      : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}, but Zoho still says Untouched: update the status`
+      : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}: update the Zoho status`
       : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}`
       : taskDue ? (a.days ? `Follow-up task was due ${dayWord(a.days)} ago` : "Follow-up task due today") : `Follow-up, no contact for ${dayWord(a.days)}`;
     return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
@@ -84,7 +84,7 @@ function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => voi
         <InternalLink to={href(`/leads/${encodeURIComponent(l.id)}`)} className="break-words rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{leadName(l)}</InternalLink>
         <div className="break-words text-sm text-muted-foreground">{[l.title, l.company].filter(Boolean).join(" · ") || "No company"}</div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Badge tone={it.bucket === "overdue" ? "danger" : it.bucket === "today" ? "warn" : "neutral"} className="max-sm:whitespace-normal">{it.why}</Badge>
+          <Badge tone={it.bucket === "overdue" ? "danger" : it.bucket === "today" ? "warn" : "neutral"} className="whitespace-normal text-left">{it.why}</Badge>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -149,7 +149,7 @@ function MovedToMe() {
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2"><h2 className="text-sm font-semibold">Old leads moved to you</h2><Badge tone="info">{list.length}</Badge><span className="text-sm text-muted-foreground">Last 14 days</span></div>
       <ul className="divide-y rounded-lg border">
         {list.slice(0, 30).map((x, i) => (
-          <li key={`${x.leadId}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
+          <li key={`${x.leadId}-${i}`} className="flex flex-col gap-0.5 px-3 py-2 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-x-3">
             <InternalLink to={href(`/leads/${encodeURIComponent(x.leadId)}`)} className="font-medium hover:underline">{x.leadName ?? "Lead"}</InternalLink>
             <span className="text-xs text-muted-foreground">{OLD_RULE_LABEL[x.rule]} · {new Date(x.at).toLocaleDateString(undefined, { dateStyle: "medium" })}</span>
           </li>
@@ -173,7 +173,7 @@ function SemiQualified() {
       </div>
       <ul className="divide-y rounded-lg border">
         {list.map((l) => (
-          <li key={l.id} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
+          <li key={l.id} className="flex flex-col gap-0.5 px-3 py-2 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-x-3">
             <InternalLink to={href(`/leads/${encodeURIComponent(l.id)}`)} className="min-w-0 break-words font-medium hover:underline">{leadName(l)}{l.company ? <span className="font-normal text-muted-foreground"> · {l.company}</span> : null}</InternalLink>
             <span className="text-xs text-muted-foreground">{l.lastActivityAt ? `Last contact ${new Date(l.lastActivityAt).toLocaleDateString(undefined, { dateStyle: "medium" })}` : "No contact recorded"}</span>
           </li>

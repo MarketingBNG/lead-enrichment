@@ -13,8 +13,9 @@ export interface OldMove { rule: OldRule; round: number; from: string | null; to
 export interface OldLeadsPreview {
   enabled: boolean; readOnly: boolean; since: string;
   targets: Array<{ rep: string; name: string; zohoUserId: string | null }>;
-  counts: Record<OldRule, { due: number; waiting: number; checking: number }>;
-  movedToday: number; recent: OldMove[]; lastRunAt: string | null; lastError: string | null;
+  counts: Record<OldRule, { due: number; waiting: number; checking: number; blocked: number }>;
+  followUpPerDay?: number;
+  movedToday: number; movedTotal?: number; recent: OldMove[]; lastRunAt: string | null; lastError: string | null;
 }
 export const OLD_RULE_LABEL: Record<OldRule, string> = { untouched: "Untouched, not called in 24 hours", dead: "Dead lead", lost: "Lead lost", followup: "Follow-up, no contact for 90+ days" };
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }

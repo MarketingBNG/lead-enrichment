@@ -4,7 +4,8 @@ import { decide, DEFAULT_OLD_LEADS, type OldLeadFacts, type OldMove } from "../.
 import { defaultAllocConfig } from "../../src/core/allocation.js";
 import { saveConfig } from "../../src/services/allocation.js";
 import { leadMirrorSync } from "../../src/services/lead-mirror.js";
-import { movedTo, oldLeadsPass, readOldState } from "../../src/services/old-leads.js";
+import { movedTo, oldLeadsIdle, oldLeadsPass, readOldState } from "../../src/services/old-leads.js";
+import { leadTypeOf } from "../../src/core/allocation.js";
 
 const NOW = new Date("2026-12-04T06:00:00Z");
 const TODAY = "2026-12-04";
@@ -77,7 +78,9 @@ describe("old-lead moves (pass)", () => {
     crm.callsChangedAfter = async () => ({ items: [], nextCursor: null });
     await leadMirrorSync(t.deps);
     t.clock.advance(60_000);
-    await leadMirrorSync(t.deps); // call + task passes
+    await leadMirrorSync(t.deps); // call + task passes; the old-lead pass starts in the background
+    await new Promise((r) => setTimeout(r, 50)); // let the background pass start (its module loads asynchronously)
+    await oldLeadsIdle();
     const p = await oldLeadsPass(t.deps, true);
     const owner = (id: string) => (t.crm.leads.get(id) as { ownerId?: string }).ownerId;
     expect(owner("UC")).toBe("z_prateek");
@@ -86,6 +89,8 @@ describe("old-lead moves (pass)", () => {
     expect([0, 1, 2, 3, 4, 5].map((i) => owner(`F${i}`)).filter((o) => o === "z_kansingh")).toHaveLength(5); // 5 a day
     // the sync's own run (switched on) already moved them; this pass sees 5 waiting for round 2 and 1 held back by today's cap
     expect(p.counts.followup).toMatchObject({ due: 1, waiting: 5 });
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps); // the copy sees the new owners ("moved to you" lists only leads still theirs)
     expect((await movedTo(t.deps, "hardik")).map((m) => m.leadId)).toEqual(["D1"]);
     expect((await readOldState(t.deps)).moves.D1![0]).toMatchObject({ rule: "dead", from: "z_ravi", toRep: "hardik" });
   });
@@ -95,8 +100,45 @@ describe("old-lead moves (pass)", () => {
     await saveConfig(t.deps, t.cfg);
     t.lead("D2", { rawStatus: "Dead Lead", ownerId: "z_ravi", modifiedAt: "2026-11-20T05:00:00.000Z" });
     await leadMirrorSync(t.deps);
+    await new Promise((r) => setTimeout(r, 50));
+    await oldLeadsIdle();
     const p = await oldLeadsPass(t.deps, true);
     expect(p.readOnly).toBe(false);
     expect((t.crm.leads.get("D2") as { ownerId?: string }).ownerId).toBe("z_ravi");
+  });
+});
+
+describe("old-lead moves: robustness", () => {
+  it("a lead with no Zoho source belongs to the Meta rows, not the website row", () => {
+    expect(leadTypeOf({ tier: "C", source: "", services: [], text: "" })).toBe("form");
+    expect(leadTypeOf({ tier: "C", source: "unknown", services: [], text: "" })).toBe("form");
+  });
+
+  it("one lead that cannot be moved is skipped; the others still move; moved-on leads leave 'moved to you'", async () => {
+    const t = setupEnrichment({});
+    t.clock.set?.(NOW.toISOString());
+    if (!t.clock.set) return;
+    const crm = t.deps.crm as unknown as Record<string, unknown>;
+    crm.readOnly = true;
+    crm.statusHistory = async () => [{ at: "2026-11-20T05:00:00.000Z", from: "Untouched Lead", to: "Dead Lead" }];
+    const cfg = defaultAllocConfig();
+    cfg.reps = cfg.reps.map((r) => (r.key === "hardik" ? { ...r, zohoUserId: "z_hardik" } : r));
+    cfg.oldLeads = { enabled: false }; // run by hand below
+    await saveConfig(t.deps, cfg);
+    for (const id of ["DA", "DB", "DC"]) t.crm.addLead({ id, lastName: id, company: id, rawStatus: "Dead Lead", ownerId: "z_ravi", createdAt: "2026-11-01T05:00:00.000Z", modifiedAt: "2026-11-20T05:00:00.000Z" } as never);
+    await leadMirrorSync(t.deps);
+    const real = t.deps.crm.updateLead.bind(t.deps.crm);
+    crm.updateLead = async (id: string, patch: never) => { if (id === "DA") throw new Error("gone"); return real(id, patch); };
+    await saveConfig(t.deps, { ...cfg, oldLeads: { enabled: true } });
+    await oldLeadsPass(t.deps, true);
+    const owner = (id: string) => (t.crm.leads.get(id) as { ownerId?: string }).ownerId;
+    expect([owner("DA"), owner("DB"), owner("DC")]).toEqual(["z_ravi", "z_hardik", "z_hardik"]);
+    await leadMirrorSync(t.deps); // the copy sees the new owners
+    expect((await movedTo(t.deps, "hardik")).map((m) => m.leadId).sort()).toEqual(["DB", "DC"]);
+    // DB moved on to someone else by hand: no longer listed for Hardik
+    t.crm.leads.set("DB", { ...t.crm.leads.get("DB")!, ownerId: "z_other", modifiedAt: new Date(NOW.getTime() + 60_000).toISOString() } as never);
+    t.clock.advance(120_000);
+    await leadMirrorSync(t.deps);
+    expect((await movedTo(t.deps, "hardik")).map((m) => m.leadId)).toEqual(["DC"]);
   });
 });

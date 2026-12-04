@@ -24,7 +24,8 @@ export interface LeadsLink {
 export function leadsHref(l: LeadsLink = {}): string {
   const to = l.olderThan7d ? istDay(new Date(Date.now() - 7 * 86_400_000)) : undefined;
   return href("/leads", {
-    gate: "all", open: "1",
+    // Called-still-Untouched leads are in Needs action (what the count is about); everything else: all leads.
+    gate: l.called ? "action" : "all", open: "1",
     ...(to ? { to } : { range: "all" }),
     ...(l.owner ? { owner: l.owner } : {}),
     ...(l.status ? { status: LINK_STATUS[l.status] } : {}),

@@ -193,6 +193,21 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   return result;
 }
 
+/**
+ * An old-lead move gave the lead to another person (services/old-leads.ts): its allocation record, open or closed, follows, so the
+ * new owner can call it and set outcomes, and the previous rep no longer has it. Logged as an override by "Old-lead move".
+ */
+export async function followOwnerMove(deps: Deps, leadId: string, rep: string, reason: string): Promise<void> {
+  await locked(async () => {
+    const all = await loadAll(deps);
+    const a = all[leadId];
+    if (!a || a.rep === rep) return;
+    a.log.push(ev(deps, { kind: "override", rep, by: "Old-lead move", reason, detail: `${a.rep ?? "nobody"} → ${rep}` }));
+    a.rep = rep; delete a.zohoOwnerSynced;
+    await saveAll(deps, all);
+  });
+}
+
 /** Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep. */
 async function zohoCallsFor(deps: Deps, ids: string[]): Promise<Map<string, NonNullable<ListedLead["zohoCalls"]>>> {
   const out = new Map<string, NonNullable<ListedLead["zohoCalls"]>>();

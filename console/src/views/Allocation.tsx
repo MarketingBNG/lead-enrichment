@@ -110,7 +110,7 @@ function WorkloadSection() {
   const N = ({ n, link, owner, tone }: { n: number; link: Omit<LeadsLink, "owner">; owner?: string; tone?: string }) => {
     const id = owner === undefined ? undefined : zohoId(owner);
     const linkable = n > 0 && (owner === undefined || !!id);
-    return <span className={cn(n > 0 && tone)}>{linkable ? <InternalLink to={leadsHref({ ...link, ...(id ? { owner: id } : {}) })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{n}</InternalLink> : n}</span>;
+    return <span className={cn("inline-block leading-6", n > 0 && tone)}>{linkable ? <InternalLink to={leadsHref({ ...link, ...(id ? { owner: id } : {}) })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{n}</InternalLink> : n}</span>;
   };
   const s = useSort(d?.rows, { owner: (r) => r.name, open: (r) => r.open, untouched: (r) => r.untouched, old: (r) => r.untouchedOver7d, called: (r) => r.calledUntouched ?? 0, due: (r) => r.followUpsDue });
   const R = "text-right tabular-nums";
@@ -290,14 +290,15 @@ function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: Allo
           {!d.readOnly && <p className="text-destructive" role="alert">Zoho is writable on this server, so old leads are not moved (moves must stay inside Sales OS).</p>}
           {unlinked.length > 0 && <p className="text-warning" role="status">{unlinked.map((t) => t.name).join(" and ")} {unlinked.length === 1 ? "is" : "are"} not linked to a Zoho user, so nothing moves to them. Add their email (the one in Zoho) under People.</p>}
           <p className="text-muted-foreground">
-            {d.enabled ? "On." : "Off: nothing moves."} Would move now: {(["untouched", "dead", "lost", "followup"] as const).map((r) => `${OLD_RULE_LABEL[r]} ${d.counts[r].due}`).join(" · ")}.
+            {d.enabled ? "On." : "Off: nothing moves."} Ready to move: {(["untouched", "dead", "lost"] as const).map((r) => `${OLD_RULE_LABEL[r]} ${d.counts[r].due}`).join(" · ")} · {OLD_RULE_LABEL.followup} {d.counts.followup.due} ({d.followUpPerDay ?? 5} a day).
+            {(["untouched", "dead", "lost", "followup"] as const).some((r) => d.counts[r].blocked) ? ` Cannot move (nobody left in the row, or the person has no Zoho user): ${(["untouched", "dead", "lost", "followup"] as const).reduce((n, r) => n + d.counts[r].blocked, 0)}.` : ""}
             {d.counts.dead.checking + d.counts.lost.checking > 0 ? ` Still checking when ${d.counts.dead.checking + d.counts.lost.checking} Dead / Lost leads were marked (Zoho history, a few each run).` : ""}
             {d.movedToday ? ` Moved today: ${d.movedToday}.` : ""}{d.lastRunAt ? ` Last run ${fmt(d.lastRunAt)}.` : ""}
           </p>
           {d.lastError && <p className="text-destructive">Last run failed: {d.lastError}</p>}
           {d.recent.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Latest moves ({d.recent.length})</summary>
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Latest moves ({d.recent.length < (d.movedTotal ?? 0) ? `latest ${d.recent.length} of ${d.movedTotal}` : d.recent.length})</summary>
               <ul className="mt-2 divide-y rounded-md border">
                 {d.recent.map((m, i) => (
                   <li key={`${m.leadId}-${m.at}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2">
@@ -385,11 +386,11 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
                     onChange={(e) => { const v = e.target.value.replace(/\n/g, " "); setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
                   {ne && <Err>{ne}</Err>}
                 </TableCell>
-                <TableCell data-label="First call within (min)" className={mdCell}>
+                <TableCell data-label="First call (min)" className={cn(mdCell, "self-end")}>
                   <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} first call minutes`} aria-invalid={!!fe} value={numText(`${r.id}.first`, r.firstCallMin)} onChange={(e) => setNum(`${r.id}.first`, e.target.value, (d, n) => { d.rows[i]!.firstCallMin = n; })} />
                   {fe && <Err>{fe}</Err>}
                 </TableCell>
-                <TableCell data-label="Move to next person after (min)" className={mdCell}>
+                <TableCell data-label="Move after (min)" className={cn(mdCell, "self-end")}>
                   <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} reassign minutes`} aria-invalid={!!(me || oe)} value={numText(`${r.id}.move`, r.reassignMin)} onChange={(e) => setNum(`${r.id}.move`, e.target.value, (d, n) => { d.rows[i]!.reassignMin = n; })} />
                   {me ? <Err>{me}</Err> : oe ? <Err>{oe}</Err> : null}
                 </TableCell>
@@ -404,29 +405,28 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
         <h2 className="mb-1 text-sm font-semibold">People</h2>
         <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
         <Table className={mdTable}>
-          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead>{TIERS.map((t) => <TableHead key={t}>Limit {t}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead><TableHead>Limits (A / B / C)</TableHead></TableRow></TableHeader>
           <TableBody>{draft.reps.map((r, i) => {
             const ee = emailError(r.email);
             return (
               <TableRow key={r.key} className={cn(mdRow, "max-md:grid-cols-3")}>
                 <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only: {inRows[0]!.label}</div> : null; })()}</TableCell>
                 <TableCell data-label="Email" className={cn(mdCell, "max-md:col-span-3")}>
-                  <Input className="h-8 md:min-w-[12rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
+                  <Input className="h-8 md:min-w-[17rem] lg:min-w-[20rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
                   {ee && <Err>{ee}</Err>}
                 </TableCell>
                 <TableCell data-label="Status" className={cn(mdCell, "max-md:col-span-3")}><Select value={r.status} onValueChange={(v) => upd((d) => { d.reps[i]!.status = v as RepStatus; })}>
-                  <SelectTrigger className="h-8 w-full md:w-36" aria-label={`${r.name} status`}><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-8 w-full md:w-32" aria-label={`${r.name} status`}><SelectValue /></SelectTrigger>
                   <SelectContent>{(Object.keys(STATUS_LABEL) as RepStatus[]).map((s) => <SelectItem key={s} value={s}>{STATUS_LABEL[s]}</SelectItem>)}</SelectContent>
                 </Select></TableCell>
-                {TIERS.map((t) => {
-                  const le = numError(`${r.key}.${t}`, r.limits[t]);
-                  return (
-                    <TableCell key={t} data-label={`Limit ${t}`} className={mdCell}>
-                      <Input className="h-8 w-full md:w-16" inputMode="numeric" aria-label={`${r.name} limit tier ${t}`} aria-invalid={!!le} value={numText(`${r.key}.${t}`, r.limits[t])} onChange={(e) => setNum(`${r.key}.${t}`, e.target.value, (d, n) => { d.reps[i]!.limits[t] = n; })} />
-                      {le && <Err>{le}</Err>}
-                    </TableCell>
-                  );
-                })}
+                <TableCell data-label="Limits (A / B / C)" className={cn(mdCell, "max-md:col-span-3")}>
+                  <div className="flex gap-1.5">
+                    {TIERS.map((t) => (
+                      <Input key={t} className="h-8 w-16" inputMode="numeric" aria-label={`${r.name} limit tier ${t}`} aria-invalid={!!numError(`${r.key}.${t}`, r.limits[t])} value={numText(`${r.key}.${t}`, r.limits[t])} onChange={(e) => setNum(`${r.key}.${t}`, e.target.value, (d, n) => { d.reps[i]!.limits[t] = n; })} />
+                    ))}
+                  </div>
+                  {TIERS.some((t) => numError(`${r.key}.${t}`, r.limits[t])) && <Err>Enter whole numbers, 0 or more</Err>}
+                </TableCell>
               </TableRow>
             );
           })}</TableBody>

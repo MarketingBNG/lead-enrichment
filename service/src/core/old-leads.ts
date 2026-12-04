@@ -30,7 +30,7 @@ export const DEFAULT_OLD_LEADS: OldLeadRules = {
 };
 export const rulesOf = (r?: Partial<OldLeadRules> | null): OldLeadRules => ({ ...DEFAULT_OLD_LEADS, ...(r ?? {}) });
 
-export interface OldMove { rule: OldRule; round: number; from: string | null; to: string; toRep: string; at: string; leadName?: string }
+export interface OldMove { rule: OldRule; round: number; from: string | null; to: string; toRep: string; at: string; leadName?: string; /** Allocation row (Untouched moves). */ rowId?: string }
 
 const H = 3_600_000, DAY = 86_400_000;
 export const sinceMs = (r: OldLeadRules) => Date.parse(`${r.since}T00:00:00+05:30`);
