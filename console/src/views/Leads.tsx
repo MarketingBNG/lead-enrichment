@@ -123,45 +123,34 @@ export function TapTip({ tip, children }: { tip: string; children: React.ReactNo
   );
 }
 
-export function UsageWidget({ usage }: { usage?: EnrichmentUsage }) {
-  if (!usage) return null;
+/** Credits used (Apollo / Clay today, research this month) and AI accuracy, as badges. In the account menu for managers and admins. */
+export function UsageBadges({ usage }: { usage: EnrichmentUsage }) {
   if (usage.providers.length === 0) return <Badge tone="warn">Enrichment off: no provider configured</Badge>;
   const total = usage.caps.new + usage.caps.backfill + usage.caps.on_demand;
+  const au = usage.research?.audit;
+  const a = accuracyOf(usage);
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div className="flex flex-wrap items-center gap-1.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0} aria-label={usageTooltip(usage)}>
-          <span className="text-xs text-muted-foreground">Credits used today</span>
-          {usage.providers.map((p) => {
-            const used = usedFor(usage, p);
-            return (
-              <Badge key={p} tone={used >= total ? "danger" : used >= total * 0.8 ? "warn" : "neutral"}>
-                {PROVIDER_LABEL[p] ?? p} {used}/{total}
-              </Badge>
-            );
-          })}
-          {usage.research?.enabled && (
-            <Badge tone={!usage.research.available ? "warn" : usage.research.usedThisMonth >= usage.research.caps.monthly ? "danger" : "neutral"}>
-              {usage.research.available ? `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month` : "Research off (no AI key)"}
-            </Badge>
-          )}
-          {(() => {
-            const au = usage?.research?.audit;
-            const auditBadge = au && au.pct !== null ? (
-              <span title={`Weekly AI fact check (${new Date(au.at).toLocaleDateString()}): ${au.sampled} leads, ${au.confirmed} claims confirmed, ${au.contradicted} wrong, ${au.unverified} could not be checked.${au.wrong.length ? "\nWrong:\n" + au.wrong.slice(0, 5).map((w) => `• ${w.claim} (${w.note})`).join("\n") : ""}`}>
-                <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Weekly AI check (all leads) {au.pct}%</Badge>
-              </span>
-            ) : null;
-            const a = accuracyOf(usage);
-            return (<>
-              {auditBadge}
-              {a ? <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge> : null}
-            </>);
-          })()}
-        </div>
-      </TooltipTrigger>
-      <TooltipContent>{usageTooltip(usage)}</TooltipContent>
-    </Tooltip>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {usage.providers.map((p) => {
+        const used = usedFor(usage, p);
+        return (
+          <Badge key={p} tone={used >= total ? "danger" : used >= total * 0.8 ? "warn" : "neutral"}>
+            {PROVIDER_LABEL[p] ?? p} {used}/{total}
+          </Badge>
+        );
+      })}
+      {usage.research?.enabled && (
+        <Badge tone={!usage.research.available ? "warn" : usage.research.usedThisMonth >= usage.research.caps.monthly ? "danger" : "neutral"}>
+          {usage.research.available ? `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month` : "Research off (no AI key)"}
+        </Badge>
+      )}
+      {au && au.pct !== null && (
+        <span title={`Weekly AI fact check (${new Date(au.at).toLocaleDateString()}): ${au.sampled} leads, ${au.confirmed} claims confirmed, ${au.contradicted} wrong, ${au.unverified} could not be checked.${au.wrong.length ? "\nWrong:\n" + au.wrong.slice(0, 5).map((w) => `• ${w.claim} (${w.note})`).join("\n") : ""}`}>
+          <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Weekly AI check (all leads) {au.pct}%</Badge>
+        </span>
+      )}
+      {a && <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge>}
+    </div>
   );
 }
 

@@ -9,7 +9,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPar
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  LeadStatusPicker, reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WhyCard, WithTip,
+  LeadStatusPicker, reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, usageTooltip, WhyCard, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
 import { agoText } from "../lastContact";
@@ -700,7 +700,6 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
     <section aria-labelledby="lead-h" className={isRep ? "max-md:pb-24" : undefined}>
       <DialerBar leadId={id} />
       <PageHeader id="lead-h" before={back} title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
-        {isRep ? null : <UsageWidget usage={usage.data} />}
         {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}
         <EnrichmentBadge status={history[0]?.status === "requested" ? "requested" : history.some((h) => h.status === "done") ? "done" : history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
         {gateOn && (

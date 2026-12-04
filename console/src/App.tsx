@@ -6,7 +6,7 @@ import { BarChart3, CalendarCheck, ChevronDown, ClipboardCheck, GitBranch, Histo
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
-import type { Me, Role } from "./types";
+import type { EnrichmentUsage, Me, Role } from "./types";
 import { ErrorBox, ShellSkeleton, toastError } from "./ui";
 import { QueuePage } from "./views/Queue";
 import { TodayPage } from "./views/Today";
@@ -16,7 +16,7 @@ import { HeldPage } from "./views/Held";
 import { BriefPage } from "./views/Brief";
 import { TeamReportPage } from "./views/TeamReport";
 import { AdminPage } from "./views/Admin";
-import { LeadsPage } from "./views/Leads";
+import { LeadsPage, UsageBadges, usageTooltip } from "./views/Leads";
 import { LeadDetailPage } from "./views/LeadDetail";
 import { AllocationPage } from "./views/Allocation";
 import { ActivityPage } from "./views/Activity";
@@ -109,6 +109,10 @@ export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [meError, setMeError] = useState<unknown>();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [usage, setUsage] = useState<EnrichmentUsage>();
+  const [usageFailed, setUsageFailed] = useState(false);
+  /** Credits in the account menu (managers and admins): fetched each time the menu opens. */
+  const loadUsage = () => { setUsageFailed(false); api.enrichmentUsage().then(setUsage, () => setUsageFailed(true)); };
   const section = route.path[0] ?? (me && me.role !== "salesperson" ? "today" : "leads");
   const pending = usePendingCount(me, `${section}?${route.query.toString()}`);
 
@@ -267,8 +271,9 @@ export function App() {
   );
 
   const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const showCredits = me.role !== "salesperson";
   const userMenu = (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(open) => { if (open && showCredits) loadUsage(); }}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" className="h-auto min-w-0 justify-start gap-2 rounded-full px-1.5 py-1 text-left" aria-label={`Account menu for ${me.name}`}>
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-bold text-accent-foreground" aria-hidden="true">
@@ -287,6 +292,13 @@ export function App() {
           <Badge variant="info" className="mt-2">{ROLE_LABEL[me.role]}</Badge>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {showCredits && (<>
+          <DropdownMenuLabel className="font-normal" title={usage ? usageTooltip(usage) : undefined}>
+            <div className="mb-1.5 text-xs text-muted-foreground">Credits used today</div>
+            {usage ? <UsageBadges usage={usage} /> : <div className="text-xs text-muted-foreground">{usageFailed ? "Could not load credits." : "Loading…"}</div>}
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+        </>)}
         <DropdownMenuLabel className="flex items-center gap-2 text-xs text-muted-foreground"><ThemeIcon className="h-3.5 w-3.5" /> Theme</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
           <DropdownMenuRadioItem value="system">System theme</DropdownMenuRadioItem>
