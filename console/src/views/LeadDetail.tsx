@@ -729,6 +729,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             </Button>
           </WithTip>
         )}
+        <Button size="sm" variant="outline" asChild><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
       </PageHeader>
       <div className="mb-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={d.refresh} /></div>
       {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
@@ -875,7 +876,6 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </Card>
         </TabsContent>}
       </Tabs>
-      <Button variant="link" asChild className="px-0"><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
       {isRep && <MobileContactBar {...bestContact(lead, profile.fields)} zohoId={lead.id} />}
     </section>
   );
