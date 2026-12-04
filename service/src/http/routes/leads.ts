@@ -10,6 +10,8 @@
  *   POST /api/leads/:id/contacts/reveal {apolloId?|linkedinUrl?|name?}  Apollo People Enrichment for one decision maker
  *        (1 Apollo credit, on-demand cap; 429 when capped). Stored in Sales OS, audited.
  *   POST /api/leads/:id/research/:rid/feedback {part, verdict: correct|wrong|null, note?}  accuracy tracking
+ *   GET  /api/leads/by-phone?phone=                             leads with this phone (last 10 digits), for a dialer: id, owner, tier,
+ *        research summary, allocation. Salesperson: own or allocated leads only. Needs the lead mirror.
  *   GET  /api/enrichment/usage                                  today's credits, caps, queue counts, research + gate
  */
 import { latestAudit } from "../../research/audit.js";
@@ -22,12 +24,12 @@ import { HttpError } from "../types.js";
 import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
 import { closedInCrm, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
-import { assignedLeadIds, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
+import { assignedLeadIds, auditSource, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
-import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, triage } from "../../core/gate.js";
+import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, tierOfPriority, triage } from "../../core/gate.js";
 import type { AppConfig } from "../../config/schema.js";
 import { freeFactsNote, loadFreeFacts, withFreeFacts, type FreeFacts } from "../../services/free-facts.js";
 import { latestIso } from "../../core/stale.js";
@@ -212,14 +214,53 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   /** "Enrich anyway" (also used by bulk enrich): audited, because it spends credits on a lead the gate did not pass. */
-  const auditOverride = async (leadId: string, actorId: string, gate: { outcome: string; reasons: string[] } | undefined) => {
+  const auditOverride = async (leadId: string, actorId: string, gate: { outcome: string; reasons: string[] } | undefined, source: "api" | "console") => {
     const held = gate?.reasons.length ? " (held: " + gate.reasons.join(", ") + ")" : "";
     await deps.stores.audit.append({
       record: { type: "lead", id: leadId }, action: "enrichment.override",
-      fields: { gate: { before: gate?.outcome ?? "none" } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+      fields: { gate: { before: gate?.outcome ?? "none" } }, source, workflowVersion: deps.env.WORKFLOW_VERSION,
       actorType: "human", actorId, reason: "Enrich anyway" + held,
     });
   };
+
+  /**
+   * Leads with this phone number (last 10 digits, any format: +91 98…, 098…), for the UIC Dialer and other apps that know only the number.
+   * Open leads first, then newest. A salesperson sees only leads they own or that Sales OS allocated to them.
+   */
+  api.get<{ Querystring: { phone?: string } }>("/leads/by-phone", async (req) => {
+    const digits = String(req.query.phone ?? "").replace(/\D/g, "");
+    if (digits.length < 10) throw new HttpError(400, "invalid_phone", { message: "phone needs at least 10 digits" });
+    const mirror = deps.stores.leadMirror;
+    if (!mirror) throw new HttpError(501, "lead_mirror_off", { message: "Phone lookup needs the local copy of the Zoho leads (lead mirror)" });
+    let found = await mirror.byPhoneDigits([digits]);
+    if (isSalesperson(req)) {
+      const mine = ownerKey(user(req));
+      const assigned = new Set(await assignedLeadIds(deps, req));
+      found = found.filter((l) => l.ownerId === mine || assigned.has(l.id));
+    }
+    const ids = found.map((l) => l.id);
+    const [allocs, cfg, rhist, facts, names] = await Promise.all([
+      loadAllocations(deps), loadAllocConfig(deps), deps.stores.research.forLeads(ids), loadFreeFacts(deps), ownerNames()]);
+    const repName = (key: string | null) => (key ? cfg.reps.find((r) => r.key === key)?.name ?? key : null);
+    const leads = found.map((l) => {
+      const research = researchSummary(rhist[l.id], l.company, l, deps.config, facts[l.id]);
+      const a = allocs[l.id];
+      return {
+        id: l.id, name: [l.firstName, l.lastName].filter(Boolean).join(" ") || null, company: l.company || null,
+        email: l.email ?? null, phone: l.phone ?? null, status: l.rawStatus ?? null, converted: !!l.converted, createdAt: l.createdAt ?? null,
+        ownerId: l.ownerId ?? null, ownerName: l.ownerId ? names.get(l.ownerId) ?? null : null,
+        tier: tierOfPriority(research.priority), research,
+        allocation: a ? {
+          rep: a.rep, repName: repName(a.rep), assignedAt: a.assignedAt, closed: !!a.closed, outcome: a.outcome ?? null,
+          callbackAt: a.callbackAt ?? null, outcomePending: !!a.outcomePending, calls: a.calls.length, lastCallAt: a.calls[a.calls.length - 1]?.at ?? null,
+        } : null,
+      };
+    });
+    // Open first (not converted, allocation not closed); byPhoneDigits already returns newest first, and sort is stable.
+    const open = (x: (typeof leads)[number]) => (x.converted ? 2 : x.allocation?.closed ? 1 : 0);
+    leads.sort((x, y) => open(x) - open(y));
+    return { phone: digits.slice(-10), leads };
+  });
 
   /** Research or enrich up to 50 chosen leads (managers and admins), whatever their Zoho status. Both spend credits. */
   api.post<{ Body: { ids?: unknown; action?: unknown; overrideCap?: unknown } | undefined }>("/leads/bulk", async (req) => {
@@ -247,7 +288,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       // Leads of the manager's choosing: any Zoho status (e.g. Semi-Qualified). Recently enriched leads are still not paid for twice.
       const r = await enqueueEnrichment(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never });
       // Audit an override only if it really queued, and only if the gate had not passed.
-      if (r.status === "queued" && deps.config.enrichment.gate.enabled && gate?.outcome !== "pass") await auditOverride(id, by, gate);
+      if (r.status === "queued" && deps.config.enrichment.gate.enabled && gate?.outcome !== "pass") await auditOverride(id, by, gate, auditSource(req));
       return r.status === "queued" ? "queued" : r.status === "skipped_recent" || r.status === "already_requested" || r.status === "too_soon" ? "already_done"
         : r.status === "capped" || r.status === "user_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
     };
@@ -797,7 +838,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const res = await enqueueEnrichment(deps, req.params.id, {
       reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never,
     });
-    if (override && deps.config.enrichment.gate.enabled && res.status === "queued") await auditOverride(req.params.id, user(req).id, gate);
+    if (override && deps.config.enrichment.gate.enabled && res.status === "queued") await auditOverride(req.params.id, user(req).id, gate, auditSource(req));
     const code = res.status === "queued" ? 202 : res.status === "capped" || res.status === "user_capped" || res.status === "too_soon" ? 429 : 200;
     return reply.code(code).send(res);
   });
@@ -818,7 +859,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     await deps.stores.research.setGate(rec.id, gate);
     await deps.stores.audit.append({
       record: { type: "lead", id: req.params.id }, action: `gate.review.${decision}`,
-      fields: { gate: { before: "hold", after: gate.outcome } }, source: "console", workflowVersion: deps.env.WORKFLOW_VERSION,
+      fields: { gate: { before: "hold", after: gate.outcome } }, source: auditSource(req), workflowVersion: deps.env.WORKFLOW_VERSION,
       actorType: "human", actorId: user(req).id, reason: (decision === "approve" ? "Approved held lead" : "Rejected held lead") + " (held: " + rec.gate.reasons.join(", ") + ")" + (note ? ": " + note : ""),
     });
     await deps.stores.kv.set(`brief:lead:${req.params.id}`, "");

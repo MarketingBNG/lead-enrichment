@@ -10,6 +10,7 @@ import type { ReviewItem } from "../../schemas/review.js";
 import { DEFAULT_LIMIT, ID_PREFIX, iso } from "../shared.js";
 import { createMemoryOverlayStore } from "./overlay.js";
 import { createMemoryRoleStore } from "../roles.js";
+import { createMemoryApiKeyStore } from "../api-keys.js";
 import { createMemoryEnrichmentStore } from "./enrichment.js";
 import { createMemoryResearchStore } from "./research.js";
 import { createMemoryLeadMirrorStore } from "./lead-mirror.js";
@@ -201,6 +202,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
 
     overlay: createMemoryOverlayStore(clock),
     roles: createMemoryRoleStore(clock),
+    apiKeys: createMemoryApiKeyStore(clock, ids),
     enrichment: createMemoryEnrichmentStore(clock, ids),
     research: createMemoryResearchStore(clock, ids),
     leadMirror: createMemoryLeadMirrorStore(),

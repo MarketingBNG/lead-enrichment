@@ -202,15 +202,37 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 }
 
-/** Dialer call-log webhook (any provider): header x-dialer-secret; body {leadId, callId, startedAt?, durationSec?, recordingUrl?, rep?}. */
+/**
+ * The allocated lead a dialer call to this number belongs to (dialers like UIC Dialer know only the number).
+ * Among leads with the same last 10 digits that Sales OS allocated: open ones first, then the caller's rep, then the newest assignment.
+ */
+export async function allocatedLeadForPhone(deps: RouteCtx["deps"], phone: string, rep?: string): Promise<string | null> {
+  const found = (await deps.stores.leadMirror?.byPhoneDigits([phone])) ?? [];
+  if (!found.length) return null;
+  const all = await loadAll(deps);
+  const cands = found.map((l) => all[l.id]).filter((a): a is NonNullable<typeof a> => !!a);
+  cands.sort((x, y) => Number(!!x.closed) - Number(!!y.closed) || Number(!!rep && y.rep === rep) - Number(!!rep && x.rep === rep) || y.assignedAt.localeCompare(x.assignedAt));
+  return cands[0]?.leadId ?? null;
+}
+
+/**
+ * Dialer call-log webhook (any provider): header x-dialer-secret;
+ * body {leadId | phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}. With only a phone number, the call goes to the
+ * allocated lead with that number (see allocatedLeadForPhone); 404 {ok:false, error:"no_allocated_lead"} when there is none.
+ */
 export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps"]): void {
   app.post<{ Body: Record<string, unknown> }>("/dialer", async (req, reply) => {
     const secret = deps.env.DIALER_WEBHOOK_SECRET;
     if (!secret || !safeEq(req.headers["x-dialer-secret"], secret)) return reply.code(401).send({ error: "unauthorized" });
     const b = req.body ?? {};
-    const leadId = String(b.leadId ?? b.lead_id ?? b.CustomField ?? "");
+    let leadId = String(b.leadId ?? b.lead_id ?? b.CustomField ?? "");
     const callId = String(b.callId ?? b.call_id ?? b.CallSid ?? "");
-    if (!leadId || !callId) return reply.code(400).send({ error: "leadId_and_callId_required" });
+    const phone = String(b.phone ?? b.number ?? b.To ?? "").replace(/\D/g, "");
+    if (!callId || (!leadId && phone.length < 10)) return reply.code(400).send({ error: "leadId_and_callId_required", message: "Send callId and either leadId or a phone number (at least 10 digits)" });
+    if (!leadId) {
+      leadId = (await allocatedLeadForPhone(deps, phone, typeof b.rep === "string" ? b.rep : undefined)) ?? "";
+      if (!leadId) return reply.code(404).send({ ok: false, error: "no_allocated_lead", message: "No lead allocated in Sales OS has this phone number" });
+    }
     const dur = Number(b.durationSec ?? b.duration ?? b.DialCallDuration);
     const ok = await recordDialerCall(deps, {
       leadId, callId,
@@ -219,6 +241,6 @@ export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps
       ...(typeof (b.recordingUrl ?? b.RecordingUrl) === "string" ? { recordingUrl: String(b.recordingUrl ?? b.RecordingUrl) } : {}),
       ...(typeof b.rep === "string" ? { rep: b.rep } : {}),
     });
-    return reply.code(ok ? 200 : 404).send({ ok });
+    return reply.code(ok ? 200 : 404).send({ ok, leadId });
   });
 }

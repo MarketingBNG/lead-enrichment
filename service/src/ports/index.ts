@@ -384,6 +384,8 @@ export interface Stores {
   overlay?: OverlayStore;
   /** Console role assignments + users-seen list (optional so custom Stores stay valid). */
   roles?: import("../store/roles.js").RoleStore;
+  /** API keys for other apps and the log of their calls (optional so custom Stores stay valid; absent = key auth off). */
+  apiKeys?: import("../store/api-keys.js").ApiKeyStore;
   /** Enrichment results and daily credit counters (Sales OS only; never written to Zoho). */
   enrichment: EnrichmentStore;
   /** Lead research (Claude + web search) and gate verdicts (Sales OS only). */

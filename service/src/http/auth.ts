@@ -210,6 +210,8 @@ export function registerMe(api: FastifyInstance, deps: Deps): void {
   api.get("/me", async (req, reply) => {
     const u = req.user!;
     const zohoCrm = zohoCrmBase(deps.env.ZOHO_API_DOMAIN);
+    // An API key (another app): its own id and role; email is the person it acts as, if any.
+    if (u.id.startsWith("api:")) return { id: u.id, email: u.email ?? null, name: u.name ?? u.id, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm, apiKey: true };
     if (u.email) return { id: u.id, email: u.email, name: u.name ?? u.email, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm };
     // Dev-login session: the id is a fake CRM user id.
     const user = await findUser(deps, (u) => u.id === req.user!.id);

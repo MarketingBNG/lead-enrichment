@@ -1,0 +1,113 @@
+/**
+ * API keys for other apps (Apollo/Clay style: one secret key in a header) and the log of every call made with one.
+ * Only the sha256 of a key is stored; the key itself is shown once when it is created. Memory implementation + port.
+ */
+import type { Clock, IdGen } from "../ports/index.js";
+import type { AppRole } from "./roles.js";
+
+export interface ApiKeyRow {
+  id: string;
+  name: string;
+  /** First characters of the key (e.g. "sos_live_AbC1234"), shown so people can tell keys apart. */
+  prefix: string;
+  role: AppRole;
+  /** The key sees and acts as this person (their leads, their allocation queue). Null: no person. */
+  actsAsEmail: string | null;
+  /** May call endpoints that spend AI/Apollo/Clay credits or act outside the app (email, Zoho). */
+  canSpend: boolean;
+  ratePerMin: number;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+export type NewApiKey = Pick<ApiKeyRow, "name" | "prefix" | "role" | "actsAsEmail" | "canSpend" | "ratePerMin" | "createdBy" | "expiresAt"> & { hash: string };
+
+export interface ApiLogRow {
+  /** Increasing number; also the paging cursor. */
+  seq: number;
+  keyId: string | null;
+  /** Prefix of the key sent, for calls with a wrong key (keyId null). */
+  keyPrefix: string | null;
+  method: string;
+  /** Route pattern, e.g. /api/leads/:id. Null when no route matched. */
+  route: string | null;
+  /** Path without the query string. */
+  path: string;
+  status: number;
+  ms: number;
+  ip: string | null;
+  errorCode: string | null;
+  at: string;
+}
+export type NewApiLog = Omit<ApiLogRow, "seq" | "at">;
+export interface ApiLogFilter {
+  keyId?: string;
+  /** "ok" (< 400), "error" (>= 400) or one status code. */
+  status?: "ok" | "error" | number;
+  from?: string;
+  to?: string;
+  /** Rows with seq below this (the previous page's nextCursor). */
+  before?: number;
+  limit?: number;
+}
+
+export interface ApiKeyStore {
+  create(k: NewApiKey): Promise<ApiKeyRow>;
+  byHash(hash: string): Promise<ApiKeyRow | null>;
+  get(id: string): Promise<ApiKeyRow | null>;
+  /** Newest first. */
+  list(): Promise<ApiKeyRow[]>;
+  /** Sets revokedAt once; returns the row (null when unknown). */
+  revoke(id: string): Promise<ApiKeyRow | null>;
+  touch(id: string): Promise<void>;
+  log(e: NewApiLog): Promise<void>;
+  /** Newest first, at most 500. */
+  listLog(f: ApiLogFilter): Promise<ApiLogRow[]>;
+  /** Deletes log rows older than `before` (ISO); returns how many. */
+  purgeLog(before: string): Promise<number>;
+}
+
+export const API_LOG_MAX_PAGE = 500;
+export const apiLogLimit = (n: number | undefined): number => Math.min(Math.max(Math.floor(Number(n)) || 100, 1), API_LOG_MAX_PAGE);
+
+/** Shared filter, so the memory store matches the Postgres one. */
+export function apiLogMatches(r: ApiLogRow, f: ApiLogFilter): boolean {
+  if (f.keyId && r.keyId !== f.keyId) return false;
+  if (f.status === "ok" && r.status >= 400) return false;
+  if (f.status === "error" && r.status < 400) return false;
+  if (typeof f.status === "number" && r.status !== f.status) return false;
+  if (f.from && r.at < f.from) return false;
+  if (f.to && r.at > f.to) return false;
+  if (f.before !== undefined && r.seq >= f.before) return false;
+  return true;
+}
+
+export function createMemoryApiKeyStore(clock: Clock, ids: IdGen): ApiKeyStore {
+  const keys = new Map<string, ApiKeyRow & { hash: string }>();
+  let logs: ApiLogRow[] = [];
+  let seq = 0;
+  const now = () => clock.now().toISOString();
+  const pub = (k: ApiKeyRow & { hash: string }): ApiKeyRow => { const { hash: _h, ...rest } = k; return { ...rest }; };
+  return {
+    async create(k) {
+      const row = { ...k, id: ids.next("key"), createdAt: now(), lastUsedAt: null, revokedAt: null };
+      keys.set(row.id, row);
+      return pub(row);
+    },
+    async byHash(hash) { for (const k of keys.values()) if (k.hash === hash) return pub(k); return null; },
+    async get(id) { const k = keys.get(id); return k ? pub(k) : null; },
+    async list() { return [...keys.values()].reverse().map(pub); },
+    async revoke(id) {
+      const k = keys.get(id);
+      if (!k) return null;
+      k.revokedAt ??= now();
+      return pub(k);
+    },
+    async touch(id) { const k = keys.get(id); if (k) k.lastUsedAt = now(); },
+    async log(e) { logs.push({ ...e, seq: ++seq, at: now() }); },
+    async listLog(f) { return logs.filter((r) => apiLogMatches(r, f)).reverse().slice(0, apiLogLimit(f.limit)).map((r) => ({ ...r })); },
+    async purgeLog(before) { const n = logs.length; logs = logs.filter((r) => r.at >= before); return n - logs.length; },
+  };
+}

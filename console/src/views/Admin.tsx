@@ -4,6 +4,7 @@ import { PageHeader } from "../ui";
 import { Button } from "@/components/ui/button";
 import { HealthLine, OpsPage } from "./Ops";
 import { UsersPage } from "./Users";
+import { ApiKeysPage } from "./ApiKeys";
 
 /** One Admin page: health line first, then people, then system details (replaces the separate Ops and Users pages). */
 export function AdminPage() {
@@ -15,6 +16,7 @@ export function AdminPage() {
       </PageHeader>
       <HealthLine key={`h${n}`} />
       <div className="mb-8"><UsersPage key={`u${n}`} embedded /></div>
+      <ApiKeysPage key={`k${n}`} />
       <OpsPage key={`o${n}`} embedded />
     </section>
   );

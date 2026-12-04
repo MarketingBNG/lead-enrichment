@@ -9,6 +9,7 @@ import { DEFAULT_LIMIT, ID_PREFIX, iso } from "../shared.js";
 import { j, raw, type Db, type Row } from "./pool.js";
 import { createPgOverlayStore } from "./overlay.js";
 import { createPgRoleStore } from "./roles.js";
+import { createPgApiKeyStore } from "./api-keys.js";
 import { createPgEnrichmentStore } from "./enrichment.js";
 import { createPgResearchStore } from "./research.js";
 import { createPgLeadMirrorStore } from "./lead-mirror.js";
@@ -264,6 +265,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
 
     overlay: createPgOverlayStore(db, clock),
     roles: createPgRoleStore(db, clock),
+    apiKeys: createPgApiKeyStore(db, clock, ids),
     enrichment: createPgEnrichmentStore(db, clock, ids),
     research: createPgResearchStore(db, clock, ids),
     leadMirror: createPgLeadMirrorStore(db),

@@ -33,6 +33,78 @@ Only when `ENABLE_DEV_LOGIN=true` (and never in production), the service also ac
 | GET | `/api/admin/users` | **ops_admin.** `[{email, name, role, source: 'env'\|'db'\|'default', lastSeenAt, locked}]`: users seen, pre-assigned emails and env admins |
 | PUT | `/api/admin/users/:email` `{role}` | **ops_admin.** Sets the DB role (works before first sign-in). 409 for an `OPS_ADMIN_EMAILS` admin or when demoting the last admin. Audited as `user_role_changed` |
 
+## API keys (other apps)
+
+Other apps call the same `/api/*` endpoints with a key, the way you use an Apollo or Clay key. An ops admin creates keys in the console (**Admin → API keys**). A key is shown once, and only its sha256 hash is stored.
+
+```bash
+curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
+# or: -H "Authorization: Bearer sos_live_..."
+```
+
+- **Base URL:** the service's public host. This is the same host Zoho and Clay webhooks call; it is not the console. Calls do not go through the console's `/sapi` proxy, which only signs Google users.
+- **What a key can do:**
+  - A key has a **role** (salesperson, manager or ops_admin) and gets exactly that role's access.
+  - A key can **act as** a person (`actsAsEmail`). It then sees that person's leads, reviews and allocation queue, as the person would. A salesperson key must act as someone. A key whose person was removed from Sales OS gets 403.
+  - Changes are audited with `actorId = api:<keyId>` and, where routes set it, `source = "api"`. `GET /api/me` returns `{id: "api:<keyId>", role, email, apiKey: true}`.
+- **Never with a key:** `/api/admin/*`, which covers users, roles and API keys themselves (403).
+- **"Can spend" (off by default)** is needed for endpoints that spend AI, Apollo or Clay credits or act outside the app. Without it these return 403 `spend_not_allowed`:
+  - `POST /api/leads/:id/research`, `/api/leads/:id/enrich`, `/api/leads/:id/contacts/reveal`, `/api/leads/bulk`
+  - `POST /api/research/rerun`, unless `dryRun: true`
+  - `POST /api/research/recheck`, unless `noEnrich: true`
+  - `POST /api/enrichment/enrich-ready`
+  - `GET /api/briefs/:type/:id` (the AI writes a brief when none is saved)
+  - `POST /api/reviews/:id/approve` (it can send an email)
+  - `POST /api/allocation/lead/:id/zoho-owner`
+  - `POST /api/ops/dead-letters/:id/replay`
+
+  The usual daily, monthly and per-user caps still apply.
+- **Rate limit:** each key has its own calls-per-minute limit (default 60, at most 600). Over the limit returns 429 `rate_limited` with a `Retry-After` header in seconds.
+- **Errors:**
+  - 401 `unauthorized`: wrong, revoked or expired key.
+  - 403 `forbidden`: role, ownership or admin page.
+  - 403 `spend_not_allowed`.
+  - 429 `rate_limited`, or a cap: `research_capped`, `capped`, `user_capped`.
+- **Call log:** every call made with a key is stored in `api_request_log` and shown in **Admin → API keys → Call log**. Calls with a wrong key are logged too, with the key prefix only.
+  - Stored for each call: key, method, route, path, status, ms, ip and error code.
+  - Request bodies and query strings are never stored.
+  - Rows are kept 90 days (daily `apiLogPurge` job).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/admin/api-keys` | **ops_admin, console only.** `ApiKey[]`, newest first: `{id, name, prefix, role, actsAsEmail, canSpend, ratePerMin, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt}`. Never the key or its hash |
+| POST | `/api/admin/api-keys` `{name, role, actsAsEmail?, canSpend?, ratePerMin?, expiresAt?}` | **ops_admin, console only.** 201 with the `ApiKey` plus `key`, the only time it is returned. `expiresAt` is a date (end of that UTC day) or a timestamp. Audited as `api_key_created` |
+| POST | `/api/admin/api-keys/:id/revoke` | **ops_admin, console only.** The key stops working at once. Audited as `api_key_revoked` |
+| GET | `/api/admin/api-log?keyId=&status=ok\|error\|<code>&from=&to=&cursor=&limit=` | **ops_admin, console only.** `{rows:[{seq, keyId, keyName, keyPrefix, method, route, path, status, ms, ip, errorCode, at}], nextCursor}`, newest first, `limit` up to 500 (default 100). Pass `nextCursor` back as `cursor` for the next page |
+
+### Phone lookup (dialers)
+
+`GET /api/leads/by-phone?phone=+91%2098765%2043210` finds leads for dialers that know only the number, such as UIC Dialer.
+- **Matching:** the number can be in any format, and it matches on the last 10 digits. Fewer than 10 digits returns 400 `invalid_phone`.
+- **Result:** `{phone, leads:[{id, name, company, email, phone, status, converted, createdAt, ownerId, ownerName, tier: "A"|"B"|"C"|null, research, allocation}]}`.
+  - Open leads come first, then the newest.
+  - `research` is the same summary as the Leads list: gate, priority, tier reason, decision maker and reasons.
+  - `allocation` is `{rep, repName, assignedAt, closed, outcome, callbackAt, outcomePending, calls, lastCallAt}`, or null when Sales OS never allocated the lead.
+- **Salesperson keys** see only leads they own or that were allocated to them.
+- **Lead mirror required:** without it the call returns 501.
+- **Cost:** free; no "Can spend" needed.
+
+### Endpoint index
+
+Everything a key can call. "Mgr" means manager or ops_admin; "own" means a salesperson only sees or acts on their own (or allocated) records. 💳 means the key needs "Can spend".
+
+| Area | Endpoints |
+|---|---|
+| Me | `GET /api/me` |
+| Leads | `GET /api/leads`, `GET /api/leads/:id`, `GET /api/leads/by-phone?phone=`, `GET /api/leads/options`, `GET /api/leads/owners` (own); `POST /api/leads/:id/linkedin`, `POST /api/leads/:id/research` 💳, `POST /api/leads/:id/research/:rid/feedback` (own); `POST /api/leads/:id/enrich` 💳, `POST /api/leads/:id/contacts/reveal` 💳, `POST /api/leads/bulk` 💳, `POST /api/leads/:id/review` (Mgr); `GET /api/enrichment/usage` |
+| Research (Mgr) | `POST /api/research/recheck` (💳 unless `noEnrich`), `POST /api/research/rerun` (💳 unless `dryRun`), `POST /api/research/import`, `GET\|POST /api/research/batch`; `POST /api/enrichment/enrich-ready` 💳 |
+| Today and queue | `GET /api/queue`, `GET /api/today/snoozes`, `POST\|DELETE /api/leads/:id/snooze` |
+| Reviews | `GET /api/reviews`, `GET /api/reviews/count`, `GET /api/reviews/:id`, `POST /api/reviews/:id/approve` 💳, `POST /api/reviews/:id/reject` (own); `POST /api/reviews/dismiss-unlinked` (Mgr) |
+| Outreach and records | `POST /api/outreach/:reviewId/mark-sent`, `POST /api/records/:type/:id/mark-replied`, `GET /api/records/:type/:id`, `GET /api/briefs/:type/:id` 💳 (own) |
+| Allocation | `GET /api/allocation/mine`, `GET /api/allocation/lead/:id`, `POST /api/allocation/lead/:id/call`, `POST /api/allocation/lead/:id/outcome`, `POST /api/allocation/reps/:key/status` (own); `GET\|PUT /api/allocation/config`, `GET /api/allocation/board`, `GET /api/allocation/report`, `POST /api/allocation/lead/:id/assign`, `POST /api/allocation/lead/:id/zoho-owner` 💳 (Mgr); `POST /api/allocation/run` (ops_admin) |
+| Reports (Mgr) | `GET /api/overview`, `GET /api/manager/overview`, `GET /api/sales-report`, `GET /api/owner-workload` |
+| Ops | `GET /api/ops/llm-keys` (Mgr); `GET /api/ops/summary`, `GET /api/ops/dead-letters`, `POST /api/ops/dead-letters/:id/replay` 💳 (ops_admin) |
+
 ## Reviews (§11)
 
 | Method | Path | Body / query | Returns |
@@ -103,6 +175,7 @@ A salesperson sees and enriches only leads they own in Zoho. Managers and ops se
 |---|---|---|
 | POST | `/webhooks/clay` | Header `x-clay-secret` = `CLAY_WEBHOOK_SECRET` |
 | POST | `/webhooks/clay/enrichment` | Header `x-clay-secret` = `CLAY_WEBHOOK_SECRET`. Body `{request_id, zoho_lead_id, ...fields}` (docs/clay-setup.md). 200 `{ok, status}`; duplicate 200 `{ok, duplicate:true}`; unknown `request_id` or mismatched `zoho_lead_id` 404 |
+| POST | `/webhooks/dialer` | Header `x-dialer-secret` = `DIALER_WEBHOOK_SECRET`. Body `{leadId \| phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}`. With only `phone` (any format, last 10 digits), the call goes to the lead Sales OS allocated with that number: open first, then the same `rep`, then the newest. 200 `{ok:true, leadId}`; 404 `no_allocated_lead`; 400 without `callId` or a usable lead id or phone |
 | POST | `/webhooks/fireflies` | Signature header verified with `FIREFLIES_WEBHOOK_SECRET` |
 | POST | `/webhooks/zoho/:event` | Query `?token=` = `ZOHO_WEBHOOK_TOKEN`. `event` is `owner-changed`, `stage-changed`, `meeting-created`, `email-received` or `record-updated` |
 

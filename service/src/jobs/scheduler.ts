@@ -12,8 +12,9 @@ import { activeEnrichers } from "../enrichment/orchestrator.js";
 import { researchAudit } from "../research/audit.js";
 import { allocationSweep } from "../services/allocation.js";
 import { leadMirrorSync } from "../services/lead-mirror.js";
+import { purgeApiLog } from "../http/api-key-auth.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -27,6 +28,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   allocationSweep: (d) => allocationSweep(d),
   leadMirrorSync: (d) => leadMirrorSync(d),
   creditRetry: (d) => retryCreditFailures(d),
+  apiLogPurge: (d) => purgeApiLog(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -48,6 +50,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   leadMirrorSync: 20_000,
   // Every 10 minutes: re-run research that failed for lack of AI credit once a key works again (cheap check when nothing waits).
   creditRetry: 10 * 60_000,
+  // Daily: API log rows older than 90 days are deleted.
+  apiLogPurge: 24 * 60 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
@@ -59,6 +63,7 @@ export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "leadMirrorSync" && (!deps.config.enrichment.leadMirror.enabled || !deps.stores.leadMirror)) return 0;
   if (name === "researchAudit" && (!deps.config.enrichment.research.enabled || deps.llm.available === false
     || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
+  if (name === "apiLogPurge" && !deps.stores.apiKeys) return 0;
   if (name === "creditRetry" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
   return DEFAULT_INTERVALS_MS[name];
 }

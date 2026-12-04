@@ -1,6 +1,6 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
-  AdminUser, Role,
+  AdminUser, ApiKey, ApiLogRow, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
@@ -81,6 +81,18 @@ export const api = {
   adminUsers: () => request<AdminUser[]>("GET", "/sapi/admin/users"),
   setUserRole: (email: string, role: Role) => request<unknown>("PUT", `/sapi/admin/users/${enc(email)}`, { role }),
   removeUser: (email: string) => request<unknown>("DELETE", `/sapi/admin/users/${enc(email)}`),
+  apiKeys: () => request<ApiKey[]>("GET", "/sapi/admin/api-keys"),
+  /** The returned `key` is shown once and cannot be fetched again. */
+  createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),
+  revokeApiKey: (id: string) => request<ApiKey>("POST", `/sapi/admin/api-keys/${enc(id)}/revoke`),
+  apiLog: (q: { keyId?: string; status?: "ok" | "error"; cursor?: number; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (q.keyId) p.set("keyId", q.keyId);
+    if (q.status) p.set("status", q.status);
+    if (q.cursor) p.set("cursor", String(q.cursor));
+    if (q.limit) p.set("limit", String(q.limit));
+    return request<{ rows: ApiLogRow[]; nextCursor: number | null }>("GET", `/sapi/admin/api-log${p.toString() ? `?${p}` : ""}`);
+  },
 
   /** Exact pending counts (no 500 cap): total and per kind. */
   reviewCounts: (q: { mine?: boolean } = {}) =>

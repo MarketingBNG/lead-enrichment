@@ -5,7 +5,9 @@ import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import type { Deps } from "../deps.js";
 import type { Dispatcher } from "../bus/dispatcher.js";
-import { registerAuth, registerMe, requireAuth } from "./auth.js";
+import { registerAuth, registerMe } from "./auth.js";
+import { captureErrorCode, logApiCall, requireAuthOrApiKey } from "./api-key-auth.js";
+import { registerApiKeys } from "./routes/api-keys.js";
 import { registerHealthAndMetrics } from "./metrics.js";
 import { registerAdmin } from "./routes/admin.js";
 import { registerBriefs } from "./routes/briefs.js";
@@ -60,6 +62,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
   };
 
   app.decorateRequest("user", null);
+  app.decorateRequest("apiKey", null);
   app.register(cookie);
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
@@ -75,14 +78,17 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
 
   // Request log without query strings (the Zoho webhook token travels in ?token=) and without bodies.
   app.addHook("onResponse", async (req, reply) => {
-    deps.log.info({ method: req.method, path: req.url.split("?")[0], status: reply.statusCode, ms: Math.round(reply.elapsedTime) }, "http");
+    deps.log.info({ method: req.method, path: req.url.split("?")[0], status: reply.statusCode, ms: Math.round(reply.elapsedTime), ...(req.apiKey ? { apiKey: req.apiKey.id ?? req.apiKey.prefix ?? "invalid" } : {}) }, "http");
+    await logApiCall(deps, req, reply); // calls made with an API key: one row in the API log (best effort)
   });
+  app.addHook("onSend", async (req, reply, payload) => { captureErrorCode(req, reply, payload); return payload; });
 
   registerHealthAndMetrics(app, deps, startedAt);
   registerAuth(app, deps);
   app.register(async (hooks) => { registerWebhooks(hooks, deps); registerDialerWebhook(hooks, deps); }, { prefix: "/webhooks" });
   app.register(async (api) => {
-    api.addHook("preHandler", requireAuth(deps));
+    // The console's signed headers, or an API key from another app (see api-key-auth.ts).
+    api.addHook("preHandler", requireAuthOrApiKey(deps));
     registerMe(api, deps);
     registerReviews(api, ctx);
     registerOutreach(api, ctx);
@@ -96,6 +102,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerResearch(api, ctx);
     registerOps(api, ctx);
     registerAdmin(api, ctx);
+    registerApiKeys(api, ctx);
     registerAllocation(api, ctx);
     registerSalesReport(api, ctx);
   }, { prefix: "/api" });

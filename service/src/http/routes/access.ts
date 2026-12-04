@@ -16,6 +16,15 @@ export function ownerKey(u: SessionUser): string {
   return u.zohoUserId ?? u.id;
 }
 
+/** True when the request was made with an API key (another app), not by a person in the console. */
+export function viaApiKey(req: FastifyRequest): boolean {
+  return !!req.user?.id.startsWith("api:");
+}
+/** audit_log source for a change made by this request. */
+export function auditSource(req: FastifyRequest): "api" | "console" {
+  return viaApiKey(req) ? "api" : "console";
+}
+
 export function isSalesperson(req: FastifyRequest): boolean {
   return user(req).role === "salesperson";
 }

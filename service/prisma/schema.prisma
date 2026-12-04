@@ -274,3 +274,38 @@ model zoho_leads {
   @@index([status], map: "zoho_leads_status_idx")
   @@index([synced_at], map: "zoho_leads_synced_idx")
 }
+
+/// API keys for other apps. Only the sha256 of a key is stored; the key is shown once when created.
+model api_keys {
+  id            String    @id
+  name          String
+  prefix        String
+  hash          String    @unique(map: "api_keys_hash_key")
+  role          String
+  acts_as_email String?
+  can_spend     Boolean   @default(false)
+  rate_per_min  Int       @default(60)
+  created_by    String
+  created_at    DateTime  @db.Timestamptz(6)
+  last_used_at  DateTime? @db.Timestamptz(6)
+  expires_at    DateTime? @db.Timestamptz(6)
+  revoked_at    DateTime? @db.Timestamptz(6)
+}
+
+/// Every call made with an API key (and every call with a wrong one). No bodies, no query strings. Kept 90 days.
+model api_request_log {
+  seq        BigInt   @id @default(autoincrement())
+  key_id     String?
+  key_prefix String?
+  method     String
+  route      String?
+  path       String
+  status     Int
+  ms         Int
+  ip         String?
+  error_code String?
+  at         DateTime @db.Timestamptz(6)
+
+  @@index([key_id, seq(sort: Desc)], map: "api_request_log_key_idx")
+  @@index([at], map: "api_request_log_at_idx")
+}
