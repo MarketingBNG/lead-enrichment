@@ -298,7 +298,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-12-03.apollo-facts";
+export const GATE_RULES_VERSION = "2026-12-04.own-domain-company";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -313,6 +313,20 @@ export function companyMismatch(r: ResearchData | undefined): boolean {
   if (!r) return false;
   if (r.company.identityMatch) return r.company.identityMatch === "mismatch";
   return MISMATCH.test(r.company.summary ?? "");
+}
+
+/** Research found the company at the lead's own domain (their email or Website field): research is about the lead's company,
+ *  so a Zoho company name that differs ("Merchant Navy", a job field) is a bad CRM name, not a different business. */
+export function researchOnLeadDomain(r: ResearchData | undefined, companyDomain: string | undefined): boolean {
+  if (!r?.company.found || !companyDomain) return false;
+  const host = normalizeDomain(r.company.website ?? undefined);
+  if (!host) return false;
+  return host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`);
+}
+
+/** Research described a different business than the lead's (not just another name for the business at the lead's own domain). */
+export function realCompanyMismatch(r: ResearchData | undefined, companyDomain: string | undefined): boolean {
+  return companyMismatch(r) && !researchOnLeadDomain(r, companyDomain);
 }
 
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
@@ -440,7 +454,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(companyMismatch(a.research) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(realCompanyMismatch(a.research, a.tier0.companyDomain) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -478,7 +492,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const siteDown = site === "dead" || site === "parked";
   if (siteDown && !usAsk) reasons.push("website_not_live");
   // Research described a different business than the lead's: a person checks before anyone relies on it.
-  const mismatch = companyMismatch(a.research);
+  const mismatch = realCompanyMismatch(a.research, a.tier0.companyDomain);
   if (mismatch && !usAsk && !individual) reasons.push("company_mismatch");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
@@ -493,7 +507,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) reasons.push("generic_company", "needs_review");
   // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
   else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)
-    && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !companyMismatch(a.research))) reasons.push("domain_mismatch", "needs_review");
+    && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !realCompanyMismatch(a.research, a.tier0.companyDomain))
+    // Research found the company at the lead's own domain and the registry lists it: the Zoho name is just wrong.
+    && !(researchOnLeadDomain(a.research, a.tier0.companyDomain) && a.research?.verification?.registry?.found === "yes")) reasons.push("domain_mismatch", "needs_review");
   // Strong company, role still unknown (whether the setting holds it or would pass it): a person decides (seconds)
   // instead of the lead passing on an unverified contact. Needs no dm_unknown reason; skipped when anything else holds it.
   if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && icp.score >= g.reviewUnknownRoleAtScore

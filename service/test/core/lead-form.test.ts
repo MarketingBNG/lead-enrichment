@@ -272,7 +272,7 @@ describe("gate: false-information checks", () => {
     const asked = gate(lead({ ...base, description: "Company registration in U.S." }), parked);
     expect(asked.reasons).not.toContain("website_not_live");
     expect(asked.matchedSignals).toContain("website_not_live");
-    const other = research({ company: { ...research().company, summary: "The CRM name 'Facebook' does not match the domain shopx.com" } });
+    const other = research({ company: { ...research().company, website: "shopx.com", summary: "The CRM name 'Facebook' does not match the domain shopx.com" } });
     expect(gate(lead(base), other).reasons).toContain("company_mismatch");
     expect(gate(lead(base), research({ company: { ...research().company, identityMatch: "match", summary: "could not confirm the founder" } })).reasons).not.toContain("company_mismatch");
   });
@@ -284,6 +284,27 @@ describe("gate: domain_mismatch spares a found company on a live site", () => {
     const live = research({ siteCheck: { status: "live", url: "https://greenworks.in", checkedAt: "2026-11-24T00:00:00Z" } }, "greenworks.in");
     expect(gate(l, live).reasons).not.toContain("domain_mismatch");
     expect(gate(l).reasons).toContain("domain_mismatch");
+  });
+});
+
+describe("gate: a wrong Zoho company name is not a different company", () => {
+  // Zoho said "Merchant Navy" (a job field); research found Navi Grace Ship Management at the lead's own email domain, registry active.
+  const l = lead({ title: "Director", company: "Merchant Navy", domain: "navigraceship.com", email: "jose@navigraceship.com", country: "India", phone: "+919800000000" });
+  const found = (website: string) => research({
+    company: { ...research().company, website: `https://${website}`, summary: "The CRM name 'Merchant Navy' does not match the registered name" },
+    verification: { registry: { found: "yes", status: "Active", legalName: "NAVI GRACE SHIP MANAGEMENT LLP", jurisdiction: "India" } },
+  } as never, website);
+  it("research at the lead's own domain + registry: no domain or company mismatch hold", () => {
+    const g = gate(l, found("navigraceship.com"));
+    expect(g.reasons).not.toContain("domain_mismatch");
+    expect(g.reasons).not.toContain("company_mismatch");
+    expect(g.reasons).not.toContain("needs_review");
+    expect(g.matchedSignals).not.toContain("company_mismatch");
+  });
+  it("research about a different domain is still a mismatch", () => {
+    const g = gate(l, found("othership.com"));
+    expect(g.matchedSignals).toContain("company_mismatch");
+    expect(g.reasons).toContain("domain_mismatch");
   });
 });
 

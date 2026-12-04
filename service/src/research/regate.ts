@@ -69,7 +69,10 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     }
     if (gate.outcome !== "pass") continue;
     // The gate rules never see the fact check: a hold it caused (company disproved, or the check errored) is not undone here.
-    if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || rec.gate.reasons.includes("needs_review"))) continue;
+    // A "needs a person" hold that a gate rule added (website/company name, generic name, unknown role) is re-decided like any other;
+    // only the one left by a fact check that could not run stays for a person.
+    const ruleReview = rec.gate.reasons.some((x) => x === "domain_mismatch" || x === "generic_company" || x === "dm_unknown");
+    if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || (rec.gate.reasons.includes("needs_review") && !ruleReview))) continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
       if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await deps.stores.research.setGate(rec.id, gate); out.retiered++; }
