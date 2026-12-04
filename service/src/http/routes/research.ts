@@ -1,7 +1,7 @@
 /**
  * Research maintenance for managers and ops. (Research on one lead is in leads.ts: POST /leads/:id/research.)
  *
- *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call.
+ *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call (factCheck: true fact-checks leads before release: paid AI).
  *   POST /research/rerun     Paid AI. Researches a set of leads again: { set, limit?, dryRun?, batch?, ids? }.
  *   POST /research/import    Facts found outside the app: { kind: "research" | "prompts" | "free_facts" | "clay_facts", ... }.
  *   GET  /research/batch     The batch that is running, if any.
@@ -62,12 +62,14 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
    * Free: apply the current rules to held leads again. noEnrich: leads that now pass are not sent to paid enrichment.
    * dryRun: change nothing; return how many held leads would pass (and which old reasons held them) under today's rules.
    */
-  api.post<{ Body: { noEnrich?: boolean; dryRun?: boolean } | undefined }>("/research/recheck", async (req) => {
+  api.post<{ Body: { noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean } | undefined }>("/research/recheck", async (req) => {
     managersOnly(req);
     const dryRun = req.body?.dryRun === true;
-    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun });
+    const factCheck = req.body?.factCheck === true;
+    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun, factCheck });
     return dryRun ? { dryRun: true, checked: r.checked, wouldPass: r.nowPass.length, wouldPassIds: r.nowPass.slice(0, 500), byOldReason: r.wouldPassByOldReason ?? {} }
-      : { checked: r.checked, nowPass: r.nowPass.length };
+      : { checked: r.checked, nowPass: r.nowPass.length, nowPassIds: r.nowPass.slice(0, 500),
+        ...(factCheck ? { factChecked: r.factChecked ?? 0, factCheckHeld: r.factCheckHeld ?? [] } : {}) };
   });
 
   /**

@@ -189,6 +189,50 @@ describe("evaluateLead: research", () => {
     expect((await regateHeld(t.deps)).nowPass).toEqual(["L1"]); // the dry run did not use up this rules version
   });
 
+  it("re-check with factCheck: a held lead never fact-checked is checked before release; wrong facts keep it held", async () => {
+    const { t, add } = setup();
+    add("L1"); add("L2");
+    for (const id of ["L1", "L2"]) {
+      await evaluateLead(t.deps, id, { reason: "new" });
+      await t.drain();
+      const rec = (await t.deps.stores.research.forLead(id))[0]!;
+      const { factCheck: _, ...data } = rec.data!;
+      await t.deps.stores.research.setData(rec.id, data);
+      await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "hold", reasons: ["domain_mismatch", "needs_review"] });
+    }
+    const before = t.llm.callsFor("lead_factcheck").length;
+    // The fact check disproves L2's company (its domain acme-l2.com is in the prompt) and confirms L1's.
+    t.llm.setResponder("lead_factcheck", ({ prompt }: { prompt: string }) => ({
+      results: [{ id: "company", verdict: prompt.toLowerCase().includes("acme-l2") ? "contradicted" : "confirmed", note: "n", sourceUrl: null }],
+    }));
+    const r = await regateHeld(t.deps, { force: true, factCheck: true, noEnrich: true });
+    expect(t.llm.callsFor("lead_factcheck").length).toBe(before + 2);
+    expect(r.factChecked).toBe(2);
+    expect(r.nowPass).toEqual(["L1"]);
+    expect(r.factCheckHeld).toEqual(["L2"]);
+    const g = async (id: string) => (await t.deps.stores.research.forLead(id))[0]!;
+    expect((await g("L1")).gate?.outcome).toBe("pass");
+    expect((await g("L1")).data?.factCheck).toMatchObject({ failed: false });
+    expect((await g("L2")).gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["fact_check_failed"]) });
+    // A second re-check does not check again (the lead now has a fact check).
+    await regateHeld(t.deps, { force: true, factCheck: true, noEnrich: true });
+    expect(t.llm.callsFor("lead_factcheck").length).toBe(before + 2);
+  });
+
+  it("re-check without factCheck makes no AI call", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
+    const { factCheck: _, ...data } = rec.data!;
+    await t.deps.stores.research.setData(rec.id, data);
+    await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "hold", reasons: ["domain_mismatch", "needs_review"] });
+    const before = t.llm.callsFor("lead_factcheck").length;
+    expect((await regateHeld(t.deps, { force: true, noEnrich: true })).nowPass).toEqual(["L1"]);
+    expect(t.llm.callsFor("lead_factcheck").length).toBe(before);
+  });
+
   it("re-check refreshes the tier of an already-passed lead without re-queueing it", async () => {
     const { t, add } = setup();
     add("L1");

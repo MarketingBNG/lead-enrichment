@@ -56,7 +56,7 @@ export const SPEND_ROUTES: ReadonlyArray<{ method: string; url: string; free?: (
   { method: "POST", url: "/api/leads/:id/contacts/reveal" },
   { method: "POST", url: "/api/leads/bulk" },
   { method: "POST", url: "/api/research/rerun", free: (req) => bodyOf(req).dryRun === true },
-  { method: "POST", url: "/api/research/recheck", free: (req) => bodyOf(req).noEnrich === true },
+  { method: "POST", url: "/api/research/recheck", free: (req) => bodyOf(req).noEnrich === true && bodyOf(req).factCheck !== true },
   { method: "POST", url: "/api/enrichment/enrich-ready" },
   // A brief is written by the AI when none is saved (or on ?refresh=1).
   { method: "GET", url: "/api/briefs/:type/:id" },

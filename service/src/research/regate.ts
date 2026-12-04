@@ -9,6 +9,7 @@ import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
 import { applyApolloFacts } from "./contacts.js";
 import { readCompanySite, siteWorthOpening } from "./website.js";
+import { factCheck } from "./factcheck.js";
 
 /** First prompt version that opens the company's website before searching. */
 export const SITE_PROMPT_VERSION = "2026-11-17.2";
@@ -19,10 +20,16 @@ export interface RegateResult {
   checked: number; nowPass: string[]; retiered: number;
   /** dryRun only: for the leads that would pass, how many were held by each old reason. */
   wouldPassByOldReason?: Record<string, number>;
+  /** factCheck only: leads fact-checked before release, and the ones the check kept held (wrong facts, or the check could not run). */
+  factChecked?: number; factCheckHeld?: string[];
 }
 
-/** dryRun: decide every held lead again but save nothing, queue nothing and call nobody (no Apollo lookups either). */
-export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean; dryRun?: boolean } = {}): Promise<RegateResult> {
+/**
+ * dryRun: decide every held lead again but save nothing, queue nothing and call nobody (no Apollo lookups either).
+ * factCheck: a held lead that now passes and was never fact-checked gets the fact check first (paid AI, like new research);
+ * it is released only if the check passes. A check that cannot run leaves the lead held for the next re-check.
+ */
+export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean } = {}): Promise<RegateResult> {
   const key = regateKey(GATE_RULES_VERSION);
   if (!opts.force && !opts.dryRun && (await deps.stores.kv.get(key))) return { checked: 0, nowPass: [], retiered: 0 };
   const dry = !!opts.dryRun;
@@ -35,6 +42,9 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     if (!cur || r.requestedAt > cur.requestedAt) latest.set(r.zohoLeadId, r);
   }
   const out = { checked: 0, nowPass: [] as string[], retiered: 0 };
+  const fcOn = !!opts.factCheck && !dry && deps.config.enrichment.research.factCheck.enabled && deps.llm.available !== false;
+  let factChecked = 0;
+  const factCheckHeld: string[] = [];
   for (const rec of latest.values()) {
     if (!rec.gate || !rec.data || rec.gate.review) continue; // a person decided: keep it
     const wasPass = rec.gate.outcome === "pass";
@@ -59,7 +69,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
         await deps.stores.research.setData(rec.id, fresh);
       }
     }
-    const gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
+    let gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // Still held, but Apollo's facts removed a wrong reason (role / company not found): save the corrected reasons.
     if (!wasPass && gate.outcome === "hold" && ["apollo_title_overrides", "apollo_knows_company", "clay_knows_company"].some((x) => gate.matchedSignals.includes(x) && !rec.gate!.matchedSignals?.includes(x))) {
       await save(rec.id, gate); out.retiered++; continue;
@@ -88,6 +98,24 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
       if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await save(rec.id, gate); out.retiered++; }
       continue;
     }
+    // Fact check before release, as new research gets (only research that never had one).
+    if (fcOn && !rec.data.factCheck) {
+      try {
+        const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+        const fc = await factCheck(deps.llm, deps.config, rec.data, { company: lead.company ?? "", ...(t0.companyDomain ? { domain: t0.companyDomain } : {}), pocName },
+          deps.clock.now(), gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck");
+        rec.data = { ...fc.data, factCheck: fc.result };
+        await deps.stores.research.setData(rec.id, rec.data);
+        factChecked++;
+        gate = decideGate({ lead, tier0: t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
+        if (fc.result.failed) gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "fact_check_failed"])] };
+        if (gate.outcome !== "pass") { await save(rec.id, gate); out.retiered++; factCheckHeld.push(rec.zohoLeadId); continue; }
+      } catch (err) {
+        deps.log.warn({ researchId: rec.id, err: String(err) }, "re-check: fact check could not run; lead stays held");
+        factCheckHeld.push(rec.zohoLeadId);
+        continue;
+      }
+    }
     await save(rec.id, gate);
     out.nowPass.push(rec.zohoLeadId);
     if (dry) { for (const x of rec.gate.reasons) byOld[x] = (byOld[x] ?? 0) + 1; continue; }
@@ -110,7 +138,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
   }
   if (dry) return { ...out, wouldPassByOldReason: byOld };
   await deps.stores.kv.set(key, new Date().toISOString());
-  return out;
+  return opts.factCheck ? { ...out, factChecked, factCheckHeld } : out;
 }
 
 /**
