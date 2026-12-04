@@ -18,8 +18,9 @@ async function main(): Promise<void> {
   // Research runs inside this process: any still "requested" from before this start was cut off by the restart
   // (a deploy). Mark it failed now, not an hour later; new/backfill leads are re-queued at once (on-demand ones need a person).
   const bootIso = runtime.deps.clock.now().toISOString();
-  // Rows sent to the AI in the last 10 minutes are left alone: during a deploy the old container may still be finishing them
-  // (failing them here dropped the paid result and bought a second run). A truly cut-off one is caught by the hourly sweep.
+  // Rows sent to the AI, or queued, in the last 10 minutes are left alone: during a deploy the old container is still working
+  // through its queue (failing them here dropped the paid result and bought a second run, or failed 23 queued re-researches
+  // on 4 Dec 2026). A truly cut-off one is caught by the hourly sweep and re-queued.
   void failStuckResearch(runtime.deps, { before: bootIso, why: INTERRUPTED_ERROR, skipDispatchedAfter: new Date(Date.parse(bootIso) - 600_000).toISOString() })
     .catch((e: unknown) => runtime.deps.log.warn({ err: e instanceof Error ? e.message : String(e) }, "interrupted research sweep failed"));
   // Events whose processing was interrupted (crash/deploy/store outage) -> dead letters, so ops can replay them.

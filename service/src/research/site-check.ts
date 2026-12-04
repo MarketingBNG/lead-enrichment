@@ -1,6 +1,6 @@
 /**
  * Free check that a lead's website is a real, live company site (no AI call):
- *   dead        = the domain does not resolve, nothing listens there, or the home page answers 404/410
+ *   dead        = the domain does not resolve, nothing listens there, the home page answers 404/410, or the host shows "Account Suspended"
  *   parked      = a "domain for sale" / parking page (the company does not own or use it)
  *   coming_soon = a "launching soon" / under-construction placeholder (a brand-new business)
  *   live        = anything else
@@ -10,7 +10,10 @@ import { assertPublicUrl, pinnedFetch } from "./website.js";
 export type SiteStatus = "live" | "dead" | "parked" | "coming_soon" | "unknown";
 export interface SiteCheck { status: SiteStatus; url: string; httpStatus?: number; checkedAt: string; note?: string }
 
-const PARKED = /domain (name )?(is |may be )?for sale|buy this domain|this domain (is|may be) for sale|make an offer|parked (free|domain)|domain parking|sedoparking|parkingcrew|bodis\.com|afternic|dan\.com\/buy|hugedomains|godaddy\.com\/domainsearch|is available for purchase/i;
+// GoDaddy's for-sale pages are a near-empty page whose only content is a redirect to "/lander".
+const PARKED = /domain (name )?(is |may be )?for sale|buy this domain|this domain (is|may be) for sale|make an offer|parked (free|domain)|domain parking|sedoparking|parkingcrew|bodis\.com|afternic|dan\.com\/buy|hugedomains|godaddy\.com\/domainsearch|is available for purchase|location\.href\s*=\s*["']\/lander["']/i;
+/** The host shows its "Account Suspended" page (cPanel and the like): the company's site is not running. */
+const SUSPENDED = /<title>\s*account suspended\s*<\/title>|cgi-sys\/suspendedpage|this account has been suspended/i;
 const COMING_SOON = /coming soon|launching soon|under construction|site is under maintenance|opening soon|website is coming|stay tuned/i;
 
 export function normalizeSiteUrl(website: string | null | undefined): string | undefined {
@@ -27,6 +30,7 @@ export function classifyPage(httpStatus: number, html: string): SiteStatus {
   if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429 || httpStatus >= 500) return "unknown";
   const text = html.slice(0, 200_000);
   if (PARKED.test(text)) return "parked";
+  if (SUSPENDED.test(text)) return "dead";
   // A placeholder: the phrase is there and the page has almost no other content.
   const visible = text.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   if (COMING_SOON.test(visible) && visible.length < 1500) return "coming_soon";

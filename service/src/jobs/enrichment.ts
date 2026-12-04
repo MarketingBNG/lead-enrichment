@@ -120,7 +120,8 @@ const STUCK_REQUEUE_MAX = 50;
 export async function failStuckResearch(deps: Deps, opts: { before?: string; onDemandOnly?: boolean; why?: string; requeue?: boolean; skipDispatchedAfter?: string } = {}): Promise<number> {
   const before = opts.before ?? new Date(deps.clock.now().getTime() - 3_600_000).toISOString();
   const stuck = (await deps.stores.research.stuckRequested(before)).filter((r) => !opts.onDemandOnly || r.reason === "on_demand")
-    .filter((r) => !(opts.skipDispatchedAfter && r.dispatchedAt && r.dispatchedAt > opts.skipDispatchedAfter));
+    // skipDispatchedAfter: rows sent to the AI, or still queued (never sent) and asked for, after this time are left alone.
+    .filter((r) => !(opts.skipDispatchedAfter && (r.dispatchedAt ?? r.requestedAt) > opts.skipDispatchedAfter));
   let n = 0;
   const requeue: { id: string; reason: "new" | "backfill" }[] = [];
   for (const rec of stuck) {

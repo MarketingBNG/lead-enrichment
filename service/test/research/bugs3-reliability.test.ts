@@ -44,6 +44,21 @@ describe("#18/#19 stuck research", () => {
     expect(rows.map((r) => r.status).sort()).toEqual(["failed", "requested"]);
   });
 
+  it("the deploy sweep leaves rows queued or sent in the last 10 minutes to the old container; older ones are failed", async () => {
+    const { t, add } = setup();
+    add("L1"); add("L2");
+    const now = t.deps.clock.now().getTime();
+    await t.deps.stores.research.create({ zohoLeadId: "L1", requestKey: "research:L1:x", reason: "backfill", day: "2026-03-02", status: "requested" });
+    t.clock.set(new Date(now + 20 * 60_000));
+    await t.deps.stores.research.create({ zohoLeadId: "L2", requestKey: "research:L2:x", reason: "backfill", day: "2026-03-02", status: "requested" });
+    t.clock.set(new Date(now + 24 * 60_000));
+    const boot = t.deps.clock.now().getTime();
+    const n = await failStuckResearch(t.deps, { before: new Date(boot).toISOString(), why: INTERRUPTED_ERROR, skipDispatchedAfter: new Date(boot - 600_000).toISOString(), requeue: false });
+    expect(n).toBe(1);
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("failed"); // queued 24 minutes before boot
+    expect((await t.deps.stores.research.forLead("L2"))[0]!.status).toBe("requested"); // queued 4 minutes before boot
+  });
+
   it("an on-demand request is failed but not re-queued", async () => {
     const { t, add } = setup();
     add("L1");

@@ -13,6 +13,13 @@ describe("site check", () => {
     expect(classifyPage(503, "")).toBe("unknown");
     expect(classifyPage(403, "")).toBe("unknown");
   });
+  it("GoDaddy's for-sale redirect is parked; a host's Account Suspended page is dead (aurozen.com, nyay4u.in, 4 Dec 2026)", () => {
+    expect(classifyPage(200, `<!DOCTYPE html><html><head><script>window.onload=function(){window.location.href="/lander"}</script></head></html>`)).toBe("parked");
+    expect(classifyPage(200, "<html><head><title>Account Suspended</title></head><body><h1>Suspended</h1>Contact your hosting provider</body></html>")).toBe("dead");
+    expect(classifyPage(200, `<iframe src="/cgi-sys/suspendedpage.cgi"></iframe>`)).toBe("dead");
+    // A real site that mentions a suspension or a landing page is still live.
+    expect(classifyPage(200, "<title>Acme Legal</title><p>Your licence suspended? Our lawyers help. See our landing page /lander-info.</p>")).toBe("live");
+  });
   it("normalizes urls", () => {
     expect(normalizeSiteUrl("acme.com")).toBe("https://acme.com/");
     expect(normalizeSiteUrl("http://acme.com/x")).toBe("http://acme.com/x");
