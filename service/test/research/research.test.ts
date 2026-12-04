@@ -1,5 +1,5 @@
 import { failStuckResearch } from "../../src/jobs/enrichment.js";
-import { regateHeld } from "../../src/research/regate.js";
+import { recheckReadySites, regateHeld } from "../../src/research/regate.js";
 import { describe, expect, it, vi } from "vitest";
 import { setupEnrichment, ZOHO_WRITE_METHODS } from "../enrichment/helpers.js";
 import { evaluateLead, monthRange } from "../../src/research/orchestrator.js";
@@ -235,6 +235,33 @@ describe("evaluateLead: research", () => {
     // A second re-check does not check again (the lead now has a fact check).
     await regateHeld(t.deps, { force: true, factCheck: true, noEnrich: true });
     expect(t.llm.callsFor("lead_factcheck").length).toBe(before + 2);
+  });
+
+  it("ready leads: a website live at research and for sale 30+ days later is held again; recent checks and unclear answers are left", async () => {
+    const { t, add } = setup();
+    add("L1"); add("L2"); add("L3");
+    for (const id of ["L1", "L2", "L3"]) { await evaluateLead(t.deps, id, { reason: "new" }); await t.drain(); }
+    const checkedAt = { L1: "2026-01-01T00:00:00.000Z", L2: "2026-02-25T00:00:00.000Z", L3: "2026-01-01T00:00:00.000Z" } as const;
+    for (const id of ["L1", "L2", "L3"] as const) {
+      const rec = (await t.deps.stores.research.forLead(id))[0]!;
+      expect(rec.gate?.outcome).toBe("pass");
+      await t.deps.stores.research.setData(rec.id, { ...rec.data!, siteCheck: { status: "live", url: `https://acme-${id.toLowerCase()}.com/`, checkedAt: checkedAt[id] } });
+    }
+    // L1's domain is now a GoDaddy for-sale page; L3's site does not answer (timeout: unknown, try another day).
+    const lander = `<html><head><script>window.onload=function(){window.location.href="/lander"}</script></head></html>`;
+    (t.deps as { webFetch?: typeof fetch }).webFetch = (async (u: string) => {
+      if (String(u).includes("acme-l3")) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+      return new Response(lander, { status: 200, headers: { "content-type": "text/html" } });
+    }) as unknown as typeof fetch;
+    const r = await recheckReadySites(t.deps, 100);
+    expect(r).toMatchObject({ checked: 2, changed: 1, heldAgain: ["L1"] }); // L2 was checked 5 days ago: not due
+    const g = async (id: string) => (await t.deps.stores.research.forLead(id))[0]!;
+    expect((await g("L1")).gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["website_not_live"]) });
+    expect((await g("L1")).data?.siteCheck?.status).toBe("parked");
+    expect((await g("L3")).gate?.outcome).toBe("pass");
+    expect((await g("L3")).data?.siteCheck?.checkedAt).toBe(checkedAt.L3);
+    // Once a day.
+    expect((await recheckReadySites(t.deps, 100)).checked).toBe(0);
   });
 
   it("re-check without factCheck makes no AI call", async () => {

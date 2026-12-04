@@ -10,6 +10,7 @@ import { evaluateLead } from "./orchestrator.js";
 import { applyApolloFacts } from "./contacts.js";
 import { readCompanySite, siteWorthOpening } from "./website.js";
 import { factCheck } from "./factcheck.js";
+import { checkSite } from "./site-check.js";
 
 /** First prompt version that opens the company's website before searching. */
 export const SITE_PROMPT_VERSION = "2026-11-17.2";
@@ -139,6 +140,54 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
   if (dry) return { ...out, wouldPassByOldReason: byOld };
   await deps.stores.kv.set(key, new Date().toISOString());
   return opts.factCheck ? { ...out, factChecked, factCheckHeld } : out;
+}
+
+/**
+ * Ready leads whose website was live when researched: check the site again once it is `maxAgeDays` old (free, no AI call).
+ * A site that is now for sale or down is saved and the lead re-decided: held again when the rules hold it for that
+ * (a dead site of a registry-confirmed company still passes). A person's decision (review) is kept. At most `limit` a day.
+ */
+export async function recheckReadySites(deps: Deps, limit: number, maxAgeDays = 30): Promise<{ checked: number; changed: number; heldAgain: string[] }> {
+  const out = { checked: 0, changed: 0, heldAgain: [] as string[] };
+  if (!deps.webFetch || limit <= 0) return out;
+  const guard = `research:site-recheck:${deps.clock.now().toISOString().slice(0, 10)}`;
+  if (await deps.stores.kv.get(guard)) return out;
+  await deps.stores.kv.set(guard, "1");
+  const now = deps.clock.now();
+  const old = new Date(now.getTime() - maxAgeDays * 86_400_000).toISOString();
+  const latest = new Map<string, Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]>();
+  for (const r of await deps.stores.research.sampleDone(new Date(now.getTime() - 365 * 86_400_000).toISOString(), 20_000)) {
+    const cur = latest.get(r.zohoLeadId);
+    if (!cur || r.requestedAt > cur.requestedAt) latest.set(r.zohoLeadId, r);
+  }
+  const due: Array<Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]> = [];
+  for (const rec of latest.values()) {
+    if (due.length >= limit) break;
+    const sc = rec.data?.siteCheck;
+    if (rec.gate?.outcome !== "pass" || rec.gate.review || sc?.status !== "live" || sc.checkedAt > old) continue;
+    const hist = await deps.stores.research.forLead(rec.zohoLeadId, 1);
+    if (hist[0] && hist[0].id !== rec.id) continue;
+    due.push(rec);
+  }
+  const one = async (rec: (typeof due)[number]) => {
+    out.checked++;
+    const fresh = await checkSite(rec.data!.siteCheck!.url, now, deps.webFetch).catch(() => undefined);
+    if (!fresh || fresh.status === "unknown") return; // could not tell: try again another day
+    const data = { ...rec.data!, siteCheck: fresh };
+    await deps.stores.research.setData(rec.id, data);
+    if (fresh.status === "live") return;
+    out.changed++;
+    const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
+    if (!lead) return;
+    const gate = decideGate({ lead, tier0: waiveOffService(triage(lead, deps.config)), research: data, cfg: deps.config, now });
+    if (gate.outcome === "hold" && gate.reasons.includes("website_not_live")) {
+      await deps.stores.research.setGate(rec.id, gate);
+      out.heldAgain.push(rec.zohoLeadId);
+    }
+  };
+  for (let i = 0; i < due.length; i += 5) await Promise.all(due.slice(i, i + 5).map(one)); // 5 sites at a time
+  if (out.changed) deps.log.info(out, "ready leads: website re-checked");
+  return out;
 }
 
 /**
