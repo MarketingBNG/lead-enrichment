@@ -370,6 +370,22 @@ export function ownerNamedOnOwnSite(lead: Pick<Lead, "firstName" | "lastName">, 
   if (!r || r.siteCheck?.status !== "live" || !companyDomain) return false;
   const host = normalizeDomain(r.company.website ?? undefined);
   if (!host || !(host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`))) return false;
+  return personNamedAsOwner(lead, r);
+}
+
+/**
+ * The lead's website is down for now (not for sale), but other sources still prove the company at that domain is theirs:
+ * research found it at the lead's own domain and named the person as its founder/owner/director with 2+ web sources
+ * (LinkedIn, RocketReach...), or Apollo's or Clay's free search knows the company. (expansivetek.com, 4 Dec 2026.)
+ */
+export function companyBackedWithoutSite(lead: Pick<Lead, "firstName" | "lastName">, r: ResearchData | undefined, companyDomain: string | undefined): boolean {
+  if (!r || r.siteCheck?.status === "parked" || !researchOnLeadDomain(r, companyDomain)) return false;
+  if (r.apolloCompany?.name || r.clayCompany?.name) return true;
+  return (r.sources ?? []).length >= 2 && personNamedAsOwner(lead, r);
+}
+
+/** The person (first and last name, 2+ words) is named as the founder / owner / director in research's people, summary, signals or sources. */
+export function personNamedAsOwner(lead: Pick<Lead, "firstName" | "lastName">, r: ResearchData): boolean {
   const words = [lead.firstName, lead.lastName].filter(Boolean).join(" ").toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
   if (words.length < 2) return false;
   const name = new RegExp(`\\b${words.join("\\s+")}\\b`, "i");
@@ -389,10 +405,13 @@ export function registryNamesLead(r: ResearchData | undefined, leadCompany: stri
 }
 
 /** Research found the lead's company and a second source backs it: the registry, or a live site at the lead's own domain. */
-export function researchConfirmsLeadCompany(r: ResearchData | undefined, leadCompany: string | undefined, companyDomain: string | undefined): boolean {
+export function researchConfirmsLeadCompany(r: ResearchData | undefined, leadCompany: string | undefined, companyDomain: string | undefined,
+  lead?: Pick<Lead, "firstName" | "lastName">): boolean {
   if (!r?.company.found) return false;
   const reg = r.verification?.registry;
   if (researchOnLeadDomain(r, companyDomain) && (r.siteCheck?.status === "live" || (reg?.found === "yes" && registryState(reg.status) === "active"))) return true;
+  // Site down for now: the person named as its owner on the web, or Apollo/Clay knowing the company, backs it instead.
+  if (lead && companyBackedWithoutSite(lead, r, companyDomain)) return true;
   return registryNamesLead(r, leadCompany, companyDomain);
 }
 
@@ -576,8 +595,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Incorporation-track leads are still called (the person asked us for a US company), so it is only flagged there.
   const site = a.research?.siteCheck?.status;
   const siteDown = site === "dead" || site === "parked";
-  // A dead (not parked) site does not matter when the registry lists the lead's company as open: the facts come from the registry.
-  if (siteDown && !usAsk && !(site === "dead" && registryNamesLead(a.research, a.lead.company, a.tier0.companyDomain))) reasons.push("website_not_live");
+  // A dead (not parked) site does not matter when the registry lists the lead's company as open, or other sources back it
+  // (the person named as its owner on the web, Apollo/Clay know it): the facts come from those.
+  if (siteDown && !usAsk && !(site === "dead" && (registryNamesLead(a.research, a.lead.company, a.tier0.companyDomain)
+    || companyBackedWithoutSite(a.lead, a.research, a.tier0.companyDomain)))) reasons.push("website_not_live");
   // Research described a different business than the lead's: a person checks before anyone relies on it.
   const mismatch = !ownerSite && realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company);
   if (mismatch && !usAsk && !individual) reasons.push("company_mismatch");
@@ -597,7 +618,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // A generic name is fine when research found the company at the lead's own domain and a second source backs it.
   const emailDomain = a.lead.email && !isFreeMail(a.lead.email, g.freeMailDomains) ? normalizeDomain(a.lead.email.split("@")[1]) : undefined;
   if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) {
-    if (!ownerSite && !researchConfirmsLeadCompany(a.research, undefined, a.tier0.companyDomain)) reasons.push("generic_company", "needs_review");
+    if (!ownerSite && !researchConfirmsLeadCompany(a.research, undefined, a.tier0.companyDomain, a.lead)) reasons.push("generic_company", "needs_review");
   }
   // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
   else if (a.tier0.companyDomain && a.lead.domain && !ownerSite && domainMismatch(a.lead.company, a.tier0.companyDomain)

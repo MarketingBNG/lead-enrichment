@@ -406,6 +406,29 @@ describe("audit 4 Dec 2026: rules that held good leads", () => {
     // One-word names never match.
     expect(gate(lead({ lastName: "Khan", company: "Stacx", domain: "herbalicious.in", email: "k@gmail.com", country: "India" }), r("founder Farah Arif Khan")).matchedSignals).not.toContain("owner_named_on_site");
   });
+  it("website down for now: the person named as its founder on the web (2+ sources), or Apollo/Clay knowing it, backs the company", () => {
+    // ExpansiveTEK: site down at the re-check; research had LinkedIn + RocketReach naming Manish Mehta Founder and President.
+    const l = lead({ firstName: "Manish", lastName: "Mehta", company: "Self employed", domain: "expansivetek.com", email: "manish@gmail.com", phone: "+14155550100", country: "India", industry: "Engineering" });
+    const r = (site: string, over: Record<string, unknown> = {}) => research({
+      company: { ...research().company, found: true, website: "https://expansivetek.com", summary: "ExpansiveTEK is a small engineering services firm. Its founder and president, Manish Mehta, is listed in San Francisco." },
+      siteCheck: { status: site, url: "https://expansivetek.com/", checkedAt: "x" },
+      sources: [{ url: "https://www.linkedin.com/in/x/", note: "Founder and President profile, ExpansiveTEK" }, { url: "https://rocketreach.co/x", note: "Lists Founder and President at ExpansiveTEK" }],
+      ...over,
+    } as never, "https://expansivetek.com");
+    const down = gate(l, r("dead"));
+    for (const x of ["generic_company", "website_not_live"]) expect(down.reasons, x).not.toContain(x);
+    // For sale is not "down for now": the domain is not theirs any more.
+    expect(gate(l, r("parked")).reasons).toContain("website_not_live");
+    // One source only, nothing from Apollo/Clay: not enough.
+    const one = gate(l, r("dead", { sources: [{ url: "https://www.linkedin.com/in/x/", note: "profile" }] }));
+    expect(one.reasons).toEqual(expect.arrayContaining(["generic_company", "website_not_live"]));
+    // Apollo's free search knows the company: enough on its own.
+    const apollo = gate(l, r("dead", { sources: [], company: { ...research().company, found: true, website: "https://expansivetek.com", summary: "s" }, apolloCompany: { name: "ExpansiveTEK", people: 2 } }));
+    for (const x of ["generic_company", "website_not_live"]) expect(apollo.reasons, x).not.toContain(x);
+    // Someone else named as the founder: not backed.
+    const other = gate(l, r("dead", { company: { ...research().company, found: true, website: "https://expansivetek.com", summary: "Its founder, Rahul Shah, runs it." } }));
+    expect(other.reasons).toContain("website_not_live");
+  });
   it("local India-only: a Canada ask is cross-border", () => {
     const r = research({ details: { legalForm: "proprietorship", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never);
     const base = { title: "Owner", email: "a@acme.com", country: "India", industry: "Architecture" };

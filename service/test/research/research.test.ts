@@ -237,11 +237,12 @@ describe("evaluateLead: research", () => {
     expect(t.llm.callsFor("lead_factcheck").length).toBe(before + 2);
   });
 
-  it("ready leads: a website live at research and for sale 30+ days later is held again; recent checks and unclear answers are left", async () => {
+  it("ready leads: a website live at research and for sale 30+ days later is researched again (that research decides); recent checks and unclear answers are left", async () => {
     const { t, add } = setup();
     add("L1"); add("L2"); add("L3");
     for (const id of ["L1", "L2", "L3"]) { await evaluateLead(t.deps, id, { reason: "new" }); await t.drain(); }
-    const checkedAt = { L1: "2026-01-01T00:00:00.000Z", L2: "2026-02-25T00:00:00.000Z", L3: "2026-01-01T00:00:00.000Z" } as const;
+    t.clock.set(new Date("2026-04-15T05:30:00.000Z")); // six weeks after the research
+    const checkedAt = { L1: "2026-03-02T05:30:00.000Z", L2: "2026-04-10T00:00:00.000Z", L3: "2026-03-02T05:30:00.000Z" } as const;
     for (const id of ["L1", "L2", "L3"] as const) {
       const rec = (await t.deps.stores.research.forLead(id))[0]!;
       expect(rec.gate?.outcome).toBe("pass");
@@ -253,15 +254,37 @@ describe("evaluateLead: research", () => {
       if (String(u).includes("acme-l3")) throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
       return new Response(lander, { status: 200, headers: { "content-type": "text/html" } });
     }) as unknown as typeof fetch;
+    const researchCalls = t.llm.callsFor("lead_research").length;
+    const enrichBefore = (await t.deps.stores.enrichment.forLead("L1")).length;
     const r = await recheckReadySites(t.deps, 100);
-    expect(r).toMatchObject({ checked: 2, changed: 1, heldAgain: ["L1"] }); // L2 was checked 5 days ago: not due
+    // L2 was checked 5 days ago: not due. L1 is not held on the site alone: it is researched again.
+    expect(r).toMatchObject({ checked: 2, changed: 1, heldAgain: [], researched: ["L1"] });
     const g = async (id: string) => (await t.deps.stores.research.forLead(id))[0]!;
-    expect((await g("L1")).gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["website_not_live"]) });
-    expect((await g("L1")).data?.siteCheck?.status).toBe("parked");
+    expect((await g("L1")).status).toBe("requested");
+    const old = (await t.deps.stores.research.forLead("L1"))[1]!;
+    expect(old.gate?.outcome).toBe("pass"); // stays ready until the new research decides
+    expect(old.data?.siteCheck?.status).toBe("parked");
+    await t.drain();
+    // The new research ran (web search; it checks the site again) and decided; no paid Apollo/Clay lookup was queued.
+    expect(t.llm.callsFor("lead_research").length).toBe(researchCalls + 1);
+    expect((await g("L1")).status).toBe("done");
+    expect((await t.deps.stores.enrichment.forLead("L1")).length).toBe(enrichBefore);
     expect((await g("L3")).gate?.outcome).toBe("pass");
     expect((await g("L3")).data?.siteCheck?.checkedAt).toBe(checkedAt.L3);
     // Once a day.
     expect((await recheckReadySites(t.deps, 100)).checked).toBe(0);
+  });
+
+  it("ready leads: no research budget left, a site now for sale is held on the site", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "new" }); await t.drain();
+    const rec = (await t.deps.stores.research.forLead("L1"))[0]!;
+    await t.deps.stores.research.setData(rec.id, { ...rec.data!, siteCheck: { status: "live", url: "https://acme-l1.com/", checkedAt: "2026-01-01T00:00:00.000Z" } });
+    (t.deps as { webFetch?: typeof fetch }).webFetch = (async () => new Response(`<script>window.location.href="/lander"</script>`, { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+    const r = await recheckReadySites(t.deps, 100, 30, 0);
+    expect(r).toMatchObject({ changed: 1, heldAgain: ["L1"], researched: [] });
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["website_not_live"]) });
   });
 
   it("re-check without factCheck makes no AI call", async () => {

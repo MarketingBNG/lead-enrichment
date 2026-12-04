@@ -143,12 +143,13 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
 }
 
 /**
- * Ready leads whose website was live when researched: check the site again once it is `maxAgeDays` old (free, no AI call).
- * A site that is now for sale or down is saved and the lead re-decided: held again when the rules hold it for that
- * (a dead site of a registry-confirmed company still passes). A person's decision (review) is kept. At most `limit` a day.
+ * Ready leads whose website was live when researched: check the site again once it is `maxAgeDays` old (free).
+ * A site that is now for sale or down is saved, Apollo's free search is asked again, and the lead re-decided. Still held:
+ * it is researched again (web search for the person and company, at most `maxResearch` a day) and that research decides,
+ * instead of holding it on the site alone. A person's decision (review) is kept. At most `limit` sites a day.
  */
-export async function recheckReadySites(deps: Deps, limit: number, maxAgeDays = 30): Promise<{ checked: number; changed: number; heldAgain: string[] }> {
-  const out = { checked: 0, changed: 0, heldAgain: [] as string[] };
+export async function recheckReadySites(deps: Deps, limit: number, maxAgeDays = 30, maxResearch = 10): Promise<{ checked: number; changed: number; heldAgain: string[]; researched: string[] }> {
+  const out = { checked: 0, changed: 0, heldAgain: [] as string[], researched: [] as string[] };
   if (!deps.webFetch || limit <= 0) return out;
   const guard = `research:site-recheck:${deps.clock.now().toISOString().slice(0, 10)}`;
   if (await deps.stores.kv.get(guard)) return out;
@@ -173,17 +174,27 @@ export async function recheckReadySites(deps: Deps, limit: number, maxAgeDays = 
     out.checked++;
     const fresh = await checkSite(rec.data!.siteCheck!.url, now, deps.webFetch).catch(() => undefined);
     if (!fresh || fresh.status === "unknown") return; // could not tell: try again another day
-    const data = { ...rec.data!, siteCheck: fresh };
+    let data = { ...rec.data!, siteCheck: fresh };
     await deps.stores.research.setData(rec.id, data);
     if (fresh.status === "live") return;
     out.changed++;
     const lead = await deps.crm.getLead(rec.zohoLeadId).catch(() => null);
     if (!lead) return;
-    const gate = decideGate({ lead, tier0: waiveOffService(triage(lead, deps.config)), research: data, cfg: deps.config, now });
-    if (gate.outcome === "hold" && gate.reasons.includes("website_not_live")) {
-      await deps.stores.research.setGate(rec.id, gate);
-      out.heldAgain.push(rec.zohoLeadId);
+    const t0 = triage(lead, deps.config);
+    // The site is down: before deciding, ask Apollo's free search again whether it knows the company (saved with the research).
+    const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+    const apollo = await applyApolloFacts(deps, lead, t0.companyDomain, data, (data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
+    if (apollo?.apolloFactsOk) { data = { ...apollo, siteCheck: fresh }; await deps.stores.research.setData(rec.id, data); }
+    const gate = decideGate({ lead, tier0: waiveOffService(t0), research: data, cfg: deps.config, now });
+    if (gate.outcome !== "hold") return;
+    // Nothing confirms the company without its site: research it again (web search for the person and the company; it also
+    // checks the site again, so a short outage clears). That research decides; no paid Apollo/Clay lookup follows it.
+    if (out.researched.length < maxResearch) {
+      const res = await evaluateLead(deps, rec.zohoLeadId, { reason: "backfill", lead, force: true, noEnrich: true }).catch(() => null);
+      if (res?.status === "queued") { out.researched.push(rec.zohoLeadId); return; }
     }
+    // No research possible (budget used up): hold it now if the site is the reason, as before.
+    if (gate.reasons.includes("website_not_live")) { await deps.stores.research.setGate(rec.id, gate); out.heldAgain.push(rec.zohoLeadId); }
   };
   for (let i = 0; i < due.length; i += 5) await Promise.all(due.slice(i, i + 5).map(one)); // 5 sites at a time
   if (out.changed) deps.log.info(out, "ready leads: website re-checked");
