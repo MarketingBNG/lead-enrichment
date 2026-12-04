@@ -33,6 +33,12 @@ export function createMemoryOverlayStore(clock: Clock): OverlayStore {
       records.set(k(type, id), r);
       return clone(r);
     },
+    async unpatch(type, id, keys) {
+      const r = records.get(k(type, id));
+      if (!r) return;
+      for (const key of keys) delete r.patch[key];
+      r.updatedAt = now();
+    },
     async listRecords(type) { return [...records.values()].filter((r) => r.type === type).map(clone); },
 
     async addTask(t: NextAction) {

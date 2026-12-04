@@ -17,11 +17,14 @@
  * pass only removes a row that no sync touched since the pass began AND that Zoho no longer returns when asked for it by id
  * (a skipped or reordered read, or a clock difference between instances, can never delete a lead Zoho still has).
  * The copy holds leads exactly as Zoho returned them; local overlay patches are applied when reading (applyLeadPatches).
+ * One exception: a Lead Status picked in Sales OS that Zoho does not have yet is kept in the copy's status (services/lead-status.ts),
+ * so status filters and counts match what people see.
  */
 import type { Deps } from "../deps.js";
 import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, OverlayRecord, StatusChange } from "../ports/index.js";
 import type { DealSnapshot } from "../schemas/canonical.js";
 import { isFresh, isoOrNull } from "../store/lead-mirror-shared.js";
+import { applyLocalStatuses } from "./lead-status.js";
 
 export const MIRROR_STATE_KEY = "leadMirror:state";
 /**
@@ -474,7 +477,9 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const nowIso = () => deps.clock.now().toISOString();
   // New leads get their follow-up date at once only after the first load (the first task pass covers the whole first load).
   let fillNew = false;
-  const upsert = async (items: ListedLead[]) => {
+  const upsert = async (read: ListedLead[]) => {
+    // A status picked in Sales OS and not in Zoho yet stays the lead's status (Zoho wins when its own status changed since).
+    const items = await applyLocalStatuses(deps, read);
     const { items: rows, changes } = await keepCopiedExtras(deps, items, fillNew);
     await store.upsertMany(rows, nowIso());
     // Status changes are logged after the copy is written; a failure to log never stops the sync.

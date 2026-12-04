@@ -12,6 +12,7 @@ import { activeEnrichers } from "../enrichment/orchestrator.js";
 import { researchAudit } from "../research/audit.js";
 import { allocationSweep } from "../services/allocation.js";
 import { leadMirrorSync } from "../services/lead-mirror.js";
+import { syncLocalStatuses } from "../services/lead-status.js";
 import { purgeApiLog } from "../http/api-key-auth.js";
 
 export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge";
@@ -26,7 +27,12 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   enrichmentBackfill,
   researchAudit: (d) => researchAudit(d),
   allocationSweep: (d) => allocationSweep(d),
-  leadMirrorSync: (d) => leadMirrorSync(d),
+  leadMirrorSync: async (d) => {
+    const r = await leadMirrorSync(d);
+    // Statuses picked in Sales OS: kept in the copy while Zoho is read-only, written to Zoho once writing is on. Never fails the sync.
+    await syncLocalStatuses(d).catch((err) => d.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead status sync failed"));
+    return r;
+  },
   creditRetry: (d) => retryCreditFailures(d),
   apiLogPurge: (d) => purgeApiLog(d),
 };

@@ -44,6 +44,10 @@ export function createPgOverlayStore(db: Db, clock: Clock): OverlayStore {
          RETURNING *`, type, id, JSON.stringify(defined(patch)), now().toISOString());
       return toRecord(r[0]!);
     },
+    async unpatch(type, id, keys) {
+      if (!keys.length) return;
+      await exec("UPDATE overlay_records SET patch = patch - ARRAY(SELECT jsonb_array_elements_text($3::jsonb)), updated_at = $4::timestamptz WHERE record_type = $1 AND record_id = $2", type, id, JSON.stringify(keys), now().toISOString());
+    },
     async listRecords(type: OverlayRecordType) {
       return (await db.overlay_records.findMany({ where: { record_type: type }, orderBy: { seq: "asc" } })).map(toRecord);
     },

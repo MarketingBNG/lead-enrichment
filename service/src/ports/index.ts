@@ -100,6 +100,10 @@ export interface CrmPort {
   getLead(id: string): Promise<Lead | null>;
   createLead(lead: LeadCreate): Promise<Lead>;
   updateLead(id: string, patch: LeadPatch): Promise<Lead>;
+  /** Optional (Zoho, when writing is on): writes the raw Lead_Status value (any picklist value, not only the mapped ones). */
+  setLeadRawStatus?(id: string, status: string): Promise<void>;
+  /** Optional (OverlayCrm): forget the cached snapshot of local patches (after the overlay store was changed directly). */
+  invalidateLeadPatches?(): void;
   getOpportunity(id: string): Promise<Opportunity | null>;
   updateOpportunity(id: string, patch: OpportunityPatch): Promise<Opportunity>;
   /** Moves stage via Zoho Blueprint transition when configured; rejects if mandatory evidence missing. */
@@ -351,6 +355,8 @@ export interface OverlayStore {
   putLocal(type: OverlayRecordType, id: string, data: Record<string, unknown>): Promise<OverlayRecord>;
   /** Shallow-merges the patch into the stored patch (creates a non-local overlay row if none). */
   patch(type: OverlayRecordType, id: string, patch: Record<string, unknown>): Promise<OverlayRecord>;
+  /** Removes keys from the stored patch (the Zoho value shows again). No-op when the row or a key is missing. */
+  unpatch(type: OverlayRecordType, id: string, keys: string[]): Promise<void>;
   /** All overlay rows of a type, oldest first. */
   listRecords(type: OverlayRecordType): Promise<OverlayRecord[]>;
   addTask(t: NextAction): Promise<OverlayTask>;

@@ -670,6 +670,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </div>
           {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>
+        <div className="mt-3"><LeadStatusPicker lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
         <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <div className="mt-4 flex flex-wrap items-start gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
@@ -733,7 +734,7 @@ function ActionBadge({ a }: { a?: LeadRow["action"] }) {
   if (!a) return null;
   const d = a.days === null ? "" : a.days === 0 ? "today" : a.days === 1 ? "1 day" : `${a.days} days`;
   if (a.kind === "update_status") {
-    return <span title="Zoho still says Untouched Lead, but the lead was called. Update its status in Zoho."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called, still Untouched</Badge></span>;
+    return <span title="Still Untouched Lead, but the lead was called. Open the lead and set its status."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called, still Untouched</Badge></span>;
   }
   const text = a.kind === "untouched" ? (d ? (d === "today" ? "Untouched today" : `Untouched ${d}`) : "Untouched") : d ? (d === "today" ? "No call today" : `No call for ${d}`) : "No call yet";
   return <span title={a.kind === "untouched" ? "Added to Zoho and not contacted yet" : "Days since the last call or contact"}><Badge tone={a.urgent ? "danger" : "warn"} className="whitespace-nowrap max-sm:whitespace-normal">{text}</Badge></span>;
@@ -747,6 +748,49 @@ function ZohoStatus({ lead }: { lead: { rawStatus?: string; legacyStatus?: strin
   if (!raw) return null;
   const s = ZOHO_STATUS[raw] ?? { label: raw, tone: "neutral" as const };
   return <span title={`Zoho status: ${raw}`} className="inline-flex min-w-0 max-w-full"><Badge tone={s.tone} className="max-sm:whitespace-normal max-sm:break-words">{s.label}</Badge></span>;
+}
+/**
+ * The lead's status as a picker (the Zoho Lead Status list). Saves at once. While Zoho is read-only the status is kept in Sales OS
+ * and the line under it says what Zoho still shows; it is written to Zoho when writing is switched on.
+ */
+export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawStatus?: string; legacyStatus?: string; status: string | null; converted?: boolean; statusWaiting?: LeadRow["statusWaiting"] }; onChanged: () => void }) {
+  const opts = useAsync(() => api.leadOptions().catch(() => ({ statuses: [] as string[], sources: [] as string[] })), []);
+  const [saving, setSaving] = useState<string>();
+  const [waiting, setWaiting] = useState(lead.statusWaiting);
+  const current = saving ?? lead.rawStatus ?? lead.legacyStatus ?? "";
+  useEffect(() => { setWaiting(lead.statusWaiting); }, [lead.statusWaiting?.at, lead.statusWaiting?.zohoStatus]);
+  if (lead.converted) return <ZohoStatus lead={lead} />;
+  const list = [...new Set([...(opts.data?.statuses ?? []), ...(current ? [current] : [])])];
+  const pick = async (to: string) => {
+    if (to === current || saving) return;
+    setSaving(to);
+    try {
+      const r = await api.setLeadStatus(lead.id, to);
+      toastOk(`Status: ${to}`, r.waitingForZoho ? "Saved in Sales OS. Zoho is updated when writing to Zoho is switched on." : undefined);
+      onChanged();
+    } catch (e) { toastError(e, "Status not saved"); }
+    finally { setSaving(undefined); }
+  };
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-muted-foreground" id={`st-${lead.id}`}>Status</span>
+        <Select value={current || "__none"} onValueChange={(v) => { if (v !== "__none") void pick(v); }} disabled={!!saving || !list.length}>
+          <SelectTrigger aria-labelledby={`st-${lead.id}`} className="h-11 w-auto min-w-[11rem] max-w-full gap-2 sm:h-8">
+            {saving ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : null}
+            <SelectValue placeholder="No status" />
+          </SelectTrigger>
+          <SelectContent>
+            {!current && <SelectItem value="__none" disabled>No status</SelectItem>}
+            {list.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+      {waiting && !saving && (
+        <p className="mt-1 text-xs text-muted-foreground">Saved in Sales OS. Zoho still shows {waiting.zohoStatus ?? "no status"}; it is updated when writing to Zoho is switched on.</p>
+      )}
+    </div>
+  );
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },

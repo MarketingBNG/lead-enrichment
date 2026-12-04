@@ -8,7 +8,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPar
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WhyCard, WithTip,
+  LeadStatusPicker, reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WhyCard, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
 import { agoText } from "../lastContact";
@@ -53,13 +53,17 @@ function revenueText(d: { revenueRange?: string | null; annualRevenueUsd?: numbe
 
 const HOW: Record<string, string> = {
   crm_ui: "in Zoho", mass_update: "mass update", mass_update_via_scheduler: "scheduled mass update", workflow: "Zoho workflow", blueprint: "Blueprint",
-  crm_api: "integration", bulkapi: "import", custom_function: "Zoho function", convert: "conversion", wizard: "wizard", macro: "macro", assignment_rules: "assignment rule",
+  sales_os: "in Sales OS", crm_api: "integration", bulkapi: "import", custom_function: "Zoho function", convert: "conversion", wizard: "wizard", macro: "macro", assignment_rules: "assignment rule",
 };
 /** Who changed the lead's Zoho status and when (Zoho timeline), with the changes Sales OS saw itself. Read-only. */
-function StatusHistoryCard({ id }: { id: string }) {
-  const h = useAsync(() => api.statusHistory(id), [id]);
+function StatusHistoryCard({ id, version }: { id: string; version?: string }) {
+  const h = useAsync(() => api.statusHistory(id), [id, version]);
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const rows = h.data?.zoho ?? (h.data?.local ?? []).map((c) => ({ at: c.at, from: c.from, to: c.to, by: undefined as string | undefined, source: undefined as string | undefined }));
+  const picked = h.data?.salesOs ?? [];
+  // Zoho's timeline, with the statuses picked in Sales OS (Zoho does not have those while it is read-only), newest first.
+  const fromZoho = h.data?.zoho ?? (h.data?.local ?? []).filter((c) => !picked.some((p) => p.from === c.from && p.to === c.to && Math.abs(Date.parse(p.at) - Date.parse(c.at)) < 60_000))
+    .map((c) => ({ at: c.at, from: c.from, to: c.to, by: undefined as string | undefined, source: undefined as string | undefined }));
+  const rows = [...fromZoho, ...picked].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <Card>
       <CardHeader>
@@ -685,6 +689,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
       </PageHeader>
+      <div className="mb-3"><LeadStatusPicker lead={lead} onChanged={d.refresh} /></div>
       {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
         <p className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">Found by free search: </span>
@@ -715,7 +720,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   {ZOHO_FIELDS.map(([k, label]) => (
                     <TableRow key={k}>
                       <TableHead scope="row" className={rowHead}>{label}</TableHead>
-                      <TableCell className="whitespace-pre-line break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}</TableCell>
+                      <TableCell className="whitespace-pre-line break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}{k === "rawStatus" && lead.statusWaiting ? ` (set in Sales OS; Zoho still shows ${lead.statusWaiting.zohoStatus ?? "no status"})` : ""}</TableCell>
                     </TableRow>
                   ))}
                   <TableRow><TableHead scope="row" className={rowHead}>Last contact</TableHead><TableCell>{lead.lastActivityAt ? `${agoText(lead.lastActivityAt)} (${fmtDate(lead.lastActivityAt)})` : "No contact recorded"}</TableCell></TableRow>
@@ -726,7 +731,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                 </TableBody></Table>
               </CardContent>
             </Card>
-            <StatusHistoryCard id={id} />
+            <StatusHistoryCard id={id} version={`${lead.rawStatus ?? ""}|${lead.statusWaiting?.at ?? ""}`} />
             {gateOn ? <GateCard gate={gate} minPreScore={usage.data?.gate?.minPreScore} /> : (
               <Card><CardHeader><CardTitle>Research gate</CardTitle><CardDescription>Off: every enrichment request goes straight to the providers.</CardDescription></CardHeader></Card>
             )}

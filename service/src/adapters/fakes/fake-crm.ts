@@ -167,6 +167,16 @@ export class FakeCrm implements CrmPort {
     return clone(next);
   }
 
+  async setLeadRawStatus(id: string, status: string): Promise<void> {
+    this.enter("setLeadRawStatus", [id, status]);
+    const cur = this.leads.get(id);
+    if (!cur) throw new Error(`lead ${id} not found`);
+    const next = { ...cur, legacyStatus: status, modifiedAt: this.nowIso() } as Lead & { rawStatus?: string };
+    delete next.rawStatus;
+    this.leads.set(id, next);
+    this.writeCount++;
+  }
+
   async getOpportunity(id: string): Promise<Opportunity | null> {
     this.enter("getOpportunity", [id]);
     const o = this.opportunities.get(id);

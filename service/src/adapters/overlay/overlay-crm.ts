@@ -266,6 +266,8 @@ export class OverlayCrm implements CrmPort {
     return p;
   }
 
+  invalidateLeadPatches(): void { this.patchCache = null; }
+
   async applyLeadPatches(items: ListedLead[], snapshot?: Map<string, OverlayRecord>): Promise<ListedLead[]> {
     const patched = snapshot ?? await this.leadPatchSnapshot();
     if (!patched.size) return items;

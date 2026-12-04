@@ -134,7 +134,9 @@ export const api = {
   unsnoozeLead: (id: string) => request<{ leadId: string; until: null }>("DELETE", `/sapi/leads/${enc(id)}/snooze`),
   /** Every Zoho Lead Status and Lead Source (for the Leads filters). */
   /** A lead's status history: Zoho timeline (who, when, how) and the changes Sales OS saw. */
-  statusHistory: (id: string) => request<{ zoho: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> | null; zohoError: string | null; local: Array<{ at: string; from: string | null; to: string | null; detectedAt: string }> }>("GET", `/sapi/leads/${enc(id)}/status-history`),
+  statusHistory: (id: string) => request<{ zoho: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> | null; zohoError: string | null; local: Array<{ at: string; from: string | null; to: string | null; detectedAt: string }>; salesOs?: Array<{ at: string; from: string | null; to: string | null; by: string; source: string }> }>("GET", `/sapi/leads/${enc(id)}/status-history`),
+  /** Sets the lead's status (a Zoho Lead Status value). While Zoho is read-only it is saved in Sales OS and sent to Zoho later. */
+  setLeadStatus: (id: string, status: string) => request<{ from: string | null; to: string; changed: boolean; waitingForZoho: boolean }>("POST", `/sapi/leads/${enc(id)}/status`, { status }),
   leadOptions: () => request<{ statuses: string[]; sources: string[]; sourceCounts?: Record<string, number> }>("GET", "/sapi/leads/options"),
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
   listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {

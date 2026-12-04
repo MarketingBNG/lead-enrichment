@@ -48,7 +48,7 @@ export interface ZohoCrmOptions {
 
 /** CrmPort methods that write to Zoho. In read-only mode each throws ReadOnlyError before any HTTP request. */
 export const ZOHO_MUTATING_METHODS = [
-  "createLead", "updateLead", "updateOpportunity", "transitionStage", "convertLead", "createTask",
+  "createLead", "updateLead", "setLeadRawStatus", "updateOpportunity", "transitionStage", "convertLead", "createTask",
   "completeTask", "addNote", "logActivity", "sendEmail", "upsertConversation",
 ] as const satisfies readonly (keyof CrmPort)[];
 
@@ -390,6 +390,11 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const l = await getLead(id);
       if (!l) throw new ZohoValidationError(`Lead ${id} not found after update`, 404);
       return l;
+    },
+
+    /** Lead_Status as Zoho shows it (any picklist value): a status picked in Sales OS, written when Zoho is writable. */
+    async setLeadRawStatus(id: string, status: string): Promise<void> {
+      await updateRecord(M.lead, id, { [req(lf, "status")]: status });
     },
 
     getOpportunity,

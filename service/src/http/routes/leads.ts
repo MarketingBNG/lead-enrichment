@@ -19,6 +19,7 @@ import type { FastifyInstance } from "fastify";
 import type { RouteCtx } from "../types.js";
 import type { LeadCreate, LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead } from "../../ports/index.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
+import { LeadStatusError, localStatusOf, setLeadStatus } from "../../services/lead-status.js";
 import { searchWords } from "../../store/lead-mirror-shared.js";
 import { HttpError } from "../types.js";
 import type { CrmUser } from "../../schemas/canonical.js";
@@ -738,7 +739,28 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         if (historyCache.size > 2000) historyCache.delete(historyCache.keys().next().value!);
       } catch (err) { zohoError = err instanceof Error ? err.message : String(err); }
     }
-    return { zoho, zohoError, local: local.map((c) => ({ at: c.changedAt, from: c.from, to: c.to, detectedAt: c.detectedAt })) };
+    // Changes made in Sales OS (audit log): who picked the status. Shown with the Zoho timeline until Zoho has them.
+    const picked = (await deps.stores.audit.forRecord({ type: "lead", id }, 200).catch(() => [])).filter((a) => a.action === "lead.status" && a.fields.leadStatus)
+      .map((a) => ({ at: a.at, from: (a.fields.leadStatus!.before as string | null) ?? null, to: (a.fields.leadStatus!.after as string | null) ?? null, by: a.actorId, source: "sales_os" }));
+    return { zoho, zohoError, local: local.map((c) => ({ at: c.changedAt, from: c.from, to: c.to, detectedAt: c.detectedAt })), salesOs: picked };
+  });
+
+  /**
+   * Sets the lead's status (a value of the Zoho Lead Status list). The lead's owner, or a manager / admin.
+   * Zoho read-only: saved in Sales OS and shown everywhere; written to Zoho when writing is switched on (unless Zoho's own status
+   * changed meanwhile). Zoho writable: written to Zoho at once.
+   */
+  api.post<{ Params: { id: string }; Body: { status?: string } | undefined }>("/leads/:id/status", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const u = user(req);
+    try {
+      const r = await setLeadStatus(deps, req.params.id, String(req.body?.status ?? ""), { id: u.id, ...(u.name ? { name: u.name } : {}), source: auditSource(req) });
+      optionsCache = null;
+      return r;
+    } catch (err) {
+      if (err instanceof LeadStatusError) throw new HttpError(err.code === "not_found" ? 404 : err.code === "invalid_status" ? 400 : 409, err.code, { message: err.message });
+      throw err;
+    }
   });
 
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
@@ -766,9 +788,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"] as const;
     const extra: Record<string, unknown> = {};
     for (const k of COPY_KEYS) if (copy && copy[k] !== undefined && (lead as Record<string, unknown>)[k] === undefined) extra[k] = copy[k];
+    // A status picked in Sales OS that Zoho does not have yet (Zoho read-only): the page says so.
+    const waiting = localStatusOf(await deps.stores.overlay?.getRecord("lead", req.params.id).catch(() => null));
     // raw provider payloads stay server-side
     return {
-      lead: { ...lead, ...extra, form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
+      lead: { ...lead, ...extra, ...(waiting ? { rawStatus: waiting.to, statusWaiting: { zohoStatus: waiting.baseline, at: waiting.at, by: waiting.byName ?? waiting.by } } : {}), form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
         latest: research[0] ?? null,

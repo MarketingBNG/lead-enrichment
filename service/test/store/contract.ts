@@ -254,6 +254,17 @@ export function storeContract(name: string, make: MakeStores): void {
         expect((await o.listRecords("lead")).map((r) => r.id)).toEqual(["Z1", "local_1"]);
         expect(await o.listRecords("opportunity")).toEqual([]);
       });
+      it("records: unpatch removes keys only (other keys and other records stay; a missing row or key is fine)", async () => {
+        const o = s.overlay!;
+        await o.patch("lead", "Z1", { status: "contacted", legacyStatus: "Follow-up", industry: "SaaS", _localStatus: { to: "Follow-up" } });
+        await o.patch("lead", "Z2", { status: "engaged" });
+        await o.unpatch("lead", "Z1", ["status", "_localStatus", "never_set"]);
+        expect((await o.getRecord("lead", "Z1"))!.patch).toEqual({ legacyStatus: "Follow-up", industry: "SaaS" });
+        expect((await o.getRecord("lead", "Z2"))!.patch).toEqual({ status: "engaged" });
+        await o.unpatch("lead", "missing", ["status"]);
+        await o.unpatch("lead", "Z1", []);
+        expect(await o.getRecord("lead", "missing")).toBeNull();
+      });
       it("tasks: open/done, Zoho done markers, completedTaskIds", async () => {
         const o = s.overlay!;
         await o.addTask({ id: "local_t1", type: "call", subject: "Call", dueAt: "2026-01-02T10:00:00.000Z", ownerId: "u", status: "open", source: "system", linked: ref });

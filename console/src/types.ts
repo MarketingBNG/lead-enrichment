@@ -264,6 +264,8 @@ export interface LeadRow {
   status: string | null;
   rawStatus?: string;
   legacyStatus?: string;
+  /** The status was picked in Sales OS and Zoho does not have it yet (Zoho is read-only). zohoStatus = what Zoho still shows. */
+  statusWaiting?: { zohoStatus: string | null; at: string; by: string };
   createdAt?: string;
   enrichment?: { status: EnrichmentStatus; lastEnrichedAt: string | null; providers: EnrichmentProvider[] };
   research?: ResearchSummary;
