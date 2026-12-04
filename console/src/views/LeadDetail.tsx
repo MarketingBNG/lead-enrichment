@@ -1,7 +1,7 @@
 import { BeforeYouCall } from "./BeforeYouCall";
 import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, ApiError } from "../api";
 import { activityText, actorLabel, DetailsLine, failReason, FailedBadge, fmtIst } from "./Activity";
 import { href, useRoute } from "../router";
@@ -675,16 +675,11 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
     finally { setBusy(null); }
   };
 
-  const back = (
-    <Button variant="link" asChild className="mb-2 h-auto px-0">
-      <a href={href("/leads")}><ArrowLeft /> Leads</a>
-    </Button>
-  );
   const gateOn = usage.data?.gate?.enabled ?? false;
   const rh = useSort(d.data?.research?.history, { req: (h) => h.requestedAt, reason: (h) => h.reason, status: (h) => h.status, gate: (h) => h.gate?.outcome, searches: (h) => h.usage?.webSearches, by: (h) => h.requestedBy ?? "system" });
   const eh = useSort(d.data?.history, { req: (h) => h.requestedAt, provider: (h) => PROVIDER_LABEL[h.provider] ?? h.provider, reason: (h) => h.reason, status: (h) => h.status, done: (h) => h.completedAt, by: (h) => h.requestedBy ?? "system" });
   if (d.loading && !d.data) return <Loading rows={8} />;
-  if (!d.data) return <>{back}<ErrorBox error={d.error} /></>;
+  if (!d.data) return <ErrorBox error={d.error} />;
   const { lead, profile, history, research } = d.data;
   // Personal email first (outreach priority), then work email, then the rest.
   const fields = Object.entries(profile.fields).sort(([a], [b]) => (FIELD_RANK[a] ?? 9) - (FIELD_RANK[b] ?? 9));
@@ -699,7 +694,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
   return (
     <section aria-labelledby="lead-h" className={isRep ? "max-md:pb-24" : undefined}>
       <DialerBar leadId={id} />
-      <PageHeader id="lead-h" before={back} title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
+      <PageHeader id="lead-h" title={<>{leadName(lead)}{lead.company?.trim() ? <span className="font-normal text-muted-foreground"> · {lead.company}</span> : null}</>}>
         {gateOn && <GateBadge research={summary ?? (latest ? { status: latest.status, gate: gate?.outcome ?? null, preScore: gate?.preScore ?? null, priority: gate?.priority ?? null, dm: gate?.dm ?? null, reasons: gate?.reasons ?? [], researchedAt: latest.completedAt ?? null, formOnly: latest.status === "skipped", individual: !!gate?.matchedSignals?.includes("individual_track"), noCompany: !lead.company?.trim() } : undefined)} />}
         <EnrichmentBadge status={history[0]?.status === "requested" ? "requested" : history.some((h) => h.status === "done") ? "done" : history[0]?.status} lastEnrichedAt={profile.lastEnrichedAt} />
         {gateOn && (
@@ -722,9 +717,9 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
         {canForce && (
-          <WithTip tip={gateOn ? "Re-runs research now, then enrichment if the lead passes. Still one request per lead per day, and still counts against the caps." : "Ignores the refresh window and excluded statuses. Still one lookup per provider per day, and still counts against the cap."}>
-            <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => act("force")}>
-              {icon("force", RotateCw)}{busy === "force" ? "Queuing…" : "Force refresh"}
+          <WithTip tip={`Force refresh\n${gateOn ? "Re-runs research now, then enrichment if the lead passes. Still one request per lead per day, and still counts against the caps." : "Ignores the refresh window and excluded statuses. Still one lookup per provider per day, and still counts against the cap."}`}>
+            <Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label={busy === "force" ? "Force refresh: queuing" : "Force refresh"} disabled={busy !== null} onClick={() => act("force")}>
+              {icon("force", RotateCw)}
             </Button>
           </WithTip>
         )}
@@ -739,7 +734,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             lead.freeFacts.clay ? `${lead.freeFacts.clay.name}${lead.freeFacts.clay.size ? `, ${lead.freeFacts.clay.size} staff` : ""}${lead.freeFacts.clay.country ? `, ${lead.freeFacts.clay.country}` : ""} (Clay)` : ""].filter(Boolean).join(" · ")}
         </p>
       )}
-      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} /></div>
+      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} showTier={!gateOn} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && tabs.includes(tab) ? tab : "overview"} className="mb-4">

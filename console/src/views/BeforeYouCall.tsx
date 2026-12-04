@@ -14,7 +14,9 @@ export function topDecisionMakers(list?: DecisionMakerContact[] | null): Decisio
 
 
 /** Everything a rep needs in the first 30 seconds before dialling. Research details stay below this block. */
-export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true, brief = false }: {
+export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true, brief = false, showTier = true }: {
+  /** False when the page header already shows the tier (the lead page's gate badge). */
+  showTier?: boolean;
   /** Side card: only what is needed to make the call (no lead source, no list of blank form fields). */
   brief?: boolean;
   /** False when the caller already offers Open in Zoho elsewhere (the lead popup's ... menu). */
@@ -50,7 +52,7 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
         <ContactActions {...bestContact(lead, fields)} />
         {showZoho && <OpenInZoho id={lead.id} />}
       </div>
-      <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>
+      {showTier && <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>}
       <div>
         <p className="text-sm font-medium text-muted-foreground">Ask for</p>
         {dms.length
