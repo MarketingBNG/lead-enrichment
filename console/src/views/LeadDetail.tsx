@@ -28,6 +28,7 @@ const DM_BASIS: Record<NonNullable<GateResult["dmBasis"]>, string> = {
   both: "Job title and web research agree",
   apollo_title: "Apollo's title for this person is a decision-maker title",
   own_domain_email: "Writes from a personal mailbox on the company's own domain, at a small company (size known)",
+  owner_on_site: "Named as founder / owner of the business on the website they gave us",
   individual: "The person is the buyer (no company)",
   referral_partner: "Referral partner: no decision-maker check needed",
   influencer: "Role is clear: an influencer, not the final buyer",

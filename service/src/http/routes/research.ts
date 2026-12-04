@@ -74,6 +74,7 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
    * Research a set of leads again (paid AI; stops when this month's research limit is reached).
    *   dryRun: true  count only, nothing is queued and nothing is spent
    *   batch: true   set "held" only: one batch at half price, results within 24 hours; ids picks the leads
+   *   ids           without batch: only these leads of the set
    */
   api.post<{ Body: { set?: string; limit?: number; dryRun?: boolean; batch?: boolean; ids?: string[] } | undefined }>("/research/rerun", async (req) => {
     managersOnly(req);
@@ -86,7 +87,9 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
       return { set: name, ...(await submitHeldBatch(deps, Number(b.limit ?? 1000), (b.ids ?? []).map(String))) };
     }
     const limit = Math.min(Math.max(Math.floor(Number(b.limit)) || set.defaultLimit, 1), set.maxLimit);
-    const all = await set.ids();
+    // ids: only these leads (each must still be in the set), e.g. the leads one rule fix is about.
+    const wanted = new Set((b.ids ?? []).map(String));
+    const all = (await set.ids()).filter((id) => !wanted.size || wanted.has(id));
     const ids = all.slice(0, limit);
     const out = { set: name, eligible: all.length, willRun: ids.length, limit, queued: 0, skipped: 0, capped: false };
     if (b.dryRun === true) return out;

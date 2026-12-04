@@ -387,6 +387,25 @@ describe("audit 4 Dec 2026: rules that held good leads", () => {
     expect(triage(lead({ title: "Founder", company: "", email: "a@gamil.com", country: "India" }), cfg).holdReasons).toContain("insufficient_data");
     expect(triage(lead({ title: "Founder", company: "", email: "a@email.com", country: "India" }), cfg).holdReasons).toContain("insufficient_data");
   });
+  it("the website the lead gave us names the person as its founder: that business is theirs, whatever Zoho's name", () => {
+    // Herbalicious: Zoho company 'Stacx', Website herbalicious.in, research refused it over the name; Tracxn names founder Farah Arif Khan.
+    const l = lead({ lastName: "Arif Khan", company: "Stacx", domain: "herbalicious.in", email: "arif.khans@gmail.com", phone: "+919800002201", country: "India", industry: "Cosmetics" });
+    const r = (note: string, website = "https://herbalicious.in", site = "live") => research({
+      company: { ...research().company, found: false, identityMatch: "mismatch", website, summary: "The CRM name 'Stacx' does not match the domain herbalicious.in." },
+      siteCheck: { status: site, url: website, checkedAt: "x" }, sources: [{ url: "https://tracxn.com/x", note }], confidence: "low",
+    } as never, website);
+    const g = gate(l, r("Tracxn profile: Mumbai-based, founded 2017, founder Farah Arif Khan"));
+    for (const x of ["domain_mismatch", "company_mismatch", "company_not_found", "needs_review"]) expect(g.reasons, x).not.toContain(x);
+    expect(g.dm).toBe("decision_maker");
+    expect(g.matchedSignals).toContain("owner_named_on_site");
+    // Still held: the name is not there, the site is someone else's, the site is down, or the sentence says it is not them.
+    expect(gate(l, r("Tracxn profile: founder Farah Siddiqui")).reasons).toContain("domain_mismatch");
+    expect(gate(l, r("founder Farah Arif Khan", "https://otherbrand.com")).matchedSignals).not.toContain("owner_named_on_site");
+    expect(gate(l, r("founder Farah Arif Khan", "https://herbalicious.in", "dead")).matchedSignals).not.toContain("owner_named_on_site");
+    expect(gate(l, r("Arif Khan is not the founder of this brand")).matchedSignals).not.toContain("owner_named_on_site");
+    // One-word names never match.
+    expect(gate(lead({ lastName: "Khan", company: "Stacx", domain: "herbalicious.in", email: "k@gmail.com", country: "India" }), r("founder Farah Arif Khan")).matchedSignals).not.toContain("owner_named_on_site");
+  });
   it("local India-only: a Canada ask is cross-border", () => {
     const r = research({ details: { legalForm: "proprietorship", revenueGeography: "india_only" }, company: { ...research().company, usPresence: "no" } } as never);
     const base = { title: "Owner", email: "a@acme.com", country: "India", industry: "Architecture" };

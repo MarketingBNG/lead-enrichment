@@ -133,7 +133,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-11-24.us-proof-identity";
+export const RESEARCH_PROMPT_VERSION = "2026-12-04.website-is-identity";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -162,8 +162,15 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "US presence needs CONCRETE proof on a page you found: a US street address, a US (+1) phone number, a US entity record (LLC/Inc/Corp in a state registry) " +
       "or a US office listed on the company's own site. Serving US clients, a .com domain, USD prices alone or a similarly named US company are NOT proof: use unknown. " +
       "Put the proving URLs in usPresenceSources; with no URL, say unknown.",
-    "company.identityMatch: match when the company you describe is clearly the lead's company (name, email domain or website agree); " +
-      "mismatch when the name, domain and website point to different businesses (e.g. CRM name 'Facebook' but the domain is a small shop, or the site is a for-sale page); unsure otherwise.",
+    "Which business is the lead's: the website and work-email domain the lead gave us (company.domain) are the strongest evidence. " +
+      "The CRM company name is free text the person typed and is often something else: a brand or legal name, a parent or sister company, " +
+      "a job field ('Merchant Navy'), a previous employer, the ad source ('Facebook', 'Instagram'), a city, or a typo. " +
+      "When the lead's own website or work-email domain shows a real operating business, THAT business is the lead's company even if the CRM name differs: " +
+      "company.found is true, describe it fully, and note the different CRM name in signals. Check whether the POC's name appears among its founders, " +
+      "owners or team, including as part of a longer name (POC 'Arif Khan', founder 'Farah Arif Khan': likely family-run): say so in poc.reasoning.",
+    "company.identityMatch: match when the business you describe is at the lead's own website or work-email domain, or its name clearly agrees with the CRM name; " +
+      "mismatch ONLY when the lead's domain itself is not theirs: a for-sale/parked page, a platform or marketplace (facebook.com, indiamart, a link shortener), " +
+      "or a well-known large company the person plainly does not run; unsure otherwise. A CRM name that differs from the website is NOT a mismatch.",
     "poc.decisionMaker: yes = owner, founder, C-level, MD/director or head of finance who can buy finance services; " +
       "likely = senior finance or operations leader; unlikely = junior, individual contributor or unrelated function; unknown = cannot verify.",
     "If poc.nameUnreadable is true the CRM lost the person's name (shown as ?). Identify them only from poc.emailNameHint " +

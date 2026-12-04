@@ -15,7 +15,7 @@ import { normalizeCountry, normalizeDomain } from "./normalize.js";
 import { parseLeadForm, type LeadForm } from "./lead-form.js";
 
 export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
-export type DmBasis = "title" | "research" | "both" | "apollo_title" | "own_domain_email" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
+export type DmBasis = "title" | "research" | "both" | "apollo_title" | "own_domain_email" | "owner_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
 export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
@@ -358,6 +358,28 @@ export function researchOnLeadDomain(r: ResearchData | undefined, companyDomain:
   return host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`);
 }
 
+const OWNER_CONTEXT = /\b(founder|co-?founder|owner|proprietor|promoter|director|ceo|managing|partner|run by|runs|started by|established by)\b/i;
+const NEGATED = /\b(not|no|never|unrelated|different|another|other)\b/i;
+
+/**
+ * The lead's own website is live, research looked at it, and the person's name is named there (or in research's sources) as its
+ * founder / owner / director ("Arif Khan" in "founder Farah Arif Khan"). Then the website and the person agree: that business is the
+ * lead's, whatever Zoho's company name says. Needs a first and last name (2+ words) to avoid one-word coincidences.
+ */
+export function ownerNamedOnOwnSite(lead: Pick<Lead, "firstName" | "lastName">, r: ResearchData | undefined, companyDomain: string | undefined): boolean {
+  if (!r || r.siteCheck?.status !== "live" || !companyDomain) return false;
+  const host = normalizeDomain(r.company.website ?? undefined);
+  if (!host || !(host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`))) return false;
+  const words = [lead.firstName, lead.lastName].filter(Boolean).join(" ").toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+  if (words.length < 2) return false;
+  const name = new RegExp(`\\b${words.join("\\s+")}\\b`, "i");
+  const people = [...(r.decisionMakers ?? []), ...((r as { contacts?: Array<{ name?: string; title?: string | null }> }).contacts ?? [])]
+    .filter((p) => p.name && name.test(p.name) && OWNER_CONTEXT.test(p.title ?? "")).length > 0;
+  if (people) return true;
+  const texts = [r.company.summary ?? "", ...(r.company.signals ?? []), ...(r.sources ?? []).map((s) => s.note)];
+  return texts.some((t) => t.split(/[.;\n]/).some((sentence) => name.test(sentence) && OWNER_CONTEXT.test(sentence) && !NEGATED.test(sentence)));
+}
+
 /** The registry lists an open company whose name is the lead's (Zoho company name, or the name in the lead's own domain). */
 export function registryNamesLead(r: ResearchData | undefined, leadCompany: string | undefined, companyDomain: string | undefined): boolean {
   const reg = r?.verification?.registry;
@@ -399,6 +421,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const partner = a.tier0.referralPartner ?? isReferralPartner(a.lead);
   let combined = combineDm(a.tier0.dm, a.research);
   const roleDoubt = roleDoubtOnly(a.research, a.tier0.dm);
+  // The website the lead gave us and the person agree (named as its founder/owner): the lead's company is that business.
+  const ownerSite = ownerNamedOnOwnSite(a.lead, a.research, a.tier0.companyDomain);
   // Apollo's free search title for this person is an independent second source: it settles "unknown",
   // and a junior Apollo title against a guessed ("likely") web verdict sends the lead to a person.
   const apolloDm = a.research?.apolloPoc?.title ? classifyTitle(a.research.apolloPoc.title, a.cfg.icp.decisionMaker) : "unknown";
@@ -418,10 +442,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     const i = reasons.indexOf("not_decision_maker"); if (i >= 0) reasons.splice(i, 1);
   }
   // Research doubted the role ("unlikely" with a senior or no title): the own-domain shortcut does not settle that, a person does.
-  const ownDomain = combined.dm === "unknown" && !roleDoubt && ownDomainContact(a.lead, a.research, a.tier0.companyDomain);
+  const ownDomain = combined.dm === "unknown" && ((!roleDoubt && ownDomainContact(a.lead, a.research, a.tier0.companyDomain)) || ownerSite);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
-  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? "own_domain_email" : fromApollo || apolloSenior ? "apollo_title"
+  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? (ownerSite ? "owner_on_site" : "own_domain_email") : fromApollo || apolloSenior ? "apollo_title"
     : partner ? "referral_partner" : dm === "decision_maker" ? source
     : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
   if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
@@ -511,11 +535,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const priority = tier;
   const icp = {
     ...base, score, priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(a.research && !a.research.company.found && apolloKnows ? [clayKnows ? "clay_knows_company" : "apollo_knows_company"] : []),
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain && !ownerSite ? ["own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(a.research && !a.research.company.found && apolloKnows ? [clayKnows ? "clay_knows_company" : "apollo_knows_company"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company) ? ["company_mismatch"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(!ownerSite && realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company) ? ["company_mismatch"] : []), ...(ownerSite ? ["owner_named_on_site"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -527,7 +551,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   }
   // Research could not find the company: hold even when the lead gave a domain (a domain alone proves nothing).
   // ...unless Apollo lists that very company (same name) at the website: then it exists, and the "not found" is dropped at once.
-  if (a.research && !a.research.company.found && !individual && !usAsk) { if (!apolloKnows) reasons.push("company_not_found"); }
+  if (a.research && !a.research.company.found && !individual && !usAsk && !ownerSite) { if (!apolloKnows) reasons.push("company_not_found"); }
   const size = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   if (g.maxEmployees > 0 && size !== undefined && size > g.maxEmployees) reasons.push("too_large");
   if (g.holdPublicCompanies && a.research?.company.publiclyListed) reasons.push("public_company");
@@ -555,7 +579,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // A dead (not parked) site does not matter when the registry lists the lead's company as open: the facts come from the registry.
   if (siteDown && !usAsk && !(site === "dead" && registryNamesLead(a.research, a.lead.company, a.tier0.companyDomain))) reasons.push("website_not_live");
   // Research described a different business than the lead's: a person checks before anyone relies on it.
-  const mismatch = realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company);
+  const mismatch = !ownerSite && realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company);
   if (mismatch && !usAsk && !individual) reasons.push("company_mismatch");
   // Registry says the company is closed (India: "Strike Off"; US: dissolved/inactive): nobody to sell to.
   const reg = a.research?.verification?.registry;
@@ -573,10 +597,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // A generic name is fine when research found the company at the lead's own domain and a second source backs it.
   const emailDomain = a.lead.email && !isFreeMail(a.lead.email, g.freeMailDomains) ? normalizeDomain(a.lead.email.split("@")[1]) : undefined;
   if (a.tier0.companyDomain && a.lead.company?.trim() && isJunkCompany(a.lead)) {
-    if (!researchConfirmsLeadCompany(a.research, undefined, a.tier0.companyDomain)) reasons.push("generic_company", "needs_review");
+    if (!ownerSite && !researchConfirmsLeadCompany(a.research, undefined, a.tier0.companyDomain)) reasons.push("generic_company", "needs_review");
   }
   // Brand vs legal name (or a junk Zoho name) is fine when research found the company on a live site that matches.
-  else if (a.tier0.companyDomain && a.lead.domain && domainMismatch(a.lead.company, a.tier0.companyDomain)
+  else if (a.tier0.companyDomain && a.lead.domain && !ownerSite && domainMismatch(a.lead.company, a.tier0.companyDomain)
     && !(a.research?.company.found === true && a.research.siteCheck?.status === "live" && !realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company))
     // Research found the company at the lead's own domain and the registry lists it: the Zoho name is just wrong.
     && !(researchOnLeadDomain(a.research, a.tier0.companyDomain) && a.research?.verification?.registry?.found === "yes")
@@ -588,7 +612,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && !reasons.some((r) => r !== "dm_unknown")) reasons.push("dm_unknown", "needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   // Incorporation track spends no credits automatically, so low confidence does not need a person first.
-  if (!reasons.length && g.reviewLowConfidence && !usAsk && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
+  // (Not when the person is named as the owner on the website they gave us: research was only unsure about the Zoho name.)
+  if (!reasons.length && g.reviewLowConfidence && !usAsk && !ownerSite && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];
   return {
     outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source, dmBasis,
