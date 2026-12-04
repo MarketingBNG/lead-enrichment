@@ -728,7 +728,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             </Button>
           </WithTip>
         )}
-        <Button size="sm" variant="outline" asChild><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
+        <Button size="sm" variant="outline" className="h-11 sm:h-8" asChild><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
       </PageHeader>
       <div className="mb-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={d.refresh} /></div>
       {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
