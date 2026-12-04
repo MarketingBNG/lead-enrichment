@@ -365,7 +365,7 @@ export function toastEnqueue(r: EnqueueResult) {
 }
 
 /** Research first; Enrich only for passed leads; "Enrich anyway" overrides a hold (audited). */
-export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = false }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void; compact?: boolean; canEnrich?: boolean }) {
+export function LeadActions({ lead, usage, onDone, compact = true, canOverride = false }: { lead: LeadRow; usage?: EnrichmentUsage; onDone: () => void; compact?: boolean; /** Manager or admin: may enrich a held lead and research a skipped one. */ canOverride?: boolean }) {
   const [busy, setBusy] = useState<"research" | "enrich" | null>(null);
   const [msg, setMsg] = useState<string>();
   const gateOn = usage?.gate?.enabled ?? false;
@@ -402,16 +402,17 @@ export function LeadActions({ lead, usage, onDone, compact = true, canEnrich = f
     </WithTip>
   );
   let buttons: React.ReactNode;
-  // Enrich spends Apollo/Clay credits: managers and admins only. Salespeople can still research.
-  if (!canEnrich) buttons = gateOn ? researchBtn : null;
-  else if (!gateOn) buttons = enrichBtn("Enrich", false);
+  // Everyone can enrich a lead that passed research (their own leads, inside the daily limits). A held lead: managers and
+  // admins can enrich anyway; a salesperson can research it again.
+  if (!gateOn) buttons = enrichBtn("Enrich", false);
   else if (!r || r.status === "none" || r.status === "requested") buttons = researchBtn;
   else if (r.gate === "pass") buttons = enrichBtn("Enrich", false);
+  else if (!canOverride) buttons = researchBtn;
   else buttons = <>{enrichBtn("Enrich anyway", true)}{!compact && researchBtn}</>;
   // Say why Enrich is greyed out (a tooltip alone never shows on touch screens).
-  const showsEnrich = canEnrich && (!gateOn || (!!r && (r.gate === "pass" || r.gate === "hold")));
+  const showsEnrich = !gateOn || (!!r && (r.gate === "pass" || (r.gate === "hold" && canOverride)));
   const whyOff = !compact && showsEnrich ? (capped ? "Daily on-demand limit reached." : off ? "No enrichment provider is set up." : enriching ? "Enrichment is already running." : null) : null;
-  const anyway = canEnrich && excluded && (
+  const anyway = canOverride && excluded && (
     <WithTip tip="This lead's status is normally skipped. Runs research now (and enrichment if it passes). Logged with your name.">
       <Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => run("research", true)}>
         {spin("research") ? <Loader2 className="animate-spin" /> : <Telescope />}Research anyway
@@ -673,7 +674,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
         <div className="mt-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
         <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <div className="mt-4 flex flex-wrap items-start gap-2">
-          <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
+          <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canOverride={canManage} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="start">

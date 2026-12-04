@@ -869,7 +869,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const force = req.body?.force === true;
     const includeExcluded = force && req.body?.includeExcluded === true;
     const override = req.body?.override === true;
-    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Enrich is for managers and admins only" });
+    // Salespeople enrich their own leads (loadOwnedRecord), inside the daily limits (per person and overall). Going past the
+    // research verdict, the refresh window or the skipped statuses stays with managers and admins.
+    if ((force || override || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Force and enrich anyway are for managers and admins only" });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     let gate: { outcome: string; reasons: string[] } | undefined;
     if (deps.config.enrichment.gate.enabled) {

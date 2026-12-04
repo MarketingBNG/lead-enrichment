@@ -40,11 +40,40 @@ describe("lead routes RBAC", () => {
     expect(all.items.map((l: { id: string }) => l.id).sort()).toEqual(["R1", "R2"]);
   });
 
-  it("enrich: managers and admins only; queued, then skipped_recent", async () => {
+  it("a salesperson enrichs an own lead; force, enrich anyway and other people's leads stay refused", async () => {
     const t = setup();
     const salesRep = await t.login("rep_1");
-    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: salesRep, payload: {} })).statusCode).toBe(403);
-    expect((await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: salesRep, payload: { override: true } })).statusCode).toBe(403);
+    const post = (id: string, payload: object) => t.app.inject({ method: "POST", url: `/api/leads/${id}/enrich`, cookies: salesRep, payload });
+    expect((await post("R1", { override: true })).statusCode).toBe(403);
+    expect((await post("R1", { force: true })).statusCode).toBe(403);
+    expect((await post("R1", { includeExcluded: true })).statusCode).toBe(403);
+    expect((await post("R2", {})).statusCode).toBe(403); // R2 belongs to rep_2
+    const before = t.apollo.calls.length + t.clay.calls.length;
+    const ok = await post("R1", {});
+    expect(ok.statusCode).toBe(202);
+    expect(ok.json().status).toBe("queued");
+    await t.drain();
+    expect(t.apollo.calls.length + t.clay.calls.length).toBeGreaterThan(before);
+    expect((await post("R1", {})).json().status).toBe("skipped_recent");
+    const row = (await t.deps.stores.enrichment.forLead("R1", 5))[0]!;
+    expect(row).toMatchObject({ reason: "on_demand", requestedBy: "rep_1" });
+  });
+
+  it("the per-person daily limit stops a salesperson (429 user_capped)", async () => {
+    const t = setupEnrichment({ config: { enrichment: { onDemandPerUserDailyCap: 1, onDemandDailyCap: 50 } } as never });
+    t.crm.addLead({ id: "A1", lastName: "One", company: "Acme", email: "a1@acme.com", ownerId: "rep_1" });
+    t.crm.addLead({ id: "A2", lastName: "Two", company: "Beta", email: "a2@beta.com", ownerId: "rep_1" });
+    const app = buildServer(t.deps, { dispatcher: t.dispatcher, services: {} as HttpServices });
+    const login = await app.inject({ method: "POST", url: "/auth/dev-login", payload: { userId: "rep_1" } });
+    const cookies = { [SESSION_COOKIE]: login.cookies.find((c) => c.name === SESSION_COOKIE)!.value };
+    expect((await app.inject({ method: "POST", url: "/api/leads/A1/enrich", cookies, payload: {} })).statusCode).toBe(202);
+    const second = await app.inject({ method: "POST", url: "/api/leads/A2/enrich", cookies, payload: {} });
+    expect(second.statusCode).toBe(429);
+    expect(second.json().status).toBe("user_capped");
+  });
+
+  it("enrich by a manager: queued, then skipped_recent", async () => {
+    const t = setup();
     const rep = await t.login("mgr_1");
     const r1 = await t.app.inject({ method: "POST", url: "/api/leads/R1/enrich", cookies: rep, payload: {} });
     expect(r1.statusCode).toBe(202);
