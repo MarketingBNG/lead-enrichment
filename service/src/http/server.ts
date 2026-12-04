@@ -9,6 +9,8 @@ import { registerAuth, registerMe } from "./auth.js";
 import { captureErrorCode, logApiCall, requireAuthOrApiKey } from "./api-key-auth.js";
 import { registerApiKeys } from "./routes/api-keys.js";
 import { registerHealthAndMetrics } from "./metrics.js";
+import { registerActivity } from "./routes/activity.js";
+import { activityHook, webhookActivityHook } from "../services/activity.js";
 import { registerAdmin } from "./routes/admin.js";
 import { registerBriefs } from "./routes/briefs.js";
 import { registerLeads } from "./routes/leads.js";
@@ -25,6 +27,9 @@ import type { HttpServices, RouteCtx } from "./types.js";
 import { registerWebhooks } from "./webhooks.js";
 
 export const BODY_LIMIT_BYTES = 1_048_576;
+
+/** Every route registered under /api as "METHOD /api/pattern" (filled as servers are built; a test checks each write has an activity label). */
+export const API_ROUTES = new Set<string>();
 
 export interface BuildServerOptions {
   dispatcher: Dispatcher;
@@ -63,6 +68,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
 
   app.decorateRequest("user", null);
   app.decorateRequest("apiKey", null);
+  app.decorateRequest("activity", null);
   app.register(cookie);
 
   app.setErrorHandler((err: FastifyError, req, reply) => {
@@ -85,10 +91,17 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
 
   registerHealthAndMetrics(app, deps, startedAt);
   registerAuth(app, deps);
-  app.register(async (hooks) => { registerWebhooks(hooks, deps); registerDialerWebhook(hooks, deps); }, { prefix: "/webhooks" });
+  app.register(async (hooks) => {
+    hooks.addHook("onResponse", webhookActivityHook(deps)); // one activity row per webhook call (no body, no query string)
+    registerWebhooks(hooks, deps);
+    registerDialerWebhook(hooks, deps);
+  }, { prefix: "/webhooks" });
   app.register(async (api) => {
     // The console's signed headers, or an API key from another app (see api-key-auth.ts).
     api.addHook("preHandler", requireAuthOrApiKey(deps));
+    // Activity log: every write by a person or API key, and "Opened Sales OS" (see services/activity.ts).
+    api.addHook("onResponse", activityHook(deps));
+    api.addHook("onRoute", (r) => { for (const m of Array.isArray(r.method) ? r.method : [r.method]) API_ROUTES.add(`${m} ${r.url}`); });
     registerMe(api, deps);
     registerReviews(api, ctx);
     registerOutreach(api, ctx);
@@ -105,6 +118,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerApiKeys(api, ctx);
     registerAllocation(api, ctx);
     registerSalesReport(api, ctx);
+    registerActivity(api, ctx);
   }, { prefix: "/api" });
 
   // The console UI is served by Next.js (console/); the service only answers API, auth, webhooks and probes.

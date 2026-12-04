@@ -2,7 +2,8 @@ import { BeforeYouCall } from "./BeforeYouCall";
 import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
+import { activityText, actorLabel, DetailsLine, failReason, FailedBadge, fmtIst } from "./Activity";
 import { href, useRoute } from "../router";
 import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
@@ -87,6 +88,43 @@ function StatusHistoryCard({ id, version }: { id: string; version?: string }) {
           </ol>
         )}
         {h.data?.zohoError && rows.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Zoho's history could not be read just now; these are the changes Sales OS saw.</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Everything done on this lead (people, API keys, Sales OS, webhooks) plus Zoho status changes. Managers and ops admins only; hidden on 403. */
+function ActivityCard({ id }: { id: string }) {
+  const a = useAsync(() => api.activity.forLead(id, 100), [id]);
+  const [all, setAll] = useState(false);
+  if (a.error instanceof ApiError && a.error.status === 403) return null;
+  const items = a.data?.items ?? [];
+  const shown = all ? items : items.slice(0, 30);
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Activity</CardTitle>
+        <CardDescription>Everything done on this lead, newest first.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {a.loading && !a.data ? <Loading label="Loading activity" /> : a.error ? <ErrorBox error={a.error} onRetry={a.reload} /> : items.length === 0 ? (
+          <Empty>No activity recorded yet.</Empty>
+        ) : (
+          <>
+            <ol className="space-y-2 text-sm">
+              {shown.map((r) => (
+                <li key={r.id}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <span className="min-w-0 break-words [overflow-wrap:anywhere]"><span className="font-medium">{actorLabel(r)}:</span> {activityText(r)}{!r.ok && <> <FailedBadge i={r} />{failReason(r) && <span className="text-destructive"> · {failReason(r)}</span>}</>}</span>
+                    <span className="text-xs text-muted-foreground">{fmtIst(r.at)}</span>
+                  </div>
+                  <DetailsLine details={r.details} />
+                </li>
+              ))}
+            </ol>
+            {items.length > 30 && <Button variant="ghost" size="sm" className="mt-2" onClick={() => setAll((v) => !v)}>{all ? "Show latest 30" : items.length >= 100 ? "Show latest 100" : `Show all (${items.length})`}</Button>}
+          </>
+        )}
       </CardContent>
     </Card>
   );
@@ -735,6 +773,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               </CardContent>
             </Card>
             <StatusHistoryCard id={id} version={`${lead.rawStatus ?? ""}|${lead.statusWaiting?.at ?? ""}`} />
+            {!isRep && <ActivityCard id={id} />}
             {gateOn ? <GateCard gate={gate} minPreScore={usage.data?.gate?.minPreScore} /> : (
               <Card><CardHeader><CardTitle>Research gate</CardTitle><CardDescription>Off: every enrichment request goes straight to the providers.</CardDescription></CardHeader></Card>
             )}

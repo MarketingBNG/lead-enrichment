@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { signOut } from "next-auth/react";
-import { BarChart3, CalendarCheck, ChevronDown, ClipboardCheck, GitBranch, Inbox, LogOut, Menu, Monitor, Moon, Server, Sun } from "lucide-react";
+import { BarChart3, CalendarCheck, ChevronDown, ClipboardCheck, GitBranch, History, Inbox, LogOut, Menu, Monitor, Moon, Server, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
@@ -19,6 +19,7 @@ import { AdminPage } from "./views/Admin";
 import { LeadsPage } from "./views/Leads";
 import { LeadDetailPage } from "./views/LeadDetail";
 import { AllocationPage } from "./views/Allocation";
+import { ActivityPage } from "./views/Activity";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle, DialogTrigger, SheetContent } from "@/components/ui/dialog";
@@ -63,6 +64,7 @@ const MAIN_NAV: NavItem[] = [
 ];
 const MANAGE_NAV: NavItem[] = [
   { path: "/allocation", label: "Allocation", roles: ["manager", "ops_admin"], icon: GitBranch },
+  { path: "/activity", label: "Activity", roles: ["manager", "ops_admin"], icon: History },
   { path: "/admin", label: "Admin", roles: ["ops_admin"], icon: Server },
 ];
 
@@ -152,6 +154,8 @@ export function App() {
     case "queue": page = <QueuePage />; break;
     case "allocation":
       page = allowed(["manager", "ops_admin"]) ? <AllocationPage /> : <Forbidden />; break;
+    case "activity":
+      page = allowed(["manager", "ops_admin"]) ? <ActivityPage /> : <Forbidden />; break;
     case "team-report":
       page = allowed(["manager", "ops_admin"]) ? <TeamReportPage me={me} /> : <Forbidden />; break;
     case "held":
@@ -169,6 +173,7 @@ export function App() {
   const manageActive = manageItems.some((n) => `/${activeSection}` === n.path);
 
   const logout = async () => {
+    void api.activity.signOut(); // logs "Signed out"; in the background, 800 ms at most, never waited for
     try { await api.logout(); } catch { /* ignore: clears the dev cookie only */ }
     try { await signOut({ callbackUrl: "/login" }); } catch (e) { toastError(e, "Sign-out failed"); }
   };

@@ -16,6 +16,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireRole } from "../auth.js";
+import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
 import { capToday, isOpen, openCounts, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
@@ -87,12 +88,19 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const cur = await loadConfig(deps);
     // A page opened before the rules were upgraded to a newer plan would put the old rows back: refuse, the manager reloads first.
     if ((req.body?.planVersion ?? 0) < (cur.planVersion ?? 0)) {
+      req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
     const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false };
     const problem = configProblem(next);
-    if (problem) throw new HttpError(400, "invalid_config", { message: problem });
+    if (problem) {
+      req.activity = { details: { refused: "invalid_config" } };
+      throw new HttpError(400, "invalid_config", { message: problem });
+    }
     await saveConfig(deps, next);
+    // Activity log: what this save changed, written only now that it is saved.
+    const changed = allocationConfigChanges(cur, next);
+    req.activity = changed.length ? { details: { changed } } : { label: "Saved allocation rules (no change)", details: { changed: [] } };
     return next;
   });
 
@@ -104,8 +112,10 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     if (!STATUSES.includes(req.body?.status)) throw new HttpError(400, "invalid_status");
     const r = cfg.reps.find((x) => x.key === req.params.key);
     if (!r) throw new HttpError(404, "unknown_rep");
+    const was = r.status;
     r.status = req.body.status;
     await saveConfig(deps, cfg);
+    req.activity = { details: { status: r.status, was } };
     return r;
   });
 
@@ -176,7 +186,14 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt).catch(fail);
   });
 
-  api.post<{ Params: { id: string } }>("/allocation/lead/:id/zoho-owner", mgr, async (req) => syncZohoOwner(deps, req.params.id, by(req)).catch(fail));
+  api.post<{ Params: { id: string } }>("/allocation/lead/:id/zoho-owner", mgr, async (req) => {
+    const a = await syncZohoOwner(deps, req.params.id, by(req)).catch(fail);
+    // Activity log: with Zoho read-only the owner is saved in Sales OS only.
+    const name = (await loadConfig(deps)).reps.find((r) => r.key === a.rep)?.name ?? a.rep ?? null;
+    const reached = deps.crm.readOnly !== true;
+    req.activity = { details: { owner: name, zoho: reached ? "written to Zoho" : "saved in Sales OS only (Zoho is read-only)" } };
+    return a;
+  });
 
   api.get<{ Querystring: { days?: string } }>("/allocation/report", mgr, async (req) => {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days ?? "30", 10) || 30));

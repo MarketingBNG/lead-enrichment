@@ -9,7 +9,7 @@ import { withInferredCompany } from "./identity.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
-import { decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
+import { tierOfPriority, decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
 import { leadContactOnSite, readCompanySiteWithContacts } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { RAW_SEP } from "./orchestrator.js";
@@ -23,7 +23,15 @@ import { factCheck, sumUsage } from "./factcheck.js";
 import { buildPreCallBrief } from "../services/brief.js";
 import { AllKeysExhaustedError } from "../adapters/llm/failover.js";
 import { isTruncated } from "../adapters/llm/truncated.js";
+import { logActivity } from "../services/activity.js";
 import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
+
+/** One Activity log row for a research outcome (what the app does by itself). Not awaited; logging never changes research. */
+function logResearch(deps: Parameters<Handler>[0], rec: { zohoLeadId: string }, name: string | null | undefined, action: "research.done" | "research.held" | "research.failed", label: string, details: Record<string, unknown>): void {
+  void logActivity(deps, { actorType: "system", actorId: "research", actorName: "Sales OS", action, label, recordType: "lead", recordId: rec.zohoLeadId, recordName: name || null, details });
+}
+const leadNameOf = (l: { firstName?: string; lastName?: string; company?: string } | null | undefined) => [l?.firstName, l?.lastName].filter(Boolean).join(" ").trim() || l?.company || null;
+const shortWhy = (s: string) => s.split(RAW_SEP)[0]!.replace(/\s+/g, " ").trim().slice(0, 120);
 
 export const handle: Handler = async (deps, event) => {
   const id = String(event.data.researchId ?? "");
@@ -31,13 +39,16 @@ export const handle: Handler = async (deps, event) => {
   if (!rec) { deps.log.warn({ researchId: id }, "research.requested: unknown request; ignoring"); return; }
   if (rec.status !== "requested") return;
   if (rec.dispatchedAt) {
-    await deps.stores.research.complete(rec.id, { status: "failed", error: "redelivered after the LLM was called; outcome unknown. Research again on demand." });
+    if (await deps.stores.research.complete(rec.id, { status: "failed", error: "redelivered after the LLM was called; outcome unknown. Research again on demand." })) {
+      logResearch(deps, rec, null, "research.failed", "Research failed: redelivered after the AI was called, outcome unknown", { reason: rec.reason });
+    }
     return;
   }
   const rawLead = await deps.crm.getLead(rec.zohoLeadId);
   const lead = rawLead ? await withInferredCompany(deps, rawLead) : rawLead;
   if (!lead) {
     if (await deps.stores.research.complete(rec.id, { status: "failed", error: "lead not found in Zoho" })) {
+      logResearch(deps, rec, null, "research.failed", "Research failed: lead not found in Zoho", { reason: rec.reason });
       if (!rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
     }
     return;
@@ -57,7 +68,9 @@ export const handle: Handler = async (deps, event) => {
     // Research done outside the app (same prompt, run on a Claude subscription): validate it like an LLM answer, no API call.
     const parsed = ResearchLlmOutput.safeParse(imported);
     if (!parsed.success) {
-      await deps.stores.research.complete(rec.id, { status: "failed", error: `imported research invalid: ${parsed.error.message.slice(0, 400)}` });
+      if (await deps.stores.research.complete(rec.id, { status: "failed", error: `imported research invalid: ${parsed.error.message.slice(0, 400)}` })) {
+        logResearch(deps, rec, leadNameOf(lead), "research.failed", "Research failed: imported research was not valid", { reason: rec.reason, imported: true });
+      }
       return;
     }
     llmOut = parsed.data;
@@ -87,6 +100,7 @@ export const handle: Handler = async (deps, event) => {
     const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? `${RAW_SEP}${raw}` : "");
     const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
     // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
+    if (completed) logResearch(deps, rec, leadNameOf(lead), "research.failed", `Research failed: ${shortWhy(String((err as Error)?.message ?? err))}`, { reason: rec.reason, held: gate.reasons });
     if (completed && err instanceof AllKeysExhaustedError && !usage) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
@@ -185,6 +199,11 @@ async function finish(
     ...(importedModel ? { model: importedModel } : {}),
   });
   if (!done) return;
+  const tier = tierOfPriority(gate.priority ?? null);
+  const why = gate.reasons.map((x) => x.replace(/^gate:/, "").replace(/_/g, " ")).join(", ");
+  logResearch(deps, rec, leadNameOf(lead), gate.outcome === "pass" ? "research.done" : "research.held",
+    gate.outcome === "pass" ? `Researched lead: passed${tier ? `, tier ${tier}` : ""}${approvalHeldOver ? " (earlier approval kept)" : ""}` : `Research held: ${why || "needs a look"}`,
+    { verdict: gate.outcome, ...(tier ? { tier } : {}), ...(gate.preScore !== null && gate.preScore !== undefined ? { score: gate.preScore } : {}), ...(gate.reasons.length ? { reasons: gate.reasons } : {}), reason: rec.reason, ...((usage?.model ?? importedModel) ? { model: usage?.model ?? importedModel } : {}) });
   // The brief uses research context. Clear the old one now; rebuild below only where no enrichment follows (enrichment clears it again when it finishes).
   await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, "");
   const rebuildBrief = (): void => {

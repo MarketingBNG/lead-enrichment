@@ -309,3 +309,31 @@ model api_request_log {
   @@index([key_id, seq(sort: Desc)], map: "api_request_log_key_idx")
   @@index([at], map: "api_request_log_at_idx")
 }
+
+/// Activity log: every change a person or API key makes, every automatic action, every webhook call, session starts and sign-outs.
+/// No page views, no response bodies, no query strings. Kept 400 days. (The record index is partial: WHERE record_id IS NOT NULL.)
+model activity_log {
+  seq         BigInt   @id @default(autoincrement())
+  id          String   @unique(map: "activity_log_id_key")
+  at          DateTime @db.Timestamptz(6)
+  actor_type  String
+  actor_id    String
+  actor_name  String?
+  role        String?
+  action      String
+  label       String
+  record_type String?
+  record_id   String?
+  record_name String?
+  method      String?
+  route       String?
+  status      Int?
+  ok          Boolean  @default(true)
+  ms          Int?
+  details     Json?
+
+  @@index([at(sort: Desc)], map: "activity_log_at_idx")
+  @@index([actor_id, seq(sort: Desc)], map: "activity_log_actor_idx")
+  @@index([record_id, seq(sort: Desc)], map: "activity_log_record_idx")
+  @@index([action, seq(sort: Desc)], map: "activity_log_action_idx")
+}

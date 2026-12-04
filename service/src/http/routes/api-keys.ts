@@ -80,6 +80,7 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
     const row = await store().create({ name, prefix, hash, role: role as AppRole, actsAsEmail, canSpend: b.canSpend === true, ratePerMin, createdBy: by, expiresAt });
     await audit(row, "api_key_created", by, { role: { after: row.role }, canSpend: { after: row.canSpend }, ...(actsAsEmail ? { actsAsEmail: { after: actsAsEmail } } : {}) }, `API key "${name}" created by ${by}`);
     deps.log.info({ event: "api_key_created", keyId: row.id, prefix, by }, "API key created");
+    req.activity = { label: `Created API key ${name}`, recordType: "api_key", recordId: row.id, recordName: name };
     // The only time the key is returned: it is not stored and cannot be shown again.
     return reply.code(201).send({ ...row, key });
   });
@@ -87,11 +88,15 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Params: { id: string } }>("/admin/api-keys/:id/revoke", admin, async (req) => {
     const before = await store().get(req.params.id);
     if (!before) throw new HttpError(404, "not_found");
-    if (before.revokedAt) return before;
+    if (before.revokedAt) {
+      req.activity = { label: `Revoke API key ${before.name}: it was already revoked`, recordType: "api_key", recordId: before.id, recordName: before.name };
+      return before;
+    }
     const row = (await store().revoke(req.params.id))!;
     const by = user(req).id;
     await audit(row, "api_key_revoked", by, { revokedAt: { before: null, after: row.revokedAt } }, `API key "${row.name}" revoked by ${by}`);
     deps.log.info({ event: "api_key_revoked", keyId: row.id, by }, "API key revoked");
+    req.activity = { label: `Revoked API key ${row.name}`, recordType: "api_key", recordId: row.id, recordName: row.name };
     return row;
   });
 

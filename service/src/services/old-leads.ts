@@ -16,6 +16,10 @@ import { parseLeadForm } from "../core/lead-form.js";
 import { decide, rulesOf, sinceMs, type OldLeadFacts, type OldLeadRules, type OldMove, type OldRule } from "../core/old-leads.js";
 import { effective, followOwnerMove, loadAll, loadConfig, pickable } from "./allocation.js";
 import { repForOwner } from "./sales-report.js";
+import { logActivity } from "./activity.js";
+
+/** The rule in plain words, for the Activity log. */
+const RULE_WORDS: Record<OldRule, string> = { untouched: "Untouched 24h", dead: "Dead", lost: "Lead Lost", followup: "Follow-up 90 days" };
 
 export const OLD_STATE_KEY = "oldleads:state";
 const LEASE_KEY = "oldleads:lease";
@@ -256,6 +260,13 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
           await followOwnerMove(deps, l.id, toRep, `Old lead: ${d.rule}`).catch(() => undefined);
           movedTo.set(toRep, (movedTo.get(toRep) ?? 0) + 1);
           moved++;
+          // Not awaited: logging never slows or fails a move.
+          void logActivity(deps, {
+            actorType: "system", actorId: "old-lead-moves", actorName: "Sales OS", action: "oldleads.move",
+            label: `Moved old lead to ${cfg.reps.find((r) => r.key === toRep)?.name ?? toRep} (${RULE_WORDS[d.rule]})`,
+            recordType: "lead", recordId: l.id, recordName: leadName ?? null,
+            details: { rule: d.rule, round: d.round, from: f.ownerRep ?? l.ownerId ?? null, to: toRep, ...(rowId ? { row: rowId } : {}) },
+          });
         } catch (err) {
           deps.log.warn({ lead: l.id, err: err instanceof Error ? err.message : String(err) }, "old leads: one lead not moved; the others go on");
         }

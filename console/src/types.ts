@@ -429,3 +429,16 @@ export interface EnrichmentUsage {
 export type BulkOutcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
 /** POST /leads/bulk: how many leads ended in each state. */
 export interface BulkResult { action: "research" | "enrich"; total: number; counts: Record<BulkOutcome, number>; results: Array<{ id: string; status: BulkOutcome }> }
+
+export type ActivityActorType = "user" | "api_key" | "system" | "webhook";
+/** One row of the Activity log (GET /api/activity). */
+export interface ActivityItem {
+  id: string; at: string;
+  actorType: ActivityActorType; actorId: string; actorName: string | null; role: string | null;
+  action: string; label: string;
+  recordType: string | null; recordId: string | null; recordName: string | null;
+  method: string | null; route: string | null; status: number | null; ok: boolean; ms: number | null;
+  details: Record<string, unknown> | null;
+}
+/** Who appears in the Activity log (GET /api/activity/people). */
+export interface ActivityPerson { actorType: ActivityActorType; actorId: string; actorName: string | null; count: number }

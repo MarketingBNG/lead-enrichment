@@ -400,6 +400,63 @@ export interface Stores {
   leadMirror?: LeadMirrorStore;
   /** Lead status changes the lead mirror saw in Zoho (optional so custom Stores stay valid). */
   statusLog?: StatusLogStore;
+  /** Activity log: every change, automatic action and webhook call (optional so custom Stores stay valid). */
+  activity?: ActivityStore;
+}
+
+// ---------------------------------------------------------------- activity log
+export type ActorType = "user" | "api_key" | "system" | "webhook";
+/** One logged activity (the JSON of /api/activity items). */
+export interface ActivityEntry {
+  id: string;
+  at: string;
+  actorType: ActorType;
+  actorId: string;
+  actorName: string | null;
+  role: string | null;
+  /** Stable key, e.g. "lead.status". */
+  action: string;
+  /** Plain words shown in the app. */
+  label: string;
+  recordType: string | null;
+  recordId: string | null;
+  recordName: string | null;
+  method: string | null;
+  route: string | null;
+  status: number | null;
+  ok: boolean;
+  ms: number | null;
+  details: Record<string, unknown> | null;
+}
+export interface ActivityQuery {
+  /** ISO times, both inclusive. */
+  from?: string;
+  to?: string;
+  actor?: string;
+  type?: ActorType;
+  /** Prefix match on the action key. */
+  action?: string;
+  /** Record id (a lead id). */
+  lead?: string;
+  /** Case-insensitive text in label, record name, actor name or actor id. */
+  q?: string;
+  /** Only rows with ok = false. */
+  failed?: boolean;
+  /** Cursor from a previous page (`next`). */
+  before?: string;
+  /** 1 to 200, default 50. */
+  limit?: number;
+}
+export interface ActivityStore {
+  append(entries: ActivityEntry[]): Promise<void>;
+  /** Newest first; `next` is the cursor for the following page (null at the end). */
+  list(q: ActivityQuery): Promise<{ items: ActivityEntry[]; next: string | null }>;
+  /** Who appears in the log since `sinceIso`, most active first. */
+  people(sinceIso: string): Promise<{ actorType: ActorType; actorId: string; actorName: string | null; count: number }[]>;
+  /** Time of the actor's newest row (of this action, when given); null = none. */
+  lastAt(actorId: string, action?: string): Promise<string | null>;
+  /** Deletes rows older than `beforeIso`; returns how many. */
+  prune(beforeIso: string): Promise<number>;
 }
 
 // ---------------------------------------------------------------- lead status changes (seen in Zoho by the lead mirror)

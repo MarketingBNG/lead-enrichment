@@ -12,6 +12,7 @@ export function registerOutreach(api: FastifyInstance, ctx: RouteCtx): void {
     if (!item) throw new HttpError(404, "not_found");
     assertReviewAccess(req, item);
     if (item.kind !== "outreach_draft") throw new HttpError(400, "not an outreach draft");
+    req.activity = { recordType: item.record.type, recordId: item.record.id, details: { reviewId: item.id, channel } }; // activity log: shows on the lead
     const u = user(req);
     const result = await (await ctx.services()).markManualSent(deps, item.id, { channel, by: ownerKey(u), role: u.role });
     return { ok: true, result: result ?? null };
@@ -24,6 +25,7 @@ export function registerOutreach(api: FastifyInstance, ctx: RouteCtx): void {
     if (note !== undefined && typeof note !== "string") throw new HttpError(400, "note must be a string");
     const ref = { type, id: req.params.id };
     await loadOwnedRecord(deps, req, ref);
+    req.activity = { details: { channel, ...(note ? { note } : {}) } };
     const u = user(req);
     const result = await (await ctx.services()).markReplied(deps, ref, { channel, by: ownerKey(u), role: u.role, ...(note ? { note } : {}) });
     return { ok: true, result: result ?? null };

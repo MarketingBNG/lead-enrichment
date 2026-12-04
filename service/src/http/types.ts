@@ -15,6 +15,8 @@ declare module "fastify" {
   interface FastifyRequest {
     user: SessionUser | null;
     rawBody?: string;
+    /** Set by a route to say more for the activity log (see services/activity.ts); null = log the route's usual line with the request body. */
+    activity: import("../services/activity.js").RequestActivity | null;
   }
 }
 

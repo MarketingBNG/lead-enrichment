@@ -278,6 +278,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Admins only: research past the daily on-demand limit (e.g. re-running leads that failed while the API had no credit).
     const overrideCap = req.body?.overrideCap === true;
     if (overrideCap && user(req).role !== "ops_admin") throw new HttpError(403, "forbidden", { message: "Only admins can go past the daily limit" });
+    const actDetails = { action, count: ids.length, ...(overrideCap ? { overrideCap: true } : {}) };
+    req.activity = { details: actDetails, recordIds: ids }; // activity log: one row per lead
     type Outcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
     const one = async (id: string): Promise<Outcome> => {
       const lead = await deps.crm.getLead(id);
@@ -307,6 +309,18 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }));
     const counts: Record<Outcome, number> = { queued: 0, done: 0, already_done: 0, capped: 0, skipped: 0, not_found: 0, failed: 0 };
     for (const r of results) counts[r.status]++;
+    // Activity log: each lead's row says what happened to that lead.
+    const R = action === "research";
+    const words: Record<Outcome, { label: string; ok: boolean }> = {
+      queued: { label: R ? "Queued research on a lead" : "Queued enrichment of a lead", ok: true },
+      done: { label: R ? "Researched a lead" : "Enriched a lead", ok: true },
+      already_done: { label: R ? "Research already done recently" : "Enrichment already done recently", ok: true },
+      capped: { label: R ? "Research not started: daily limit reached" : "Enrichment not started: daily limit reached", ok: false },
+      not_found: { label: R ? "Research not started: lead not found" : "Enrichment not started: lead not found", ok: false },
+      skipped: { label: R ? "Research skipped" : "Enrichment skipped", ok: false },
+      failed: { label: R ? "Research failed" : "Enrichment failed", ok: false },
+    };
+    req.activity = { details: actDetails, records: results.map((r) => ({ id: r.id, ...words[r.status], outcome: r.status })) };
     return { action, total: ids.length, counts, results };
   });
 

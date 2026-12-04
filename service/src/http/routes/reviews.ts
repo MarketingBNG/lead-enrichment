@@ -96,6 +96,8 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     if (b.note !== undefined && typeof b.note !== "string") throw new HttpError(400, "note must be a string");
     const svc = await ctx.services();
     const u = user(req);
+    // Activity log: the row belongs to the review's record (the lead), and keeps the review id.
+    req.activity = { recordType: item.record.type, recordId: item.record.id, details: { reviewId: item.id, kind: item.kind, ...(typeof b.note === "string" ? { note: b.note } : {}), ...(b.edits ? { edits: b.edits } : {}) } };
     const out = await svc.applyReviewDecision(deps, item.id, {
       status: "approved", by: ownerKey(u), role: u.role,
       ...(typeof b.note === "string" ? { note: b.note } : {}),
@@ -112,6 +114,7 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     if (note !== undefined && typeof note !== "string") throw new HttpError(400, "note must be a string");
     const svc = await ctx.services();
     const u = user(req);
+    req.activity = { recordType: item.record.type, recordId: item.record.id, details: { reviewId: item.id, kind: item.kind, ...(note ? { note } : {}) } };
     const out = await svc.applyReviewDecision(deps, item.id, { status: "rejected", by: ownerKey(u), role: u.role, ...(note ? { note } : {}) });
     return { item: redactTranscript(deps, u.role, out.item) };
   });

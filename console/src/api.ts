@@ -1,6 +1,6 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
-  AdminUser, ApiKey, ApiLogRow, NewApiKeyInput, Role,
+  ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
@@ -70,6 +70,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 const enc = encodeURIComponent;
+
+export interface ActivityQuery { from?: string; to?: string; actor?: string; type?: string; action?: string; lead?: string; q?: string; failed?: "1"; before?: string; limit?: number }
 
 interface RerunResult { set: string; eligible: number; willRun: number; limit: number; queued: number; skipped: number; capped: boolean }
 const rerun = (body: { set: "held" | "passed" | "role_unknown"; limit?: number; dryRun?: boolean }) => request<RerunResult>("POST", "/sapi/research/rerun", body);
@@ -196,4 +198,23 @@ export const api = {
   rerunHeld: () => rerun({ set: "held", limit: 500 }).then((r) => ({ eligible: r.willRun, queued: r.queued, skipped: r.skipped, capped: r.capped })),
   refreshRoleUnknown: () => rerun({ set: "role_unknown" }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
   refreshPassed: (limit = 100) => rerun({ set: "passed", limit }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
+  /** Activity log (managers / ops admins). signOut is for any signed-in user: it only writes the "Signed out" entry. */
+  activity: {
+    list: (q: ActivityQuery = {}) => {
+      const p = new URLSearchParams();
+      for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+      const s = p.toString();
+      return request<{ items: ActivityItem[]; next: string | null }>("GET", `/sapi/activity${s ? `?${s}` : ""}`);
+    },
+    people: (days = 90) => request<{ people: ActivityPerson[] }>("GET", `/sapi/activity/people?days=${days}`),
+    forLead: (id: string, limit = 100) => request<{ items: ActivityItem[] }>("GET", `/sapi/leads/${enc(id)}/activity?limit=${limit}`),
+    /** Fire and forget with a short timeout: signing out must never wait for it. */
+    signOut: async (): Promise<void> => {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 800);
+      try { await fetch("/sapi/activity/sign-out", { method: "POST", credentials: "include", headers: { accept: "application/json" }, signal: ctl.signal, keepalive: true }); }
+      catch { /* best effort */ }
+      finally { clearTimeout(t); }
+    },
+  },
 };

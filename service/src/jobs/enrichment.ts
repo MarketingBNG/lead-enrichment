@@ -1,4 +1,5 @@
 import type { ListLeadsOptions } from "../ports/index.js";
+import { logActivity } from "../services/activity.js";
 /**
  * Gradual enrichment jobs (read Zoho, never write it). With enrichment.gate.enabled (default) both jobs call
  * evaluateLead (research first; credits only on a pass) and the backfill budget is the research backfill cap.
@@ -131,6 +132,7 @@ export async function failStuckResearch(deps: Deps, opts: { before?: string; onD
     const gate = base ? failedResearchGate(base, tier0.holdReasons) : undefined;
     if (await deps.stores.research.complete(rec.id, { status: "failed", ...(gate ? { gate } : {}), error: opts.why ?? "timed out (no result within an hour); re-queued automatically" })) {
       n++;
+      void logActivity(deps, { actorType: "system", actorId: "research", actorName: "Sales OS", action: "research.failed", label: "Research failed: no result within an hour", recordType: "lead", recordId: rec.zohoLeadId, recordName: lead ? [lead.firstName, lead.lastName].filter(Boolean).join(" ").trim() || lead.company || null : null, details: { reason: rec.reason, why: opts.why ?? "timed out" } });
       // No dispatch marker: the AI was never called, so nothing was billed.
       if (!rec.dispatchedAt && !rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
       if ((rec.reason === "new" || rec.reason === "backfill") && opts.requeue !== false) requeue.push({ id: rec.zohoLeadId, reason: rec.reason });
