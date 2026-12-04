@@ -8,7 +8,7 @@ import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPar
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WithTip,
+  reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, UsageWidget, usageTooltip, WhyCard, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
 import { agoText } from "../lastContact";
@@ -703,6 +703,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           {!isRep && <TabsTrigger value="history">History</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
+          {gateOn && <div className="mb-4"><WhyCard research={summary} role={lead.titleRole} offService={!!lead.offService} /></div>}
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>

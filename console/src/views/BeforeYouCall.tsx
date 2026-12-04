@@ -14,7 +14,9 @@ export function topDecisionMakers(list?: DecisionMakerContact[] | null): Decisio
 
 
 /** Everything a rep needs in the first 30 seconds before dialling. Research details stay below this block. */
-export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true }: {
+export function BeforeYouCall({ lead, research, data, fields, role, lastContactAt, phoneBar = false, showZoho = true, brief = false }: {
+  /** Side card: only what is needed to make the call (no lead source, no list of blank form fields). */
+  brief?: boolean;
   /** False when the caller already offers Open in Zoho elsewhere (the lead popup's ... menu). */
   showZoho?: boolean;
   /** True when a fixed bottom bar already gives Call / WhatsApp / Email on phones (hides the duplicate row there). */
@@ -61,9 +63,9 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
           : <p className="mt-1 text-base text-muted-foreground">No decision maker found yet.</p>}
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-base">
-        {known.map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
+        {known.filter(([k]) => !brief || k !== "Came from").map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
       </dl>
-      {missing.length > 0 && <p className="text-sm text-muted-foreground">Not given on the form: {missing.join(", ")}.</p>}
+      {!brief && missing.length > 0 && <p className="text-sm text-muted-foreground">Not given on the form: {missing.join(", ")}.</p>}
     </section>
   );
 }

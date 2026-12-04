@@ -20,7 +20,6 @@ import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../con
 import { MessageCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { lastContactLabel } from "../lastContact";
-import { linksOf, ResearchPanel } from "./LeadDetail";
 import { BeforeYouCall } from "./BeforeYouCall";
 import { zohoLeadUrl } from "../zoho";
 import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
@@ -519,7 +518,7 @@ function FactorList({ title, items, mark, tone }: { title: string; items: string
   );
 }
 
-/** Lead panel: the verdict and every reason behind it, grouped. */
+/** Full lead page: the verdict and every reason behind it, grouped. */
 export function WhyCard({ research, role, offService = false }: { research?: ResearchSummary; role?: TitleRole; offService?: boolean }) {
   if (!research || research.status === "none") return <p className="text-sm text-muted-foreground">Not researched yet. Click Research to find out if this lead is worth calling.</p>;
   if (research.status === "requested" && !research.gate) return <Badge tone="info">Researching…</Badge>;
@@ -650,6 +649,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   if (!d.data) return <div className="p-6"><Title className="sr-only">Lead</Title>{d.error ? <ErrorBox error={d.error} /> : <Loading rows={6} />}</div>;
   const { research } = d.data;
   const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
+  const fullPage = href(`/leads/${id}`, { tab: "research" });
   return (
     <div className={inline ? undefined : "min-h-0 flex-1 overflow-y-auto overscroll-contain"}>
       <div className="border-b p-6">
@@ -659,14 +659,10 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
             <Desc className={[lead.title, lead.company].some(Boolean) ? "mt-1 text-base text-foreground/80" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
             <p className="mt-1 text-sm text-muted-foreground">{[(lead.createdAt ?? row?.createdAt) ? `Added ${fmtDay(lead.createdAt ?? row?.createdAt)}` : "", (row?.ownerName ?? lead.ownerName) ? `Owner: ${row?.ownerName ?? lead.ownerName}` : ""].filter(Boolean).join(" · ")}</p>
           </div>
-          {!inline && <Button size="sm" variant="outline" className="shrink-0 max-sm:hidden" onClick={() => window.open(href(`/leads/${id}`, { tab: "research" }), "_blank", "noopener")}><ExternalLink />New tab</Button>}
+          {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>
-        <div className="mt-4"><BeforeYouCall lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
-        <details className="group mt-3">
-          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />Why this rating</summary>
-          <div className="pt-2"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!row?.offService} /></div>
-        </details>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
+        <div className="mt-4 flex flex-wrap items-start gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canEnrich={canManage} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger>
@@ -677,17 +673,10 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </DropdownMenu>
         </div>
         <AssignmentCard leadId={id} canManage={canManage} />
-      </div>
-      <div className="p-6">
-        {!research?.lastDone && !research?.latest ? <p className="text-sm text-muted-foreground">Research details appear here once the lead is researched.</p> : <details className="group">
-          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-2 text-sm font-semibold hover:text-primary [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" /><span className="whitespace-nowrap">Research details</span>
-            <span className="hidden font-normal text-muted-foreground sm:inline">company, contacts, sources</span>
-          </summary>
-          <div className="pt-2">
-            <ResearchPanel rec={research?.lastDone} latest={research?.latest} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} links={linksOf(d.data)} narrow canSpend={canManage} />
-          </div>
-        </details>}
+        {/* Card = what is needed to make the call. The reasons, research, contacts and Zoho fields are one click away. */}
+        <p className="mt-4 text-sm text-muted-foreground">
+          Why this rating, research, contacts and Zoho fields: <a className="font-medium text-primary underline-offset-4 hover:underline" href={fullPage} target="_blank" rel="noopener">open full details</a>.
+        </p>
       </div>
       {!canManage && <MobileContactBar mode="sticky" {...bestContact(lead, d.data.profile?.fields)} zohoId={lead.id} />}
     </div>
