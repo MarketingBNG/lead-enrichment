@@ -193,6 +193,21 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   return result;
 }
 
+/** Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep. */
+async function zohoCallsFor(deps: Deps, ids: string[]): Promise<Map<string, NonNullable<ListedLead["zohoCalls"]>>> {
+  const out = new Map<string, NonNullable<ListedLead["zohoCalls"]>>();
+  const store = deps.stores.leadMirror;
+  if (!store || !ids.length) return out;
+  try {
+    for (let i = 0; i < ids.length; i += 500) {
+      for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500 })).items) if (l.zohoCalls) out.set(l.id, l.zohoCalls);
+    }
+  } catch (err) {
+    deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho calls not read from the copy; timers use Sales OS calls only this time");
+  }
+  return out;
+}
+
 /**
  * Open leads that are closed in Zoho (id -> log text). Reads the lead mirror (one batched query per 50 leads, no Zoho calls).
  * A lead missing from the mirror may be deleted or merged in Zoho: it is confirmed with one live read (null, not an error) and
@@ -273,12 +288,23 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   for (let i = 0; i < openIds.length; i += 200) for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(openIds.slice(i, i + 200)))) states.set(id, effective(rows));
   const q: Note[] = [];
   const pcfg = await pickable(deps, cfg);
+  // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho): read from the copy of Zoho, never live.
+  const zohoCalls = await zohoCallsFor(deps, Object.values(all0).filter(isOpen).map((a) => a.leadId));
   await locked(async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
+      // Called (logged in Zoho) since the lead came in: the call counts, timers stop and the lead is never moved for "no call".
+      const zc = isOpen(a) ? zohoCalls.get(a.leadId) : undefined;
+      const since = Date.parse(a.createdAt ?? a.assignedAt);
+      if (zc?.last && Date.parse(zc.last) >= since) {
+        const at = zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last;
+        a.firstCallAt = at;
+        a.calls.push({ id: `zoho:${zc.last}`, at, ...(a.rep ? { rep: a.rep } : {}), source: "zoho" });
+        a.log.push(ev(deps, { kind: "call", ...(a.rep ? { rep: a.rep } : {}), detail: "Call logged in Zoho" }));
+      }
       if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); continue; }
       if (!states.has(a.leadId)) continue;
       const g = states.get(a.leadId)?.gate;

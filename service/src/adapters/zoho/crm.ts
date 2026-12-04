@@ -582,6 +582,66 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return { items, nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
     },
 
+    async statusHistory(leadId: string) {
+      // GET /Leads/{id}/__timeline (read): every audited change; keep the ones that changed Lead_Status. At most 3 pages of 200.
+      // https://www.zoho.com/crm/developer/docs/api/v8/timeline-of-a-record.html
+      type Entry = { audited_time?: string; source?: string; done_by?: { name?: string }; field_history?: Array<{ api_name?: string; _value?: { old?: unknown; new?: unknown } }> | null };
+      const statusF = req(lf, "status");
+      const out: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> = [];
+      let token: string | undefined;
+      for (let page = 0; page < 3; page++) {
+        const res = await http.request<{ __timeline?: Entry[]; info?: { next_page_token?: string | null; more_records?: boolean } }>({
+          method: "GET", path: `/${M.lead}/${encodeURIComponent(leadId)}/__timeline`,
+          query: token ? { page_token: token } : { per_page: 200, sort_by: "audited_time", sort_order: "desc" },
+        });
+        for (const e of res?.__timeline ?? []) {
+          const f = (e.field_history ?? []).find((x) => x.api_name === statusF);
+          if (!f || !e.audited_time) continue;
+          const val = (v: unknown) => (typeof v === "string" && v ? v : null);
+          out.push({ at: new Date(e.audited_time).toISOString(), from: val(f._value?.old), to: val(f._value?.new), ...(e.done_by?.name ? { by: e.done_by.name } : {}), ...(e.source ? { source: e.source } : {}) });
+        }
+        token = res?.info?.next_page_token ?? undefined;
+        if (!res?.info?.more_records || !token) break;
+      }
+      return out;
+    },
+
+    async callsChangedAfter(afterIso: string, cursor: string | null, limit: number) {
+      const offset = Math.max(parseInt(cursor ?? "0", 10) || 0, 0);
+      const size = Math.min(Math.max(limit, 1), 200);
+      const res = await http.request<DataResponse>({
+        method: "POST", path: "/coql", idempotent: true,
+        body: { select_query: `select ${F.call.whatId}, Modified_Time from ${M.call} where Modified_Time > ${coqlStr(toZohoDateTime(afterIso))} and ${F.call.whatId} is not null order by Modified_Time asc limit ${offset}, ${size}` },
+      });
+      const rows = res?.data ?? [];
+      const items = rows.map((r) => ({ recordId: lookupId(r[F.call.whatId]), modifiedAt: r.Modified_Time ? new Date(String(r.Modified_Time)).toISOString() : undefined }))
+        .filter((x): x is { recordId: string; modifiedAt: string | undefined } => !!x.recordId);
+      return { items, nextCursor: res?.info?.more_records ? String(offset + rows.length) : null };
+    },
+
+    async callSummary(recordIds?: string[]) {
+      // Calls that already happened (Zoho also holds scheduled future calls), per linked record. With ids: those (at most 50); else every call.
+      const ids = recordIds ? [...new Set(recordIds.filter((x) => /^\d+$/.test(x)))].slice(0, 50) : undefined;
+      if (ids && !ids.length) return {};
+      const where = ids ? `${F.call.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.call.whatId} is not null`;
+      const max = ids ? 5000 : 300_000;
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner} from ${M.call} where ${where} order by id asc`, max);
+      if (rows.length >= max) log.warn({ max }, "zoho: more calls than one read takes; some call counts may be low");
+      const now = clock.now().getTime();
+      const out: Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }> = {};
+      for (const r of rows) {
+        const id = lookupId(r[F.call.whatId]);
+        const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
+        if (!id || !Number.isFinite(t) || t > now) continue;
+        const iso = new Date(t).toISOString();
+        const s = (out[id] ??= { count: 0, first: null, last: null });
+        s.count++;
+        if (!s.first || iso < s.first) s.first = iso;
+        if (!s.last || iso > s.last) { s.last = iso; const by = lookupId(r[F.call.owner]); if (by) s.lastBy = by; }
+      }
+      return out;
+    },
+
     async openTaskDueDates(recordIds?: string[]): Promise<Record<string, string>> {
       // Earliest Due_Date of the not-completed Tasks per linked record. With ids: those records (at most 50); without: every open task.
       const ids = recordIds ? [...new Set(recordIds.filter((x) => /^\d+$/.test(x)))].slice(0, 50) : undefined;
@@ -754,7 +814,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     crm.listActiveOpportunities = async () => [];
     crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
     // Every read first drops mapped fields that do not exist in this org (see ensureFields).
-    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter", "tasksModifiedAfter", "openTaskDueDates"] as const) {
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter", "tasksModifiedAfter", "openTaskDueDates", "callsChangedAfter", "callSummary"] as const) {
       const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
       (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
     }

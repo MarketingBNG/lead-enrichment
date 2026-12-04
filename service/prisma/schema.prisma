@@ -242,6 +242,21 @@ model users_seen {
 }
 
 /// Local read-only copy of the Zoho leads (lead mirror). `data` is the listed lead; the other columns are indexed copies.
+/// Lead status changes seen in Zoho by the lead mirror (read-only copy; Zoho is never written).
+model lead_status_changes {
+  id          BigInt   @id @default(autoincrement())
+  lead_id     String
+  from_status String?
+  to_status   String?
+  changed_at  DateTime @db.Timestamptz(6)
+  detected_at DateTime @db.Timestamptz(6)
+  owner_id    String?
+  lead_name   String?
+
+  @@index([lead_id, changed_at(sort: Desc)], map: "lead_status_changes_lead_idx")
+  @@index([changed_at(sort: Desc)], map: "lead_status_changes_at_idx")
+}
+
 model zoho_leads {
   id          String    @id
   data        Json

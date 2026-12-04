@@ -132,6 +132,12 @@ export interface CrmPort {
   tasksModifiedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }>;
   /** Read-only: earliest due date (yyyy-MM-dd; "0000-00-00" = no date) of open Tasks per linked record; all open tasks when ids are omitted. */
   openTaskDueDates?(recordIds?: string[]): Promise<Record<string, string>>;
+  /** Read-only: a lead's Lead_Status changes from the Zoho timeline (field history), newest first: when, from, to, who, and how (Zoho screen, mass update, workflow...). */
+  statusHistory?(leadId: string): Promise<Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }>>;
+  /** Read-only: ids of the records (What_Id) whose Calls changed strictly after `afterIso`, oldest change first, one page. */
+  callsChangedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }>;
+  /** Read-only: per linked record, the calls logged in Zoho that already happened (start time <= now); every call when ids are omitted (at most 50 ids). */
+  callSummary?(recordIds?: string[]): Promise<Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }>>;
   /** Read-only: every value of the Zoho Lead Status and Lead Source picklists, in Zoho's order (without "-None-"). */
   leadPicklists?(): Promise<{ statuses: string[]; sources: string[] }>;
   /** Read-only: Deal snapshots by id (at most 50 ids per call). */
@@ -384,6 +390,33 @@ export interface Stores {
   research: ResearchStore;
   /** Local copy of the Zoho leads, refreshed by the leadMirrorSync job (optional so custom Stores stay valid). */
   leadMirror?: LeadMirrorStore;
+  /** Lead status changes the lead mirror saw in Zoho (optional so custom Stores stay valid). */
+  statusLog?: StatusLogStore;
+}
+
+// ---------------------------------------------------------------- lead status changes (seen in Zoho by the lead mirror)
+export interface StatusChange {
+  leadId: string;
+  /** Raw Zoho Lead_Status before and after (null = no status). */
+  from: string | null;
+  to: string | null;
+  /** The lead's Zoho Modified_Time on the read that showed the new status (when the change was made, to the sync's accuracy). */
+  changedAt: string;
+  /** When Sales OS saw it. */
+  detectedAt: string;
+  /** Zoho owner at that time. */
+  ownerId: string | null;
+  leadName?: string;
+}
+export interface StatusLogStore {
+  /** Idempotent: the same change (lead, time, from, to) is stored once. */
+  append(changes: StatusChange[]): Promise<void>;
+  /** Newest first. */
+  forLead(leadId: string, limit?: number): Promise<StatusChange[]>;
+  /** Changes with changedAt in [fromIso, toIso), newest first. */
+  between(fromIso: string, toIso: string, limit?: number): Promise<StatusChange[]>;
+  /** When the oldest logged change happened (null = none yet): tracking starts there. */
+  firstAt(): Promise<string | null>;
 }
 
 // ---------------------------------------------------------------- lead mirror (copy of Zoho leads; Zoho stays read-only)

@@ -283,7 +283,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               <Card className="p-4">
                 <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
                 {d.allocationEnabled === false && <div className="mb-3"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
-                <ul className="space-y-2 sm:hidden">
+                <ul className="grid gap-2 sm:grid-cols-2 lg:hidden">
                   {reps.sorted.map((r) => (
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
@@ -295,7 +295,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     </li>
                   ))}
                 </ul>
-                <div className="hidden overflow-x-auto sm:block">
+                <div className="hidden overflow-x-auto lg:block">
                   <Table>
                     <TableHeader><TableRow>
                       <TableHead scope="col" className="w-8">#</TableHead>
@@ -304,7 +304,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                       <SortHead label="Deals" k="converted" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       <SortHead label="Conversion" k="pct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" />
                       {hasDeals && <SortHead label="Won" k="won" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Deals that reached Project In Progress or later" />}
-                      {hasDeals && <SortHead label="Won %" k="wonPct" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Won deals as a share of leads" />}
+                      {hasDeals && <SortHead label="Won %" k="wonPct" sort={reps.sort} onSort={reps.toggle} align="right" className="whitespace-nowrap text-right" title="Won deals as a share of leads" />}
                       {valueOn && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
                       <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
                       <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
@@ -329,7 +329,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     </TableBody>
                   </Table>
                 </div>
-                <Hint>{conv ? "Ranked by conversion, then speed." : "Ranked by speed until conversion data is available."} {d.hints.calls}</Hint>
+                <Hint>{conv ? `Ranked by conversion, then speed; people with fewer than ${d.minLeads} leads come last (too few to compare).` : "Ranked by speed until conversion data is available."} {d.hints.calls}</Hint>
                 {unassigned && unassigned.leads > 0 && <Hint>Not ranked: {unassigned.leads} lead{unassigned.leads === 1 ? "" : "s"} with no owner{conv && unassigned.converted ? `, ${unassigned.converted} deal${unassigned.converted === 1 ? "" : "s"}` : ""}.</Hint>}
               </Card>
 

@@ -154,6 +154,8 @@ export const Lead = z.object({
   campaignName: z.string().optional(),
   /** Earliest due date (yyyy-MM-dd) of the open Zoho Tasks on this lead, copied by the lead mirror; null = none open. */
   followUpAt: z.string().nullable().optional(),
+  /** Calls logged in Zoho on this lead that already happened (copied by the lead mirror): count, first and last start time, who made the last. */
+  zohoCalls: z.object({ count: z.number(), first: z.string().nullable(), last: z.string().nullable(), lastBy: z.string().optional() }).optional(),
 });
 export type Lead = z.infer<typeof Lead>;
 

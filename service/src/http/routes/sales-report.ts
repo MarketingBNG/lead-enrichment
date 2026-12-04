@@ -2,7 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { currentMonthIst, monthBounds, ownerWorkload, salesReport } from "../../services/sales-report.js";
+import { currentMonthIst, monthBounds, ownerWorkload, salesReport, statusChanges } from "../../services/sales-report.js";
 
 export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -13,4 +13,6 @@ export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
   });
   /** Open leads per owner from the lead mirror (managers and ops admins only). */
   api.get<{ Querystring: { fresh?: string } }>("/owner-workload", { preHandler: requireRole("manager", "ops_admin") }, async (req) => ownerWorkload(deps, req.query.fresh === "1"));
+  /** Lead status changes seen in Zoho, last N days (default 7, at most 92): per owner, per new status, and the latest ones. */
+  api.get<{ Querystring: { days?: string } }>("/status-changes", { preHandler: requireRole("manager", "ops_admin") }, async (req) => statusChanges(deps, Number(req.query.days ?? 7)));
 }

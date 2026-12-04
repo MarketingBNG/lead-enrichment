@@ -19,9 +19,9 @@
  * The copy holds leads exactly as Zoho returned them; local overlay patches are applied when reading (applyLeadPatches).
  */
 import type { Deps } from "../deps.js";
-import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, OverlayRecord } from "../ports/index.js";
+import type { LeadMirrorQuery, ListLeadsOptions, ListLeadsResult, ListedLead, OverlayRecord, StatusChange } from "../ports/index.js";
 import type { DealSnapshot } from "../schemas/canonical.js";
-import { isoOrNull } from "../store/lead-mirror-shared.js";
+import { isFresh, isoOrNull } from "../store/lead-mirror-shared.js";
 
 export const MIRROR_STATE_KEY = "leadMirror:state";
 /**
@@ -61,6 +61,11 @@ export interface MirrorState {
   /** Last time every open task was read (daily, with the full pass). */
   lastTaskFullAt?: string;
   taskError?: string;
+  /** Newest Call Modified_Time handled by the call refresh. Unset = read every call (then incremental). */
+  callCursor?: string;
+  /** Last time every call was read (daily, like tasks). */
+  lastCallFullAt?: string;
+  callError?: string;
   /**
    * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
    * Leads page reads Zoho live until a full pass completes without that problem.
@@ -245,41 +250,119 @@ async function dealRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
   }
 }
 
+type CallSummary = NonNullable<ListedLead["zohoCalls"]>;
+const NO_CALLS: CallSummary = { count: 0, first: null, last: null };
+const leadNameOf = (l: ListedLead) => [l.firstName, l.lastName].filter(Boolean).join(" ").trim() || l.company || undefined;
+
 /**
- * Lead rows are replaced whole by each Zoho read, which carries neither the Deal snapshot nor the follow-up date (those come from
- * the Deal and Task reads). Keeps them from the current copy unless the incoming lead sets them. With `fillNew` (after the first
- * load), a lead copied for the first time gets its follow-up date read now (open Tasks, 50 leads per read): a task seen before
- * the lead was copied would otherwise leave it without a date until the next daily task pass.
+ * Lead rows are replaced whole by each Zoho read, which carries neither the Deal snapshot, the follow-up date nor the call summary (those
+ * come from the Deal, Task and Call reads). Keeps them from the current copy unless the incoming lead sets them. With `fillNew` (after the
+ * first load): every lead is compared with its copy, so a changed Zoho Lead_Status is returned as a status change; and a lead copied for
+ * the first time gets its follow-up date and calls read now (50 leads per read), not only at the next daily pass.
  */
-async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: ListedLead[], fillNew = false): Promise<ListedLead[]> {
+async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: ListedLead[], fillNew = false): Promise<{ items: ListedLead[]; changes: StatusChange[] }> {
   const store = deps.stores.leadMirror!;
-  const need = items.filter((l) => l.followUpAt === undefined || (l.dealId && !l.deal));
-  if (!need.length) return items;
+  const need = fillNew ? items : items.filter((l) => l.followUpAt === undefined || l.zohoCalls === undefined || (l.dealId && !l.deal));
+  if (!need.length) return { items, changes: [] };
   const prev = new Map<string, ListedLead>();
   for (let i = 0; i < need.length; i += 500) {
     const ids = need.slice(i, i + 500).map((l) => l.id);
     for (const l of (await store.query({ ids, limit: ids.length })).items) prev.set(l.id, l);
   }
-  const fresh = fillNew && deps.crm.openTaskDueDates ? need.filter((l) => !prev.has(l.id) && l.followUpAt === undefined).map((l) => l.id) : [];
+  const fresh = fillNew ? need.filter((l) => !prev.has(l.id)).map((l) => l.id) : [];
   const due: Record<string, string | null> = {};
+  const calls: Record<string, CallSummary> = {};
   for (let i = 0; i < fresh.length; i += 50) {
     const chunk = fresh.slice(i, i + 50);
     try {
-      const got = await deps.crm.openTaskDueDates!(chunk);
-      for (const id of chunk) due[id] = got[id] ?? null;
+      if (deps.crm.openTaskDueDates) { const got = await deps.crm.openTaskDueDates(chunk); for (const id of chunk) due[id] = got[id] ?? null; }
+      if (deps.crm.callSummary) { const got = await deps.crm.callSummary(chunk); for (const id of chunk) calls[id] = got[id] ?? NO_CALLS; }
     } catch (err) {
-      deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead mirror: follow-up dates of new leads not read; the next task pass fills them");
+      deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead mirror: follow-up dates / calls of new leads not read; the next pass fills them");
       break;
     }
   }
-  return items.map((l) => {
+  const now = deps.clock.now().toISOString();
+  const changes: StatusChange[] = [];
+  const out = items.map((l) => {
     const p = prev.get(l.id);
-    if (!p) return l.id in due ? { ...l, followUpAt: due[l.id] } : l;
-    const out = { ...l };
-    if (out.followUpAt === undefined && p.followUpAt !== undefined) out.followUpAt = p.followUpAt;
-    if (out.dealId && !out.deal && p.deal && p.deal.id === out.dealId) out.deal = p.deal;
-    return out;
+    if (!p) {
+      const o = { ...l };
+      if (o.followUpAt === undefined && l.id in due) o.followUpAt = due[l.id];
+      if (o.zohoCalls === undefined && calls[l.id]) o.zohoCalls = calls[l.id];
+      return o;
+    }
+    // A Zoho status change: only from a read at least as new as the copy (an older read never counts as a change).
+    const before = p.rawStatus ?? null, after = l.rawStatus ?? null;
+    if (fillNew && before !== after && isFresh(isoOrNull(l.modifiedAt), isoOrNull(p.modifiedAt))) {
+      changes.push({ leadId: l.id, from: before, to: after, changedAt: isoOrNull(l.modifiedAt) ?? now, detectedAt: now, ownerId: l.ownerId ?? null, ...(leadNameOf(l) ? { leadName: leadNameOf(l) } : {}) });
+    }
+    const o = { ...l };
+    if (o.followUpAt === undefined && p.followUpAt !== undefined) o.followUpAt = p.followUpAt;
+    if (o.zohoCalls === undefined && p.zohoCalls !== undefined) o.zohoCalls = p.zohoCalls;
+    if (o.dealId && !o.deal && p.deal && p.deal.id === o.dealId) o.deal = p.deal;
+    return o;
   });
+  return { items: out, changes };
+}
+
+const CALL_PAGES = 10;
+const sameCalls = (a: CallSummary | undefined, b: CallSummary) => !!a && a.count === b.count && a.first === b.first && a.last === b.last && a.lastBy === b.lastBy;
+
+/**
+ * Calls logged in Zoho per lead (zohoCalls: count, first and last call that already happened, who made the last), kept on the copied lead.
+ * A lead called from a phone and logged in Zoho is "called" even when its status still says Untouched. Incremental: leads whose Calls
+ * changed since callCursor are re-read; full (first run, then daily): every call is read. Read-only; failure is recorded in state.callError.
+ */
+async function callRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorState, upsert: (items: ListedLead[]) => Promise<void>, forceFull: boolean): Promise<number> {
+  const store = deps.stores.leadMirror;
+  const crm = deps.crm;
+  if (!crm.callSummary || !crm.callsChangedAfter || !store) return 0;
+  const cfg = deps.config.enrichment.leadMirror;
+  const startedAt = deps.clock.now().toISOString();
+  try {
+    let updated = 0;
+    if (forceFull || !state.callCursor) {
+      const all = await crm.callSummary();
+      let cursor: string | null = "0";
+      while (cursor !== null) {
+        const r: ListLeadsResult = await store.query({ order: "created_asc", limit: 2000, cursor });
+        cursor = r.nextCursor;
+        const changed = r.items.filter((l) => !sameCalls(l.zohoCalls, all[l.id] ?? NO_CALLS)).map((l) => ({ ...l, zohoCalls: all[l.id] ?? NO_CALLS }));
+        if (changed.length) { await upsert(changed); updated += changed.length; }
+      }
+      state.callCursor = startedAt;
+      state.lastCallFullAt = startedAt;
+    } else {
+      const from = new Date(Date.parse(state.callCursor) - cfg.overlapMinutes * 60_000).toISOString();
+      const ids = new Set<string>();
+      let cursor: string | null = null;
+      let newest: string | null = null;
+      for (let page = 0; page < CALL_PAGES; page++) {
+        const r = await crm.callsChangedAfter(from, cursor, 200);
+        for (const t of r.items) { ids.add(t.recordId); if (t.modifiedAt && (!newest || t.modifiedAt > newest)) newest = t.modifiedAt; }
+        cursor = r.nextCursor;
+        if (!cursor) break;
+      }
+      if (cursor) deps.log.info({ calls: ids.size }, "lead mirror: more call changes than one pass reads; the rest are read next pass");
+      const list = [...ids];
+      for (let i = 0; i < list.length; i += 50) {
+        const chunk = list.slice(i, i + 50);
+        const leads = (await store.query({ ids: chunk, limit: chunk.length })).items; // Calls on Deals / Contacts match no lead
+        if (!leads.length) continue;
+        const got = await crm.callSummary(leads.map((l) => l.id));
+        const changed = leads.filter((l) => !sameCalls(l.zohoCalls, got[l.id] ?? NO_CALLS)).map((l) => ({ ...l, zohoCalls: got[l.id] ?? NO_CALLS }));
+        if (changed.length) { await upsert(changed); updated += changed.length; }
+      }
+      if (newest && newest > state.callCursor) state.callCursor = newest;
+    }
+    delete state.callError;
+    return updated;
+  } catch (err) {
+    state.callError = err instanceof Error ? err.message : String(err);
+    deps.log.error({ err: state.callError }, "lead mirror: call refresh failed");
+    return 0;
+  }
 }
 
 const TASK_PAGES = 10;
@@ -391,7 +474,12 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
   const nowIso = () => deps.clock.now().toISOString();
   // New leads get their follow-up date at once only after the first load (the first task pass covers the whole first load).
   let fillNew = false;
-  const upsert = async (items: ListedLead[]) => { await store.upsertMany(await keepCopiedExtras(deps, items, fillNew), nowIso()); };
+  const upsert = async (items: ListedLead[]) => {
+    const { items: rows, changes } = await keepCopiedExtras(deps, items, fillNew);
+    await store.upsertMany(rows, nowIso());
+    // Status changes are logged after the copy is written; a failure to log never stops the sync.
+    if (changes.length && deps.stores.statusLog) await deps.stores.statusLog.append(changes).catch((err) => deps.log.warn({ err: err instanceof Error ? err.message : String(err), n: changes.length }, "lead mirror: status changes not logged"));
+  };
   const list = (o: ListLeadsOptions) => (deps.crm.listLeadsUnpatched ? deps.crm.listLeadsUnpatched(o) : deps.crm.listLeads(o));
   const state = await readMirrorState(deps);
   const startedAt = nowIso();
@@ -440,6 +528,9 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     // Follow-up dates from open Zoho Tasks: every open task once a day (and the first time), else only leads whose Tasks changed.
     const taskFullDue = !state.lastTaskFullAt || ageMs(state.lastTaskFullAt) >= cfg.reconcileHours * 3_600_000;
     read += await taskRefresh(deps, state, upsert, taskFullDue);
+    // Calls logged in Zoho (a called lead is "called" even when its status still says Untouched): same pattern as tasks.
+    const callFullDue = !state.lastCallFullAt || ageMs(state.lastCallFullAt) >= cfg.reconcileHours * 3_600_000;
+    read += await callRefresh(deps, state, upsert, callFullDue);
     await writeState(deps, state);
 
     // Full pass: refresh everything and drop the copies Zoho no longer has. Due daily (or soon, while the copy is flagged incomplete);

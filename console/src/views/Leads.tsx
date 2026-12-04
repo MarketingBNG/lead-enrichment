@@ -695,7 +695,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
 }
 
 type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
-type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; status?: string; open?: "1"; sort?: SortKey };
+type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; status?: string; open?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "longwait";
 const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["longwait", "Longest wait first"]];
 const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
@@ -734,6 +734,9 @@ const fmtTime = (iso?: string) => {
 function ActionBadge({ a }: { a?: LeadRow["action"] }) {
   if (!a) return null;
   const d = a.days === null ? "" : a.days === 0 ? "today" : a.days === 1 ? "1 day" : `${a.days} days`;
+  if (a.kind === "update_status") {
+    return <span title="Zoho still says Untouched Lead, but the lead was called. Update its status in Zoho."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called, still Untouched</Badge></span>;
+  }
   const text = a.kind === "untouched" ? (d ? (d === "today" ? "Untouched today" : `Untouched ${d}`) : "Untouched") : d ? (d === "today" ? "No call today" : `No call for ${d}`) : "No call yet";
   return <span title={a.kind === "untouched" ? "Added to Zoho and not contacted yet" : "Days since the last call or contact"}><Badge tone={a.urgent ? "danger" : "warn"} className="whitespace-nowrap max-sm:whitespace-normal">{text}</Badge></span>;
 }
@@ -864,7 +867,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const fromUrl = pickGate(q);
   const fromStore = (() => { if (fromUrl !== undefined) return undefined; try { return pickGate(localStorage.getItem(tabKey)); } catch { return undefined; } })();
   // A link that carries any filter (owner, status, open, dates, range) keeps exactly that view: no first-visit pick.
-  const linkHasFilter = ["owner", "status", "zsource", "followup", "open", "from", "to", "range"].some((k) => query.get(k));
+  const linkHasFilter = ["owner", "status", "zsource", "followup", "called", "open", "from", "to", "range"].some((k) => query.get(k));
   const [autoPick, setAutoPick] = useState(fromUrl === undefined && fromStore === undefined && !linkHasFilter);
   const initialGate: "" | GateFilter = fromUrl ?? fromStore ?? "pass";
   // Filters can come from the link (Manager tiles, owner workload): owner, status, open, range=all or from / to dates.
@@ -883,6 +886,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(query.get("status") ? { status: query.get("status")! } : {}),
     ...(query.get("zsource") ? { zsource: query.get("zsource")! } : {}),
     ...(query.get("followup") === "due" ? { followup: "due" as const } : {}),
+    ...(query.get("called") === "1" ? { called: "1" as const } : {}),
     ...(query.get("open") === "1" ? { open: "1" as const } : {}),
   }));
   const [open, setOpen] = useState<string | null>(query.get("lead"));
@@ -954,19 +958,20 @@ export function LeadsPage({ me }: { me: Me }) {
     try {
       const u = new URL(window.location.href);
       const before = u.search;
-      for (const k of ["owner", "status", "zsource", "followup", "open", "from", "to", "range", "gate"]) u.searchParams.delete(k);
+      for (const k of ["owner", "status", "zsource", "followup", "called", "open", "from", "to", "range", "gate"]) u.searchParams.delete(k);
       if (applied.gate !== undefined) u.searchParams.set("gate", applied.gate || "all");
       if (applied.owner) u.searchParams.set("owner", applied.owner);
       if (applied.status) u.searchParams.set("status", applied.status);
       if (applied.zsource) u.searchParams.set("zsource", applied.zsource);
       if (applied.followup) u.searchParams.set("followup", applied.followup);
+      if (applied.called) u.searchParams.set("called", applied.called);
       if (applied.open) u.searchParams.set("open", "1");
       const month = rangeDates("month");
       if (!applied.from && !applied.to) u.searchParams.set("range", "all");
       else if (applied.from !== month.from || applied.to !== month.to) { if (applied.from) u.searchParams.set("from", applied.from); if (applied.to) u.searchParams.set("to", applied.to); }
       if (u.search !== before) window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
     } catch { /* address bar sync is a convenience only */ }
-  }, [applied.owner, applied.status, applied.zsource, applied.followup, applied.open, applied.from, applied.to, applied.gate]);
+  }, [applied.owner, applied.status, applied.zsource, applied.followup, applied.called, applied.open, applied.from, applied.to, applied.gate]);
   const tab = applied.gate ?? "";
   // Tab counts follow every filter except the tab itself (date, tier, service, source, owner, search, contact, follow-up).
   const { gate: _g, sort: _s, ...countFilters } = applied; // sort never changes the counts
@@ -984,6 +989,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
+    ...(applied.called ? [{ key: "called", label: "Called, still Untouched", clear: () => set(without("called")) }] : []),
     ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, short: applied.zsource === "-" ? "No source" : applied.zsource, clear: () => set(without("zsource")) }] : []),
     ...(applied.status ? [{ key: "status", label: `Status: ${applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status}`, short: applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status, clear: () => set(without("status")) }] : []),
     ...(applied.open ? [{ key: "open", label: "Open leads only", clear: () => set(without("open")) }] : []),
@@ -992,7 +998,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [draft, setDraft] = useState<Filters>({});
-  const SHEET_KEYS = ["from", "to", "tier", "service", "source", "zsource", "owner", "status", "enriched", "followup"] as const;
+  const SHEET_KEYS = ["from", "to", "tier", "service", "source", "zsource", "owner", "status", "enriched", "followup", "called"] as const;
   const filterChips = active.filter((a) => a.key !== "search");
   const openSheet = () => { setDraft({ ...applied }); setCustomOpen(false); setSheetOpen(true); };
   const applySheet = () => {
@@ -1156,6 +1162,7 @@ export function LeadsPage({ me }: { me: Me }) {
           const toggles = [
             { key: "enriched" as const, on: applied.enriched === "yes", label: "Has phone or email", set: (on: boolean) => set({ ...applied, enriched: on ? "yes" : undefined }) },
             { key: "followup" as const, on: applied.followup === "due", label: "Follow-up due", set: (on: boolean) => set({ ...applied, followup: on ? "due" : undefined }) },
+            { key: "called" as const, on: applied.called === "1", label: "Called, still Untouched", set: (on: boolean) => set({ ...applied, called: on ? "1" : undefined }) },
           ];
           return (
             <>
@@ -1273,6 +1280,8 @@ export function LeadsPage({ me }: { me: Me }) {
                 <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.enriched === "yes"} onChange={(e) => setDraft((d) => ({ ...d, enriched: e.target.checked ? "yes" : undefined }))} /></label>
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"><span>Follow-up due today or earlier</span>
                 <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.followup === "due"} onChange={(e) => setDraft((d) => ({ ...d, followup: e.target.checked ? "due" : undefined }))} /></label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm"><span>Called, but Zoho still says Untouched</span>
+                <input type="checkbox" className="h-4 w-4 accent-[hsl(var(--primary))]" checked={draft.called === "1"} onChange={(e) => setDraft((d) => ({ ...d, called: e.target.checked ? "1" : undefined }))} /></label>
             </FilterSection>
           </div>
           <div className="grid grid-cols-2 gap-2 border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
@@ -1285,7 +1294,7 @@ export function LeadsPage({ me }: { me: Me }) {
       <ErrorBox error={leads.error ?? usage.error} onRetry={reloadAll} />
       {autoPick || (leads.loading && (!leads.data || items.length === 0)) ? <Loading rows={8} /> : items.length === 0 ? (leads.error ? null : (
         <Empty>
-          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.zsource || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.
+          No leads here{applied.search ? ` matching "${applied.search}"` : ""}{applied.owner || applied.status || applied.open || applied.tier || applied.service || applied.source || applied.zsource || applied.called || applied.enriched || applied.followup ? " for these filters" : applied.from || applied.to ? " for these dates" : ""}.
           {otherTab && (
             <div className="mt-3">
               <Button type="button" variant="outline" className="h-11" onClick={() => goTab(otherTab.key)}>

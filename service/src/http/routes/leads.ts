@@ -162,8 +162,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
    * so the Leads filters can offer all of them. Without the copy, the Zoho picklist sources.
    */
   let picklists: { at: number; data: { statuses: string[]; sources: string[] } } | null = null;
+  let optionsCache: { at: number; data: unknown } | null = null;
   api.get("/leads/options", async () => {
     const now = Date.now();
+    if (optionsCache && now - optionsCache.at < 60_000) return optionsCache.data;
     if (!picklists || now - picklists.at > 3_600_000) {
       const fromZoho = await deps.crm.leadPicklists?.().catch(() => null) ?? null;
       if (fromZoho || !picklists) picklists = { at: fromZoho ? now : now - 3_000_000, data: fromZoho ?? { statuses: [], sources: [] } };
@@ -175,7 +177,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const sourceCounts: Record<string, number> = {};
     for (const r of counted) sourceCounts[r.source ?? "-"] = (sourceCounts[r.source ?? "-"] ?? 0) + r.n;
     const sources = Object.keys(sourceCounts).filter((s) => s !== "-").sort((a, b) => sourceCounts[b]! - sourceCounts[a]! || a.localeCompare(b));
-    return { statuses, sources, sourceCounts };
+    const data = { statuses, sources, sourceCounts };
+    optionsCache = { at: now, data };
+    return data;
   });
 
   api.get("/leads/owners", async (req) => {
@@ -262,7 +266,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return { action, total: ids.length, counts, results };
   });
 
-  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: string; open?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
+  api.get<{ Querystring: { search?: string; status?: string; enriched?: string; gate?: string; tier?: string; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: string; called?: string; open?: string; counts?: string; sort?: string } }>("/leads", async (req) => {
     const q = req.query;
     const day = /^\d{4}-\d{2}-\d{2}$/;
     // Dates are Zoho's Created_Time, as calendar days in India time (IST).
@@ -347,10 +351,21 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // A tier filter also needs the form text: the form-only tier of never-researched leads reads the description.
     const needForm = !!(q.service || q.source || q.tier);
     const names = await ownerNames();
+    // Owners who left Zoho (disabled or deleted users) keep a name: "<name> (former)", as in the reports.
+    const former = await allUserNames().catch(() => new Map<string, string>());
+    const ownerLabel = (id: string) => names.get(id) ?? (former.get(id) ? `${former.get(id)} (former)` : null);
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
     /** Last contact: newest of Zoho Last_Activity_Time, Last_Contacted_At, dialer call logs and (when read) Zoho Calls that already happened. */
     const lastContact = (l: ListedLead, zohoCalls: string[] = []) =>
-      mergeContactTimes(undefined, deps.clock.now().getTime(), [l.lastActivityAt, l.lastContactedAt, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
+      mergeContactTimes(undefined, deps.clock.now().getTime(), [l.lastActivityAt, l.lastContactedAt, l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
+    /** Last real call on the lead since it was added: Zoho Calls (copy of Zoho, or read for this page) and Sales OS dialer / console calls. */
+    const lastCall = (l: ListedLead, zohoCalls: string[] = []): string | null => {
+      const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
+      const nowMs = deps.clock.now().getTime();
+      const times = [l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls]
+        .filter((x): x is string => !!x).filter((x) => { const t = Date.parse(x); return Number.isFinite(t) && t >= since && t <= nowMs; });
+      return latestIso(...times) ?? null;
+    };
     const assignment = (id: string) => {
       const a = allocAll[id];
       return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt, callbackAt: a.callbackAt ?? null } : null;
@@ -358,7 +373,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
     // reading Zoho pages until a page's worth matches (or MAX_SCAN pages), and return where we stopped as the cursor.
-    const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup);
+    const filtering = !!(q.enriched || q.gate || tierP || q.service || q.source || q.followup || q.called);
     /** Same rule for the list and for the tab counts (counts call it once per tab). */
     const keepFor = (i: Row, gate: string | undefined): boolean => {
       // "formonly" = Ready leads whose research was skipped (judged from the form alone): the same rules as Ready, only these leads.
@@ -380,6 +395,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if (q.service && !(i.form.services as string[]).includes(q.service)) return false;
       if (q.source && i.form.source !== q.source) return false;
       if (q.followup === "due" && !i.followUp.due) return false;
+      if (q.called === "1" && i.action?.kind !== "update_status") return false;
       return true;
     };
     const keep = (i: Row): boolean => keepFor(i, q.gate);
@@ -417,7 +433,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const lastAt = lastContact(l, ct) ?? undefined;
         const closed = closedInCrm(deps, l);
         const offService = isOffService(l as { leadSource?: string }, deps.config);
-        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt }, now);
+        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt, calledAt: lastCall(l, ct) }, now);
         return {
           ...l,
           lastActivityAt: lastAt,
@@ -430,7 +446,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           outOfScope: isExcluded(deps, l),
           ageDays: l.createdAt ? Math.floor((now.getTime() - Date.parse(l.createdAt)) / 86_400_000) : null,
           stale: !!l.createdAt && now.getTime() - Date.parse(l.createdAt) > STALE_DAYS * 86_400_000,
-          ownerName: l.ownerId ? (names.get(l.ownerId) ?? null) : null,
+          ownerName: l.ownerId ? ownerLabel(l.ownerId) : null,
           research: researchSummary(rhist[l.id], (l as { company?: string }).company, l, deps.config, freeFacts[l.id]),
           titleRole: titleRole(l.title?.trim() ? l.title : freeFacts[l.id]?.title),
           /** Apollo / Clay free-search facts for this lead (title, employer, Clay company), when known. */
@@ -461,6 +477,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Tab counts for the current filters (date, tier, service, source, owner, search...): every matching Zoho lead is
     // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.
+    // A closed status (Dead, Lost, Junk...) is never "Follow-up due": answer at once instead of scanning thousands of leads.
+    if (q.followup === "due" && q.status && deps.config.enrichment.excludedStatuses.includes(q.status)) {
+      if (q.counts === "1") return { counts: Object.fromEntries(["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", "all"].map((k) => [k, 0])), capped: false };
+      return { items: [], nextCursor: null };
+    }
     if (q.counts === "1") {
       // Same filters within 60 s (polling, tab switches, other people) reuse the last count instead of rescanning every lead.
       const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, useMirror]);
@@ -652,6 +673,29 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return { items: await withFollowUp(items), nextCursor: cursor };
   });
 
+  /**
+   * A lead's status history: the Zoho timeline (who changed Lead_Status, when, and how; read live, kept 10 minutes) and the changes
+   * Sales OS saw while syncing. The Zoho part is null with a reason when Zoho could not be read.
+   */
+  const historyCache = new Map<string, { at: number; data: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> }>();
+  api.get<{ Params: { id: string } }>("/leads/:id/status-history", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const id = req.params.id;
+    const local = (await deps.stores.statusLog?.forLead(id, 100).catch(() => [])) ?? [];
+    let zoho: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> | null = null;
+    let zohoError: string | null = null;
+    const hit = historyCache.get(id);
+    if (hit && Date.now() - hit.at < 600_000) zoho = hit.data;
+    else if (deps.crm.statusHistory) {
+      try {
+        zoho = await deps.crm.statusHistory(id);
+        historyCache.set(id, { at: Date.now(), data: zoho });
+        if (historyCache.size > 2000) historyCache.delete(historyCache.keys().next().value!);
+      } catch (err) { zohoError = err instanceof Error ? err.message : String(err); }
+    }
+    return { zoho, zohoError, local: local.map((c) => ({ at: c.changedAt, from: c.from, to: c.to, detectedAt: c.detectedAt })) };
+  });
+
   api.get<{ Params: { id: string } }>("/leads/:id", async (req) => {
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     const [profile, history, research, contacts, manualLinkedin] = await Promise.all([
@@ -673,7 +717,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     })();
     // The copy of Zoho holds what a single live read does not: the next follow-up (open Tasks) and the converted Deal.
     const copy = (await deps.stores.leadMirror?.query({ ids: [req.params.id], limit: 1 }).catch(() => null))?.items[0];
-    const COPY_KEYS = ["followUpAt", "deal", "dealId", "convertedAt", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment",
+    const COPY_KEYS = ["createdAt", "zohoCalls", "rawStatus", "followUpAt", "deal", "dealId", "convertedAt", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment",
       "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"] as const;
     const extra: Record<string, unknown> = {};
     for (const k of COPY_KEYS) if (copy && copy[k] !== undefined && (lead as Record<string, unknown>)[k] === undefined) extra[k] = copy[k];

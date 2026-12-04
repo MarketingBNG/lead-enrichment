@@ -164,6 +164,18 @@ export class OverlayCrm implements CrmPort {
     return this.inner.tasksModifiedAfter ? this.inner.tasksModifiedAfter(afterIso, cursor, limit) : { items: [], nextCursor: null };
   }
 
+  async statusHistory(leadId: string): Promise<Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }>> {
+    return this.inner.statusHistory && !isLocalId(leadId) ? this.inner.statusHistory(leadId) : [];
+  }
+
+  async callsChangedAfter(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }> {
+    return this.inner.callsChangedAfter ? this.inner.callsChangedAfter(afterIso, cursor, limit) : { items: [], nextCursor: null };
+  }
+
+  async callSummary(recordIds?: string[]): Promise<Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }>> {
+    return this.inner.callSummary ? this.inner.callSummary(recordIds) : {};
+  }
+
   async openTaskDueDates(recordIds?: string[]): Promise<Record<string, string>> {
     return this.inner.openTaskDueDates ? this.inner.openTaskDueDates(recordIds) : {};
   }

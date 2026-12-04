@@ -55,8 +55,11 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
   }
   if (a) {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
+    const taskDue = a.kind === "followup" && !!l.followUpAt && l.followUpAt !== "0000-00-00";
     const why = a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
-      : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}` : `Follow-up, no contact for ${dayWord(a.days)}`;
+      : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}, but Zoho still says Untouched: update the status`
+      : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}`
+      : taskDue ? (a.days ? `Follow-up task was due ${dayWord(a.days)} ago` : "Follow-up task due today") : `Follow-up, no contact for ${dayWord(a.days)}`;
     return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
   }
   if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due (one call, none since)", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };

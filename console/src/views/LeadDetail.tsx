@@ -50,11 +50,47 @@ function revenueText(d: { revenueRange?: string | null; annualRevenueUsd?: numbe
   return d.revenueBasis === "estimated" ? `${text} (estimated)` : text;
 }
 
+const HOW: Record<string, string> = {
+  crm_ui: "in Zoho", mass_update: "mass update", mass_update_via_scheduler: "scheduled mass update", workflow: "Zoho workflow", blueprint: "Blueprint",
+  crm_api: "integration", bulkapi: "import", custom_function: "Zoho function", convert: "conversion", wizard: "wizard", macro: "macro", assignment_rules: "assignment rule",
+};
+/** Who changed the lead's Zoho status and when (Zoho timeline), with the changes Sales OS saw itself. Read-only. */
+function StatusHistoryCard({ id }: { id: string }) {
+  const h = useAsync(() => api.statusHistory(id), [id]);
+  const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const rows = h.data?.zoho ?? (h.data?.local ?? []).map((c) => ({ at: c.at, from: c.from, to: c.to, by: undefined as string | undefined, source: undefined as string | undefined }));
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Status history</CardTitle>
+        <CardDescription>Every change of the Zoho Lead Status, newest first.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {h.loading && !h.data ? <Loading label="Loading history" /> : h.error ? <ErrorBox error={h.error} onRetry={h.reload} /> : rows.length === 0 ? (
+          <Empty>{h.data?.zohoError ? "Zoho's history could not be read just now, and no change was seen yet." : "No status change yet."}</Empty>
+        ) : (
+          <ol className="space-y-2 text-sm">
+            {rows.map((r, i) => (
+              <li key={`${r.at}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="min-w-0 break-words">{r.from ?? "No status"} → <span className="font-medium">{r.to ?? "No status"}</span></span>
+                <span className="text-xs text-muted-foreground">{[r.by, r.source ? HOW[r.source] ?? r.source.replace(/_/g, " ") : null].filter(Boolean).join(", ")}{r.by || r.source ? " · " : ""}{fmt(r.at)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {h.data?.zohoError && rows.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Zoho's history could not be read just now; these are the changes Sales OS saw.</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Zoho facts the copy of Zoho adds to the record card (only the ones the lead has): next follow-up, the Deal, why lost, campaign. */
 function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-  if (lead.followUpAt !== undefined) {
+  const raw = String(lead.rawStatus ?? lead.legacyStatus ?? "");
+  const closed = !!lead.converted || ["Dead Lead", "Lead Lost", "Lost Lead", "Junk Lead", "Looking For Job"].includes(raw);
+  if (lead.followUpAt !== undefined && !closed) {
     const f = lead.followUpAt;
     out.push(["Next follow-up", f === null ? "No open task in Zoho" : f === "0000-00-00" ? "Open task with no date (due now)"
       : `${new Date(`${f}T12:00:00+05:30`).toLocaleDateString(undefined, { dateStyle: "medium" })}${f < today ? " (overdue)" : f === today ? " (today)" : ""}`]);
@@ -64,7 +100,8 @@ function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
     out.push(["Deal", `${lead.deal.name ?? "Deal"} · ${lead.deal.stage ?? "no stage"}${amt}`]);
     if (lead.deal.lossReason) out.push(["Deal lost because", lead.deal.lossReason]);
   } else if (lead.converted) out.push(["Deal", "Converted without a Deal in Zoho"]);
-  if (lead.lostReason) out.push(["Lead lost because", lead.lostReason]);
+  if (lead.lostReason) out.push([raw === "Lead Lost" || raw === "Lost Lead" || raw === "Dead Lead" ? "Lead lost because" : "Lost reason (from earlier)", lead.lostReason]);
+  if (lead.zohoCalls && lead.zohoCalls.count > 0) out.push(["Calls in Zoho", `${lead.zohoCalls.count} · last ${lead.zohoCalls.last ? new Date(lead.zohoCalls.last).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—"}`]);
   if (lead.conversionFailureReason) out.push(["Did not convert because", lead.conversionFailureReason]);
   if (lead.qualificationTags) out.push(["Qualification tags", lead.qualificationTags]);
   if (lead.leadSegment) out.push(["Segment", lead.leadSegment]);
@@ -687,6 +724,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                 </TableBody></Table>
               </CardContent>
             </Card>
+            <StatusHistoryCard id={id} />
             {gateOn ? <GateCard gate={gate} minPreScore={usage.data?.gate?.minPreScore} /> : (
               <Card><CardHeader><CardTitle>Research gate</CardTitle><CardDescription>Off: every enrichment request goes straight to the providers.</CardDescription></CardHeader></Card>
             )}

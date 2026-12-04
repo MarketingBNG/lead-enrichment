@@ -88,7 +88,7 @@ export interface Assignment {
   overrides: number;
   zohoOwnerSynced?: string;
   log: AllocEvent[];
-  calls: Array<{ id: string; /** The dialer's own call id, when it differs from the console id. */ dialerId?: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" }>;
+  calls: Array<{ id: string; /** The dialer's own call id, when it differs from the console id. */ dialerId?: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" | "zoho" }>;
 }
 
 const R = (key: string, name: string, dailyCap?: number): Rep => ({ key, name, status: "active", limits: { A: 15, B: 25, C: 40 }, ...(dailyCap ? { dailyCap } : {}) });
@@ -133,6 +133,12 @@ export const LEAD_TYPES = ALL_TYPES;
 export function migrateAllocConfig(cfg: AllocConfig): { cfg: AllocConfig; changed: boolean } {
   if ((cfg.planVersion ?? 0) >= ALLOC_PLAN_VERSION) return { cfg, changed: false };
   const d = defaultAllocConfig();
+  // Plan 2 rows (first release of the plan) that a manager may have edited since: keep them, only give Tier C LinkedIn the plan's
+  // double share for Sadhana if that row is still exactly as released. Old rows (no fewest-this-month) are replaced below.
+  if (cfg.planVersion === 2 && cfg.rows.some((r) => r.fewestThisMonth)) {
+    const rows = cfg.rows.map((r) => (r.id === "c_linkedin" && r.reps.join(",") === "sadhana,amit,ravi" ? { ...r, reps: ["sadhana", "amit", "sadhana", "ravi"] } : r));
+    return { cfg: { ...cfg, version: (cfg.version ?? 0) + 1, planVersion: ALLOC_PLAN_VERSION, rows }, changed: true };
+  }
   const reps = cfg.reps.map((r) => {
     const def = d.reps.find((x) => x.key === r.key);
     return def?.dailyCap && r.dailyCap === undefined ? { ...r, dailyCap: def.dailyCap } : r;
@@ -170,7 +176,10 @@ const istIso = (t: number) => new Date(t + 330 * 60_000).toISOString();
 export function repLoads(all: Assignment[], now: Date): RepLoads {
   const day = istIso(now.getTime()).slice(0, 10), month = day.slice(0, 7);
   const out: RepLoads = { month: {}, today: {}, byRow: {}, day };
+  // An assignment last given before this India month started has no event in it: skipped without reading its log.
+  const monthStart = new Date(Date.parse(`${month}-01T00:00:00+05:30`)).toISOString();
   for (const a of all) {
+    if (a.assignedAt < monthStart && !a.log.some((e) => e.at >= monthStart)) continue;
     const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>();
     for (const e of a.log) {
       if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;

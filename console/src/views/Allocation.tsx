@@ -105,14 +105,14 @@ function WorkloadSection() {
   const cfg = useAsync(() => alloc.config().catch(() => null), []);
   const d = w.data;
   // The row key is a rep key (or a Zoho user id); the Leads page filters by Zoho user id. No owner = no filter to link to.
-  const zohoId = (owner: string) => (owner === "unassigned" ? undefined : cfg.data?.reps.find((r) => r.key === owner)?.zohoUserId ?? owner);
+  const zohoId = (owner: string) => (owner === "unassigned" ? undefined : d?.rows.find((r) => r.owner === owner)?.zohoId ?? cfg.data?.reps.find((r) => r.key === owner)?.zohoUserId ?? owner);
   /** A count that opens the matching leads. Zero (or no owner) stays plain text. */
   const N = ({ n, link, owner, tone }: { n: number; link: Omit<LeadsLink, "owner">; owner?: string; tone?: string }) => {
     const id = owner === undefined ? undefined : zohoId(owner);
     const linkable = n > 0 && (owner === undefined || !!id);
     return <span className={cn(n > 0 && tone)}>{linkable ? <InternalLink to={leadsHref({ ...link, ...(id ? { owner: id } : {}) })} className="underline decoration-dotted underline-offset-4 hover:decoration-solid" title="Show these leads">{n}</InternalLink> : n}</span>;
   };
-  const s = useSort(d?.rows, { owner: (r) => r.name, open: (r) => r.open, untouched: (r) => r.untouched, old: (r) => r.untouchedOver7d, due: (r) => r.followUpsDue });
+  const s = useSort(d?.rows, { owner: (r) => r.name, open: (r) => r.open, untouched: (r) => r.untouched, old: (r) => r.untouchedOver7d, called: (r) => r.calledUntouched ?? 0, due: (r) => r.followUpsDue });
   const R = "text-right tabular-nums";
   return (
     <section aria-labelledby="b-work">
@@ -126,6 +126,7 @@ function WorkloadSection() {
               <SortHead k="open" label="Open leads" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="untouched" label="Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="old" label="Untouched 7+ days" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
+              <SortHead k="called" label="Called, still Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" title="Zoho still says Untouched Lead although the lead was called: the status needs updating" />
               <SortHead k="due" label="Follow-ups due" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
             </TableRow></TableHeader>
             <TableBody>
@@ -135,6 +136,7 @@ function WorkloadSection() {
                   <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={r.open} link={{}} owner={r.owner} /></TableCell>
                   <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouched} link={{ status: "untouched" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                   <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} owner={r.owner} tone="font-semibold text-destructive" /></TableCell>
+                  <TableCell data-label="Called, still Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.calledUntouched ?? 0} link={{ status: "untouched", called: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                   <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={r.followUpsDue} link={{ status: "followup", followupDue: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                 </TableRow>
               ))}
@@ -143,11 +145,67 @@ function WorkloadSection() {
                 <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.open} link={{}} /></TableCell>
                 <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouched} link={{ status: "untouched" }} tone="font-semibold text-warning" /></TableCell>
                 <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} tone="font-semibold text-destructive" /></TableCell>
+                <TableCell data-label="Called, still Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.calledUntouched ?? 0} link={{ status: "untouched", called: true }} tone="font-semibold text-warning" /></TableCell>
                 <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.followUpsDue} link={{ status: "followup", followupDue: true }} tone="font-semibold text-warning" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
-          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Called, still Untouched = a call is logged (Zoho or Sales OS) but the Zoho status was never changed. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+const DAYS_CHOICES: Array<[number, string]> = [[1, "Today and yesterday"], [7, "Last 7 days"], [30, "Last 30 days"]];
+/** Zoho lead status changes the sync saw: per owner (to which status), and the latest changes. Read-only tracking. */
+function StatusChangesSection() {
+  const [days, setDays] = useState(7);
+  const q = useAsync(() => salesReportApi.statusChanges(days), [days]);
+  const d = q.data;
+  const statuses = (d?.byStatus ?? []).slice(0, 5).map((s) => s.status);
+  const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <section aria-labelledby="b-status">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="b-status" className="text-sm font-semibold">Status changes</h2>
+        <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
+          <SelectTrigger className="h-8 w-44" aria-label="Period"><SelectValue /></SelectTrigger>
+          <SelectContent>{DAYS_CHOICES.map(([n, l]) => <SelectItem key={n} value={String(n)}>{l}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+      <ErrorBox error={q.error} onRetry={q.reload} />
+      {q.loading && !d ? <Loading variant="cards" /> : !d ? null : !d.available ? <Empty>Status changes are not tracked on this server.</Empty> : d.total === 0 ? (
+        <Empty>No status changes {days === 1 ? "since yesterday" : `in the last ${days} days`}{d.trackedSince ? "" : ". Tracking starts with the next sync"}.</Empty>
+      ) : (
+        <>
+          <Table className={mdTable}>
+            <TableHeader><TableRow>
+              <TableHead>Owner</TableHead><TableHead className="text-right">Changes</TableHead>
+              {statuses.map((st) => <TableHead key={st} className="text-right">To {st}</TableHead>)}
+            </TableRow></TableHeader>
+            <TableBody>
+              {d.byOwner.map((o) => (
+                <TableRow key={o.owner} className={cn(mdRow, "max-md:grid-cols-2")}>
+                  <TableCell className="font-medium max-md:col-span-2 max-md:p-0">{o.name}</TableCell>
+                  <TableCell data-label="Changes" className={cn("text-right tabular-nums", mdCell, "max-md:text-left")}>{o.changes}</TableCell>
+                  {statuses.map((st) => <TableCell key={st} data-label={`To ${st}`} className={cn("text-right tabular-nums", mdCell, "max-md:text-left")}>{o.toStatus[st] ?? 0}</TableCell>)}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <details className="mt-2">
+            <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">Latest changes ({Math.min(d.recent.length, d.total)})</summary>
+            <ul className="mt-2 divide-y rounded-md border text-sm">
+              {d.recent.map((c, i) => (
+                <li key={`${c.leadId}-${c.at}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2">
+                  <span className="min-w-0 break-words"><InternalLink to={`/leads/${encodeURIComponent(c.leadId)}`} className="font-medium underline decoration-dotted underline-offset-4 hover:decoration-solid">{c.leadName ?? "Lead"}</InternalLink>: {c.from ?? "no status"} → <span className="font-medium">{c.to ?? "no status"}</span></span>
+                  <span className="text-xs text-muted-foreground">{c.ownerName} · {fmt(c.at)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+          <p className="mt-1 text-xs text-muted-foreground">From Zoho Lead Status, seen by the sync every 20 seconds{d.trackedSince ? `; tracked since ${fmt(d.trackedSince)}` : ""}. The owner is the Zoho owner at the time of the change.</p>
         </>
       )}
     </section>
@@ -166,6 +224,7 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
     <div className="flex flex-col gap-6">
       {off && <AllocationOff onRules={onRules} />}
       <WorkloadSection />
+      <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />
       {b.error ? null : b.loading && !b.data ? <Loading variant="cards" /> : (
         <>
@@ -173,7 +232,7 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
             <h2 id="b-reps" className="mb-2 text-sm font-semibold">People</h2>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {reps.map((r) => (
-                <Card key={r.key} className="flex items-center justify-between gap-2 p-3">
+                <Card key={r.key} className="flex h-full items-start justify-between gap-2 p-3">
                   <div className="min-w-0">
                     <div className="font-medium">{r.name}</div>
                     <div className="text-xs text-muted-foreground tabular-nums">Open: {TIERS.map((t) => `${t} ${r.open[t]}${r.limits[t] ? `/${r.limits[t]}` : ""}`).join(" · ")}</div>
@@ -264,8 +323,9 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
               <TableRow key={r.id} className={cn(mdRow, "max-md:grid-cols-2")}>
                 <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · equal turns" : ""}{r.fewestThisMonth ? " · fewest this month first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
                 <TableCell data-label="People" className={cn(mdCell, "max-md:col-span-2")}>
-                  <Input className="h-8 md:min-w-[14rem]" aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
-                    onChange={(e) => { const v = e.target.value; setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
+                  <textarea rows={1} className="flex min-h-8 w-full resize-none rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive md:min-w-[18rem]"
+                    aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
+                    onChange={(e) => { const v = e.target.value.replace(/\n/g, " "); setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
                   {ne && <Err>{ne}</Err>}
                 </TableCell>
                 <TableCell data-label="First call within (min)" className={mdCell}>

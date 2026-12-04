@@ -24,12 +24,19 @@ export interface SalesReport {
   tiers: Array<{ tier: TierKey } & Cell>; tierFlag: string | null; allocationEnabled?: boolean; reps: RepRow[]; dealStages?: DealStageRow[]; wonValueAvailable?: boolean; reasons?: ReasonRow[]; campaigns?: SourceRow[]; sources?: SourceRow[]; minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
 }
-export interface OwnerWorkloadRow { owner: string; name: string; open: number; untouched: number; untouchedOver7d: number; followUpsDue: number }
+export interface OwnerWorkloadRow { owner: string; name: string; zohoId?: string | null; open: number; untouched: number; untouchedOver7d: number; calledUntouched?: number; followUpsDue: number }
 export interface OwnerWorkload {
   available: boolean; generatedAt: string; allocationEnabled: boolean; capped: boolean; rows: OwnerWorkloadRow[];
-  totals: { open: number; untouched: number; untouchedOver7d: number; followUpsDue: number };
+  totals: { open: number; untouched: number; untouchedOver7d: number; calledUntouched?: number; followUpsDue: number };
+}
+export interface StatusChanges {
+  available: boolean; from: string; to: string; days: number; total: number; trackedSince: string | null;
+  byOwner: Array<{ owner: string; name: string; changes: number; toStatus: Record<string, number> }>;
+  byStatus: Array<{ status: string; n: number }>;
+  recent: Array<{ leadId: string; leadName: string | null; from: string | null; to: string | null; at: string; owner: string; ownerName: string }>;
 }
 export const salesReportApi = {
+  statusChanges: (days: number) => request<StatusChanges>("GET", `/sapi/status-changes?days=${days}`),
   workload: (fresh = false) => request<OwnerWorkload>("GET", `/sapi/owner-workload${fresh ? "?fresh=1" : ""}`),
   get: (month: string, fresh = false) => request<SalesReport>("GET", `/sapi/sales-report?month=${encodeURIComponent(month)}${fresh ? "&fresh=1" : ""}`),
 };

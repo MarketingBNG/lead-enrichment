@@ -7,7 +7,7 @@
  */
 import type { Deps } from "../deps.js";
 import type { Assignment, Tier } from "../core/allocation.js";
-import { tierOfPriority } from "../core/gate.js";
+import { isOffService, tierOfPriority } from "../core/gate.js";
 import { parseLeadForm, type ServiceTag } from "../core/lead-form.js";
 import { needsAction } from "../core/needs-action.js";
 import type { ListedLead, ListLeadsResult } from "../ports/index.js";
@@ -85,7 +85,16 @@ function topSources(m: Map<string, SourceRow>, n: number, otherLabel: string): S
  * Display name for an owner key: the allocation rep's name, else the Zoho user's, else a disabled / deleted Zoho user's name marked
  * "(former)", else "Unknown owner ·<last 4 digits>" (never a bare Zoho id).
  */
-async function ownerNamer(deps: Deps, reps: { key: string; name: string }[], users: { id: string; name?: string }[]): Promise<(key: string) => string> {
+/** The allocation rep for a Zoho owner: same Zoho user id, or (no id set) the same email as that Zoho user. */
+export function repForOwner(reps: Array<{ key: string; zohoUserId?: string; email?: string }>, users: Array<{ id: string; email?: string }>, ownerId?: string | null) {
+  if (!ownerId) return undefined;
+  const byId = reps.find((r) => r.zohoUserId && r.zohoUserId === ownerId);
+  if (byId) return byId;
+  const email = users.find((u) => u.id === ownerId)?.email?.trim().toLowerCase();
+  return email ? reps.find((r) => !r.zohoUserId && r.email && r.email.trim().toLowerCase() === email) : undefined;
+}
+
+export async function ownerNamer(deps: Deps, reps: { key: string; name: string }[], users: { id: string; name?: string }[]): Promise<(key: string) => string> {
   let former: Map<string, string> | null = null;
   const formerNames = async () => {
     if (former) return former;
@@ -157,7 +166,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   const conversionAvailable = source === "mirror" ? (await deps.stores.leadMirror!.countConverted()) > 0 : leads.some((l) => l.converted === true);
   const tierOf = await tiersFor(deps, leads.map((l) => l.id));
   const ids = new Set(leads.map((l) => l.id));
-  const keyOfOwner = (owner?: string) => cfg.reps.find((r) => r.zohoUserId && r.zohoUserId === owner)?.key ?? owner ?? "unassigned";
+  const keyOfOwner = (owner?: string) => repForOwner(cfg.reps, users, owner)?.key ?? owner ?? "unassigned";
   const nameOf = await ownerNamer(deps, cfg.reps, users);
 
   const tiers = new Map<TierKey, Cell>(TIER_KEYS.map((t) => [t, cell()]));
@@ -247,7 +256,8 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     return r;
   });
   // Ranked by conversion, then speed (faster first); no data last.
-  rows.sort((x, y) => (y.pct ?? -1) - (x.pct ?? -1) || (x.avgMinToFirstCall ?? Infinity) - (y.avgMinToFirstCall ?? Infinity) || y.leads - x.leads);
+  // People with fewer than MIN_LEADS leads come last: 1 of 1 converted is not a better result than 10 of 130.
+  rows.sort((x, y) => Number(x.leads < MIN_LEADS) - Number(y.leads < MIN_LEADS) || (y.pct ?? -1) - (x.pct ?? -1) || (x.avgMinToFirstCall ?? Infinity) - (y.avgMinToFirstCall ?? Infinity) || y.leads - x.leads);
 
   const tierList = TIER_KEYS.map((t) => { const c = tiers.get(t)!; finish(c); return { tier: t, ...c }; });
   const A = tierList[0]!, B = tierList[1]!;
@@ -285,12 +295,16 @@ export async function salesReport(deps: Deps, month: string, fresh = false): Pro
 // ---------------------------------------------------------------- owner workload (lead mirror)
 export interface OwnerWorkloadRow {
   owner: string; name: string;
+  /** Zoho user id of the owner (the Leads page filters on it); null for "No owner". */
+  zohoId?: string | null;
   /** Not converted and not in a closed status (Dead, Lost, ...). */
   open: number;
   /** Open leads still in Zoho status "Untouched Lead". */
   untouched: number;
   /** Untouched and created more than 7 days ago. */
   untouchedOver7d: number;
+  /** Still "Untouched Lead" in Zoho although the lead was called (Zoho Calls or Sales OS): the status needs updating. Part of untouched. */
+  calledUntouched: number;
   /** Open leads in status "Follow-up" that are due (same rule as Needs action: earliest open Zoho Task due; no task = 7 days without contact). */
   followUpsDue: number;
 }
@@ -301,7 +315,7 @@ export interface OwnerWorkload {
   allocationEnabled: boolean;
   capped: boolean;
   rows: OwnerWorkloadRow[];
-  totals: { open: number; untouched: number; untouchedOver7d: number; followUpsDue: number };
+  totals: { open: number; untouched: number; untouchedOver7d: number; calledUntouched: number; followUpsDue: number };
 }
 
 const DAY_MS = 86_400_000;
@@ -320,7 +334,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
   const nowMs = deps.clock.now().getTime();
   if (hit && !fresh && nowMs - hit.at < TTL_MS) return { ...hit.data, allocationEnabled: (await loadConfig(deps)).enabled };
   const cfg = await loadConfig(deps);
-  const empty = { open: 0, untouched: 0, untouchedOver7d: 0, followUpsDue: 0 };
+  const empty = { open: 0, untouched: 0, untouchedOver7d: 0, calledUntouched: 0, followUpsDue: 0 };
   let data: OwnerWorkload;
   if (!(await mirrorReady(deps))) {
     data = { available: false, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: false, rows: [], totals: empty };
@@ -351,24 +365,71 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         // A status changed locally to Dead / Lost / Junk leaves the open count, as in the Leads list.
         const st0 = l.rawStatus ?? l.legacyStatus ?? null;
         if (patches?.has(l.id) && st0 !== null && excluded.has(st0)) continue;
-        const owner = cfg.reps.find((x) => x.zohoUserId && x.zohoUserId === l.ownerId)?.key ?? l.ownerId ?? "unassigned";
+        const listedAction = !isOffService(l as { leadSource?: string }, deps.config) && !allocs[l.id]?.closed;
+        const owner = repForOwner(cfg.reps, users, l.ownerId)?.key ?? l.ownerId ?? "unassigned";
         let row = byOwner.get(owner);
         if (!row) {
           const name = nameOf(owner);
-          byOwner.set(owner, row = { owner, name, open: 0, untouched: 0, untouchedOver7d: 0, followUpsDue: 0 });
+          byOwner.set(owner, row = { owner, name, zohoId: l.ownerId ?? null, open: 0, untouched: 0, untouchedOver7d: 0, calledUntouched: 0, followUpsDue: 0 });
         }
         row.open++;
         const status = l.rawStatus ?? l.legacyStatus ?? "";
         if (status === "Untouched Lead") {
           row.untouched++;
+          const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
+          const calledAt = latest(l.zohoCalls?.last, lastCall(l.id));
+          if (calledAt && Date.parse(calledAt) >= since) row.calledUntouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && followUpIsDue({ ...l, lastActivityAt: latest(l.lastActivityAt, lastCall(l.id)) }, nowMs)) row.followUpsDue++;
+        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(l.lastActivityAt, lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);
-    const totals = rows.reduce((t, r) => ({ open: t.open + r.open, untouched: t.untouched + r.untouched, untouchedOver7d: t.untouchedOver7d + r.untouchedOver7d, followUpsDue: t.followUpsDue + r.followUpsDue }), empty);
+    const totals = rows.reduce((t, r) => ({ open: t.open + r.open, untouched: t.untouched + r.untouched, untouchedOver7d: t.untouchedOver7d + r.untouchedOver7d, calledUntouched: t.calledUntouched + r.calledUntouched, followUpsDue: t.followUpsDue + r.followUpsDue }), empty);
     data = { available: true, generatedAt: new Date(nowMs).toISOString(), allocationEnabled: cfg.enabled, capped: cursor !== null, rows, totals };
   }
   if (data.available) wcache.set(deps.stores, { at: nowMs, data });
   return data;
+}
+
+// ---------------------------------------------------------------- status changes (seen in Zoho by the lead mirror)
+export interface StatusChangeRow { leadId: string; leadName: string | null; from: string | null; to: string | null; at: string; owner: string; ownerName: string }
+export interface StatusChanges {
+  /** False when this server keeps no status log. */
+  available: boolean;
+  from: string; to: string; days: number; total: number;
+  /** Since when changes are tracked (the oldest change logged), so "0 changes" before that is not read as "no work done". */
+  trackedSince: string | null;
+  byOwner: Array<{ owner: string; name: string; changes: number; toStatus: Record<string, number> }>;
+  byStatus: Array<{ status: string; n: number }>;
+  /** Newest first, at most 200. */
+  recent: StatusChangeRow[];
+}
+
+/** Lead status changes in the last `days` days (India time), per owner and per new status, with the latest ones. */
+export async function statusChanges(deps: Deps, days: number): Promise<StatusChanges> {
+  const nowMs = deps.clock.now().getTime();
+  const d = Math.min(Math.max(Math.trunc(days) || 7, 1), 92);
+  const from = new Date(nowMs - d * DAY_MS).toISOString(), to = new Date(nowMs + 60_000).toISOString();
+  const log = deps.stores.statusLog;
+  if (!log) return { available: false, from, to, days: d, total: 0, trackedSince: null, byOwner: [], byStatus: [], recent: [] };
+  const [rows, oldest, cfg, users] = await Promise.all([
+    log.between(from, to, 20_000), log.firstAt().catch(() => null),
+    loadConfig(deps), deps.crm.listUsers().catch(() => []),
+  ]);
+  const nameOf = await ownerNamer(deps, cfg.reps, users);
+  const keyOf = (ownerId: string | null) => repForOwner(cfg.reps, users, ownerId)?.key ?? ownerId ?? "unassigned";
+  const byOwner = new Map<string, StatusChanges["byOwner"][number]>();
+  const byStatus = new Map<string, number>();
+  for (const c of rows) {
+    const k = keyOf(c.ownerId);
+    const o = byOwner.get(k) ?? { owner: k, name: nameOf(k), changes: 0, toStatus: {} };
+    o.changes++; const st = c.to ?? "No status"; o.toStatus[st] = (o.toStatus[st] ?? 0) + 1; byOwner.set(k, o);
+    byStatus.set(st, (byStatus.get(st) ?? 0) + 1);
+  }
+  return {
+    available: true, from, to, days: d, total: rows.length, trackedSince: oldest,
+    byOwner: [...byOwner.values()].sort((a, b) => b.changes - a.changes),
+    byStatus: [...byStatus].map(([status, n]) => ({ status, n })).sort((a, b) => b.n - a.n),
+    recent: rows.slice(0, 200).map((c) => { const k = keyOf(c.ownerId); return { leadId: c.leadId, leadName: c.leadName ?? null, from: c.from, to: c.to, at: c.changedAt, owner: k, ownerName: nameOf(k) }; }),
+  };
 }

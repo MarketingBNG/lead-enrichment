@@ -3,7 +3,8 @@ import { followUpDue } from "./lead-form.js";
 /** Leads a rep must act on now. Untouched: always (red after 1 day). Not Reachable: no contact for 2 days. Follow-up: no contact for 7 days. */
 export const ACTION_RULES = { untouchedRedDays: 1, notReachableDays: 2, followUpDays: 7 } as const;
 
-export type ActionKind = "untouched" | "cnr" | "followup";
+/** update_status = Zoho still says Untouched Lead although the lead was called: the rep should update the status in Zoho. */
+export type ActionKind = "untouched" | "cnr" | "followup" | "update_status";
 export interface NeedsAction {
   kind: ActionKind;
   /** Whole days the lead has waited (since it was added for Untouched, since the last contact otherwise). Null when no date is known. */
@@ -23,15 +24,19 @@ export const ACTION_STATUSES = ["Untouched Lead", "Not Reachable", "Follow-up"] 
 const istDay = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
 
 /**
+ * calledAt: the last call on the lead (Zoho Calls or Sales OS), when there is one.
  * followUpAt: earliest due date of the lead's open Zoho Tasks (yyyy-MM-dd, "0000-00-00" = task with no date; null = no open task;
  * undefined = not known). A Follow-up lead with a task is due when that date has come (India day); otherwise the 7-day rule applies.
  */
-export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null; followUpAt?: string | null }, now: Date): NeedsAction | null {
+export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null; followUpAt?: string | null; calledAt?: string | null }, now: Date): NeedsAction | null {
   const created = ts(l.createdAt);
   const last = ts(l.lastActivityAt);
   const t = now.getTime();
   const daysSince = (from: number | null) => (from === null ? null : Math.max(0, Math.floor((t - from) / DAY)));
   if (l.status === "Untouched Lead") {
+    // Called (logged in Zoho or from Sales OS) but the status was never changed: not untouched any more, the status needs updating.
+    const called = ts(l.calledAt);
+    if (called !== null) return { kind: "update_status", days: daysSince(called), urgent: false, sinceAt: new Date(called).toISOString() };
     const days = daysSince(created);
     return { kind: "untouched", days, urgent: days !== null && days >= ACTION_RULES.untouchedRedDays, sinceAt: created === null ? null : new Date(created).toISOString() };
   }

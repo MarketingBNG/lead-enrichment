@@ -262,7 +262,10 @@ export interface LeadRow {
   /** From a trademark / hiring campaign (a service we do not sell). */
   offService?: boolean;
   /** Needs the rep's action now (Untouched; Not Reachable 2+ days or Follow-up 7+ days without contact). */
-  action?: { kind: "untouched" | "cnr" | "followup"; days: number | null; urgent: boolean; sinceAt: string | null } | null;
+  /** update_status = still "Untouched Lead" in Zoho although the lead was called. */
+  action?: { kind: "untouched" | "cnr" | "followup" | "update_status"; days: number | null; urgent: boolean; sinceAt: string | null } | null;
+  /** Calls logged in Zoho on this lead (copy of Zoho): count, first and last call, who made the last. */
+  zohoCalls?: { count: number; first: string | null; last: string | null; lastBy?: string };
   followUp?: { calls: number; lastCallAt: string | null; due: boolean };
   /** Last contact: newest of Zoho activity time, calls (Zoho + dialer) and last contacted. Absent when nothing is logged. */
   lastActivityAt?: string;

@@ -16,6 +16,8 @@ export interface LeadsLink {
   olderThan7d?: boolean;
   /** Only follow-ups that are due (same rule as the "Follow-ups due" counts). */
   followupDue?: boolean;
+  /** Only leads still Untouched in Zoho although they were called. */
+  called?: boolean;
 }
 
 /** Open leads (not converted, not Dead / Lost / Junk), every date, all tabs. */
@@ -27,6 +29,7 @@ export function leadsHref(l: LeadsLink = {}): string {
     ...(l.owner ? { owner: l.owner } : {}),
     ...(l.status ? { status: LINK_STATUS[l.status] } : {}),
     ...(l.followupDue ? { followup: "due" } : {}),
+    ...(l.called ? { called: "1" } : {}),
   });
 }
 
