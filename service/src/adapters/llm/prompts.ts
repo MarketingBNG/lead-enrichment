@@ -133,7 +133,9 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 }
 
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
-export const RESEARCH_PROMPT_VERSION = "2026-12-04.copied-sites";
+// Compared as text ("older research" = a smaller string): a new version must sort after every earlier one.
+// Same day: use "T2.", "T3." after the date ("2026-12-04T2.x" > "2026-12-04.anything").
+export const RESEARCH_PROMPT_VERSION = "2026-12-04T2.copied-sites";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
