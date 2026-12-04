@@ -550,8 +550,21 @@ function LeadStatus({ l }: { l: LeadRow }) {
   const t = l.research?.gate === "pass" ? tierOf(l.research.priority) : undefined;
   const main = <LeadStatusMain l={l} />;
   const verdictShown = !!l.research && l.research.status !== "none" && !(l.research.status === "requested" || l.research.rerunning) && !l.closedInZoho && !(l.assignment?.closed && l.assignment.outcome) && !l.followUp?.due && !l.action && !l.research.lastRunFailed;
-  if (!t || verdictShown) return main;
-  return <span className="inline-flex flex-wrap items-center gap-1">{main}<Badge tone={t === "A" ? "ok" : t === "B" ? "info" : "neutral"}>Tier {t}</Badge></span>;
+  if (t && !verdictShown) return <span className="inline-flex flex-wrap items-center gap-1">{main}<Badge tone={t === "A" ? "ok" : t === "B" ? "info" : "neutral"}>Tier {t}</Badge></span>;
+  // A lead to call (waiting badge shown): also say what research made of it, so a held or never-researched lead is clear at a glance.
+  if (l.action && !verdictShown && !(l.research?.status === "requested" || l.research?.rerunning)) {
+    const r = l.research;
+    const extra = !r || r.status === "none" ? <span className="text-xs text-muted-foreground">Not researched</span>
+      : r.gate === "hold" ? <TapTip tip={`Held by research:\n${uniqReasons(r.reasons).map((x) => `• ${reasonLabel(x)}`).join("\n")}`}><Badge tone="neutral">Held</Badge></TapTip>
+      : null;
+    if (extra) return <span className="inline-flex flex-wrap items-center gap-1">{main}{extra}</span>;
+  }
+  return main;
+}
+/** Needs action: other leads with the same phone number (the person is listed once, as this lead). */
+function SameNumber({ n }: { n?: number }) {
+  if (!n) return null;
+  return <div className="text-xs text-muted-foreground" title="These leads have the same phone number: one call covers them">+{n} other lead{n > 1 ? "s" : ""}, same number</div>;
 }
 /** A status from a link, in any case or short form ("untouched", "cnr"), as Zoho names it; anything else as given. */
 function canonicalStatus(s: string): string {
@@ -605,6 +618,7 @@ function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow;
         <div className="min-w-0 flex-1">
           <div className="break-words text-base font-semibold leading-snug">{leadName(l)}</div>
           <div className="break-words text-sm text-muted-foreground">{l.company || "No company"}{l.title ? ` · ${l.title}` : ""}</div>
+          <SameNumber n={l.sameNumber} />
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -810,7 +824,7 @@ const TAB_GROUPS: Array<{ label: string; hint: string; keys: Array<"" | GateFilt
   { label: "All leads", hint: "Every lead", keys: [""] },
 ];
 const VIEW_HINT: Record<string, string> = {
-  action: "Untouched, not reachable or follow-up due: call these.",
+  action: "Untouched, not reachable or follow-up due: call these. Ready leads first, then not researched, then held. One entry per phone number; junk and leads with no phone are left out.",
   pass: "Researched and worth a call, best first.",
   formonly: "Worth a call; research was skipped (not enough info).",
   stale: "Ready leads nobody has called for 30+ days.",
@@ -1396,6 +1410,7 @@ export function LeadsPage({ me }: { me: Me }) {
                         onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                       {(l.title || l.company) && <div className="max-w-[18rem] break-words text-xs text-muted-foreground" title={l.company || undefined}>{[l.title, l.company].filter(Boolean).join(" · ")}</div>}
                       {l.createdAt && <div className="text-xs tabular-nums text-muted-foreground" title={`Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST`}>Added {fmtDay(l.createdAt)}, {fmtTime(l.createdAt)}</div>}
+                      <SameNumber n={l.sameNumber} />
                     </div>
                   </TableCell>
                   <TableCell className="hidden xl:table-cell">

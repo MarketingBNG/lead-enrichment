@@ -277,6 +277,8 @@ export interface LeadRow {
   /** Needs the rep's action now (Untouched; Not Reachable 2+ days or Follow-up 7+ days without contact). */
   /** update_status = still "Untouched Lead" in Zoho although the lead was called. */
   action?: { kind: "untouched" | "cnr" | "followup" | "update_status"; days: number | null; urgent: boolean; sinceAt: string | null } | null;
+  /** Needs action tab only: how many other leads share this lead's phone number (one person is listed once). */
+  sameNumber?: number;
   /** Calls logged in Zoho on this lead (copy of Zoho): count, first and last call, who made the last. */
   zohoCalls?: { count: number; first: string | null; last: string | null; lastBy?: string };
   followUp?: { calls: number; lastCallAt: string | null; due: boolean };

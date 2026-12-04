@@ -160,12 +160,12 @@ describe("Needs action tab", () => {
     const t = setup();
     const now = t.deps.clock.now().getTime();
     const ago = (d: number) => new Date(now - d * 86_400_000).toISOString();
-    t.crm.addLead({ id: "A1", lastName: "Fresh", company: "A", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(0.1) } as never);
-    t.crm.addLead({ id: "A2", lastName: "Old", company: "B", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(5) } as never);
-    t.crm.addLead({ id: "A3", lastName: "Cnr", company: "C", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(3) } as never);
-    t.crm.addLead({ id: "A4", lastName: "CnrRecent", company: "D", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(1) } as never);
-    t.crm.addLead({ id: "A5", lastName: "Fu", company: "E", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(10) } as never);
-    t.crm.addLead({ id: "A6", lastName: "FuRecent", company: "F", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(4) } as never);
+    t.crm.addLead({ id: "A1", phone: "9100000001", lastName: "Fresh", company: "A", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(0.1) } as never);
+    t.crm.addLead({ id: "A2", phone: "9100000002", lastName: "Old", company: "B", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(5) } as never);
+    t.crm.addLead({ id: "A3", phone: "9100000003", lastName: "Cnr", company: "C", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(3) } as never);
+    t.crm.addLead({ id: "A4", phone: "9100000004", lastName: "CnrRecent", company: "D", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(20), lastActivityAt: ago(1) } as never);
+    t.crm.addLead({ id: "A5", phone: "9100000005", lastName: "Fu", company: "E", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(10) } as never);
+    t.crm.addLead({ id: "A6", phone: "9100000006", lastName: "FuRecent", company: "F", ownerId: "rep_2", legacyStatus: "Follow-up", createdAt: ago(30), lastActivityAt: ago(4) } as never);
     const mgr = await t.login("mgr_1");
     const list = (await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: mgr })).json();
     expect(list.items.map((i: { id: string }) => i.id)).toEqual(["A1", "A3", "A2", "A5"]); // newest first by default
@@ -176,6 +176,31 @@ describe("Needs action tab", () => {
     const rep = await t.login("rep_1");
     expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: rep })).json().items.map((i: { id: string }) => i.id)).toEqual(["A1", "A3", "A2"]);
     expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: rep })).json().counts.action).toBe(3);
+  });
+
+  it("call list: ready first, then not researched, then held; junk, duplicate and no-phone leads left out; one entry per phone number", async () => {
+    const t = setup();
+    const now = t.deps.clock.now().getTime();
+    const ago = (d: number) => new Date(now - d * 86_400_000).toISOString();
+    const add = (id: string, d: number, phone?: string) =>
+      t.crm.addLead({ id, lastName: id, company: "Co " + id, ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(d), ...(phone ? { phone } : {}) } as never);
+    add("B1", 3, "+91 90000 00001"); add("B2", 5, "9000000002"); add("B3", 2, "9000000003"); add("B4", 1, "9000000004"); add("B5", 1);
+    add("B6", 0.5, "919000000001"); // same number as B1, newer
+    const gateOf = (outcome: string, reasons: string[]) => ({ outcome, reasons, dm: "decision_maker", dmSource: "research", preScore: 70, priority: "P2", matchedSignals: [], failedGates: [], basis: "research", evaluatedAt: ago(0), gateVersion: "x" });
+    for (const [id, outcome, reasons] of [["B2", "pass", []], ["B3", "hold", ["pre_score_below_min"]], ["B4", "hold", ["junk_lead"]]] as const) {
+      const { record } = await t.deps.stores.research.create({ zohoLeadId: id, requestKey: `research:${id}:x`, reason: "backfill", day: "2026-03-02", status: "requested" });
+      await t.deps.stores.research.complete(record.id, { status: "done", gate: gateOf(outcome, [...reasons]) as never, data: undefined as never });
+    }
+    const mgr = await t.login("mgr_1");
+    const items = (await t.app.inject({ method: "GET", url: "/api/leads?gate=action", cookies: mgr })).json().items as Array<{ id: string; sameNumber: number }>;
+    // B2 ready; B6 (not researched, the newer of the two with that number); B3 held. B4 junk and B5 (no phone) are not call-list leads.
+    expect(items.map((i) => i.id)).toEqual(["B2", "B6", "B3"]);
+    expect(items.find((i) => i.id === "B6")!.sameNumber).toBe(1);
+    expect(items.find((i) => i.id === "B2")!.sameNumber).toBe(0);
+    // The count is people (phone numbers), the same as the list.
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts.action).toBe(3);
+    // Longest wait first keeps the ready-first grouping.
+    expect((await t.app.inject({ method: "GET", url: "/api/leads?gate=action&sort=longwait", cookies: mgr })).json().items.map((i: { id: string }) => i.id)).toEqual(["B2", "B6", "B3"]);
   });
 });
 

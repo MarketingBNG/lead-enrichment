@@ -1,4 +1,6 @@
 import type { ListLeadsOptions } from "../ports/index.js";
+import { ACTION_STATUSES } from "../core/needs-action.js";
+import { rawZohoStatus } from "../enrichment/normalize.js";
 import { logActivity } from "../services/activity.js";
 /**
  * Gradual enrichment jobs (read Zoho, never write it). With enrichment.gate.enabled (default) both jobs call
@@ -26,10 +28,13 @@ const MAX_PAGES = 50;
  * then Dead), each newest first; a later group is read only after the earlier ones have nothing left to do.
  * No includedStatuses: one group of everything but excludedStatuses.
  */
-function statusGroups(e: { includedStatuses: string[]; excludedStatuses: string[] }): Pick<ListLeadsOptions, "includeStatuses" | "excludeStatuses" | "status">[] {
+export function statusGroups(e: { includedStatuses: string[]; excludedStatuses: string[] }): Pick<ListLeadsOptions, "includeStatuses" | "excludeStatuses" | "status">[] {
   if (!e.includedStatuses.length) return [{ excludeStatuses: e.excludedStatuses }];
-  // The first group also takes leads with no status yet.
-  return e.includedStatuses.map((s, i) => (i === 0 ? { includeStatuses: [s] } : { status: s }));
+  // First, the leads reps must call (Needs action: Untouched, Not Reachable, Follow-up) together, newest first; this group also
+  // takes leads with no status yet. Then every other researched status (Dead Lead...), one at a time.
+  const action = e.includedStatuses.filter((s) => (ACTION_STATUSES as readonly string[]).includes(s));
+  const rest = e.includedStatuses.filter((s) => !action.includes(s));
+  return [...(action.length ? [{ includeStatuses: action }] : []), ...rest.map((s, i) => (i === 0 && !action.length ? { includeStatuses: [s] } : { status: s }))];
 }
 
 export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: number; capped: number; cursor: string }> {
@@ -176,7 +181,8 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
   for (const [gi, group] of statusGroups(e).entries()) {
   if (remaining <= 0) break;
   // Resume where the last run stopped, so leads past the first MAX_PAGES x PAGE are reached too; "" = a pass finished, start over.
-  const cursorKey = `enrichment:backfill:cursor:${gi}`;
+  // (v2: the groups changed on 4 Dec 2026, so cursors saved for the old groups are not reused.)
+  const cursorKey = `enrichment:backfill:cursor:v2:${gi}`;
   let page: string | null = (await deps.stores.kv.get(cursorKey)) || null;
   for (let i = 0; i < MAX_PAGES && remaining > 0; i++) {
     const pageStart: string | null = page;
@@ -189,7 +195,9 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
       scanned++;
       if (isExcluded(deps, lead) || recentlyResearched(rhist[lead.id] ?? [], now, e.research.refreshDays)
         || recentlyAttempted(ehist[lead.id] ?? [], now, e.refreshDays)) continue;
-      const res = await evaluateLead(deps, lead.id, { reason: "backfill", lead });
+      // Follow-up leads are already in conversation with a rep: research them (tier, opener, who decides) but buy no Apollo/Clay contact.
+      const followUp = rawZohoStatus(lead, deps.config.zoho) === "Follow-up";
+      const res = await evaluateLead(deps, lead.id, { reason: "backfill", lead, ...(followUp ? { noEnrich: true } : {}) });
       if (res.status === "queued" || res.status === "passed") queued++;
       if (res.status === "research_capped") { remaining = 0; break; }
       remaining = await remainingBudget();

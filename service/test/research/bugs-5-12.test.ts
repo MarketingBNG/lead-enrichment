@@ -100,13 +100,13 @@ describe("#11 gated backfill resumes where it stopped", () => {
   it("a run starts from the saved cursor and a finished pass resets it", async () => {
     const t = setupEnrichment({ config: { enrichment: { ...(GATED as { enrichment: object }).enrichment, research: { backfillDailyCap: 10 } } } as never });
     lead(t, "L1");
-    await t.deps.stores.kv.set("enrichment:backfill:cursor:0", "7");
+    await t.deps.stores.kv.set("enrichment:backfill:cursor:v2:0", "7");
     const cursors: (string | null | undefined)[] = [];
     const list = t.deps.crm.listLeads.bind(t.deps.crm);
     t.deps.crm.listLeads = async (o) => { cursors.push(o.cursor); return list(o); };
     await enrichmentBackfill(t.deps);
     expect(cursors[0]).toBe("7");
-    expect(await t.deps.stores.kv.get("enrichment:backfill:cursor:0")).toBe("");
+    expect(await t.deps.stores.kv.get("enrichment:backfill:cursor:v2:0")).toBe("");
   });
 });
 

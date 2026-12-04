@@ -7,12 +7,12 @@ const deps = { config };
 const lead = (rawStatus?: string) => ({ id: "1", rawStatus } as never);
 
 describe("includedStatuses", () => {
-  it("only Untouched, Not Reachable (CNR) and Dead leads, plus leads with no status", () => {
+  it("only Untouched, Not Reachable (CNR), Follow-up and Dead leads, plus leads with no status", () => {
     expect(isExcluded(deps, lead("Untouched Lead"))).toBe(false);
     expect(isExcluded(deps, lead("Not Reachable"))).toBe(false);
+    expect(isExcluded(deps, lead("Follow-up"))).toBe(false); // in Needs action: researched since 4 Dec 2026
     expect(isExcluded(deps, lead("Dead Lead"))).toBe(false);
     expect(isExcluded(deps, lead(undefined))).toBe(false);
-    expect(isExcluded(deps, lead("Follow-up"))).toBe(true);
     expect(isExcluded(deps, lead("Semi-Qualified Lead"))).toBe(true);
     expect(isExcluded(deps, lead("Lead Lost"))).toBe(true);
   });

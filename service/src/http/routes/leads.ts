@@ -45,7 +45,7 @@ const BULK_MAX = 50;
 const BULK_CONCURRENCY = 3;
 /** Tab counts are a full scan: reuse a result for the same filters for this long. */
 const COUNT_TTL_MS = 60_000;
-const actionCaches = new WeakMap<object, Map<string, { at: number; ids: string[] }>>();
+const actionCaches = new WeakMap<object, Map<string, { at: number; items: Array<{ id: string; at: number; rank: number; same: number }> }>>();
 const countCaches = new WeakMap<object, Map<string, { at: number; value: { counts: Record<string, number>; capped: boolean } }>>();
 /** Ready leads older than this (days since added to Zoho) move to the Stale tab. */
 export const STALE_DAYS = 30;
@@ -435,6 +435,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     /** Filters that need each lead's Zoho calls: Follow-up due, and Called-still-Untouched (when the copy of Zoho has no call data). */
     const callFilter = !!(q.followup || q.called);
     /** Same rule for the list and for the tab counts (counts call it once per tab). */
+    /** Needs action is a call list: leads research marked junk / a duplicate of another lead / with no contact, and leads with no phone, are left out. */
+    const ACTION_DROP_REASONS = ["junk_lead", "duplicate_lead", "no_contact"];
+    /** The number a rep dials (last 10 digits of Phone, else Mobile); "" = no phone. One person, one entry: rows with the same key are listed once. */
+    const phoneKey = (i: { phone?: string; mobile?: string }): string => {
+      for (const p of [i.phone, i.mobile]) { const d = (p ?? "").replace(/\D/g, ""); if (d.length >= 10) return d.slice(-10); }
+      return "";
+    };
+    /** Needs action order: ready to call first, then not researched (or researching), then held. */
+    const actionRank = (i: Row): number => (i.research.gate === "pass" ? 0 : i.research.gate === "hold" ? 2 : 1);
     const keepFor = (i: Row, gate: string | undefined): boolean => {
       // "formonly" = Ready leads whose research was skipped (judged from the form alone): the same rules as Ready, only these leads.
       if (gate === "formonly") { if (!i.research.formOnly) return false; gate = "pass"; }
@@ -446,7 +455,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if ((gate === "hold" || gate === "review" || gate === "todo") && i.offService) return false;
       if (gate === "pass" && (i.stale || i.outOfScope || i.assignment?.closed)) return false;
       if (gate === "stale" && !i.stale) return false;
-      if (gate === "action" && !i.action) return false;
+      if (gate === "action" && (!i.action || !phoneKey(i) || (i.research.gate === "hold" && i.research.reasons.some((r) => ACTION_DROP_REASONS.includes(r))))) return false;
       if (gate === "pending" && i.research.status !== "requested") return false;
       if (gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
       if (gate === "none" && i.research.status !== "none") return false;
@@ -569,6 +578,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     async function countScan(sb: typeof base, tabs: readonly string[]) {
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
+      // Needs action counts people, not leads: one per phone number (as the list shows them).
+      const actionKeys = new Set<string>();
+      const tally = (row: Row) => {
+        for (const t of tabs) {
+          if (!keepFor(row, t || undefined)) continue;
+          if (t === "action") actionKeys.add(phoneKey(row)); else counts[t || "all"]!++;
+        }
+      };
+      const done = () => { if (tabs.includes("action")) counts.action = actionKeys.size; return counts; };
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
         // run on slim rows (no research / enrichment payloads, no lead description unless a form filter needs it).
@@ -581,12 +599,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
           const got = await Promise.all(Array.from({ length: par }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * chunk), limit: chunk, omit })));
           for (const r of got) {
             scanned += r.items.length;
-            for (const row of await decorate(r.items, callFilter, true)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+            for (const row of await decorate(r.items, callFilter, true)) tally(row);
             if (!r.nextCursor) { more = false; break; }
           }
           offset += par * chunk;
         }
-        return { counts, capped: more };
+        return { counts: done(), capped: more };
       }
       let offset = 0, more = true, pages = 0;
       while (more && pages < COUNT_MAX_PAGES) {
@@ -594,12 +612,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const got = await Promise.all(offsets.map((o) => listLeads({ ...sb, cursor: String(o), limit: 200 })));
         for (const r of got) {
           pages++;
-          for (const row of await decorate(r.items)) for (const t of tabs) if (keepFor(row, t || undefined)) counts[t || "all"]!++;
+          for (const row of await decorate(r.items)) tally(row);
           if (!r.nextCursor) { more = false; break; }
         }
         offset += offsets.length * 200;
       }
-      return { counts, capped: more };
+      return { counts: done(), capped: more };
     }
     // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, oldest wait first. The three statuses are
     // read one at a time (so only those leads are scanned), sorted by when the wait started, and paged with cursor "act:<n>".
@@ -610,7 +628,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       // The 60 s cache serves the first page too: rebuilding (a scan of every Untouched / CNR / Follow-up lead) on each first-page load is slow.
       // Calls logged in the meantime still take a lead off the page (Zoho Calls are read for the page rows below).
       if (!list || Date.now() - list.at >= COUNT_TTL_MS) {
-        const found: Array<{ id: string; at: number }> = [];
+        const found: Array<{ id: string; at: number; rank: number; key: string; created: number }> = [];
         const omit = needForm ? [] : ["description"];
         for (const status of ACTION_STATUSES) {
           const sb = { ...base, status };
@@ -620,28 +638,40 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
             const got = await Promise.all(Array.from({ length: useMirror ? 3 : 4 }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * size), limit: size, ...(useMirror ? { omit } : {}) })));
             for (const r of got) {
               pages++;
-              for (const row of await decorate(r.items, false, true)) if (row.action && keepFor(row, "action")) found.push({ id: row.id, at: row.action.sinceAt ? Date.parse(row.action.sinceAt) : Infinity });
+              for (const row of await decorate(r.items, false, true)) if (row.action && keepFor(row, "action")) {
+                found.push({ id: row.id, at: row.action.sinceAt ? Date.parse(row.action.sinceAt) : Infinity, rank: actionRank(row), key: phoneKey(row), created: row.createdAt ? Date.parse(row.createdAt) : 0 });
+              }
               if (!r.nextCursor) { more = false; break; }
             }
             offset += got.length * size;
           }
         }
-        found.sort((a, b) => a.at - b.at);
-        list = { at: Date.now(), ids: found.map((f) => f.id) };
+        // One person, one entry: leads that share a phone number are listed once, as the best of them
+        // (ready > not researched > held, then the newest), with how many other leads have that number.
+        const best = new Map<string, (typeof found)[number]>(), per = new Map<string, number>();
+        for (const f of found) {
+          const cur = best.get(f.key);
+          if (!cur || f.rank < cur.rank || (f.rank === cur.rank && f.created > cur.created)) best.set(f.key, f);
+          per.set(f.key, (per.get(f.key) ?? 0) + 1);
+        }
+        list = { at: Date.now(), items: [...best.values()].map((f) => ({ id: f.id, at: f.at, rank: f.rank, same: per.get(f.key)! - 1 })) };
         cache.set(ck, list);
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
       }
       const pos = q.cursor?.startsWith("act:") ? parseInt(q.cursor.slice(4), 10) || 0 : 0;
-      // Newest first by default; "longwait" = longest wait first.
-      const ordered = q.sort === "longwait" ? list.ids : [...list.ids].reverse();
-      const ids = ordered.slice(pos, pos + PAGE);
-      const nextCursor = pos + PAGE < list.ids.length ? `act:${pos + PAGE}` : null;
+      // Ready to call first, then not researched, then held; within each, newest wait first by default ("longwait": longest first).
+      const byAt = (x: number, y: number) => (x === y ? 0 : x < y ? -1 : 1);
+      const ordered = [...list.items].sort((a, b) => a.rank - b.rank || (q.sort === "longwait" ? byAt(a.at, b.at) : byAt(b.at, a.at)));
+      const pageItems = ordered.slice(pos, pos + PAGE);
+      const ids = pageItems.map((x) => x.id);
+      const same = new Map(pageItems.map((x) => [x.id, x.same]));
+      const nextCursor = pos + PAGE < ordered.length ? `act:${pos + PAGE}` : null;
       if (!ids.length) return { items: [], nextCursor: null };
       const full = (await listLeads({ ...base, ids, limit: ids.length })).items;
       const order = new Map(ids.map((id, i) => [id, i]));
       full.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       // Zoho Calls are read for just this page: a call logged since the scan takes the lead off the list.
-      return { items: (await decorate(full, true)).filter((r) => r.action), nextCursor };
+      return { items: (await decorate(full, true)).filter((r) => r.action).map((r) => ({ ...r, sameNumber: same.get(r.id) ?? 0 })), nextCursor };
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
