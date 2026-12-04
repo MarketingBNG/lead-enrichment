@@ -32,7 +32,6 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   const services = (form?.services ?? []).map((s) => SERVICE_LABEL[s] ?? s);
   const source = form?.source && form.source !== "unknown" ? (SOURCE_LABEL[form.source] ?? form.source) : lead.leadSource?.trim() || "";
   const timeline = form?.timeline ? TIMELINE_LABEL[form.timeline] ?? form.timeline : "";
-  const opener = data?.outreach?.openingLine?.trim();
   const dms = topDecisionMakers(data?.decisionMakers);
   const why = research && research.gate ? whyFactors(research, role) : null;
   const tier = tierOf(research?.priority);
@@ -52,10 +51,6 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
         {showZoho && <OpenInZoho id={lead.id} />}
       </div>
       <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>
-      <div className="rounded-lg bg-primary/5 p-4 ring-1 ring-primary/15">
-        <p className="text-sm font-medium text-muted-foreground">Say this first</p>
-        <p className="mt-1 text-base leading-relaxed">{opener ? `"${opener}"` : <span className="text-muted-foreground">No opening line yet. It appears after research.</span>}</p>
-      </div>
       <div>
         <p className="text-sm font-medium text-muted-foreground">Ask for</p>
         {dms.length

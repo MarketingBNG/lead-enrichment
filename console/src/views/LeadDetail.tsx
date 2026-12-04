@@ -317,12 +317,13 @@ function TriggersCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
   );
 }
 
-/** Suggested opening line and talking points for the rep. */
+/** Talking points and questions for the rep (no scripted opening line). */
 function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) => React.ReactNode }) {
   const o = data.outreach;
-  if (!o?.openingLine && !o?.talkingPoints?.length && !o?.discoveryQuestions?.length) return null;
-  const qs = o.discoveryQuestions ?? [];
-  const text = [o.openingLine, ...o.talkingPoints.map((p) => `- ${p}`), ...(qs.length ? ["Ask on the call:", ...qs.map((q) => `- ${q}`)] : [])].filter(Boolean).join("\n");
+  const tps = o?.talkingPoints ?? [];
+  const qs = o?.discoveryQuestions ?? [];
+  if (!tps.length && !qs.length) return null;
+  const text = [...tps.map((p) => `- ${p}`), ...(qs.length ? ["Ask on the call:", ...qs.map((q) => `- ${q}`)] : [])].join("\n");
   const copy = async () => { try { await navigator.clipboard.writeText(text); toastOk("Copied"); } catch (e) { toastError(e); } };
   return (
     <Card>
@@ -331,8 +332,7 @@ function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
         <CardDescription>AI draft from the research above. Check the facts before sending.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
-        {o.openingLine && <p className="italic">"{o.openingLine}"</p>}
-        {o.talkingPoints.length > 0 && <ul className="list-disc pl-4">{o.talkingPoints.map((p) => <li key={p}>{p}</li>)}</ul>}
+        {tps.length > 0 && <ul className="list-disc pl-4">{tps.map((p) => <li key={p}>{p}</li>)}</ul>}
         {qs.length > 0 && <div><p className="font-medium">Ask on the call</p><ul className="list-disc pl-4 break-words">{qs.map((q) => <li key={q}>{q}</li>)}</ul></div>}
       </CardContent>
     </Card>
