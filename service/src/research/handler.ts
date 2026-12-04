@@ -13,7 +13,7 @@ import { decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadable
 import { readCompanySite } from "./website.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { RAW_SEP } from "./orchestrator.js";
-import { checkSite } from "./site-check.js";
+import { checkSite, normalizeSiteUrl } from "./site-check.js";
 import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
@@ -136,6 +136,9 @@ async function finish(
   let data: ResearchData = {
     ...(cfg.enrichment.gate.twoSourceRule ? applyTwoSourceRule(trimDetails(llmOut)) : trimDetails(llmOut)),
   };
+  // A website with notes in it ("x.com (not verified; not found in search)") is not one research confirmed: drop it (the summary
+  // keeps the note), so the gate does not take it as the company's site and the site check below tests the lead's own domain.
+  if (data.company.website && !normalizeSiteUrl(data.company.website)) data = { ...data, company: { ...data.company, website: null } };
   data = await applyApolloFacts(deps, lead, tier0.companyDomain, data, llmOut.contacts, pocName);
   // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
   const site = deps.webFetch

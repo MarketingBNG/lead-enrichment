@@ -6,6 +6,7 @@ import { evaluateLead, monthRange } from "../../src/research/orchestrator.js";
 import { enqueueEnrichment } from "../../src/enrichment/index.js";
 import { newLeadsSync, enrichmentBackfill, NEW_LEADS_CURSOR_KEY } from "../../src/jobs/enrichment.js";
 import { TransientError } from "../../src/ports/index.js";
+import { defaultResponders } from "../../src/adapters/fakes/fake-llm.js";
 
 const NOW = "2026-03-02T05:30:00.000Z";
 const DAY = "2026-03-02";
@@ -114,6 +115,23 @@ describe("evaluateLead: research", () => {
     await t.drain();
     expect((await t.deps.stores.research.forLead("L1"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["not_decision_maker"]) });
     expect(t.apollo.calls).toHaveLength(0);
+  });
+
+  it("a website field with notes in it is not kept as the company's website; a clean one is", async () => {
+    const { t, add } = setup();
+    add("L1"); add("L2");
+    const answer = (website: string) => () => ({
+      ...(defaultResponders.lead_research!({ prompt: "", system: "", task: "lead_research" } as never) as object),
+      company: { found: false, summary: "s", industry: null, employeeRange: "unknown", hqCountry: null, usPresence: "unknown", indiaPresence: "unknown", crossBorderEvidence: [], website, signals: [], publiclyListed: false },
+    });
+    t.llm.setResponder("lead_research", answer("arreilgroup.com (not verified; not found in search)"));
+    await evaluateLead(t.deps, "L1", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L1"))[0]!.data?.company.website).toBeNull();
+    t.llm.setResponder("lead_research", answer("https://acme-l2.com/"));
+    await evaluateLead(t.deps, "L2", { reason: "new" });
+    await t.drain();
+    expect((await t.deps.stores.research.forLead("L2"))[0]!.data?.company.website).toBe("https://acme-l2.com/");
   });
 
   it("an LLM failure holds with research_failed and keeps the credit", async () => {
