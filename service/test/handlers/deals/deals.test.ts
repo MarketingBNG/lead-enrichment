@@ -89,6 +89,28 @@ describe("call.completed (AC5, AC6)", () => {
     expect(out[0]).toMatchObject({ status: "done", attempts: 2 });
   });
 
+  it("no transcript ever (deleted / private / silent recording): waits ~90 min, then finishes quietly, not a failed event", async () => {
+    const t = setup();
+    seedDeal(t);
+    let calls = 0;
+    // Each try happens ~25 minutes after the last one.
+    t.fireflies.getMeeting = async () => { calls++; t.clock.advance(25 * 60_000); return null; };
+    const out = await publish(t, "call.completed", { type: "conversation", id: "ff_gone" }, "call:ff_gone", { providerRef: "ff_gone" });
+    expect(out[0]).toMatchObject({ status: "done" });
+    expect(calls).toBe(4); // 25, 50, 75 min: not yet; 100 min: past the wait
+    expect(await t.deps.stores.deadLetters.count({ pending: true })).toBe(0);
+  });
+
+  it("an old failed 'transcript not ready' event sent again finishes quietly", async () => {
+    const t = setup();
+    t.fireflies.getMeeting = async () => null;
+    const out = await publish(t, "call.completed", { type: "conversation", id: "ff_old" }, "call:ff_old", { providerRef: "ff_old" });
+    expect(out[0]).toMatchObject({ status: "dead_lettered" }); // the clock never moved: every try was inside the wait
+    t.clock.advance(3 * 3_600_000);
+    const [dl] = await t.deps.stores.deadLetters.list(10, { pending: true });
+    expect(await t.dispatcher.replay(dl!.id)).toMatchObject({ status: "done" });
+  });
+
   it("verifyEvidence matches case-insensitively across whitespace", () => {
     const { kept, dropped } = verifyEvidence([
       { field: "useCase", value: "x", confidence: "high", evidence: [{ quote: "OUR CFO has   set aside budget" }] },

@@ -12,6 +12,9 @@ import { SortHead, useSort } from "@/components/ui/sort-head";
 /** True once a key marked out of credit is due to be tried again (the server then lets it serve). */
 const retryDue = (nextProbeAt: string | null | undefined) => !!nextProbeAt && new Date(nextProbeAt).getTime() <= Date.now();
 
+/** Cut-short AI answers in 7 days from which the health line warns (fewer are handled by asking again). */
+const CUT_SHORT_WARN = 5;
+
 /** Green "All systems normal" line, or a count of what needs a look. Used at the top of the Admin page. */
 export function HealthLine() {
   const s = useAsync(() => api.opsSummary(), []);
@@ -22,7 +25,8 @@ export function HealthLine() {
   if (s.data.deadLetterCount > 0) problems.push(`${s.data.deadLetterCount} failed ${s.data.deadLetterCount === 1 ? "event" : "events"}`);
   if (s.data.creditFailedResearch) problems.push("AI account out of credit");
   else if (keys.data && keys.data.keys.length > 0 && keys.data.activeResearch === null) problems.push("All AI keys out of credit");
-  if (s.data.researchCutShort) problems.push("AI answers cut short");
+  // A cut-short answer is asked again automatically: one or two a week are normal; only a growing number needs a look.
+  if ((s.data.researchCutShort ?? 0) >= CUT_SHORT_WARN) problems.push(`AI answers cut short ${s.data.researchCutShort} times this week`);
   if (problems.length === 0) {
     return <div role="status" className="mb-4 flex items-center gap-2 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-sm font-medium text-success"><CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" /> All systems normal</div>;
   }

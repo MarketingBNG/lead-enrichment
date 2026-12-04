@@ -90,12 +90,23 @@ async function unmatched(deps: Deps, providerRef: string, detail: string, input:
   await notifySafe(deps, mgr, `A completed call could not be linked to a CRM record: ${detail}`, reviewUrl(deps, item.id));
 }
 
+/** How long to wait for Fireflies to finish a transcript (long calls can take over an hour), and how often to ask. */
+export const TRANSCRIPT_WAIT_MS = 90 * 60_000;
+export const TRANSCRIPT_RETRY_MS = 25 * 60_000;
+
 export const handle: Handler = async (deps, event) => {
   const providerRef = String(event.data.providerRef ?? event.object_id ?? "");
   if (!providerRef) throw new Error("call.completed: missing providerRef");
   const meeting = await deps.fireflies.getMeeting(providerRef);
   if (!meeting || meeting.sentences.length === 0) {
-    throw new TransientError(`call.completed: transcript ${providerRef} not ready`, 5 * 60_000);
+    // Still being transcribed: ask again later. Past the wait (5 tries ~25 min apart fit inside it), Fireflies has no
+    // transcript to give: the recording was deleted, is private, or nobody spoke. Nothing to do, so this is not a failure.
+    const waited = deps.clock.now().getTime() - Date.parse(event.occurred_at);
+    if (Number.isFinite(waited) && waited >= TRANSCRIPT_WAIT_MS) {
+      deps.log.info({ providerRef, found: !!meeting, waitedMin: Math.round(waited / 60_000) }, "call.completed: Fireflies has no transcript (deleted, private or silent); nothing to do");
+      return;
+    }
+    throw new TransientError(`call.completed: transcript ${providerRef} not ready`, TRANSCRIPT_RETRY_MS);
   }
 
   let res: Resolution = await resolveByEmails(deps, meeting.attendeeEmails);
