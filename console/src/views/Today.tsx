@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import { BellOff, MessageCircle, Phone, PlayCircle, RefreshCw, Undo2 } from "lucide-react";
 import { api } from "../api";
-import { alloc, STATUS_LABEL, timeLeft, type Assignment, type RepStatus } from "../allocation";
+import { alloc, OLD_RULE_LABEL, STATUS_LABEL, timeLeft, type Assignment, type RepStatus } from "../allocation";
 import { bestContact, telNumber, whatsappNumber } from "../contact";
 import { InternalLink } from "../leadLinks";
 import { href } from "../router";
@@ -139,6 +139,50 @@ function Group({ title, hint, tone, items, onSnooze, limit }: { title: string; h
   );
 }
 
+/** Old leads moved to me in the last 14 days (Dead / Lost / Untouched / Follow-up rules). Dead and Lost leads show nowhere else. */
+function MovedToMe() {
+  const m = useAsync(() => alloc.oldLeadsMine().catch(() => []), []);
+  const list = m.data ?? [];
+  if (!list.length) return null;
+  return (
+    <section aria-label="Old leads moved to you" className="mb-6">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2"><h2 className="text-sm font-semibold">Old leads moved to you</h2><Badge tone="info">{list.length}</Badge><span className="text-sm text-muted-foreground">Last 14 days</span></div>
+      <ul className="divide-y rounded-lg border">
+        {list.slice(0, 30).map((x, i) => (
+          <li key={`${x.leadId}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
+            <InternalLink to={href(`/leads/${encodeURIComponent(x.leadId)}`)} className="font-medium hover:underline">{x.leadName ?? "Lead"}</InternalLink>
+            <span className="text-xs text-muted-foreground">{OLD_RULE_LABEL[x.rule]} · {new Date(x.at).toLocaleDateString(undefined, { dateStyle: "medium" })}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Semi-qualified leads to connect with today: the ones contacted longest ago first (15), with a link to all of them. */
+function SemiQualified() {
+  const s = useAsync(() => all({ status: "Semi-Qualified Lead", open: "1" }).catch(() => [] as LeadRow[]), []);
+  const list = [...(s.data ?? [])].sort((a, b) => (a.lastActivityAt ?? "").localeCompare(b.lastActivityAt ?? "")).slice(0, 15);
+  if (!list.length) return null;
+  return (
+    <section aria-label="Semi-qualified leads" className="mb-6">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-sm font-semibold">Semi-qualified: connect today</h2>
+        <span className="text-sm text-muted-foreground">Longest since contact first</span>
+        <InternalLink to={href("/leads", { gate: "all", range: "all", status: "Semi-Qualified Lead" })} className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">See all</InternalLink>
+      </div>
+      <ul className="divide-y rounded-lg border">
+        {list.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm">
+            <InternalLink to={href(`/leads/${encodeURIComponent(l.id)}`)} className="min-w-0 break-words font-medium hover:underline">{leadName(l)}{l.company ? <span className="font-normal text-muted-foreground"> · {l.company}</span> : null}</InternalLink>
+            <span className="text-xs text-muted-foreground">{l.lastActivityAt ? `Last contact ${new Date(l.lastActivityAt).toLocaleDateString(undefined, { dateStyle: "medium" })}` : "No contact recorded"}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function TodayPage() {
   // A rep whose sign-in email matches no active Zoho user has no leads under their key: say so instead of "Nice work".
   const [unlinked, setUnlinked] = useState<string | null>(null);
@@ -265,6 +309,8 @@ export function TodayPage() {
           <Group title="Overdue" hint="Call these first" tone="danger" items={overdue} onSnooze={snooze} />
           <Group title="Due today" hint="Calls and follow-ups for today" tone="warn" items={today} onSnooze={snooze} />
           <Group title="Waiting" hint="Callbacks and follow-ups that are not due yet" tone="neutral" items={waiting} onSnooze={snooze} limit={10} />
+          <MovedToMe />
+          <SemiQualified />
           {hidden.length > 0 && (
             <details className="mb-6 rounded-lg border p-3">
               <summary className="cursor-pointer text-sm font-medium">Snoozed until tomorrow ({hidden.length})</summary>

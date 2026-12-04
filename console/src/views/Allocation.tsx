@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
-import { alloc, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
+import { alloc, OLD_RULE_LABEL, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
 import { href, useRoute } from "../router";
 import { InternalLink, leadsHref, type LeadsLink } from "../leadLinks";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync, type Async } from "../ui";
@@ -257,6 +257,63 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
   );
 }
 
+/** Old-lead moves: on/off and start date (saved with the rules), what would move now, and the latest moves. */
+function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: AllocConfig) => void) => void }) {
+  const p = useAsync(() => alloc.oldLeads(), []);
+  const o = { enabled: false, since: "2026-11-01", ...(draft.oldLeads ?? {}) };
+  const name = (k: string) => draft.reps.find((r) => r.key === k)?.name ?? k;
+  const d = p.data;
+  const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const unlinked = (d?.targets ?? []).filter((t) => !t.zohoUserId);
+  return (
+    <section aria-labelledby="old-h">
+      <h2 id="old-h" className="mb-1 text-sm font-semibold">Old leads</h2>
+      <ul className="mb-2 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+        <li>Untouched and never called 24 hours after it was added (or last moved): to the next person in its row. A lead that was called is never moved, even if Zoho still says Untouched.</li>
+        <li>Dead lead or Lead lost, 24 hours after it was marked: to {name("hardik")}.</li>
+        <li>Follow-up with no contact for 90+ days: to {name("kansingh")} (5 a day); still no contact 7 days later: to {name("hardik")} (5 a day). A follow-up with a task planned for today or later is not moved.</li>
+        <li>Only leads added (Untouched) or marked Dead / Lost from the start date on. The owner changes in Sales OS only; Zoho is not changed.</li>
+      </ul>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+        <div className="flex items-center gap-2">
+          <Checkbox id="old-on" checked={!!o.enabled} onCheckedChange={(v) => upd((x) => { x.oldLeads = { ...(x.oldLeads ?? {}), enabled: v === true }; })} />
+          <Label htmlFor="old-on" className="text-sm font-normal">Move old leads automatically</Label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Label htmlFor="old-since" className="text-sm font-normal">From</Label>
+          <Input id="old-since" type="date" className="h-8 w-40" value={o.since} onChange={(e) => upd((x) => { x.oldLeads = { ...(x.oldLeads ?? {}), since: e.target.value || "2026-11-01" }; })} />
+        </div>
+      </div>
+      <ErrorBox error={p.error} onRetry={p.reload} />
+      {d && (
+        <div className="mt-2 space-y-1 text-sm">
+          {!d.readOnly && <p className="text-destructive" role="alert">Zoho is writable on this server, so old leads are not moved (moves must stay inside Sales OS).</p>}
+          {unlinked.length > 0 && <p className="text-warning" role="status">{unlinked.map((t) => t.name).join(" and ")} {unlinked.length === 1 ? "is" : "are"} not linked to a Zoho user, so nothing moves to them. Add their email (the one in Zoho) under People.</p>}
+          <p className="text-muted-foreground">
+            {d.enabled ? "On." : "Off: nothing moves."} Would move now: {(["untouched", "dead", "lost", "followup"] as const).map((r) => `${OLD_RULE_LABEL[r]} ${d.counts[r].due}`).join(" · ")}.
+            {d.counts.dead.checking + d.counts.lost.checking > 0 ? ` Still checking when ${d.counts.dead.checking + d.counts.lost.checking} Dead / Lost leads were marked (Zoho history, a few each run).` : ""}
+            {d.movedToday ? ` Moved today: ${d.movedToday}.` : ""}{d.lastRunAt ? ` Last run ${fmt(d.lastRunAt)}.` : ""}
+          </p>
+          {d.lastError && <p className="text-destructive">Last run failed: {d.lastError}</p>}
+          {d.recent.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Latest moves ({d.recent.length})</summary>
+              <ul className="mt-2 divide-y rounded-md border">
+                {d.recent.map((m, i) => (
+                  <li key={`${m.leadId}-${m.at}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2">
+                    <span className="min-w-0 break-words"><InternalLink to={`/leads/${encodeURIComponent(m.leadId)}`} className="font-medium underline decoration-dotted underline-offset-4 hover:decoration-solid">{m.leadName ?? "Lead"}</InternalLink> → {name(m.toRep)}</span>
+                    <span className="text-xs text-muted-foreground">{OLD_RULE_LABEL[m.rule]}{m.round > 1 ? ` (round ${m.round})` : ""} · {fmt(m.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WHOLE = /^\d+$/;
 const Err = ({ children }: { children: React.ReactNode }) => <p className="mt-1 text-xs text-destructive" role="alert">{children}</p>;
@@ -342,6 +399,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
         </Table>
         <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day.</p>
       </section>
+      <OldLeadsSection draft={draft} upd={upd} />
       <section>
         <h2 className="mb-1 text-sm font-semibold">People</h2>
         <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>

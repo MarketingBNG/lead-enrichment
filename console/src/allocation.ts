@@ -6,7 +6,17 @@ export type RepStatus = "active" | "leave" | "meeting";
 export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
 export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number>; /** Most new leads a day; 4.5 = at most 5. */ dailyCap?: number }
 export interface AllocRow { id: string; label: string; tiers: Tier[]; types: string[]; reps: string[]; firstCallMin: number; reassignMin: number; roundRobin?: boolean; fewestThisMonth?: boolean; overflow?: string[] }
-export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number> }
+export interface OldLeadRules { enabled: boolean; since: string; untouchedHours: number; closedHours: number; closedTo: string; followUpDays: number; followUpPerDay: number; followUpTo: [string, string]; secondRoundDays: number }
+export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; oldLeads?: Partial<OldLeadRules> }
+export type OldRule = "untouched" | "dead" | "lost" | "followup";
+export interface OldMove { rule: OldRule; round: number; from: string | null; to: string; toRep: string; at: string; leadName?: string; leadId: string }
+export interface OldLeadsPreview {
+  enabled: boolean; readOnly: boolean; since: string;
+  targets: Array<{ rep: string; name: string; zohoUserId: string | null }>;
+  counts: Record<OldRule, { due: number; waiting: number; checking: number }>;
+  movedToday: number; recent: OldMove[]; lastRunAt: string | null; lastError: string | null;
+}
+export const OLD_RULE_LABEL: Record<OldRule, string> = { untouched: "Untouched, not called in 24 hours", dead: "Dead lead", lost: "Lead lost", followup: "Follow-up, no contact for 90+ days" };
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }
 export interface Assignment {
   leadId: string; leadName?: string; company?: string; tier: Tier; tierReason?: string; formOnly?: boolean; leadType: string; rowId: string | null; rep: string | null;
@@ -41,6 +51,8 @@ export const alloc = {
   outcome: (id: string, outcome: CallOutcome, callbackAt?: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/outcome`, { outcome, ...(callbackAt ? { callbackAt } : {}) }),
   zohoOwner: (id: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/zoho-owner`),
   report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}`),
+  oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
+  oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
 };
 
 export const OUTCOME_LABEL: Record<CallOutcome, string> = { connected: "Connected", no_answer: "No answer", callback: "Call back", not_fit: "Not a fit", wrong_number: "Wrong number" };

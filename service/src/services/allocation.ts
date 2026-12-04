@@ -91,7 +91,7 @@ async function flush(deps: Deps, cfg: AllocConfig, q: Note[]) {
   }));
 }
 /** Config for picking reps: anyone an admin removed from the app is treated as on leave (never saved). */
-async function pickable(deps: Deps, cfg: AllocConfig): Promise<AllocConfig> {
+export async function pickable(deps: Deps, cfg: AllocConfig): Promise<AllocConfig> {
   const removed = await removedUsers(deps).catch(() => new Set<string>());
   if (!removed.size) return cfg;
   return { ...cfg, reps: cfg.reps.map((r) => (r.email && removed.has(r.email.toLowerCase()) ? { ...r, status: "leave" as const } : r)) };

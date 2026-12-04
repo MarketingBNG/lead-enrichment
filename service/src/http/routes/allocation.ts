@@ -22,6 +22,7 @@ import { capToday, isOpen, openCounts, repLoads, slaAction, speedReport, validWo
 import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
+import { movedTo, oldLeadsPass } from "../../services/old-leads.js";
 
 const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
 const STATUSES: RepStatus[] = ["active", "leave", "meeting"];
@@ -47,6 +48,14 @@ function configProblem(c: unknown): string | null {
     if (!STATUSES.includes(r.status)) return `${who}: pick a status.`;
     if (!TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0)) return `${who}: limits must be 0 or more.`;
     if (r.dailyCap !== undefined && r.dailyCap !== null && !(Number.isFinite(r.dailyCap) && r.dailyCap >= 0)) return `${who}: the daily cap must be 0 (no cap) or more.`;
+  }
+  if (x.oldLeads) {
+    const o = x.oldLeads;
+    if (o.since !== undefined && !(typeof o.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.since) && Number.isFinite(Date.parse(o.since)))) return "Old leads: the start date must look like 2026-11-01.";
+    for (const k of ["untouchedHours", "closedHours", "followUpDays", "followUpPerDay", "secondRoundDays"] as const) {
+      if (o[k] !== undefined && !(Number.isFinite(o[k]) && (o[k] as number) >= 0)) return `Old leads: ${k} must be 0 or more.`;
+    }
+    for (const k of [o.closedTo, ...(o.followUpTo ?? [])]) if (k !== undefined && !keys.has(k)) return `Old leads: "${k}" is not in People.`;
   }
   for (const r of x.rows) {
     const row = typeof r.label === "string" && r.label ? `"${r.label}"` : "A row";
@@ -179,6 +188,18 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
+
+  /** Old-lead moves: what would move now (nothing is changed or read from Zoho), the receiving people, and the latest moves. */
+  api.get("/allocation/old-leads", mgr, async () => oldLeadsPass(deps, false));
+  /** Run the old-lead moves now (they also run after the lead sync, every 10 minutes, when switched on). */
+  api.post("/allocation/old-leads/run", { preHandler: requireRole("ops_admin") }, async () => oldLeadsPass(deps, true));
+  /** Old leads moved to the signed-in rep in the last 14 days (their Today page). */
+  api.get("/allocation/old-leads/mine", async (req) => {
+    const cfg = await loadConfig(deps);
+    const u = user(req);
+    const rep = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    return rep ? movedTo(deps, rep) : [];
+  });
 }
 
 /** Dialer call-log webhook (any provider): header x-dialer-secret; body {leadId, callId, startedAt?, durationSec?, recordingUrl?, rep?}. */

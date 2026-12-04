@@ -43,6 +43,8 @@ export interface AllocConfig {
   version: number; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; enabled: boolean; workHours?: WorkHours;
   /** Allocation plan the rows come from (2 = revised plan, Dec 2026). `version` counts saves, so it cannot tell. */
   planVersion?: number;
+  /** Old-lead moves (core/old-leads.ts): off until switched on; unset = the defaults. */
+  oldLeads?: Partial<import("./old-leads.js").OldLeadRules>;
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
