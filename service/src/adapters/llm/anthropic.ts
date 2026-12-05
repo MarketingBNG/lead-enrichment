@@ -20,6 +20,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
 import { TransientError, type LlmPort, type LlmUsage, type Logger } from "../../ports/index.js";
 import { zodToJsonSchema } from "./zod-to-json.js";
+import { fillIn } from "./fill-in.js";
 
 /** The subset of the SDK client we use; injectable for tests. */
 export interface MessagesClient {
@@ -53,8 +54,10 @@ export class LlmValidationError extends Error {
   }
 }
 
-const NO_FORCED_TOOL = /^claude-(opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)/;
+const NO_FORCED_TOOL = /^claude-(opus-5-5|sonnet-5-5|fable-5-[12]|mythos-5-[12])/;
 const TOOL_NAME = "submit_output";
+/** Whether the model accepts a forced tool_choice (newer models return 400 for it). */
+export const forcedToolAllowed = (model: string) => !NO_FORCED_TOOL.test(model);
 
 const zeroUsage = (model: string): LlmUsage => ({ inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, webSearches: 0, requests: 0, model });
 function addUsage(u: LlmUsage, r: Anthropic.Message["usage"] | undefined): void {
@@ -87,10 +90,11 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
       const model = opts.taskModels?.[args.task] ?? opts.model;
       const ws = args.webSearch && args.webSearch.maxUses > 0 ? args.webSearch : undefined;
       const force = !ws && (opts.forceToolChoice ?? !NO_FORCED_TOOL.test(model));
+      const jsonSchema = zodToJsonSchema(args.schema as unknown as z.ZodTypeAny);
       const tool: Anthropic.Tool = {
         name: TOOL_NAME,
         description: `Submit the final ${args.task} output. Call this tool exactly once with the complete result.`,
-        input_schema: zodToJsonSchema(args.schema as unknown as z.ZodTypeAny) as Anthropic.Tool.InputSchema,
+        input_schema: jsonSchema as Anthropic.Tool.InputSchema,
       };
       const tools: Anthropic.ToolUnion[] = [];
       if (ws) {
@@ -130,6 +134,29 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         }
       };
 
+      let filled = false;
+      /**
+       * Incomplete answer: ask for it again in parts with strict tools, in the same conversation (no new searches).
+       * Once per call. Returns the valid answer, or null (then the normal paid retry follows).
+       */
+      const tryFillIn = async (res: Anthropic.Message): Promise<z.infer<typeof args.schema> | null> => {
+        if (!args.fillIn?.length || filled) return null;
+        filled = true;
+        const history: Anthropic.MessageParam[] = [...messages, ...(res.content.length ? [{ role: "assistant" as const, content: res.content as unknown as Anthropic.ContentBlockParam[] }] : [])];
+        const r = await fillIn({
+          client, model, system, maxTokens: args.maxTokens ?? 16000, tools, messages: history,
+          schema: jsonSchema, parts: args.fillIn, force: opts.forceToolChoice ?? !NO_FORCED_TOOL.test(model),
+          onUsage: (u) => addUsage(usage, u),
+        });
+        if (!r.ok) { opts.log.warn({ task: args.task, reason: r.reason }, "llm: fill-in failed; normal retry"); return null; }
+        const input = unquoteStrings(r.input);
+        let p = args.schema.safeParse(input);
+        if (!p.success && p.error.issues.every(isTooBig)) p = args.schema.safeParse(trimTooBig(input, p.error.issues));
+        if (!p.success) { opts.log.warn({ task: args.task, issues: p.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`) }, "llm: filled-in answer invalid; normal retry"); return null; }
+        opts.log.info({ task: args.task }, "llm: incomplete answer filled in (strict parts)");
+        return p.data;
+      };
+
       try {
       for (let attempt = 0; attempt < 2; attempt++) {
         let res = await send();
@@ -150,6 +177,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
             opts.log.warn({ task: args.task, attempt, outputTokens: res.usage?.output_tokens }, "llm: answer cut short (max_tokens)");
             throw new LlmTruncatedError(`${args.task}: answer cut short (max_tokens)`, args.task);
           }
+          if (res.stop_reason !== "max_tokens") { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
           lastIssues = [res.stop_reason === "max_tokens" ? "output truncated (max_tokens)" : "no tool call returned"];
           opts.log.warn({ task: args.task, attempt, stop: res.stop_reason }, "llm: no structured tool call");
           if (res.content.length) messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
@@ -169,6 +197,7 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           const again = fixed == null ? null : args.schema.safeParse(fixed);
           if (again?.success) { opts.log.info({ task: args.task, attempt }, "llm: structured output repaired (structure only)"); args.onUsage?.(usage); return again.data; }
         }
+        if (res.stop_reason !== "max_tokens") { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         // Diagnostics: why it stopped, how much it wrote, and the start of what it sent (to tell a cut-off answer from a bad one).
         if (args.failOnTruncate && res.stop_reason === "max_tokens") {

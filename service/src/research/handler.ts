@@ -26,6 +26,7 @@ import { isTruncated } from "../adapters/llm/truncated.js";
 import { logActivity } from "../services/activity.js";
 import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
 import { repairResearchOutput } from "./repair.js";
+import { RESEARCH_FILL_PARTS } from "../adapters/llm/fill-in.js";
 import { researchPaused } from "./pause.js";
 import { PAUSED_ERROR } from "./orchestrator.js";
 import { clearCreditRetryMark } from "./credit-retry.js";
@@ -95,6 +96,8 @@ export const handle: Handler = async (deps, event) => {
     const ask = (extra: string) => deps.llm.structured({
       task: "lead_research", system: p.system, prompt: p.prompt + extra, schema: ResearchLlmOutput, maxTokens: RESEARCH_MAX_TOKENS, failOnTruncate: true,
       repair: (input) => repairResearchOutput(input)?.output ?? null,
+      // Still incomplete: the same conversation fills it in, in strict parts (no new searches), before a paid retry.
+      fillIn: RESEARCH_FILL_PARTS,
       webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
       onUsage: (u) => { usage = usage ? sumUsage(usage, u) : u; },
     });

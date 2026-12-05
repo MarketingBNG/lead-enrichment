@@ -23,6 +23,8 @@ export interface Deps {
   batches?: import("./research/batch.js").BatchesClient;
   /** Tests: a batches client per API key (failover). */
   batchClientFactory?: (k: import("./adapters/llm/keys.js").LlmKeyDef) => import("./research/batch.js").BatchesClient;
+  /** Tests: the Messages client that fills in a batch's incomplete answers (per API key). */
+  fillInClientFactory?: (k: import("./adapters/llm/keys.js").LlmKeyDef) => import("./adapters/llm/fill-in.js").FillInClient;
 }
 
 /** Handler signature: one per §7 event (see handlers/). Must be idempotent. */

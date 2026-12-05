@@ -222,6 +222,11 @@ export interface LlmPort {
     failOnTruncate?: boolean;
     /** Tried when an answer fails validation, before paying for another attempt: returns the answer in the right shape, or null. */
     repair?: (input: unknown) => T | null;
+    /**
+     * Top-level field groups. When the answer is incomplete (and repair could not fix it), the same conversation is asked
+     * for it again in these parts, each with a strict tool (shape guaranteed, no new searches), before the paid retry.
+     */
+    fillIn?: string[][];
     /** Called once on success with the summed usage of every request made. */
     onUsage?: (u: LlmUsage) => void;
   }): Promise<T>;

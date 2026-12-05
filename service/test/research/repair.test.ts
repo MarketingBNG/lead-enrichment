@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { repairResearchOutput } from "../../src/research/repair.js";
 import { ResearchLlmOutput, type ResearchLlmData } from "../../src/schemas/research.js";
 import { setupEnrichment } from "../enrichment/helpers.js";
-import { collectBatch, submitHeldBatch, type BatchesClient } from "../../src/research/batch.js";
+import { batchModel, collectBatch, submitHeldBatch, type BatchesClient } from "../../src/research/batch.js";
+import { forcedToolAllowed } from "../../src/adapters/llm/anthropic.js";
 import { triage, decideGate } from "../../src/core/gate.js";
 
 const good = (): ResearchLlmData => ({
@@ -187,9 +188,55 @@ describe("batch sends incomplete answers again, once", () => {
     };
     (t.deps as { batches?: BatchesClient }).batches = fake;
     (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY = "test";
+    // The fill-in (live calls on the batch's key): fails unless a test says what each part answers.
+    const fills: Array<{ keys: string[]; req: Record<string, unknown> }> = [];
+    const fill: { current: (keys: string[]) => unknown } = { current: () => { throw new Error("no fill-in in this test"); } };
+    t.deps.fillInClientFactory = () => ({ messages: { create: async (p) => {
+      const tool = (p.tools as Array<{ name: string; input_schema?: { properties?: object } }>).find((x) => x.name === "submit_part")!;
+      const keys = Object.keys(tool.input_schema?.properties ?? {});
+      fills.push({ keys, req: p as never });
+      // A new batch cannot start while the fill-ins run.
+      expect(await t.deps.stores.kv.get("research:batch:current:submitting")).toBeTruthy();
+      return fill.current(keys) as never;
+    } } });
     const ok = (id: string, input: unknown) => ({ custom_id: id, result: { type: "succeeded", message: { content: [{ type: "tool_use", name: "submit_output", input }] } } });
-    return { t, ids, sent, answers, answer, incomplete, ok };
+    return { t, ids, sent, answers, answer, incomplete, ok, fills, fill };
   }
+
+  it("fills in incomplete answers from their own conversation first (strict parts, no re-send)", async () => {
+    const { t, sent, answers, answer, incomplete, fills, fill } = await setup(5);
+    const usage = { input_tokens: 100, output_tokens: 10 };
+    answers.current = (id) => id === "S2" ? { custom_id: id, result: { type: "succeeded", message: { stop_reason: "tool_use", content: [{ type: "text", text: "searching" }, { type: "tool_use", id: "tu2", name: "submit_output", input: incomplete }] } } }
+      : id === "S3" ? { custom_id: id, result: { type: "succeeded", message: { stop_reason: "end_turn", content: [{ type: "text", text: "done" }] } } }
+      // A paused turn has unfinished searches: sent again in full, not filled in.
+      : id === "S4" ? { custom_id: id, result: { type: "succeeded", message: { stop_reason: "pause_turn", content: [{ type: "text", text: "..." }] } } }
+      : { custom_id: id, result: { type: "succeeded", message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t", name: "submit_output", input: answer }] } } };
+    fill.current = (keys) => ({ stop_reason: "tool_use", usage, content: [{ type: "tool_use", id: "p", name: "submit_part", input: Object.fromEntries(keys.map((k) => [k, (answer as Record<string, unknown>)[k] ?? []])) }] });
+    await submitHeldBatch(t.deps, 10);
+    expect(await collectBatch(t.deps)).toMatchObject({ status: "imported", imported: 4, failed: 1, filledIn: 2, resent: 1 });
+    expect(sent[1]).toEqual(["S4"]);
+    expect(fills).toHaveLength(4);
+    expect(fills.map((f) => f.keys.join(",")).sort()).toEqual(["company,poc,contacts,triggers,financeTeam,outreach", "company,poc,contacts,triggers,financeTeam,outreach", "details,verification,sources,confidence", "details,verification,sources,confidence"]);
+    // S2's conversation is continued: its answer, then a tool_result for its incomplete call; forced strict part tool.
+    const s2 = fills.find((f) => JSON.stringify(f.req).includes("tu2"))!.req as { messages: Array<{ role: string; content: unknown }>; tool_choice: unknown; tools: Array<{ name: string; strict?: boolean }> };
+    expect(s2.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect((s2.messages[2]!.content as Array<{ type: string; tool_use_id?: string }>)[0]).toMatchObject({ type: "tool_result", tool_use_id: "tu2" });
+    expect(s2.tool_choice).toEqual(forcedToolAllowed(batchModel(t.deps)) ? { type: "tool", name: "submit_part" } : { type: "auto" });
+    expect(s2.tools.map((x) => x.name)).toEqual(["web_search", "submit_output", "submit_part"]);
+    expect(s2.tools[2]!.strict).toBe(true);
+    for (const id of ["S2", "S3"]) expect((await t.deps.stores.research.forLead(id)).some((r) => r.status === "done")).toBe(true);
+    // The lock that kept new batches away while the fill-ins ran is released.
+    expect(await t.deps.stores.kv.get("research:batch:current:submitting")).toBe("");
+  });
+
+  it("does not fill in when research is paused or too many answers are incomplete", async () => {
+    const { t, answers, answer, incomplete, ok, fills, fill } = await setup(8);
+    fill.current = () => { throw new Error("should not be called"); };
+    answers.current = (id) => ["S1", "S2", "S3", "S4"].includes(id) ? ok(id, incomplete) : ok(id, answer);
+    await submitHeldBatch(t.deps, 10);
+    expect(await collectBatch(t.deps)).toMatchObject({ imported: 4, failed: 4 });
+    expect(fills).toHaveLength(0);
+  });
 
   it("re-sends only the incomplete answers, and does not re-send a re-send", async () => {
     const { t, sent, answers, answer, incomplete, ok } = await setup(4);

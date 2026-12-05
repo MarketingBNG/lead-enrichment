@@ -5,11 +5,12 @@ import { utcDay } from "../enrichment/orchestrator.js";
 import { makeEvent } from "../util/envelope.js";
 import { handle } from "./handler.js";
 
-export async function importResearch(deps: Deps, zohoLeadId: string, output: unknown, model: string, requestedBy?: string):
+/** keySuffix: a second import of the same lead in the same moment (a filled-in answer after the failed one) gets its own record. */
+export async function importResearch(deps: Deps, zohoLeadId: string, output: unknown, model: string, requestedBy?: string, keySuffix?: string):
   Promise<{ researchId: string; status?: string; gate: GateResult | null; error: string | null }> {
   const now = deps.clock.now();
   const { record } = await deps.stores.research.create({
-    zohoLeadId, requestKey: `import:${zohoLeadId}:${now.toISOString()}`, reason: "backfill", day: utcDay(now),
+    zohoLeadId, requestKey: `import:${zohoLeadId}:${now.toISOString()}${keySuffix ? `:${keySuffix}` : ""}`, reason: "backfill", day: utcDay(now),
     ...(requestedBy ? { requestedBy } : {}), status: "requested",
   });
   await handle(deps, makeEvent(deps, { type: "research.requested", source: "scheduler", object: { type: "lead", id: zohoLeadId }, key: `import:${record.id}`,
