@@ -157,6 +157,14 @@ function onlyAsk(lead: Lead | ListedLead, form: LeadForm, re: RegExp): boolean {
 }
 /** NGOs, charities and coaching/course sellers (academy/institute/university/trust are deliberately NOT here). */
 const NON_PROFIT_OR_COURSE = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|foundation|charitable|charity|coaching)\b|(?<!\bof )\bcourses?\b/i;
+/**
+ * Research's first sentence says the company itself is a members' body ("X is a New Delhi-based association for...", "is an industry
+ * body"). Not "registered with the Chamber of Commerce" or "a member of the trade association" (a business that belongs to one).
+ */
+const ASSOCIATION_TEXT = /\b(?:is|as) (?:an?|the) (?:(?!member\b|part\b|registered\b)[\w-]+,? ){0,4}(?:association|federation|confederation|industry body|trade body|apex body|chamber of commerce)\b/i;
+const firstSentence = (s: string) => s.split(/(?<=[.!?])\s+/)[0] ?? "";
+/** A company name that is a members' body. Not "association" alone (tax practices are named that way). */
+const ASSOCIATION_NAME = /\b(federation|confederation|chambers? of commerce)\b|\bsociety of\b/i;
 const NON_PROFIT_IN_TEXT = /\b(ngo|non[- ]?profit|not[- ]for[- ]profit|charitable (trust|organi[sz]ation|society)|coaching (centre|center|institute|class(es)?))\b|\b(online|selling|sell|our) courses?\b/i;
 
 const FAMILY_OFFICE = /\b(family office|hni|uhni|nri|investor|angel|wealth|private equity|venture)\b/i;
@@ -332,7 +340,7 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
 }
 
 /** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-12-04.own-domain-company";
+export const GATE_RULES_VERSION = "2026-12-05.associations-name-mismatch";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
@@ -587,7 +595,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Trust / NGO / society / temple by legal form (the Zoho name often does not say so).
   const d = a.research?.details;
   const charity = /\b(temple|religious|charitable|ngo|non[- ]?profit|not[- ]for[- ]profit|80g)\b/i.test(a.research?.company.summary ?? "");
-  if ((d?.legalForm === "trust_or_society" || charity) && !reasons.includes("non_profit_or_course")) reasons.push("non_profit_or_course");
+  // Industry bodies, trade associations, chambers of commerce: a members' body, not a business that buys our services
+  // (Charge Point Operators Society of India, 5 Dec 2026). "Association" alone in a name is not enough ("Yogiraj Tax Association" is a tax practice).
+  // Referral partners (CA, law, tax firms) often belong to professional bodies: never held for it.
+  const association = !partner && (ASSOCIATION_TEXT.test(firstSentence(a.research?.company.summary ?? "")) || ASSOCIATION_NAME.test(a.lead.company ?? ""));
+  if ((d?.legalForm === "trust_or_society" || charity || association) && !reasons.includes("non_profit_or_course")) reasons.push("non_profit_or_course");
   // Small local India-only business: sole owner or partnership, customers only in India, no US presence, no US plans.
   if (g.holdLocalIndiaOnly && a.research && normalizeCountry(a.lead.country) !== "US"
     && (d?.legalForm === "proprietorship" || d?.legalForm === "partnership") && d?.revenueGeography === "india_only"
@@ -632,6 +644,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && !(researchOnLeadDomain(a.research, a.tier0.companyDomain) && a.research?.verification?.registry?.found === "yes")
     // The person's own work email matches the company name (ceo@ntpl.world for "NTPL world"): the Website field is the odd one out.
     && !(emailDomain && emailDomain !== a.tier0.companyDomain && !domainMismatch(a.lead.company, emailDomain))) reasons.push("domain_mismatch", "needs_review");
+  // No Website field: research went by the email domain, whose company is not the one named in Zoho, and the contact's role is
+  // unknown. Nothing shows this person can buy for the business research found: a person checks
+  // (Equitas Small Finance Bank / milifestylemarketing.com, Seton Hall University / exceptionaire.com, 5 Dec 2026).
+  else if (dm === "unknown" && a.tier0.companyDomain && !a.lead.domain && !ownerSite && !individual && !usAsk && !partner
+    && a.lead.company?.trim() && !isJunkCompany(a.lead) && domainMismatch(a.lead.company, a.tier0.companyDomain)) reasons.push("domain_mismatch", "needs_review");
   // Strong company, role still unknown (whether the setting holds it or would pass it): a person decides (seconds)
   // instead of the lead passing on an unverified contact. Needs no dm_unknown reason; skipped when anything else holds it.
   if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && icp.score >= g.reviewUnknownRoleAtScore

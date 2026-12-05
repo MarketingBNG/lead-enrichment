@@ -303,3 +303,35 @@ describe("not our service (trademark / hiring campaigns)", () => {
     }
   });
 });
+
+describe("decideGate: members' bodies and a Zoho name that is not the email domain's company (5 Dec 2026)", () => {
+  const withSummary = (summary: string, dm: ResearchData["poc"]["decisionMaker"] = "yes"): ResearchData => { const r = research({ dm }); return { ...r, company: { ...r.company, summary } }; };
+  const gateOf = (l: ReturnType<typeof lead>, r: ResearchData, c = cfg) => decideGate({ lead: l, tier0: triage(l, c), research: r, cfg: c, now });
+
+  it("holds an industry body or trade association described by research, and a federation / chamber of commerce by name", () => {
+    const l = lead({ title: "CEO", email: "a@cpos.in", country: "US", company: "Charge Point Operators Society of India" });
+    expect(gateOf(l, withSummary("CPOS is a New Delhi-based association for EV charge point operators: an independent, voluntary association.")).reasons).toContain("non_profit_or_course");
+    expect(gateOf(lead({ title: "CEO", email: "a@acme.com", country: "US" }), withSummary("Acme is an industry body for logistics firms.")).reasons).toContain("non_profit_or_course");
+    expect(gateOf(lead({ title: "CEO", email: "a@fieo.org", country: "US", company: "Federation of Indian Export Organisations" }), withSummary("s")).reasons).toContain("non_profit_or_course");
+    expect(gateOf(lead({ title: "CEO", email: "a@icc.org", country: "US", company: "Indo-American Chamber of Commerce" }), withSummary("s")).reasons).toContain("non_profit_or_course");
+  });
+
+  it("does not hold a business that only has 'association' in its name or text", () => {
+    const tax = lead({ title: "CEO", email: "a@yogirajtax.com", country: "US", company: "Yogiraj Tax Association" });
+    expect(gateOf(tax, withSummary("Yogiraj Tax Association is a tax, GST and accounting practice in Kangra.")).reasons).not.toContain("non_profit_or_course");
+    const acme = lead({ title: "CEO", email: "a@acme.com", country: "US", employeeCount: 50, industry: "Software" });
+    for (const summary of ["Acme builds software in association with US banks.", "Acme is a Dutch software firm registered with the Chamber of Commerce (KvK).",
+      "Acme is a member of the trade association for logistics.", "Acme is a software firm. It serves industry associations and federations."]) {
+      expect(gateOf(acme, withSummary(summary)).outcome, summary).toBe("pass");
+    }
+  });
+
+  it("role unknown, no Website field, Zoho company is not the email domain's company: a person checks", () => {
+    const l = lead({ email: "a@milifestylemarketing.com", country: "IN", company: "Equitas Small Finance Bank" });
+    const r = { ...withSummary("Mi Lifestyle Marketing Global is a direct-selling company.", "unknown"), company: { ...withSummary("x").company, summary: "Mi Lifestyle Marketing Global is a direct-selling company.", website: "milifestylemarketing.com", employeeRange: "unknown" as const } };
+    expect(gateOf(l, r, shipped).reasons).toEqual(expect.arrayContaining(["domain_mismatch", "needs_review"]));
+    // A known role, or a Zoho name that matches the domain: no such hold.
+    expect(gateOf({ ...l, title: "CEO" }, { ...r, poc: { ...r.poc, decisionMaker: "yes" } }, shipped).reasons).not.toContain("domain_mismatch");
+    expect(gateOf({ ...l, company: "Mi Lifestyle Marketing" }, r, shipped).reasons).not.toContain("domain_mismatch");
+  });
+});
