@@ -57,6 +57,8 @@ export const SPEND_ROUTES: ReadonlyArray<{ method: string; url: string; free?: (
   { method: "POST", url: "/api/leads/bulk" },
   { method: "POST", url: "/api/research/rerun", free: (req) => bodyOf(req).dryRun === true },
   { method: "POST", url: "/api/research/recheck", free: (req) => bodyOf(req).noEnrich === true && bodyOf(req).factCheck !== true },
+  // Pausing stops spend (free for any manager key); resuming switches paid research back on.
+  { method: "POST", url: "/api/research/pause", free: (req) => bodyOf(req).paused === true },
   { method: "POST", url: "/api/enrichment/enrich-ready" },
   // A brief is written by the AI when none is saved (or on ?refresh=1).
   { method: "GET", url: "/api/briefs/:type/:id" },

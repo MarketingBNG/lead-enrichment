@@ -11,6 +11,7 @@ import { applyApolloFacts } from "./contacts.js";
 import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { factCheck } from "./factcheck.js";
 import { checkSite } from "./site-check.js";
+import { researchPaused } from "./pause.js";
 
 /** First prompt version that opens the company's website before searching. */
 export const SITE_PROMPT_VERSION = "2026-11-17.2";
@@ -219,6 +220,8 @@ export async function retryNotFoundWithSite(deps: Deps, limit: number): Promise<
   // The scan loads a year of research rows: run it at most once a day (the hourly backfill calls this every run).
   const guard = `research:notfound-retry:${deps.clock.now().toISOString().slice(0, 10)}`;
   if (await deps.stores.kv.get(guard)) return out;
+  // Paused: do not use up today's one pass (the guard below) on leads that cannot be researched now.
+  if (await researchPaused(deps)) return out;
   await deps.stores.kv.set(guard, "1");
   const since = new Date(deps.clock.now().getTime() - 365 * 86_400_000).toISOString();
   const latest = new Map<string, Awaited<ReturnType<typeof deps.stores.research.sampleDone>>[number]>();

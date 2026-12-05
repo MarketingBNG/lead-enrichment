@@ -6,6 +6,8 @@
  *   POST /research/import    Facts found outside the app: { kind: "research" | "prompts" | "free_facts" | "clay_facts", ... }.
  *   GET  /research/batch     The batch that is running, if any.
  *   POST /research/batch     Collect the running batch's results now (the hourly job does this too).
+ *   GET  /research/pause     Is paid research paused, by whom and why.
+ *   POST /research/pause     Pause or resume paid research: { paused, reason? }. No deploy needed.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { saveFreeFacts } from "../../services/free-facts.js";
@@ -15,6 +17,7 @@ import { regateHeld } from "../../research/regate.js";
 import { researchPromptFor } from "../../research/handler.js";
 import { importResearch } from "../../research/import.js";
 import { batchStatus, collectBatch, offServiceIds, submitHeldBatch } from "../../research/batch.js";
+import { getResearchPause, researchPaused, setResearchPause } from "../../research/pause.js";
 import { RESEARCH_PROMPT_VERSION } from "../../adapters/llm/prompts.js";
 import { ResearchLlmOutput } from "../../schemas/research.js";
 import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
@@ -59,6 +62,24 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
   };
 
   /**
+   * Pause or resume paid AI research (managers and ops). Kept in the database, so no deploy is needed; written to the activity log.
+   * While paused no new paid research starts; research already sent to the AI finishes.
+   */
+  api.get("/research/pause", async (req) => {
+    managersOnly(req);
+    return getResearchPause(deps, { fresh: true });
+  });
+  api.post<{ Body: { paused?: unknown; reason?: unknown } | undefined }>("/research/pause", async (req) => {
+    managersOnly(req);
+    if (typeof req.body?.paused !== "boolean") throw new HttpError(400, "invalid", { message: "paused must be true or false" });
+    const u = user(req);
+    const reason = typeof req.body.reason === "string" ? req.body.reason : undefined;
+    const value = await setResearchPause(deps, req.body.paused, { id: u.id, ...(u.name ? { name: u.name } : {}) }, reason);
+    deps.log.warn({ event: req.body.paused ? "research_paused" : "research_resumed", by: u.id }, req.body.paused ? "AI research paused" : "AI research resumed");
+    return value;
+  });
+
+  /**
    * Free: apply the current rules to held leads again. noEnrich: leads that now pass are not sent to paid enrichment.
    * dryRun: change nothing; return how many held leads would pass (and which old reasons held them) under today's rules.
    */
@@ -66,6 +87,8 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     managersOnly(req);
     const dryRun = req.body?.dryRun === true;
     const factCheck = req.body?.factCheck === true;
+    // The fact check is paid AI. Skipping it quietly would release leads unchecked, so the request is refused instead.
+    if (factCheck && !dryRun && await researchPaused(deps)) throw new HttpError(409, "research_paused", { message: "Research is paused. Resume it on the Overview page before running a paid fact check." });
     const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun, factCheck });
     return dryRun ? { dryRun: true, checked: r.checked, wouldPass: r.nowPass.length, wouldPassIds: r.nowPass.slice(0, 500), byOldReason: r.wouldPassByOldReason ?? {} }
       : { checked: r.checked, nowPass: r.nowPass.length, nowPassIds: r.nowPass.slice(0, 500),
@@ -93,11 +116,11 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     const wanted = new Set((b.ids ?? []).map(String));
     const all = (await set.ids()).filter((id) => !wanted.size || wanted.has(id));
     const ids = all.slice(0, limit);
-    const out = { set: name, eligible: all.length, willRun: ids.length, limit, queued: 0, skipped: 0, capped: false };
+    const out: { set: string; eligible: number; willRun: number; limit: number; queued: number; skipped: number; capped: boolean; paused?: boolean } = { set: name, eligible: all.length, willRun: ids.length, limit, queued: 0, skipped: 0, capped: false };
     if (b.dryRun === true) return out;
     for (const id of ids) {
       const r = await evaluateLead(deps, id, { reason: "backfill", requestedBy: user(req).id, force: true, ...set.opts });
-      if (r.status === "research_capped") { out.capped = true; break; }
+      if (r.status === "research_capped") { out.capped = true; if (r.paused) out.paused = true; break; }
       if (r.status === "queued") out.queued++; else out.skipped++;
     }
     deps.log.info(out, "re-research queued");

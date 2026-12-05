@@ -314,6 +314,16 @@ export type AppConfig = z.infer<typeof AppConfig>;
 
 export const DEFAULT_SESSION_SECRET = "dev-only-session-secret-change-me";
 
+/**
+ * The CRMs Sales OS can connect to. Zoho is the only adapter today. To add one: write its adapter under adapters/<name>/,
+ * add it here, and add its entry to CRM_ADAPTERS in container.ts and CRM_MAPPING in config/load.ts. It also needs its own
+ * settings (keys) in EnvConfig and its own mapping type: those two are still shaped for Zoho only.
+ */
+export const CRM_PROVIDERS = ["zoho"] as const;
+export type CrmProvider = (typeof CRM_PROVIDERS)[number];
+/** The name of each CRM as shown to people. */
+export const CRM_LABEL: Record<CrmProvider, string> = { zoho: "Zoho CRM" };
+
 function isLocalUrl(u: string): boolean {
   try {
     const h = new URL(u).hostname;
@@ -338,9 +348,14 @@ export const EnvConfig = z.object({
   ALLOWED_EMAIL_DOMAINS: z.string().optional(),
   MANAGER_EMAILS: z.string().optional(),
   OPS_ADMIN_EMAILS: z.string().optional(),
+  // CRM
+  // Which CRM is connected (see CRM_PROVIDERS). Blank counts as not set.
+  CRM_PROVIDER: z.preprocess((v) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined), z.enum(CRM_PROVIDERS).default("zoho")),
+  // Read-only mode (the default when neither is set): Sales OS never writes to the CRM; all writes go to the local overlay store.
+  // CRM_READ_ONLY is the name to use; ZOHO_READ_ONLY is the older name for the same switch and keeps working.
+  CRM_READ_ONLY: z.enum(["true", "false"]).optional(),
+  ZOHO_READ_ONLY: z.enum(["true", "false"]).optional(),
   // Zoho
-  // Read-only mode (default): Sales OS never writes to Zoho; all writes go to the local overlay store.
-  ZOHO_READ_ONLY: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   ZOHO_ACCOUNTS_URL: z.string().default("https://accounts.zoho.com"),
   ZOHO_API_DOMAIN: z.string().default("https://www.zohoapis.com"),
   ZOHO_CLIENT_ID: z.string().optional(),
@@ -391,5 +406,13 @@ export const EnvConfig = z.object({
   if (deployed && e.ENABLE_DEV_LOGIN) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["ENABLE_DEV_LOGIN"], message: "ENABLE_DEV_LOGIN is not allowed when NODE_ENV=production or PUBLIC_BASE_URL is not localhost" });
   }
+  // Two names for one safety switch: if both are set they must agree. Guessing which one was meant could switch writing on.
+  if (e.CRM_READ_ONLY !== undefined && e.ZOHO_READ_ONLY !== undefined && e.CRM_READ_ONLY !== e.ZOHO_READ_ONLY) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CRM_READ_ONLY"], message: "CRM_READ_ONLY and ZOHO_READ_ONLY are both set and disagree; set only CRM_READ_ONLY" });
+  }
+}).transform((e) => {
+  // Read-only unless a switch says "false". Both names carry the same value from here on.
+  const readOnly = (e.CRM_READ_ONLY ?? e.ZOHO_READ_ONLY ?? "true") === "true";
+  return { ...e, CRM_READ_ONLY: readOnly, ZOHO_READ_ONLY: readOnly };
 });
 export type EnvConfig = z.infer<typeof EnvConfig>;

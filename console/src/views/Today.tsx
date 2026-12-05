@@ -5,7 +5,7 @@ import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
 import { BellOff, MessageCircle, Phone, PlayCircle, RefreshCw, Undo2 } from "lucide-react";
 import { api } from "../api";
 import { alloc, OLD_RULE_LABEL, STATUS_LABEL, timeLeft, type Assignment, type RepStatus } from "../allocation";
-import { bestContact, telNumber, whatsappNumber } from "../contact";
+import { bestContact, LocalTimeChip, telNumber, whatsappNumber } from "../contact";
 import { InternalLink } from "../leadLinks";
 import { href } from "../router";
 import type { LeadRow } from "../types";
@@ -53,6 +53,8 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
     // Booked for a later day: the rep already scheduled the call, so it waits (never Overdue).
     return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT, cb: true };
   }
+  // Nothing on the lead for 90 days: it is in the Cold backlog (Leads > Held), not in today's work.
+  if (a?.cold) return null;
   if (a) {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
     const taskDue = a.kind === "followup" && !!l.followUpAt && l.followUpAt !== "0000-00-00";
@@ -85,6 +87,7 @@ function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => voi
         <div className="break-words text-sm text-muted-foreground">{[l.title, l.company].filter(Boolean).join(" · ") || "No company"}</div>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <Badge tone={it.bucket === "overdue" ? "danger" : it.bucket === "today" ? "warn" : "neutral"} className="whitespace-normal text-left">{it.why}</Badge>
+          <LocalTimeChip className="inline-flex max-w-full" phone={phone} country={l.country} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">

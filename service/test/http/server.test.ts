@@ -66,7 +66,7 @@ describe("auth gate", () => {
     const cookies = await t.login("rep_1");
     const me = await t.app.inject({ method: "GET", url: "/api/me", cookies });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toEqual({ id: "rep_1", name: "Riya Rep", email: "rep1@example.com", role: "salesperson", zohoCrmBase: "https://crm.zoho.com" });
+    expect(me.json()).toEqual({ id: "rep_1", name: "Riya Rep", email: "rep1@example.com", role: "salesperson", zohoCrmBase: "https://crm.zoho.com", crm: { provider: "zoho", name: "Zoho CRM", readOnly: true } });
   });
 
   it("derives the Zoho CRM web address from the API domain", () => {

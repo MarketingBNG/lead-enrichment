@@ -4,7 +4,7 @@
  */
 import { pino } from "pino";
 import type { Deps } from "./deps.js";
-import type { AppConfig, EnvConfig } from "./config/schema.js";
+import { CRM_LABEL, type AppConfig, type CrmProvider, type EnvConfig } from "./config/schema.js";
 import type { ApolloPort, CrmPort, LlmPort, Logger, MeetingIntelPort, Notifier, Stores } from "./ports/index.js";
 import { systemClock } from "./util/clock.js";
 import { randomIds } from "./util/ids.js";
@@ -18,6 +18,7 @@ import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitch
 import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
 import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
+import { withSpendLog } from "./services/ai-spend.js";
 import { createDispatcher, type Dispatcher, type DispatcherOptions, type HandlerRegistry } from "./bus/dispatcher.js";
 import { MemoryBus } from "./bus/memory-bus.js";
 import { PgBossBus } from "./bus/pgboss-bus.js";
@@ -43,6 +44,20 @@ function has(...v: (string | undefined)[]): boolean {
   return v.every((x) => typeof x === "string" && x.trim().length > 0);
 }
 
+type CrmEnvKey = "ZOHO_CLIENT_ID" | "ZOHO_CLIENT_SECRET" | "ZOHO_REFRESH_TOKEN";
+interface CrmAdapter {
+  /** Settings that must be filled before this CRM can be reached (production refuses to start without them). */
+  requiredEnv: readonly CrmEnvKey[];
+  create(ctx: { env: EnvConfig; config: AppConfig; clock: Deps["clock"]; log: Logger; fetch: typeof fetch }): CrmPort;
+}
+/** The one place a CRM is chosen: CRM_PROVIDER picks an entry. Everything else talks to the CrmPort it returns. */
+export const CRM_ADAPTERS: Record<CrmProvider, CrmAdapter> = {
+  zoho: {
+    requiredEnv: ["ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN"],
+    create: ({ env, config, clock, log, fetch }) => createZohoCrm({ env, mapping: config.zoho, policy: config.policy, sla: config.sla, clock, log, fetch, readOnly: env.CRM_READ_ONLY }),
+  },
+};
+
 /** Builds the dependency container. `bus` is a placeholder unless supplied in overrides. */
 export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Partial<Deps> & { fetch?: typeof fetch } = {}): Promise<Deps> {
   const prod = env.NODE_ENV === "production";
@@ -52,9 +67,11 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   const f = overrides.fetch ?? globalThis.fetch;
 
   const missing: string[] = [];
-  const zohoOk = has(env.ZOHO_CLIENT_ID, env.ZOHO_CLIENT_SECRET, env.ZOHO_REFRESH_TOKEN);
+  const adapter = CRM_ADAPTERS[env.CRM_PROVIDER];
+  const crmName = CRM_LABEL[env.CRM_PROVIDER];
+  const crmOk = has(...adapter.requiredEnv.map((k) => env[k]));
   const llmOk = has(env.ANTHROPIC_API_KEY);
-  if (prod && !overrides.crm && !zohoOk) missing.push("ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN");
+  if (prod && !overrides.crm && !crmOk) missing.push(...adapter.requiredEnv);
   if (prod && !overrides.stores && env.STORE !== "postgres") missing.push("STORE=postgres");
   if (prod && !overrides.stores && !has(env.DATABASE_URL)) missing.push("DATABASE_URL");
   if (missing.length) throw new MissingCredentialsError(missing);
@@ -62,9 +79,9 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   let crm: CrmPort;
   let demoSeeded = false;
   if (overrides.crm) crm = overrides.crm;
-  else if (zohoOk) crm = createZohoCrm({ env, mapping: config.zoho, policy: config.policy, sla: config.sla, clock, log, fetch: f });
+  else if (crmOk) crm = adapter.create({ env, config, clock, log, fetch: f });
   else {
-    log.warn("[sales-os] Zoho credentials missing: using FakeCrm with demo data. Nothing is written to Zoho.");
+    log.warn(`[sales-os] ${crmName} credentials missing: using FakeCrm with demo data. Nothing is written to the CRM.`);
     const fake = new FakeCrm({ policy: config.policy, clock, ids });
     if (env.NODE_ENV === "development") { seedDemo(fake, clock); seedDemoTasks(fake, clock); demoSeeded = true; }
     crm = fake;
@@ -124,14 +141,14 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
     if (demoSeeded && !prod && env.NODE_ENV === "development") await seedDemoReviews(stores.reviews);
   }
 
-  // ZOHO_READ_ONLY (default): Zoho is never written. Wrap the CRM (Zoho, or FakeCrm in dev) in the local
-  // overlay, and treat every outreach channel as manual (email is copied and sent from the rep's mailbox).
+  // CRM_READ_ONLY (default; ZOHO_READ_ONLY is the older name): the CRM is never written. Wrap it (the real CRM, or FakeCrm in
+  // dev) in the local overlay, and treat every outreach channel as manual (email is copied and sent from the rep's mailbox).
   // An injected overrides.crm is used as given.
-  if (env.ZOHO_READ_ONLY && !overrides.crm) {
-    if (!stores.overlay) throw new Error("ZOHO_READ_ONLY requires a Stores implementation with an overlay store");
+  if (env.CRM_READ_ONLY && !overrides.crm) {
+    if (!stores.overlay) throw new Error("CRM_READ_ONLY requires a Stores implementation with an overlay store");
     crm = new OverlayCrm({ inner: crm, store: stores.overlay, clock, ids, policy: config.policy });
     config = readOnlyConfig(config);
-    log.info("[sales-os] Zoho is read-only: writes go to the local overlay; email is sent manually.");
+    log.info(`[sales-os] ${crmName} is read-only: writes go to the local overlay; email is sent manually.`);
   }
 
   // Enrichment providers: disabled (enabled() === false) when their credentials are missing.
@@ -150,7 +167,9 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (!has(env.CLAY_TABLE_WEBHOOK_URL)) log.warn("[sales-os] CLAY_TABLE_WEBHOOK_URL missing: Clay enrichment disabled.");
 
   return {
-    env, config, clock, ids, log, crm, apollo, fireflies, llm, notifier, stores, enrichers, webFetch: f,
+    env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f,
+    // Every AI call's usage goes to the spend log (an injected test LLM is used as given).
+    llm: overrides.llm ? llm : withSpendLog(llm, { stores, clock, log }),
     bus: overrides.bus ?? unboundBus,
   };
 }

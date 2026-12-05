@@ -33,6 +33,8 @@ import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, tierOfPriority, triage } from "../../core/gate.js";
 import type { AppConfig } from "../../config/schema.js";
 import { freeFactsNote, loadFreeFacts, withFreeFacts, type FreeFacts } from "../../services/free-facts.js";
+import { findRelatedLeads } from "../../services/related-leads.js";
+import { getResearchPause } from "../../research/pause.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
 import { ACTION_STATUSES, needsAction } from "../../core/needs-action.js";
@@ -54,8 +56,8 @@ export const STALE_DAYS = 30;
  * action (its earliest open Zoho task is due today or earlier; with no open task, 7 days without contact). Any other open lead: one or
  * more calls made, none for 7 days and none booked (call history).
  */
-function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string } | null, calls: string[], booked: boolean, now: Date): boolean {
-  if (closed) return false;
+function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string; cold?: true } | null, calls: string[], booked: boolean, now: Date): boolean {
+  if (closed || action?.cold) return false; // cold: in the Cold backlog, not due
   if ((l.rawStatus ?? l.legacyStatus) === "Follow-up") return action?.kind === "followup";
   // Still Untouched in Zoho: the next step is a first call, or (when called) updating the status; never "follow-up due".
   if ((l.rawStatus ?? l.legacyStatus) === "Untouched Lead") return false;
@@ -280,14 +282,14 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if (overrideCap && user(req).role !== "ops_admin") throw new HttpError(403, "forbidden", { message: "Only admins can go past the daily limit" });
     const actDetails = { action, count: ids.length, ...(overrideCap ? { overrideCap: true } : {}) };
     req.activity = { details: actDetails, recordIds: ids }; // activity log: one row per lead
-    type Outcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
+    type Outcome = "queued" | "done" | "already_done" | "capped" | "paused" | "skipped" | "not_found" | "failed";
     const one = async (id: string): Promise<Outcome> => {
       const lead = await deps.crm.getLead(id);
       if (!lead) return "not_found";
       if (action === "research") {
         const r = await evaluateLead(deps, id, { reason: "on_demand", requestedBy: by, includeExcluded: true, lead: lead as never, ...(overrideCap ? { dailyCapOverride: 10_000 } : {}) });
         return r.status === "queued" ? "queued" : r.status === "held" || r.status === "passed" ? "done" : r.status === "skipped_recent" || r.status === "already_requested" ? "already_done"
-          : r.status === "research_capped" ? "capped" : r.status === "not_found" ? "not_found" : "skipped";
+          : r.status === "research_capped" ? (r.paused ? "paused" : "capped") : r.status === "not_found" ? "not_found" : "skipped";
       }
       const gate = deps.config.enrichment.gate.enabled ? effectiveRow(await deps.stores.research.forLead(id, 20))?.gate : undefined;
       // Leads of the manager's choosing: any Zoho status (e.g. Semi-Qualified). Recently enriched leads are still not paid for twice.
@@ -307,7 +309,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         results[i] = { id, status: await one(id).catch((err) => { deps.log.warn({ err: err instanceof Error ? err.message : String(err), leadId: id, action }, "bulk lead action failed"); return "failed" as const; }) };
       }
     }));
-    const counts: Record<Outcome, number> = { queued: 0, done: 0, already_done: 0, capped: 0, skipped: 0, not_found: 0, failed: 0 };
+    const counts: Record<Outcome, number> = { queued: 0, done: 0, already_done: 0, capped: 0, paused: 0, skipped: 0, not_found: 0, failed: 0 };
     for (const r of results) counts[r.status]++;
     // Activity log: each lead's row says what happened to that lead.
     const R = action === "research";
@@ -316,6 +318,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       done: { label: R ? "Researched a lead" : "Enriched a lead", ok: true },
       already_done: { label: R ? "Research already done recently" : "Enrichment already done recently", ok: true },
       capped: { label: R ? "Research not started: daily limit reached" : "Enrichment not started: daily limit reached", ok: false },
+      paused: { label: "Research not started: paused by a manager", ok: false },
       not_found: { label: R ? "Research not started: lead not found" : "Enrichment not started: lead not found", ok: false },
       skipped: { label: R ? "Research skipped" : "Enrichment skipped", ok: false },
       failed: { label: R ? "Research failed" : "Enrichment failed", ok: false },
@@ -455,7 +458,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       if ((gate === "hold" || gate === "review" || gate === "todo") && i.offService) return false;
       if (gate === "pass" && (i.stale || i.outOfScope || i.assignment?.closed)) return false;
       if (gate === "stale" && !i.stale) return false;
-      if (gate === "action" && (!i.action || !phoneKey(i) || (i.research.gate === "hold" && i.research.reasons.some((r) => ACTION_DROP_REASONS.includes(r))))) return false;
+      // Needs action and Cold backlog: the same call list, split by "nothing on the lead for 90 days" (ACTION_RULES.coldAfterDays).
+      if ((gate === "action" || gate === "cold") && (!i.action || !phoneKey(i) || (i.research.gate === "hold" && i.research.reasons.some((r) => ACTION_DROP_REASONS.includes(r))))) return false;
+      if (gate === "action" && i.action!.cold) return false;
+      if (gate === "cold" && !i.action!.cold) return false;
       if (gate === "pending" && i.research.status !== "requested") return false;
       if (gate === "review" && !(i.research.gate === "hold" && i.research.reasons.includes("needs_review") && !i.research.reviewed)) return false;
       if (gate === "none" && i.research.status !== "none") return false;
@@ -548,7 +554,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // read (4 pages of 200 at a time, up to COUNT_MAX_PAGES) and counted per tab with the same rule as the list.
     // A closed status (Dead, Lost, Junk...) is never "Follow-up due": answer at once instead of scanning thousands of leads.
     if (q.followup === "due" && q.status && deps.config.enrichment.excludedStatuses.includes(q.status)) {
-      if (q.counts === "1") return { counts: Object.fromEntries(["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", "all"].map((k) => [k, 0])), capped: false };
+      if (q.counts === "1") return { counts: Object.fromEntries(["action", "cold", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", "all"].map((k) => [k, 0])), capped: false };
       return { items: [], nextCursor: null };
     }
     if (q.counts === "1") {
@@ -565,12 +571,13 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     /** Counts for the pills. "Needs action" and "Stale" are not about when a lead was added, so (while another tab is open) they ignore
      *  the date range: clicking either tab clears the range, and the number must be the one the list will show. */
     async function countTabs() {
-      const r = await countScan(base, ["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", ""]);
+      const r = await countScan(base, ["action", "cold", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none", ""]);
       if (base.createdAfter || base.createdBefore) {
         const { createdAfter: _a, createdBefore: _b, ...open } = base;
-        const wide = (["action", "stale"] as const).filter((t) => t !== q.gate);
+        const wide = (["action", "cold", "stale"] as const).filter((t) => t !== q.gate);
         if (wide.length) {
-          const w = await countScan(open, wide);
+          // The cold count leaves out numbers live in Needs action, so that tab is scanned with it.
+          const w = await countScan(open, wide.includes("cold") && !wide.includes("action") ? [...wide, "action"] : wide);
           for (const t of wide) r.counts[t] = w.counts[t]!;
         }
       }
@@ -578,15 +585,20 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     async function countScan(sb: typeof base, tabs: readonly string[]) {
       const counts: Record<string, number> = Object.fromEntries(tabs.map((t) => [t || "all", 0]));
-      // Needs action counts people, not leads: one per phone number (as the list shows them).
-      const actionKeys = new Set<string>();
+      // Needs action and Cold backlog count people, not leads: one per phone number (as the lists show them).
+      const actionKeys = new Set<string>(), coldKeys = new Set<string>();
       const tally = (row: Row) => {
         for (const t of tabs) {
           if (!keepFor(row, t || undefined)) continue;
-          if (t === "action") actionKeys.add(phoneKey(row)); else counts[t || "all"]!++;
+          if (t === "action") actionKeys.add(phoneKey(row)); else if (t === "cold") coldKeys.add(phoneKey(row)); else counts[t || "all"]!++;
         }
       };
-      const done = () => { if (tabs.includes("action")) counts.action = actionKeys.size; return counts; };
+      const done = () => {
+        if (tabs.includes("action")) counts.action = actionKeys.size;
+        // A number with a live Needs action lead is not cold (that person is being worked).
+        if (tabs.includes("cold")) counts.cold = tabs.includes("action") ? [...coldKeys].filter((k) => !actionKeys.has(k)).length : coldKeys.size;
+        return counts;
+      };
       if (useMirror) {
         // Every matching lead is counted (no 10,000 cap), straight from Postgres: chunks of leads read 3 at a time, tab rules
         // run on slim rows (no research / enrichment payloads, no lead description unless a form filter needs it).
@@ -621,14 +633,17 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, oldest wait first. The three statuses are
     // read one at a time (so only those leads are scanned), sorted by when the wait started, and paged with cursor "act:<n>".
-    if (q.gate === "action") {
-      const ck = JSON.stringify([base, q.enriched, q.tier, q.service, q.source, q.followup, q.called, useMirror]);
+    if (q.gate === "action" || q.gate === "cold") {
+      const tab = q.gate;
+      const ck = JSON.stringify([tab, base, q.enriched, q.tier, q.service, q.source, q.followup, q.called, useMirror]);
       const cache = actionCaches.get(deps) ?? actionCaches.set(deps, new Map()).get(deps)!;
       let list = cache.get(ck);
       // The 60 s cache serves the first page too: rebuilding (a scan of every Untouched / CNR / Follow-up lead) on each first-page load is slow.
       // Calls logged in the meantime still take a lead off the page (Zoho Calls are read for the page rows below).
       if (!list || Date.now() - list.at >= COUNT_TTL_MS) {
         const found: Array<{ id: string; at: number; rank: number; key: string; created: number }> = [];
+        /** Cold backlog: numbers that also have a live Needs action lead. That person is being worked: not listed as cold. */
+        const live = new Set<string>();
         const omit = needForm ? [] : ["description"];
         for (const status of ACTION_STATUSES) {
           const sb = { ...base, status };
@@ -638,7 +653,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
             const got = await Promise.all(Array.from({ length: useMirror ? 3 : 4 }, (_, i) => listLeads({ ...sb, cursor: String(offset + i * size), limit: size, ...(useMirror ? { omit } : {}) })));
             for (const r of got) {
               pages++;
-              for (const row of await decorate(r.items, false, true)) if (row.action && keepFor(row, "action")) {
+              for (const row of await decorate(r.items, false, true)) if (tab === "cold" && row.action && keepFor(row, "action")) live.add(phoneKey(row)); else if (row.action && keepFor(row, tab)) {
                 found.push({ id: row.id, at: row.action.sinceAt ? Date.parse(row.action.sinceAt) : Infinity, rank: actionRank(row), key: phoneKey(row), created: row.createdAt ? Date.parse(row.createdAt) : 0 });
               }
               if (!r.nextCursor) { more = false; break; }
@@ -650,6 +665,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         // (ready > not researched > held, then the newest), with how many other leads have that number.
         const best = new Map<string, (typeof found)[number]>(), per = new Map<string, number>();
         for (const f of found) {
+          if (live.has(f.key)) continue;
           const cur = best.get(f.key);
           if (!cur || f.rank < cur.rank || (f.rank === cur.rank && f.created > cur.created)) best.set(f.key, f);
           per.set(f.key, (per.get(f.key) ?? 0) + 1);
@@ -671,7 +687,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const order = new Map(ids.map((id, i) => [id, i]));
       full.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       // Zoho Calls are read for just this page: a call logged since the scan takes the lead off the list.
-      return { items: (await decorate(full, true)).filter((r) => r.action).map((r) => ({ ...r, sameNumber: same.get(r.id) ?? 0 })), nextCursor };
+      return { items: (await decorate(full, true)).filter((r) => r.action && !!r.action.cold === (tab === "cold")).map((r) => ({ ...r, sameNumber: same.get(r.id) ?? 0 })), nextCursor };
     }
     // Fast path: gate/tier filters are answered from Sales OS first (matching lead ids, best score first), then only those
     // leads are read from Zoho, 50 ids per query. Cursor "db:<n>" = position in that id list.
@@ -834,8 +850,21 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     for (const k of COPY_KEYS) if (copy && copy[k] !== undefined && (lead as Record<string, unknown>)[k] === undefined) extra[k] = copy[k];
     // A status picked in Sales OS that Zoho does not have yet (Zoho read-only): the page says so.
     const waiting = localStatusOf(await deps.stores.overlay?.getRecord("lead", req.params.id).catch(() => null));
+    // Seen before: the same person or company among all leads, converted and closed ones included (banner on the lead page).
+    const l0 = lead as { email?: string; phone?: string };
+    // A salesperson only sees their own leads elsewhere in the app: for anyone else's lead the banner says what matched, what
+    // became of it, who handled it and when, and nothing more.
+    let canSee: ((l: ListedLead) => boolean) | undefined;
+    if (isSalesperson(req)) {
+      const mine = ownerKey(user(req));
+      const assigned = new Set(await assignedLeadIds(deps, req).catch(() => [] as string[]));
+      canSee = (l) => l.ownerId === mine || assigned.has(l.id);
+    }
+    const related = await findRelatedLeads(deps, { id: req.params.id, email: l0.email, phone: l0.phone },
+      { ownerNames: new Map([...(await allUserNames()), ...(await ownerNames())]), ...(canSee ? { canSee } : {}) });
     // raw provider payloads stay server-side
     return {
+      related,
       lead: { ...lead, ...extra, ...(waiting ? { rawStatus: waiting.to, statusWaiting: { zohoStatus: waiting.baseline, at: waiting.at, by: waiting.byName ?? waiting.by } } : {}), form: parseLeadForm(lead as never), lastActivityAt, research: researchSummary(research, (lead as { company?: string }).company, lead as ListedLead, deps.config, (await loadFreeFacts(deps))[req.params.id]), freeFacts: (await loadFreeFacts(deps))[req.params.id] ?? null, titleRole: titleRole((typeof profile.fields.title?.value === "string" && profile.fields.title.value.trim()) || (lead as { title?: string }).title || (await loadFreeFacts(deps))[req.params.id]?.title), ownerName: (lead as { ownerId?: string }).ownerId ? ((await ownerNames()).get((lead as { ownerId: string }).ownerId) ?? null) : null }, profile, history: history.map((r) => { const { data: _d, ...h } = r; return { ...h, hasContact: hasContact(r) }; }), revealedContacts: contacts,
       manualLinkedin: manualLinkedin ? (JSON.parse(manualLinkedin) as { url: string; by: string; at: string }) : null,
       research: {
@@ -953,6 +982,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       strategy: e.providerStrategy,
       research: {
         enabled: e.research.enabled, available: researchAvailable(deps),
+        /** A manager paused paid research (see /research/pause): research buttons say so instead of "limit reached". */
+        paused: (await getResearchPause(deps)).paused,
         model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
         caps: { new: e.research.newLeadDailyCap, backfill: e.research.backfillDailyCap, on_demand: e.research.onDemandDailyCap, monthly: e.research.monthlyCap },
         usedThisMonth: await researchUsedThisMonth(deps),

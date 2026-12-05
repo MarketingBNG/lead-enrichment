@@ -1,5 +1,8 @@
-import { Copy, ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
-import { toastError, toastOk } from "./ui";
+import { useEffect, useState } from "react";
+import { Clock, Copy, ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
+import { Badge, toastError, toastOk } from "./ui";
+import { parsePhone } from "./phone";
+import { CALL_FROM_HOUR, CALL_UNTIL_HOUR, localTimeOf, zonesForPhone } from "./localTime";
 import { zohoLeadUrl } from "./zoho";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,23 +16,6 @@ export function bestContact(lead: { phone?: string; email?: string }, fields?: E
     phone: str(lead.phone) ?? str(fields?.phone?.value),
     email: str(fields?.personalEmail?.value) ?? str(lead.email) ?? str(fields?.email?.value),
   };
-}
-
-/** The first number in a field: cuts at "/", ",", ";", " or " and at an extension. */
-function firstNumber(raw: string): string {
-  return (raw.split(/[\/;,]|\s+or\s+|\s*(?:ext\.?|extn\.?|x)\s*\d/i)[0] ?? "").replace(/\(\s*0\s*\)/g, "").trim();
-}
-
-/** Digits of the first number, and whether it carries a country code (+ or 00). Null if it is not a real number. */
-function parsePhone(raw: string): { digits: string; intl: boolean } | null {
-  const first = firstNumber(raw);
-  let digits = first.replace(/\D/g, "");
-  let intl = /^\W*\+/.test(first) || digits.startsWith("00");
-  if (digits.startsWith("00")) digits = digits.slice(2);
-  // Country code typed without "+": 91 + a 10-digit Indian mobile, or 1 + a 10-digit US number.
-  if (!intl && ((digits.length === 12 && /^91[6-9]/.test(digits)) || (digits.length === 11 && /^1[2-9]/.test(digits)))) intl = true;
-  if (intl && digits.startsWith("910")) digits = `91${digits.slice(3)}`;
-  return digits.length >= 7 && digits.length <= 15 ? { digits, intl } : null;
 }
 
 /** Dialable form: digits with one leading + kept. Empty if the value is not a number. */
@@ -85,6 +71,42 @@ export function MobileContactBar({ phone, email, zohoId, mode = "fixed" }: { pho
         {zoho && <a className={on} href={zoho} target="_blank" rel="noopener noreferrer"><ExternalLink />Zoho<span className="sr-only"> (open in Zoho, new tab)</span></a>}
       </div>
     </nav>
+  );
+}
+
+/** The current time, refreshed every half minute (for clocks on screen). */
+function useNow(everyMs = 30_000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const h = setInterval(tick, everyMs);
+    // A background tab's timer is slowed or paused: show the right time as soon as the tab is back.
+    const onShow = () => { if (document.visibilityState === "visible") tick(); };
+    document.addEventListener("visibilitychange", onShow);
+    return () => { clearInterval(h); document.removeEventListener("visibilitychange", onShow); };
+  }, [everyMs]);
+  return now;
+}
+
+const hourText = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? "am" : "pm"}`;
+
+/**
+ * The lead's local time and an "OK to call now" hint, from the phone's country or area code (a bare number needs the lead's
+ * country). Renders nothing when the place is not known. A hint only: the rep decides.
+ */
+export function LocalTimeChip({ phone, country, className }: { phone?: string | null; country?: string | null; className?: string }) {
+  const now = useNow();
+  const t = localTimeOf(zonesForPhone(phone, country), now);
+  if (!t) return null;
+  const tip = `Their local time, from the phone number's ${parsePhone(phone ?? "")?.intl ? "country or area code" : "area and the lead's country"}.`
+    + `${t.spans ? " This area code covers more than one time zone." : ""} Calling hours: ${hourText(CALL_FROM_HOUR)} to ${hourText(CALL_UNTIL_HOUR)}, Monday to Friday, their time. A hint only.`;
+  return (
+    <span className={className} title={tip}>
+      <Badge tone={t.ok ? "ok" : "warn"} className="h-auto gap-1 whitespace-normal text-left">
+        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Their time: {t.text} · {t.ok ? "OK to call now" : t.why}</span>
+      </Badge>
+    </span>
   );
 }
 

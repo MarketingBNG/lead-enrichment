@@ -172,13 +172,37 @@ async function apply(setup: SetupFile, zoho: Zoho): Promise<number> {
 }
 
 /**
- * Sales OS is strictly read-only against Zoho. --apply is refused unless ZOHO_READ_ONLY is explicitly "false"
- * (unset counts as read-only, matching the service default).
+ * Sales OS is strictly read-only against the CRM. --apply is refused unless CRM_READ_ONLY (or its older name ZOHO_READ_ONLY)
+ * is explicitly "false" (unset counts as read-only, matching the service default). Both set and disagreeing is refused too.
  */
 export function assertWritesAllowed(env: Record<string, string | undefined>): void {
-  if (env.ZOHO_READ_ONLY !== "false") {
-    throw new Error("ZOHO_READ_ONLY is not \"false\": Sales OS must never create fields or modules in Zoho. Refusing --apply.");
+  const { CRM_READ_ONLY: crm, ZOHO_READ_ONLY: zoho } = env;
+  if (crm !== undefined && zoho !== undefined && crm !== zoho) {
+    throw new Error("CRM_READ_ONLY and ZOHO_READ_ONLY are both set and disagree; set only CRM_READ_ONLY. Refusing --apply.");
   }
+  if ((crm ?? zoho) !== "false") {
+    throw new Error("CRM_READ_ONLY is not \"false\": Sales OS must never create fields or modules in the CRM. Refusing --apply.");
+  }
+}
+
+/**
+ * Every check that must pass before --apply sends anything to the CRM: the read-only switch first, then the sandbox or
+ * production confirmation. Throws (nothing is sent) when any fails.
+ */
+export function checkApplyAllowed(env: Record<string, string | undefined>, flags: Set<string>): { apiDomain: string; production: boolean } {
+  assertWritesAllowed(env);
+  const apiDomain = env.ZOHO_API_DOMAIN ?? "https://www.zohoapis.com";
+  const isSandbox = /sandbox/i.test(apiDomain);
+  if (flags.has("--sandbox-confirmed")) {
+    if (!isSandbox) throw new Error(`--sandbox-confirmed but ZOHO_API_DOMAIN=${apiDomain} is not a sandbox domain (e.g. https://sandbox.zohoapis.com). Refusing.`);
+    return { apiDomain, production: false };
+  }
+  if (flags.has("--production-confirmed")) {
+    if (env.ZOHO_SETUP_ALLOW_PROD !== "yes") throw new Error("--production-confirmed also requires ZOHO_SETUP_ALLOW_PROD=yes. Refusing.");
+    if (isSandbox) throw new Error("--production-confirmed but ZOHO_API_DOMAIN points at a sandbox. Refusing.");
+    return { apiDomain, production: true };
+  }
+  throw new Error("--apply requires --sandbox-confirmed, or --production-confirmed with ZOHO_SETUP_ALLOW_PROD=yes");
 }
 
 async function main(): Promise<void> {
@@ -186,18 +210,9 @@ async function main(): Promise<void> {
   printPlan(setup);
   if (!args.has("--apply")) { log("\nDRY RUN. Re-run with --apply --sandbox-confirmed to apply to the sandbox."); return; }
 
-  const apiDomain = process.env.ZOHO_API_DOMAIN ?? "https://www.zohoapis.com";
+  const { apiDomain, production } = checkApplyAllowed(process.env, args);
   const accountsUrl = process.env.ZOHO_ACCOUNTS_URL ?? "https://accounts.zoho.com";
-  const isSandbox = /sandbox/i.test(apiDomain);
-  if (args.has("--sandbox-confirmed")) {
-    if (!isSandbox) throw new Error(`--sandbox-confirmed but ZOHO_API_DOMAIN=${apiDomain} is not a sandbox domain (e.g. https://sandbox.zohoapis.com). Refusing.`);
-  } else if (args.has("--production-confirmed")) {
-    if (process.env.ZOHO_SETUP_ALLOW_PROD !== "yes") throw new Error("--production-confirmed also requires ZOHO_SETUP_ALLOW_PROD=yes. Refusing.");
-    if (isSandbox) throw new Error("--production-confirmed but ZOHO_API_DOMAIN points at a sandbox. Refusing.");
-    log("\nPRODUCTION org. Only additive changes are made; no records are touched.");
-  } else {
-    throw new Error("--apply requires --sandbox-confirmed, or --production-confirmed with ZOHO_SETUP_ALLOW_PROD=yes");
-  }
+  if (production) log("\nPRODUCTION org. Only additive changes are made; no records are touched.");
   log(`\nApplying to ${apiDomain} ...`);
   const zoho = new Zoho(apiDomain, accountsUrl);
   await zoho.auth();

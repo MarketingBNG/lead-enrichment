@@ -1,5 +1,5 @@
 import type { DecisionMakerContact, LeadForm, ResearchData, ResearchSummary } from "../types";
-import { bestContact, ContactActions } from "../contact";
+import { bestContact, ContactActions, LocalTimeChip } from "../contact";
 import { OpenInZoho } from "../zoho";
 import { lastContactLabel } from "../lastContact";
 import { SERVICE_LABEL, SOURCE_LABEL, tierOf, whyFactors, type TitleRole } from "./Leads";
@@ -23,7 +23,7 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   showZoho?: boolean;
   /** True when a fixed bottom bar already gives Call / WhatsApp / Email on phones (hides the duplicate row there). */
   phoneBar?: boolean;
-  lead: { id?: string; phone?: string; email?: string; form?: LeadForm; leadSource?: string };
+  lead: { id?: string; phone?: string; email?: string; country?: string; form?: LeadForm; leadSource?: string };
   research?: ResearchSummary | null;
   data?: ResearchData | null;
   fields?: Record<string, { value: unknown } | undefined>;
@@ -52,6 +52,8 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
         <ContactActions {...bestContact(lead, fields)} />
         {showZoho && <OpenInZoho id={lead.id} />}
       </div>
+      {/* Outside the row above: that row is hidden on phones when the bottom bar is shown, the time hint must not be. */}
+      <LocalTimeChip className="block" phone={bestContact(lead, fields).phone} country={lead.country} />
       {showTier && <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>}
       <div>
         <p className="text-sm font-medium text-muted-foreground">Ask for</p>

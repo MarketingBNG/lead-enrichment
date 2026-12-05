@@ -15,6 +15,7 @@ import { createPgResearchStore } from "./research.js";
 import { createPgLeadMirrorStore } from "./lead-mirror.js";
 import { createPgStatusLogStore } from "./status-log.js";
 import { createPgActivityStore } from "./activity.js";
+import { createPgAiSpendStore } from "./ai-spend.js";
 
 const ts = (v: unknown): string => iso(v as Date);
 
@@ -272,6 +273,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
     leadMirror: createPgLeadMirrorStore(db),
     statusLog: createPgStatusLogStore(db),
     activity: createPgActivityStore(db),
+    aiSpend: createPgAiSpendStore(db),
 
     kv: {
       async get(key) {

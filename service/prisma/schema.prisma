@@ -337,3 +337,22 @@ model activity_log {
   @@index([record_id, seq(sort: Desc)], map: "activity_log_record_idx")
   @@index([action, seq(sort: Desc)], map: "activity_log_action_idx")
 }
+
+/// AI spend log (one row per AI call or batch answer). The partial unique index on ref is in the migration SQL.
+model ai_spend {
+  seq                BigInt   @id @default(autoincrement())
+  at                 DateTime @db.Timestamptz(6)
+  task               String
+  model_id           String
+  batch              Boolean  @default(false)
+  api_key            String?
+  ref                String?
+  input_tokens       BigInt   @default(0)
+  cache_read_tokens  BigInt   @default(0)
+  cache_write_tokens BigInt   @default(0)
+  output_tokens      BigInt   @default(0)
+  web_searches       Int      @default(0)
+  requests           Int      @default(0)
+
+  @@index([at], map: "ai_spend_at_idx")
+}

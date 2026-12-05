@@ -8,7 +8,7 @@ import { startScheduler } from "./jobs/scheduler.js";
 
 async function main(): Promise<void> {
   const env = loadEnv();
-  const config = loadAppConfig(env.CONFIG_DIR);
+  const config = loadAppConfig(env.CONFIG_DIR, env.CRM_PROVIDER);
   const runtime = await buildRuntime(env, config);
   await runtime.start();
 

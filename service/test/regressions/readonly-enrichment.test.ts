@@ -8,7 +8,7 @@ import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 import { TransientError } from "../../src/ports/index.js";
 import { createZohoCrm } from "../../src/adapters/zoho/crm.js";
-import { assertWritesAllowed } from "../../../zoho-setup/apply.js";
+import { assertWritesAllowed, checkApplyAllowed } from "../../../zoho-setup/apply.js";
 import { env as zEnv, fakeClock, json, mapping, mockFetch, policy, silentLog } from "../adapters/zoho/helpers.js";
 
 function lead(t: ReturnType<typeof setupEnrichment>, id = "L1", extra: Record<string, unknown> = {}) {
@@ -22,9 +22,24 @@ const ev = (enrichmentId: string) => ({ type: "enrichment.requested", data: { en
 
 describe("zoho-setup/apply.ts refuses to write while ZOHO_READ_ONLY is not 'false'", () => {
   it("throws for unset and 'true'; allows only an explicit 'false'", () => {
-    expect(() => assertWritesAllowed({})).toThrow(/ZOHO_READ_ONLY/);
+    expect(() => assertWritesAllowed({})).toThrow(/CRM_READ_ONLY/);
     expect(() => assertWritesAllowed({ ZOHO_READ_ONLY: "true", ZOHO_SETUP_ALLOW_PROD: "yes" })).toThrow(/Refusing/);
     expect(() => assertWritesAllowed({ ZOHO_READ_ONLY: "false" })).not.toThrow();
+  });
+  it("reads CRM_READ_ONLY (the current name) and refuses when the two names disagree", () => {
+    expect(() => assertWritesAllowed({ CRM_READ_ONLY: "false" })).not.toThrow();
+    expect(() => assertWritesAllowed({ CRM_READ_ONLY: "true" })).toThrow(/Refusing/);
+    expect(() => assertWritesAllowed({ CRM_READ_ONLY: "true", ZOHO_READ_ONLY: "false" })).toThrow(/disagree/);
+    expect(() => assertWritesAllowed({ CRM_READ_ONLY: "false", ZOHO_READ_ONLY: "false" })).not.toThrow();
+  });
+  it("--apply checks the read-only switch before anything else, even with sandbox or production confirmed", () => {
+    const sandbox = { ZOHO_API_DOMAIN: "https://sandbox.zohoapis.com" };
+    const prod = { ZOHO_API_DOMAIN: "https://www.zohoapis.com", ZOHO_SETUP_ALLOW_PROD: "yes" };
+    expect(() => checkApplyAllowed(sandbox, new Set(["--apply", "--sandbox-confirmed"]))).toThrow(/CRM_READ_ONLY/);
+    expect(() => checkApplyAllowed({ ...prod, CRM_READ_ONLY: "true" }, new Set(["--apply", "--production-confirmed"]))).toThrow(/CRM_READ_ONLY/);
+    expect(checkApplyAllowed({ ...sandbox, CRM_READ_ONLY: "false" }, new Set(["--apply", "--sandbox-confirmed"]))).toEqual({ apiDomain: sandbox.ZOHO_API_DOMAIN, production: false });
+    expect(checkApplyAllowed({ ...prod, CRM_READ_ONLY: "false" }, new Set(["--apply", "--production-confirmed"]))).toMatchObject({ production: true });
+    expect(() => checkApplyAllowed({ CRM_READ_ONLY: "false" }, new Set(["--apply"]))).toThrow(/requires/);
   });
 });
 

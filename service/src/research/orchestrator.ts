@@ -6,7 +6,8 @@
  *   4. Tier 0 (free): a clear hold (junior title, job seeker, no company) is stored as a "skipped" row, no LLM, no credit.
  *      On demand, a junior-title hold is not applied (a person asked for research; titles can be wrong);
  *   5. research unavailable (no API key / research.enabled=false) => Tier-0-only gate, enqueue on pass (never blocks);
- *   6. monthly + daily research caps (credits provider "research") => research_capped, nothing stored (retried later);
+ *   6. research paused by a manager (research/pause.ts), or the monthly / daily research cap reached (credits provider
+ *      "research") => research_capped, nothing stored (retried later);
  *   7. "requested" row + research.requested event; the handler researches, decides the gate and enqueues on pass.
  * Nothing is ever written to Zoho.
  */
@@ -18,9 +19,12 @@ import { decideGate, triage, type GateResult, everPassed, waiveOffService } from
 import { enqueueEnrichment, isExcluded, utcDay, type EnqueueResult, type EnrichDeps } from "../enrichment/orchestrator.js";
 import { findResearchedDuplicate } from "../services/duplicates.js";
 import { makeEvent } from "../util/envelope.js";
+import { researchPaused } from "./pause.js";
 
 export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
-export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
+export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult;
+  /** With research_capped: a manager paused research (not a daily or monthly limit). */
+  paused?: boolean }
 export interface EvaluateOptions {
   reason: EnrichmentReason;
   requestedBy?: string;
@@ -56,7 +60,12 @@ export function researchAvailable(deps: Pick<Deps, "config" | "llm">): boolean {
 
 /** Error text of research cut off by a server restart (deploy): not the lead's fault, so it never counts as a failed try. */
 export const INTERRUPTED_ERROR = "interrupted by a server restart; run Research again";
-export const isInterrupted = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && (r.error ?? "").startsWith("interrupted by a server restart");
+/** Error text of research stopped because a manager paused research before it reached the AI: not the lead's fault either. */
+export const PAUSED_ERROR = "research was paused before it started; run Research again";
+/** Stopped by a pause before it reached the AI: the credit-retry job re-queues it once research is resumed. */
+export const isPausedFailure = (r: Pick<ResearchRecord, "status" | "error">): boolean => r.status === "failed" && (r.error ?? "").startsWith(PAUSED_ERROR);
+export const isInterrupted = (r: Pick<ResearchRecord, "status" | "error">): boolean =>
+  r.status === "failed" && ((r.error ?? "").startsWith("interrupted by a server restart") || (r.error ?? "").startsWith(PAUSED_ERROR));
 
 /**
  * Research that failed because the AI account had no credit (a timed-out run is re-run too). Not the lead's fault: it never
@@ -161,6 +170,8 @@ export async function evaluateLead(deps: ResearchDeps, zohoLeadId: string, opts:
       return { status: "held", researchId: record.id, gate };
     }
   }
+  // Paused by a manager: handled like a cap everywhere (nothing stored, nothing spent, the lead is tried again later).
+  if (await researchPaused(deps)) return { status: "research_capped", paused: true };
   // Backfill stops monthlyReserveForNew short of the ceiling; that last slice is for new and on-demand leads only.
   const monthlyLimit = opts.reason === "backfill" ? Math.max(cfg.research.monthlyCap - cfg.research.monthlyReserveForNew, 0) : cfg.research.monthlyCap;
   if (await researchUsedThisMonth(deps) >= monthlyLimit) return { status: "research_capped" };

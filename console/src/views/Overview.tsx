@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type React from "react";
-import { ArrowRight, Mail, RefreshCw } from "lucide-react";
+import { ArrowRight, Mail, Pause, Play, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
-import type { Me, Overview } from "../types";
-import { Badge, Bar, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import type { Me, Overview, SpendFeature } from "../types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge, Bar, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,7 +48,7 @@ function RefreshPassed({ count, onDone }: { count: number; onDone: () => void })
     setBusy(true);
     try {
       const r = await api.refreshPassed(100);
-      toastOk(`Refreshing ${r.queued} lead${r.queued === 1 ? "" : "s"}`, r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Results appear within a few minutes. No Apollo credits are used.");
+      toastOk(`Refreshing ${r.queued} lead${r.queued === 1 ? "" : "s"}`, r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Results appear within a few minutes. No Apollo credits are used.");
       onDone();
     } catch (e) { toastError(e, "Refresh failed"); } finally { setBusy(false); }
   };
@@ -55,6 +56,63 @@ function RefreshPassed({ count, onDone }: { count: number; onDone: () => void })
     <Button size="sm" onClick={() => void run()} disabled={busy} title="About $0.05 per lead. Apollo credits are not used again.">
       <RefreshCw className={busy ? "animate-spin" : undefined} /> Refresh {count} ready lead{count === 1 ? "" : "s"} with the new checks
     </Button>
+  );
+}
+
+/** Where the month is heading, and a warning once 70% or 90% of the budget or the research limit is used. */
+const FEATURE_LABEL: Record<SpendFeature, string> = {
+  research: "Research", batch: "Batch research (half price)", factcheck: "Fact checks", brief: "Pre-call briefs",
+  draft: "Email drafts", callNotes: "Call notes", other: "Other",
+};
+
+function SpendOutlook({ spend }: { spend: Overview["spend"] }) {
+  const level = spend.level ?? 0;
+  const pct = Math.max(spend.pctBudget ?? 0, spend.pctCalls ?? 0);
+  const p = spend.projectedUsd;
+  const over = p != null && spend.budgetUsd > 0 ? p - spend.budgetUsd : 0;
+  return (
+    <div className="space-y-1.5">
+      {level > 0 && <p><Badge tone={level >= 90 ? "danger" : "warn"} className="h-auto whitespace-normal text-left">{pct}% of this month's limit is used</Badge></p>}
+      <p className="text-muted-foreground">
+        {p == null ? "Too early in the month to say where it will end."
+          : <>At this pace the month would end near <span className="font-medium text-foreground">{money(p)}</span> (a rough estimate){spend.budgetUsd > 0 ? (over > 0 ? `, ${money(over)} over the budget.` : ", inside the budget.") : "."}</>}
+      </p>
+      {!!spend.byFeature?.length && (
+        <ul className="space-y-0.5 text-xs" aria-label="Where the AI spend went">
+          {spend.byFeature.map((f) => (
+            <li key={f.feature} className="flex justify-between gap-3"><span className="text-muted-foreground">{FEATURE_LABEL[f.feature]}</span><span className="tabular-nums">{money(f.usd)}</span></li>
+          ))}
+        </ul>
+      )}
+      {spend.logSince && <p className="text-xs text-muted-foreground">Briefs, drafts, call notes and batch research are counted from {fmtDate(spend.logSince)}.</p>}
+    </div>
+  );
+}
+
+/** Pause or resume paid AI research without a deploy. Logged with the person's name. */
+function PauseResearch({ pause, onDone }: { pause?: Overview["spend"]["pause"]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const paused = !!pause?.paused;
+  const set = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await api.setResearchPause(next);
+      toastOk(next ? "Research paused" : "Research resumed", next ? "No new research starts until you resume it." : "New leads are researched again within a minute; older ones over the next hours.");
+      onDone();
+    } catch (e) { toastError(e, next ? "Could not pause research" : "Could not resume research"); } finally { setBusy(false); }
+  };
+  return (
+    <div className="border-t pt-3">
+      {paused ? (
+        <Button size="sm" className="h-11 w-full sm:h-8 sm:w-auto" disabled={busy} onClick={() => void set(false)}><Play />Resume research</Button>
+      ) : (
+        <Button size="sm" variant="outline" className="h-11 w-full sm:h-8 sm:w-auto" disabled={busy} onClick={() => setAsk(true)}><Pause />Pause research</Button>
+      )}
+      <p className="mt-1.5 text-xs text-muted-foreground">{paused ? "New leads are waiting. Nothing is lost: they are researched once you resume." : "Stops new AI research at once. Use it when spend runs ahead. You can resume at any time."}</p>
+      <ConfirmDialog open={ask} onOpenChange={setAsk} title="Pause AI research?" confirmLabel="Pause research" onConfirm={() => void set(true)}
+        description="No new research will start. New leads wait unresearched, and research buttons say it is paused. Research the AI is already working on finishes. Apollo, Clay, pre-call briefs, outreach drafts and call notes are not affected. You can resume at any time, and it is logged with your name." />
+    </div>
   );
 }
 
@@ -83,7 +141,7 @@ function RefreshRoleUnknown({ count, onDone }: { count: number; onDone: () => vo
     try {
       const r = await api.refreshRoleUnknown();
       toastOk(`Re-researching ${r.queued} held lead${r.queued === 1 ? "" : "s"}`,
-        r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Leads that now pass move to Ready to call within a few minutes.");
+        r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Leads that now pass move to Ready to call within a few minutes.");
       onDone();
     } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
   };
@@ -105,7 +163,7 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
     try {
       const r = await api.rerunHeld();
       toastOk(`Re-researching ${r.queued} held lead${r.queued === 1 ? "" : "s"}`,
-        r.capped ? "This month's research limit was reached." : "Results appear on the dashboard over the next 30-60 minutes.");
+        r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "This month's research limit was reached." : "Results appear on the dashboard over the next 30-60 minutes.");
       onDone();
     } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
   };
@@ -154,6 +212,17 @@ export function OverviewPage({ me }: { me: Me }) {
       <ErrorBox error={o.error} onRetry={o.reload} />
       {o.loading && !d ? <Loading variant="stats" /> : d && (
         <div className="space-y-4">
+          {d.spend.pause?.paused && (
+            <Alert variant="warning" role="status">
+              <Pause className="h-4 w-4" aria-hidden="true" />
+              <AlertTitle className="leading-snug">AI research is paused</AlertTitle>
+              <AlertDescription className="text-foreground">
+                {d.spend.pause.byName || d.spend.pause.by ? `Paused by ${d.spend.pause.byName ?? d.spend.pause.by}` : "Paused"}
+                {d.spend.pause.at ? ` on ${new Date(d.spend.pause.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.
+                {d.spend.pause.reason ? ` ${d.spend.pause.reason}` : ""} New leads wait unresearched until it is resumed (in "Spend this month" below).
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <BigNumber value={n(researchedOnly)} label="Researched" hint={d.researching ? `${d.researching} in progress` : "this month"} />
             <BigNumber value={n(passedResearched)} label="Ready for sales" hint={skippedReady ? `researched and fact-checked · ${n(skippedReady)} more ready with research skipped` : "researched and fact-checked"} tone="ok" />
@@ -243,15 +312,17 @@ export function OverviewPage({ me }: { me: Me }) {
               </CardHeader>
               <CardContent className="space-y-4 text-sm">
                 <div>
-                  <div className="mb-1 flex justify-between"><span className="font-medium">AI research</span><span className="tabular-nums">{money(d.spend.aiUsd)} of {money(d.spend.budgetUsd)}</span></div>
+                  <div className="mb-1 flex justify-between"><span className="font-medium">AI spend</span><span className="tabular-nums">{money(d.spend.aiUsd)} of {money(d.spend.budgetUsd)}</span></div>
                   <Bar value={d.spend.aiUsd} max={Math.max(d.spend.budgetUsd, d.spend.aiUsd, 0.01)} label={`AI spend ${Math.round(spendPct * 100)}% of budget`} />
                 </div>
                 <div>
                   <div className="mb-1 flex justify-between"><span className="font-medium">Leads researched</span><span className="tabular-nums">{n(d.spend.researchCalls)} of {n(d.spend.researchCap)} limit</span></div>
                   <Bar value={d.spend.researchCalls} max={Math.max(1, d.spend.researchCap)} label="research calls vs monthly limit" />
                 </div>
+                <SpendOutlook spend={d.spend} />
                 <div className="flex justify-between border-t pt-3"><span className="font-medium">Apollo credits used</span><span className="tabular-nums">{n(d.spend.apolloCredits)}</span></div>
                 {d.spend.clayCredits > 0 && <div className="flex justify-between"><span className="font-medium">Clay credits used</span><span className="tabular-nums">{n(d.spend.clayCredits)}</span></div>}
+                {me.role !== "salesperson" && <PauseResearch pause={d.spend.pause} onDone={o.reload} />}
               </CardContent>
             </Card>
 

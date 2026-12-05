@@ -3,8 +3,9 @@
  * fact-check accuracy and the best leads ready for sales. Read-only; Zoho is only read for the ready list's names.
  */
 import type { FastifyInstance } from "fastify";
-import type { LlmUsage } from "../../ports/index.js";
 import { monthRange, researchUsedThisMonth } from "../../research/orchestrator.js";
+import { monthUsage, spendFigures, usageUsd, WARN_LEVELS } from "../../research/spend-guard.js";
+import { getResearchPause } from "../../research/pause.js";
 import { latestAudit } from "../../research/audit.js";
 import { tierOfPriority } from "../../core/gate.js";
 import { outdatedPassed, outdatedRoleUnknown, researchGaps } from "../../research/gaps.js";
@@ -14,18 +15,7 @@ import { requireRole } from "../auth.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
 
-/** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
-const PRICES: Array<[RegExp, { in: number; out: number }]> = [
-  [/haiku-5-5/, { in: 0.1, out: 0.5 }],
-  [/sonnet-5/, { in: 2, out: 10 }],
-  [/opus-5-5/, { in: 4, out: 20 }],
-  [/opus/, { in: 5, out: 25 }],
-  [/fable/, { in: 10, out: 50 }],
-];
-export function usageUsd(u: LlmUsage & { model: string }): number {
-  const p = PRICES.find(([re]) => re.test(u.model))?.[1] ?? { in: 2, out: 10 };
-  return (u.inputTokens * p.in + u.cacheWriteTokens * p.in * 1.25 + u.cacheReadTokens * p.in * 0.1 + u.outputTokens * p.out) / 1e6 + u.webSearches * 0.01;
-}
+export { usageUsd };
 
 export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -39,13 +29,14 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     const now = deps.clock.now();
     const [fromDay, toDay] = monthRange(now);
     const fromIso = `${fromDay}T00:00:00.000Z`, toIso = `${toDay}T00:00:00.000Z`;
-    const [o, enrichedLeads, credits, audit, used, sample] = await Promise.all([
+    const [o, enrichedLeads, credits, audit, used, sample, ai] = await Promise.all([
       deps.stores.research.overview(fromIso, toIso, 8),
       deps.stores.enrichment.leadsEnrichedInRange(fromIso, toIso),
       deps.stores.enrichment.creditsUsedInRange(fromDay, toDay),
       latestAudit(deps),
       researchUsedThisMonth(deps),
       deps.stores.research.sampleDone(fromIso, 500),
+      monthUsage(deps, now),
     ]);
     const ready = await Promise.all(o.topPassed.map(async (r) => {
       const lead = await deps.crm.getLead(r.zohoLeadId).catch(() => null);
@@ -65,6 +56,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       };
     }));
     const r = deps.config.enrichment.research;
+    const figures = spendFigures(ai.usage, used, r, now);
     return {
       month: fromDay.slice(0, 7),
       researched: o.passed + o.held + o.failed,
@@ -72,9 +64,17 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       enrichedLeads,
       reasons: Object.entries(o.reasons).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
       spend: {
-        aiUsd: Math.round(o.usage.reduce((s, u) => s + usageUsd(u), 0) * 100) / 100,
+        aiUsd: figures.aiUsd,
         budgetUsd: r.monthlyBudgetUsd,
         researchCalls: used, researchCap: r.monthlyCap,
+        /** Spend guard: where the month ends at this rate (null in its first two days), share of each limit used, warning level (0, 70 or 90). */
+        projectedUsd: figures.projectedUsd, pctBudget: figures.pctBudget, pctCalls: figures.pctCalls, level: figures.level, warnLevels: WARN_LEVELS,
+        /** Dollars per feature (research, batch, factcheck, brief, draft, callNotes, other), largest first. */
+        byFeature: ai.byFeature,
+        /** Set when the spend log started this month: days before it count research runs only. */
+        logSince: ai.logSince,
+        /** Pause switch for paid research (who, when, why). */
+        pause: await getResearchPause(deps, { fresh: true }),
         apolloCredits: credits.find((c) => c.provider === "apollo")?.used ?? 0,
         clayCredits: credits.find((c) => c.provider === "clay")?.used ?? 0,
       },

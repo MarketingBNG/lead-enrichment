@@ -26,6 +26,9 @@ import { isTruncated } from "../adapters/llm/truncated.js";
 import { logActivity } from "../services/activity.js";
 import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
 import { repairResearchOutput } from "./repair.js";
+import { researchPaused } from "./pause.js";
+import { PAUSED_ERROR } from "./orchestrator.js";
+import { clearCreditRetryMark } from "./credit-retry.js";
 
 /** One Activity log row for a research outcome (what the app does by itself). Not awaited; logging never changes research. */
 function logResearch(deps: Parameters<Handler>[0], rec: { zohoLeadId: string }, name: string | null | undefined, action: "research.done" | "research.held" | "research.failed", label: string, details: Record<string, unknown>): void {
@@ -51,6 +54,16 @@ export const handle: Handler = async (deps, event) => {
     if (await deps.stores.research.complete(rec.id, { status: "failed", error: "lead not found in Zoho" })) {
       logResearch(deps, rec, null, "research.failed", "Research failed: lead not found in Zoho", { reason: rec.reason });
       if (!rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+    }
+    return;
+  }
+  // Paused by a manager after this run was queued: no AI call. Fail it and give the credit back (as for a missing lead);
+  // new and backfill leads are picked up again after resume, on-demand ones need a person to ask again.
+  if (event.data.importedOutput === undefined && await researchPaused(deps)) {
+    if (await deps.stores.research.complete(rec.id, { status: "failed", error: PAUSED_ERROR })) {
+      logResearch(deps, rec, leadNameOf(lead), "research.failed", "Research not started: paused by a manager", { reason: rec.reason });
+      if (!rec.requestKey.startsWith("import:")) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+      await clearCreditRetryMark(deps, rec.zohoLeadId);
     }
     return;
   }
@@ -103,7 +116,8 @@ export const handle: Handler = async (deps, event) => {
     // Keep the start of the AI's raw answer on the record so a bad answer can be looked at later.
     const raw = (err as { raw?: unknown })?.raw;
     const msg = String((err as Error)?.message ?? err) + (typeof raw === "string" ? `${RAW_SEP}${raw}` : "");
-    const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500) });
+    // A paid call that failed (cut short, bad answer) still cost money: keep its usage so the spend figure counts it.
+    const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500), ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}) });
     // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
     if (completed) logResearch(deps, rec, leadNameOf(lead), "research.failed", `Research failed: ${shortWhy(String((err as Error)?.message ?? err))}`, { reason: rec.reason, held: gate.reasons });
     if (completed && err instanceof AllKeysExhaustedError && !usage) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);

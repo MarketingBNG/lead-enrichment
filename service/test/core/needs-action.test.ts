@@ -18,6 +18,18 @@ describe("needsAction", () => {
     expect(needsAction({ status: "Follow-up", createdAt: d(30), lastActivityAt: d(6) }, now)).toBeNull();
     expect(needsAction({ status: "Follow-up", createdAt: d(30), lastActivityAt: d(9) }, now)).toMatchObject({ kind: "followup", days: 9 });
   });
+  it("cold: Not Reachable / Follow-up with nothing on it (added, contact, call, task date) for 90 days; Untouched never", () => {
+    expect(needsAction({ status: "Not Reachable", createdAt: d(300), lastActivityAt: d(91) }, now)).toMatchObject({ kind: "cnr", cold: true });
+    expect(needsAction({ status: "Not Reachable", createdAt: d(300), lastActivityAt: d(89) }, now)?.cold).toBeUndefined();
+    expect(needsAction({ status: "Not Reachable", createdAt: d(60) }, now)?.cold).toBeUndefined(); // added 60 days ago
+    expect(needsAction({ status: "Not Reachable", createdAt: d(300), lastActivityAt: d(120), calledAt: d(10) }, now)?.cold).toBeUndefined();
+    expect(needsAction({ status: "Follow-up", createdAt: d(300) }, now)).toMatchObject({ kind: "followup", cold: true });
+    expect(needsAction({ status: "Follow-up", createdAt: d(300), followUpAt: "2026-07-01" }, now)).toMatchObject({ kind: "followup", cold: true });
+    expect(needsAction({ status: "Follow-up", createdAt: d(300), followUpAt: "2026-11-01" }, now)?.cold).toBeUndefined();
+    expect(needsAction({ status: "Untouched Lead", createdAt: d(500) }, now)?.cold).toBeUndefined();
+    // No date at all: never cold (and never due).
+    expect(needsAction({ status: "Not Reachable" }, now)).toBeNull();
+  });
   it("other statuses never need action", () => {
     expect(needsAction({ status: "Dead Lead", createdAt: d(90) }, now)).toBeNull();
     expect(needsAction({ status: null, createdAt: d(90) }, now)).toBeNull();

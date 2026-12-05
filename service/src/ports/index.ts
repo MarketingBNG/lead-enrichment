@@ -404,6 +404,35 @@ export interface Stores {
   statusLog?: StatusLogStore;
   /** Activity log: every change, automatic action and webhook call (optional so custom Stores stay valid). */
   activity?: ActivityStore;
+  /** AI spend log: the tokens and web searches of every AI call (optional so custom Stores stay valid). */
+  aiSpend?: AiSpendStore;
+}
+
+// ---------------------------------------------------------------- AI spend log
+/** One AI call (or one answer of a batch): what it used. Dollars are worked out when read, from list prices. */
+export interface AiSpendEntry {
+  at: string;
+  /** The AI task: lead_research, lead_research_batch, lead_factcheck, brief, outreach_draft, discovery_extraction, ... */
+  task: string;
+  model: string;
+  /** Answered through the Message Batches API (tokens at half price). */
+  batch: boolean;
+  /** Label of the API key used, when several are configured. */
+  key?: string;
+  /** Set for a batch answer ("batch:<batchId>:<leadId>"): the same answer is logged once even if its batch is read twice. */
+  ref?: string;
+  inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; outputTokens: number; webSearches: number; requests: number;
+}
+/** Usage summed per task, model and batch flag. */
+export type AiSpendSum = Omit<AiSpendEntry, "at" | "key" | "ref">;
+export interface AiSpendStore {
+  append(e: AiSpendEntry): Promise<void>;
+  /** Sums for entries with fromIso <= at < toIso. */
+  summary(fromIso: string, toIso: string): Promise<AiSpendSum[]>;
+  /** When the oldest kept entry was logged (null: nothing logged yet). Spend before it is read from the research runs. */
+  firstAt(): Promise<string | null>;
+  /** Deletes entries older than beforeIso; returns how many. */
+  prune(beforeIso: string): Promise<number>;
 }
 
 // ---------------------------------------------------------------- activity log

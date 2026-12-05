@@ -5,11 +5,18 @@
  */
 import { KeyState, llmKeyDefs } from "../adapters/llm/keys.js";
 import type { Deps } from "../deps.js";
-import { evaluateLead, isCreditFailure, researchAvailable } from "./orchestrator.js";
+import { evaluateLead, isCreditFailure, isPausedFailure, researchAvailable } from "./orchestrator.js";
+
+/** Failed for lack of AI credit, or stopped by a pause before reaching the AI: both are re-run once the cause is gone. */
+const waitsForRerun = (r: Parameters<typeof isCreditFailure>[0]) => isCreditFailure(r) || isPausedFailure(r);
 
 export const CREDIT_RETRY_WINDOW_MS = 3 * 86_400_000;
 export const CREDIT_RETRY_PER_RUN = 100;
 const MARK = (id: string) => `research:creditretry:${id}`;
+/** A re-queued run stopped by a pause did not use its one retry: the lead is re-queued again after the next resume. */
+export async function clearCreditRetryMark(deps: Pick<Deps, "stores">, leadId: string): Promise<void> {
+  await deps.stores.kv.set(MARK(leadId), "");
+}
 
 /**
  * Lead ids whose latest research failed for lack of credit in the last 3 days and that have not been re-run yet.
@@ -19,12 +26,12 @@ const MARK = (id: string) => `research:creditretry:${id}`;
 export async function creditFailedLeadIds(deps: Pick<Deps, "stores" | "clock">): Promise<string[]> {
   const since = new Date(deps.clock.now().getTime() - CREDIT_RETRY_WINDOW_MS).toISOString();
   const cutoff = deps.clock.now().getTime() - CREDIT_RETRY_WINDOW_MS;
-  const failed = (await deps.stores.research.failedSince(since)).filter(isCreditFailure);
+  const failed = (await deps.stores.research.failedSince(since)).filter(waitsForRerun);
   const ids = [...new Set(failed.map((r) => r.zohoLeadId))];
   const out: string[] = [];
   for (const id of ids) {
     const latest = (await deps.stores.research.forLead(id, 1))[0];
-    if (!latest || !isCreditFailure(latest)) continue;
+    if (!latest || !waitsForRerun(latest)) continue;
     const mark = await deps.stores.kv.get(MARK(id));
     if (mark && Date.parse(mark) > cutoff) continue; // already re-run once
     out.push(id);

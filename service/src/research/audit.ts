@@ -6,6 +6,7 @@
 import type { Deps } from "../deps.js";
 import { triage } from "../core/gate.js";
 import { factCheck, type ClaimKind } from "./factcheck.js";
+import { researchPaused } from "./pause.js";
 
 const LAST = "research:audit:latest";
 const HISTORY = "research:audit:history";
@@ -37,6 +38,8 @@ export const auditHistory = async (deps: Deps) => (await read<AuditReport[]>(dep
 export async function researchAudit(deps: Deps, opts: { force?: boolean } = {}): Promise<{ ran: boolean; report?: AuditReport }> {
   const f = deps.config.enrichment.research.factCheck;
   if (f.weeklyAuditSample === 0 || deps.llm.available === false) return { ran: false };
+  // Paused by a manager: the audit is paid AI too. It runs at the next daily check after research is resumed.
+  if (await researchPaused(deps)) return { ran: false };
   const now = deps.clock.now();
   const last = await latestAudit(deps);
   if (!opts.force && last && now.getTime() - Date.parse(last.at) < WEEK_MS) return { ran: false };

@@ -17,6 +17,8 @@ import { researchPromptFor } from "./handler.js";
 import { importResearch } from "./import.js";
 import { isOffService } from "../core/gate.js";
 import { RESEARCH_MAX_TOKENS, recordTruncation } from "./truncation.js";
+import { researchPaused } from "./pause.js";
+import { countsOf, recordAiSpend } from "../services/ai-spend.js";
 
 const KEY = "research:batch:current";
 const TOOL = "submit_output";
@@ -28,7 +30,7 @@ export interface BatchState { batchId: string; model: string; ids: string[]; sub
 export interface BatchesClient {
   create(p: { requests: Array<{ custom_id: string; params: Record<string, unknown> }> }): Promise<{ id: string }>;
   retrieve(id: string): Promise<{ id: string; processing_status: string }>;
-  results(id: string): Promise<AsyncIterable<{ custom_id: string; result: { type: string; message?: { stop_reason?: string; content: Array<{ type: string; name?: string; input?: unknown }> } } }>>;
+  results(id: string): Promise<AsyncIterable<{ custom_id: string; result: { type: string; message?: { stop_reason?: string; content: Array<{ type: string; name?: string; input?: unknown }>; usage?: Parameters<typeof countsOf>[0] } } }>>;
 }
 
 /** Anthropic keys (the Batch API is Anthropic-only). A test-injected deps.batches stands in for key "anthropic-1" when none is configured. */
@@ -90,6 +92,7 @@ export interface SubmitResult { submitted: number; batchId?: string; reason?: st
 export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[], opts: { retry?: boolean } = {}): Promise<SubmitResult> {
   const keys = batchKeys(deps);
   if (!keys.length) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
+  if (await researchPaused(deps)) return { submitted: 0, reason: "research is paused" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const busy = await deps.stores.kv.get(SUBMITTING_KEY);
   if (busy && deps.clock.now().getTime() - Date.parse(busy) < SUBMITTING_STALE_MS) return { submitted: 0, reason: "a batch is already being submitted" };
@@ -187,6 +190,8 @@ async function collectBatchInner(deps: Deps): Promise<CollectResult> {
   const again: string[] = [];
   for await (const item of await c.results(state.batchId)) {
     const msg = item.result.type === "succeeded" ? item.result.message : undefined;
+    // Billed whether or not the answer is usable. Logged once per answer, even if this batch is read again.
+    if (msg) await recordAiSpend(deps, { task: "lead_research_batch", model: state.model, batch: true, ref: `batch:${state.batchId}:${item.custom_id}`, ...countsOf(msg.usage) });
     const call = msg?.content.find((x) => x.type === "tool_use" && x.name === TOOL);
     if (msg?.stop_reason === "max_tokens") await recordTruncation(deps); // counted on the Ops page; a held lead is simply researched again later
     // Sent again only when the AI answered without a usable result: not for a cancelled, expired, errored or refused

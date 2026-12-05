@@ -155,6 +155,42 @@ describe("Not our service: overrides and bulk lists", () => {
   });
 });
 
+describe("Cold backlog", () => {
+  it("Not Reachable / Follow-up leads with nothing on them for 90 days leave Needs action for Cold backlog; Untouched never does", async () => {
+    const t = setup();
+    const now = t.deps.clock.now().getTime();
+    const ago = (d: number) => new Date(now - d * 86_400_000).toISOString();
+    const day = (d: number) => new Date(now - d * 86_400_000 + 5.5 * 3_600_000).toISOString().slice(0, 10);
+    t.crm.addLead({ id: "W1", phone: "9100000011", lastName: "Warm", company: "A", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(200), lastActivityAt: ago(40) } as never);
+    t.crm.addLead({ id: "C1", phone: "9100000012", lastName: "ColdCnr", company: "B", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(300), lastActivityAt: ago(120) } as never);
+    t.crm.addLead({ id: "C2", phone: "9100000013", lastName: "ColdFu", company: "C", ownerId: "rep_1", legacyStatus: "Follow-up", createdAt: ago(400), lastActivityAt: ago(200) } as never);
+    t.crm.addLead({ id: "C3", phone: "9100000014", lastName: "OldTask", company: "D", ownerId: "rep_1", legacyStatus: "Follow-up", createdAt: ago(400), followUpAt: day(100) } as never);
+    t.crm.addLead({ id: "W2", phone: "9100000015", lastName: "RecentTask", company: "E", ownerId: "rep_1", legacyStatus: "Follow-up", createdAt: ago(400), followUpAt: day(10) } as never);
+    t.crm.addLead({ id: "U1", phone: "9100000016", lastName: "OldUntouched", company: "F", ownerId: "rep_1", legacyStatus: "Untouched Lead", createdAt: ago(500) } as never);
+    // Same number as C1: listed once.
+    t.crm.addLead({ id: "C4", phone: "9100000012", lastName: "ColdTwin", company: "B", ownerId: "rep_1", legacyStatus: "Not Reachable", createdAt: ago(310), lastActivityAt: ago(130) } as never);
+    // An old cold lead of a person whose other lead (W1, same number) is live in Needs action: not in the Cold backlog.
+    t.crm.addLead({ id: "C5", phone: "9100000011", lastName: "WarmTwin", company: "A", ownerId: "rep_1", legacyStatus: "Follow-up", createdAt: ago(400), lastActivityAt: ago(300) } as never);
+    const mgr = await t.login("mgr_1");
+    const ids = async (gate: string) => ((await t.app.inject({ method: "GET", url: `/api/leads?gate=${gate}`, cookies: mgr })).json().items as Array<{ id: string }>).map((i) => i.id).sort();
+    expect(await ids("action")).toEqual(["U1", "W1", "W2"]);
+    const cold = (await t.app.inject({ method: "GET", url: "/api/leads?gate=cold", cookies: mgr })).json().items as Array<{ id: string; action: { cold?: boolean } }>;
+    // C1 and C4 share a number: one of them is listed.
+    expect(cold).toHaveLength(3);
+    expect(cold.map((i) => i.id)).toEqual(expect.arrayContaining(["C2", "C3"]));
+    expect(cold.filter((i) => i.id === "C1" || i.id === "C4")).toHaveLength(1);
+    expect(cold.every((i) => i.action.cold === true)).toBe(true);
+    const counts = (await t.app.inject({ method: "GET", url: "/api/leads?counts=1", cookies: mgr })).json().counts;
+    expect(counts).toMatchObject({ action: 3, cold: 3 });
+    // A date range does not change either count (both tabs clear the range when opened).
+    const ranged = (await t.app.inject({ method: "GET", url: `/api/leads?counts=1&from=${day(5)}&to=${day(0)}`, cookies: mgr })).json().counts;
+    expect(ranged).toMatchObject({ action: 3, cold: 3 });
+    // Follow-up due (Today, owner workload) never lists a cold lead.
+    const due = ((await t.app.inject({ method: "GET", url: "/api/leads?followup=due", cookies: mgr })).json().items as Array<{ id: string }>).map((i) => i.id);
+    expect(due.some((id) => id.startsWith("C"))).toBe(false);
+  });
+});
+
 describe("Needs action tab", () => {
   it("lists Untouched, Not Reachable (2+ days) and Follow-up (7+ days) leads, oldest first, own leads only for reps", async () => {
     const t = setup();

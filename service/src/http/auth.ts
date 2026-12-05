@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import type { Deps } from "../deps.js";
 import type { CrmUser } from "../schemas/canonical.js";
+import { CRM_LABEL } from "../config/schema.js";
 import { clearSession, readSession, setSession, type Role } from "./session.js";
 import { HttpError } from "./types.js";
 
@@ -210,12 +211,14 @@ export function registerMe(api: FastifyInstance, deps: Deps): void {
   api.get("/me", async (req, reply) => {
     const u = req.user!;
     const zohoCrm = zohoCrmBase(deps.env.ZOHO_API_DOMAIN);
+    // Which CRM is connected, its name for screens, and whether Sales OS may write to it.
+    const crm = { provider: deps.env.CRM_PROVIDER, name: CRM_LABEL[deps.env.CRM_PROVIDER], readOnly: deps.env.CRM_READ_ONLY };
     // An API key (another app): its own id and role; email is the person it acts as, if any.
-    if (u.id.startsWith("api:")) return { id: u.id, email: u.email ?? null, name: u.name ?? u.id, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm, apiKey: true };
-    if (u.email) return { id: u.id, email: u.email, name: u.name ?? u.email, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm };
+    if (u.id.startsWith("api:")) return { id: u.id, email: u.email ?? null, name: u.name ?? u.id, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm, crm, apiKey: true };
+    if (u.email) return { id: u.id, email: u.email, name: u.name ?? u.email, role: u.role, zohoUserId: u.zohoUserId ?? null, zohoCrmBase: zohoCrm, crm };
     // Dev-login session: the id is a fake CRM user id.
     const user = await findUser(deps, (u) => u.id === req.user!.id);
     if (!user) return reply.code(401).send({ error: "unauthorized" });
-    return { id: user.id, name: user.name, email: user.email, role: user.role, zohoCrmBase: zohoCrm };
+    return { id: user.id, name: user.name, email: user.email, role: user.role, zohoCrmBase: zohoCrm, crm };
   });
 }

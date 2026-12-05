@@ -3,7 +3,7 @@ import type {
   ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
-  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview } from "./types";
+  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -73,7 +73,7 @@ const enc = encodeURIComponent;
 
 export interface ActivityQuery { from?: string; to?: string; actor?: string; type?: string; action?: string; lead?: string; q?: string; failed?: "1"; before?: string; limit?: number }
 
-interface RerunResult { set: string; eligible: number; willRun: number; limit: number; queued: number; skipped: number; capped: boolean }
+interface RerunResult { set: string; eligible: number; willRun: number; limit: number; queued: number; skipped: number; capped: boolean; paused?: boolean }
 const rerun = (body: { set: "held" | "passed" | "role_unknown"; limit?: number; dryRun?: boolean }) => request<RerunResult>("POST", "/sapi/research/rerun", body);
 export const api = {
   me: () => request<Me>("GET", "/sapi/me"),
@@ -141,7 +141,7 @@ export const api = {
   setLeadStatus: (id: string, status: string) => request<{ from: string | null; to: string; changed: boolean; waitingForZoho: boolean }>("POST", `/sapi/leads/${enc(id)}/status`, { status }),
   leadOptions: () => request<{ statuses: string[]; sources: string[]; sourceCounts?: Record<string, number> }>("GET", "/sapi/leads/options"),
   leadOwners: () => request<Array<{ id: string; name: string }>>("GET", "/sapi/leads/owners"),
-  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
+  listLeads: (q: { search?: string; status?: string; enriched?: "yes" | "no"; gate?: "action" | "cold" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "todo"; tier?: "A" | "B" | "C"; cursor?: string; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; open?: "1"; sort?: "newest" | "oldest" | "tier" | "score" | "timer" | "longwait" } = {}) => {
     const p = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
     const s = p.toString();
@@ -151,7 +151,7 @@ export const api = {
   leadCounts: (q: { search?: string; status?: string; open?: "1"; enriched?: "yes" | "no"; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1" } = {}) => {
     const p = new URLSearchParams({ counts: "1" });
     for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
-    return request<{ counts: Record<"action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "all", number>; capped: boolean }>("GET", `/sapi/leads?${p.toString()}`);
+    return request<{ counts: Record<"action" | "cold" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none" | "all", number>; capped: boolean }>("GET", `/sapi/leads?${p.toString()}`);
   },
   /** Research or enrich up to 50 chosen leads (managers / admins). */
   bulkLeads: (ids: string[], action: "research" | "enrich") => request<BulkResult>("POST", "/sapi/leads/bulk", { ids, action }),
@@ -192,12 +192,14 @@ export const api = {
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),
   overview: () => request<Overview>("GET", "/sapi/overview"),
+  /** Pause or resume paid AI research (managers and ops). Logged; no deploy needed. */
+  setResearchPause: (paused: boolean, reason?: string) => request<ResearchPause>("POST", "/sapi/research/pause", { paused, ...(reason ? { reason } : {}) }),
   enrichReady: () => request<{ waiting: number; queued: number; skipped: number; capped: boolean }>("POST", "/sapi/enrichment/enrich-ready", {}),
   // Re-research a set of leads (POST /research/rerun). The screens keep the result shapes they always had.
   rerunHeldPreview: () => rerun({ set: "held", limit: 500, dryRun: true }).then((r) => ({ eligible: r.eligible, willRun: r.willRun, limit: r.limit })),
-  rerunHeld: () => rerun({ set: "held", limit: 500 }).then((r) => ({ eligible: r.willRun, queued: r.queued, skipped: r.skipped, capped: r.capped })),
-  refreshRoleUnknown: () => rerun({ set: "role_unknown" }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
-  refreshPassed: (limit = 100) => rerun({ set: "passed", limit }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped })),
+  rerunHeld: () => rerun({ set: "held", limit: 500 }).then((r) => ({ eligible: r.willRun, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
+  refreshRoleUnknown: () => rerun({ set: "role_unknown" }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
+  refreshPassed: (limit = 100) => rerun({ set: "passed", limit }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
   /** Activity log (managers / ops admins). signOut is for any signed-in user: it only writes the "Signed out" entry. */
   activity: {
     list: (q: ActivityQuery = {}) => {

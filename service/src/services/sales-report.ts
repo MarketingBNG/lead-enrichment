@@ -325,7 +325,9 @@ const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
  * (India day); with no open task (or none known), no contact for 7 days.
  */
 export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
-  return needsAction({ status: "Follow-up", createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs))?.kind === "followup";
+  // A cold one (nothing on it for 90 days) is in the Cold backlog, not due.
+  const a = needsAction({ status: "Follow-up", createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
+  return a?.kind === "followup" && !a.cold;
 }
 const latest = (a?: string | null, b?: string | null): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b ?? undefined));
 
@@ -380,7 +382,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
           const calledAt = latest(l.zohoCalls?.last, lastCall(l.id));
           if (calledAt && Date.parse(calledAt) >= since) row.calledUntouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(l.lastActivityAt, lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
+        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(l.lastActivityAt, l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);

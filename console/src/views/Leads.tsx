@@ -16,11 +16,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SortHead, useSort, type SortState } from "@/components/ui/sort-head";
 import { BottomSheetContent, Dialog, DialogDescription, DialogTitle, SidePanelContent } from "@/components/ui/dialog";
-import { bestContact, MobileContactBar, telNumber, whatsappNumber } from "../contact";
+import { bestContact, LocalTimeChip, MobileContactBar, telNumber, whatsappNumber } from "../contact";
 import { MessageCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { lastContactLabel } from "../lastContact";
 import { BeforeYouCall } from "./BeforeYouCall";
+import { SeenBefore } from "./SeenBefore";
 import { zohoLeadUrl } from "../zoho";
 import { enrichmentState, NO_CONTACT_LABEL, researchSkip, SKIP_SHORT, SKIP_TITLE } from "../researchState";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -140,8 +141,8 @@ export function UsageBadges({ usage }: { usage: EnrichmentUsage }) {
         );
       })}
       {usage.research?.enabled && (
-        <Badge tone={!usage.research.available ? "warn" : usage.research.usedThisMonth >= usage.research.caps.monthly ? "danger" : "neutral"}>
-          {usage.research.available ? `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month` : "Research off (no AI key)"}
+        <Badge tone={!usage.research.available || usage.research.paused ? "warn" : usage.research.usedThisMonth >= usage.research.caps.monthly ? "danger" : "neutral"}>
+          {!usage.research.available ? "Research off (no AI key)" : usage.research.paused ? "Research paused by a manager" : `Research ${usage.research.usedThisMonth}/${usage.research.caps.monthly} this month`}
         </Badge>
       )}
       {au && au.pct !== null && (
@@ -332,7 +333,7 @@ export function evaluateMessage(r: EvaluateResult): string {
     case "queued": return "Researching the company and contact. Credits are spent only if the lead passes.";
     case "held": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ")}. No credits spent.`;
     case "passed": return r.enrichment ? `Passed the gate. ${enqueueMessage(r.enrichment)}` : "Passed the gate.";
-    case "research_capped": return "Research limit reached for now (daily or monthly). Try again later.";
+    case "research_capped": return r.paused ? "Research is paused by a manager. It starts again when they resume it." : "Research limit reached for now (daily or monthly). Try again later.";
     case "skipped_recent": return "Researched recently; skipped to save cost.";
     case "already_requested": return "Already researched today.";
     case "excluded": return "This lead's status is excluded.";
@@ -612,6 +613,7 @@ function LeadCard({ l, open, onOpen, selectMode, picked, onPick }: { l: LeadRow;
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <LeadStatus l={l} />
+        <LocalTimeChip className="inline-flex max-w-full" phone={phone} country={l.country} />
       </div>
       {why && <div className="mt-1.5 text-sm" onClick={stop}>{why}</div>}
       <div className="mt-1.5 text-xs text-muted-foreground">{lastContactLabel(l.lastActivityAt)}</div>
@@ -675,6 +677,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>
         <div className="mt-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
+        <SeenBefore className="mt-4" related={d.data.related} canOpen />
         <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <div className="mt-4 flex flex-wrap items-start gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canOverride={canManage} />
@@ -697,7 +700,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   );
 }
 
-type GateFilter = "action" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
+type GateFilter = "action" | "cold" | "pass" | "formonly" | "stale" | "hold" | "offservice" | "review" | "pending" | "none";
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; status?: string; open?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "longwait";
 const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["longwait", "Longest wait first"]];
@@ -803,12 +806,12 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
   { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
-  { key: "review", label: "Needs review" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
+  { key: "review", label: "Needs review" }, { key: "cold", label: "Cold backlog" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 /** The tabs in 4 groups: the group row stays short, the open group's views show as small chips under it. */
 const TAB_GROUPS: Array<{ label: string; hint: string; keys: Array<"" | GateFilter> }> = [
   { label: "To call", hint: "Leads to work now", keys: ["action", "pass", "formonly", "stale"] },
-  { label: "Held", hint: "Not worth calling yet, or not our service", keys: ["hold", "review", "offservice"] },
+  { label: "Held", hint: "Not worth calling yet, or not our service", keys: ["hold", "review", "cold", "offservice"] },
   { label: "Research", hint: "Not researched yet, or research running", keys: ["none", "pending"] },
   { label: "All leads", hint: "Every lead", keys: [""] },
 ];
@@ -819,6 +822,7 @@ const VIEW_HINT: Record<string, string> = {
   stale: "Ready leads nobody has called for 30+ days.",
   hold: "Not worth calling yet; the Why column says why.",
   review: "Unclear leads waiting for a person to decide.",
+  cold: "Not Reachable or Follow-up leads with nothing on them for 90 days: no call, contact or follow-up task. Kept out of Needs action and Today. One entry per phone number.",
   offservice: "Trademark or hiring campaign leads: a service we don't sell.",
   none: "Not researched yet. Tick leads and press Research to start.",
   pending: "Research is running now.",
@@ -888,7 +892,7 @@ function PillToggle({ on, onClick, children, block = false }: { on: boolean; onC
 /** "12 queued, 3 already done, 1 capped": only the states that happened. */
 export function bulkSummary(r: BulkResult): string {
   const c = r.counts, label: Array<[number, string]> = [
-    [c.queued, "queued"], [c.done, "done"], [c.already_done, "already done"], [c.capped, "capped"], [c.skipped, "skipped"], [c.not_found, "not found"], [c.failed, "failed"]];
+    [c.queued, "queued"], [c.done, "done"], [c.already_done, "already done"], [c.capped, "capped"], [c.paused ?? 0, "paused"], [c.skipped, "skipped"], [c.not_found, "not found"], [c.failed, "failed"]];
   return label.filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`).join(", ") || "Nothing to do";
 }
 
@@ -911,7 +915,7 @@ export function LeadsPage({ me }: { me: Me }) {
   // Opens on this month (matches the tab counts); the date pill's x shows every month.
   const query = useRoute().query;
   const q = query.get("gate");
-  const GATES = ["action", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const;
+  const GATES = ["action", "cold", "pass", "formonly", "stale", "hold", "offservice", "review", "pending", "none"] as const;
   const tabKey = `sos-leads-tab:${me.id}`;
   const pickGate = (v: string | null | undefined): "" | GateFilter | undefined => (v === "all" ? "" : GATES.find((g) => g === v));
   // Which tab opens: the link, else the user's last tab, else (below) the first tab that has work.
@@ -924,7 +928,7 @@ export function LeadsPage({ me }: { me: Me }) {
   // Filters can come from the link (Manager tiles, owner workload): owner, status, open, range=all or from / to dates.
   const urlDay = (k: string) => { const v = query.get(k); return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined; };
   const urlFrom = urlDay("from"), urlTo = urlDay("to");
-  const noDates = !urlFrom && !urlTo && (query.get("range") === "all" || (!autoPick && (initialGate === "action" || initialGate === "stale")));
+  const noDates = !urlFrom && !urlTo && (query.get("range") === "all" || (!autoPick && (initialGate === "action" || initialGate === "cold" || initialGate === "stale")));
   const [range, setRange] = useState<Range>(urlFrom || urlTo ? "custom" : noDates ? "all" : "month");
   const owners = useAsync(() => (me.role === "salesperson" ? Promise.resolve([]) : api.leadOwners()), [me.role]);
   // Every Zoho status and Lead Source; the three working statuses stay first-class if the list cannot be read.
@@ -1081,7 +1085,7 @@ export function LeadsPage({ me }: { me: Me }) {
             {(() => {
             // Needs action has its own two orders (by wait time); other tabs use the normal sorts.
             // With a Zoho status or source filter most leads were never researched, so the research-based sorts are not offered.
-            const opts = tab === "action" ? ACTION_SORTS : applied.status || applied.zsource ? SORTS.filter(([k]) => k === "newest" || k === "oldest") : SORTS;
+            const opts = tab === "action" || tab === "cold" ? ACTION_SORTS : applied.status || applied.zsource ? SORTS.filter(([k]) => k === "newest" || k === "oldest") : SORTS;
             const cur = opts.some(([k]) => k === applied.sort) ? applied.sort! : "newest";
             return (
             <Select value={cur} onValueChange={(v) => set({ ...applied, sort: v === "newest" ? undefined : (v as SortKey) })}>
@@ -1108,7 +1112,7 @@ export function LeadsPage({ me }: { me: Me }) {
     if (k === "added") { setColSort(null); set({ ...applied, sort: applied.sort === "oldest" ? undefined : "oldest" }); return; }
     colToggle(k);
   };
-  const addedSort: SortState = tab === "action" ? null : !applied.sort || applied.sort === "newest" ? (colSort ? null : { key: "added", dir: "desc" }) : applied.sort === "oldest" ? { key: "added", dir: "asc" } : null;
+  const addedSort: SortState = tab === "action" || tab === "cold" ? null : !applied.sort || applied.sort === "newest" ? (colSort ? null : { key: "added", dir: "desc" }) : applied.sort === "oldest" ? { key: "added", dir: "asc" } : null;
   const shownSort = colSort ?? addedSort;
   useEffect(() => { setColSort(null); }, [applied.sort, setColSort]);
   const next = leads.data?.nextCursor ?? null;
@@ -1124,7 +1128,7 @@ export function LeadsPage({ me }: { me: Me }) {
     return undefined;
   })();
   const goTab = (key: "" | GateFilter) => {
-    if (key === "stale" || key === "action") { setRange("all"); set({ ...without("from", "to"), gate: key }); }
+    if (key === "stale" || key === "action" || key === "cold") { setRange("all"); set({ ...without("from", "to"), gate: key }); }
     else set({ ...applied, gate: key || undefined });
   };
   // Phone: the tab strip scrolls sideways. Fade the edges that hide more tabs and keep the open tab in view.

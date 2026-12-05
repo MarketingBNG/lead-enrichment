@@ -233,6 +233,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/research/import": { action: "research.import", label: "Imported facts found outside the app",
     dyn: (b) => ({ label: `Imported facts found outside the app (${s(b.kind) || "research"})` }) },
   "POST /api/research/batch": { action: "research.batch_collect", label: "Collected the batch research results" },
+  "POST /api/research/pause": { action: "research.pause", label: "Paused or resumed AI research",
+    dyn: (b) => (b.paused === false ? { action: "research.resume", label: "Resumed AI research" } : { label: `Paused AI research${s(b.reason, 120) ? `: ${s(b.reason, 120)}` : ""}` }) },
 
   "POST /api/activity/sign-out": { action: "session.end", label: "Signed out" },
 };
@@ -245,7 +247,7 @@ export const FAILED_VERBS: Record<string, string> = {
   marked: "mark", created: "create", revoked: "revoke", removed: "remove", added: "add", saved: "save", ran: "run", took: "take", released: "release",
   sent: "send", moved: "move", dismissed: "dismiss", imported: "import", researched: "research", updated: "update", deleted: "delete", asked: "ask",
   replayed: "replay", "re-checked": "re-check", queued: "queue", enriched: "enrich", gave: "give", reviewed: "review", previewed: "preview",
-  counted: "count", collected: "collect", signed: "sign", synced: "sync",
+  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume",
 };
 
 /** "Changed lead status to Qualified" -> "Could not change lead status to Qualified"; a label that starts otherwise -> "Failed: <label>". */

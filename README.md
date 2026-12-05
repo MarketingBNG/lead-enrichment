@@ -1,7 +1,7 @@
 # Sales OS
 
 Sales OS is a human-in-the-loop sales operating system.
-- **Zoho CRM** is the system of record, and Sales OS treats it as **strictly read-only** (`ZOHO_READ_ONLY=true`, the default). It reads leads, contacts, accounts, deals, users and activities, and never creates, updates, converts, transitions, notes, tasks, mails or adds fields in Zoho.
+- **Zoho CRM** is the system of record, and Sales OS treats it as **strictly read-only** (`CRM_READ_ONLY=true`, the default; the older name `ZOHO_READ_ONLY` still works). It reads leads, contacts, accounts, deals, users and activities, and never creates, updates, converts, transitions, notes, tasks, mails or adds fields in Zoho.
 - **Apollo** and **Clay** enrich both new and existing Zoho leads. Results are stored in Sales OS's own database and shown in the console and briefs, never written back to Zoho.
 - **Fireflies** provides call intelligence.
 - The **Claude API** drafts outreach, writes pre-call briefs and extracts discovery facts.
@@ -23,7 +23,8 @@ Nothing customer-facing is sent by Sales OS: approved drafts (email included) ar
 
   | Variable | Purpose |
   |---|---|
-  | `ZOHO_READ_ONLY` | `true` (default). Never set `false` unless the business decides Sales OS may write to Zoho. |
+  | `CRM_PROVIDER` | Which CRM is connected. `zoho` (default) is the only one today. |
+  | `CRM_READ_ONLY` | `true` (default). Never set `false` unless the business decides Sales OS may write to the CRM. `ZOHO_READ_ONLY` is the older name for the same switch and still works; if both are set they must agree. |
   | `APOLLO_API_KEY` | Enables the Apollo enricher. Empty: Apollo is off. |
   | `CLAY_TABLE_WEBHOOK_URL` | The Clay table's inbound webhook. Empty: Clay is off. `CLAY_TABLE_WEBHOOK_TOKEN` is optional. |
   | `CLAY_WEBHOOK_SECRET` | Clay sends it in `x-clay-secret` when it posts results back. |

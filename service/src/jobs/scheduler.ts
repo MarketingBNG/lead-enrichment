@@ -14,8 +14,9 @@ import { allocationSweep } from "../services/allocation.js";
 import { leadMirrorSync } from "../services/lead-mirror.js";
 import { syncLocalStatuses } from "../services/lead-status.js";
 import { purgeApiLog } from "../http/api-key-auth.js";
+import { spendGuardCheck } from "../research/spend-guard.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -35,6 +36,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   },
   creditRetry: (d) => retryCreditFailures(d),
   apiLogPurge: (d) => purgeApiLog(d),
+  spendGuard: (d) => spendGuardCheck(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -58,6 +60,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   creditRetry: 10 * 60_000,
   // Daily: API log rows older than 90 days are deleted.
   apiLogPurge: 24 * 60 * 60_000,
+  // Hourly: warn once when this month's AI research reaches 70% and 90% of its budget or call limit.
+  spendGuard: 60 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
@@ -71,6 +75,7 @@ export function defaultInterval(deps: Deps, name: JobName): number {
     || deps.config.enrichment.research.factCheck.weeklyAuditSample === 0)) return 0;
   if (name === "apiLogPurge" && !deps.stores.apiKeys) return 0;
   if (name === "creditRetry" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
+  if (name === "spendGuard" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
   return DEFAULT_INTERVALS_MS[name];
 }
 

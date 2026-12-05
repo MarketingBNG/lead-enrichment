@@ -4,7 +4,11 @@
  */
 
 export type Role = "salesperson" | "manager" | "ops_admin";
-export interface Me { id: string; name: string; email: string; role: Role; zohoUserId: string | null; zohoCrmBase?: string | null }
+export interface Me {
+  id: string; name: string; email: string; role: Role; zohoUserId: string | null; zohoCrmBase?: string | null;
+  /** Which CRM is connected, its name for screens, and whether Sales OS may write to it. */
+  crm?: { provider: string; name: string; readOnly: boolean };
+}
 export interface AdminUser { email: string; name: string | null; role: Role; source: "env" | "db" | "default"; lastSeenAt: string | null; locked: boolean }
 /** An API key for another app (the key itself is only returned once, on create). */
 export interface ApiKey {
@@ -276,7 +280,8 @@ export interface LeadRow {
   offService?: boolean;
   /** Needs the rep's action now (Untouched; Not Reachable 2+ days or Follow-up 7+ days without contact). */
   /** update_status = still "Untouched Lead" in Zoho although the lead was called. */
-  action?: { kind: "untouched" | "cnr" | "followup" | "update_status"; days: number | null; urgent: boolean; sinceAt: string | null } | null;
+  /** cold: Not Reachable / Follow-up with nothing on it for 90 days (Cold backlog, not Needs action or Today). */
+  action?: { kind: "untouched" | "cnr" | "followup" | "update_status"; days: number | null; urgent: boolean; sinceAt: string | null; cold?: true } | null;
   /** Needs action tab only: how many other leads share this lead's phone number (one person is listed once). */
   sameNumber?: number;
   /** Calls logged in Zoho on this lead (copy of Zoho): count, first and last call, who made the last. */
@@ -326,7 +331,16 @@ export interface Overview {
   /** Of passed / held: judged from the form alone (research skipped, no AI run). */
   passedFormOnly?: number; heldFormOnly?: number;
   reasons: Array<{ reason: string; count: number }>;
-  spend: { aiUsd: number; budgetUsd: number; researchCalls: number; researchCap: number; apolloCredits: number; clayCredits: number };
+  spend: {
+    aiUsd: number; budgetUsd: number; researchCalls: number; researchCap: number; apolloCredits: number; clayCredits: number;
+    /** Spend guard: month-end AI dollars at the rate so far (null in the month's first two days), share of each limit used, warning level. */
+    projectedUsd?: number | null; pctBudget?: number | null; pctCalls?: number | null; level?: 0 | 70 | 90;
+    pause?: ResearchPause;
+    /** AI dollars per feature this month, largest first. */
+    byFeature?: Array<{ feature: SpendFeature; usd: number }>;
+    /** Set when the spend log started this month: earlier days count research only. */
+    logSince?: string | null;
+  };
   accuracy: { pct: number; at: string; sampled: number; wrong: number; checked: number } | null;
   model: string;
   outdatedPassed?: number;
@@ -338,6 +352,8 @@ export interface Overview {
     trigger: { type: TriggerType; detail: string } | null; noFinanceHead: boolean; decisionMaker: { name: string; title: string | null } | null; researchedAt: string;
   }>;
 }
+/** Pause switch for paid AI research (mirrors service/src/research/pause.ts). */
+export interface ResearchPause { paused: boolean; by?: string; byName?: string; at?: string; reason?: string }
 export type VerifiedFact = "company" | "usPresence" | "indiaPresence" | "pocRole";
 export interface ResearchDetails {
   companyLinkedinUrl?: string | null; foundedYear?: string | null; registryId?: string | null; hqAddress?: string | null;
@@ -365,6 +381,18 @@ export interface ResearchData {
     companySources: string[]; usPresenceSources: string[]; indiaPresenceSources: string[]; pocRoleSources: string[];
   };
   check?: { verified: VerifiedFact[]; downgraded: VerifiedFact[]; registry: boolean; aiConfidence: Confidence };
+  /** Second AI pass that re-checked the facts that drive spend and outreach (mirrors service/src/research/factcheck.ts). Absent when no check ran. */
+  factCheck?: FactCheck;
+}
+export interface FactCheckClaim {
+  /** "company" | "registry" | "poc" | "linkedin" | "finance" | "t0".."t4" (a buying trigger). */
+  id: string; kind: "company" | "registry" | "pocRole" | "financeHead" | "trigger"; text: string;
+  verdict: "confirmed" | "contradicted" | "unverified"; note: string; sourceUrl: string | null;
+}
+export interface FactCheck {
+  checkedAt: string; claims: FactCheckClaim[]; confirmed: number; contradicted: number; unverified: number;
+  /** What changed in the research because of the check. */
+  corrections: string[]; failed: boolean;
 }
 export type DmVerdict = "yes" | "likely" | "unlikely" | "unknown";
 export interface DecisionMakerContact {
@@ -386,7 +414,9 @@ export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" 
 export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
 export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
 export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
-export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult }
+export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult;
+  /** With research_capped: a manager paused research (not a daily or monthly limit). */
+  paused?: boolean }
 export interface LeadPage { items: LeadRow[]; nextCursor: string | null }
 export interface EnrichedField { value: unknown; source: EnrichmentProvider; at: string }
 export interface EnrichmentHistoryItem {
@@ -402,6 +432,21 @@ export interface LeadDetail {
   research?: { latest: ResearchRecord | null; lastDone: ResearchRecord | null; history: ResearchRecord[] };
   revealedContacts?: RevealedContact[];
   manualLinkedin?: { url: string; by: string; at: string } | null;
+  /** Seen before: the same person or company among all leads, converted and closed ones included (best match first, at most 5). */
+  related?: RelatedLead[];
+}
+/** Mirrors service/src/services/related-leads.ts. */
+export interface RelatedLead {
+  leadId: string;
+  /** null when the viewer does not own that lead (restricted). */
+  name: string | null; company: string | null;
+  by: "email" | "phone" | "company";
+  /** client = became a deal that was won; deal = a deal still open; lost_deal = a deal that was lost; open / closed = still a lead. */
+  kind: "client" | "deal" | "lost_deal" | "open" | "closed";
+  status: string | null; ownerName: string | null; createdAt: string | null; convertedAt: string | null;
+  deal: { name: string | null; stage: string | null; outcome: "won" | "lost" | "open"; lossReason: string | null } | null;
+  /** The viewer does not own this lead: only what matched, what became of it, who handled it and when. */
+  restricted?: boolean;
 }
 export type EnqueueStatus = "queued" | "capped" | "user_capped" | "too_soon" | "skipped_recent" | "already_requested" | "excluded" | "no_providers" | "not_found"
   | "research_required" | "gate_hold";
@@ -416,6 +461,8 @@ export interface EnrichmentUsage {
   strategy?: "waterfall" | "all";
   research?: {
     enabled: boolean; available: boolean; model: string;
+    /** A manager paused paid research. */
+    paused?: boolean;
     caps: { new: number; backfill: number; on_demand: number; monthly: number };
     usedThisMonth: number; month: string; maxWebSearches: number; refreshDays: number;
     accuracy?: Record<FeedbackPart, { correct: number; wrong: number }>;
@@ -428,7 +475,8 @@ export interface EnrichmentUsage {
   };
 }
 
-export type BulkOutcome = "queued" | "done" | "already_done" | "capped" | "skipped" | "not_found" | "failed";
+export type SpendFeature = "research" | "batch" | "factcheck" | "brief" | "draft" | "callNotes" | "other";
+export type BulkOutcome = "queued" | "done" | "already_done" | "capped" | "paused" | "skipped" | "not_found" | "failed";
 /** POST /leads/bulk: how many leads ended in each state. */
 export interface BulkResult { action: "research" | "enrich"; total: number; counts: Record<BulkOutcome, number>; results: Array<{ id: string; status: BulkOutcome }> }
 

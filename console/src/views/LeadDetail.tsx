@@ -1,11 +1,12 @@
 import { BeforeYouCall } from "./BeforeYouCall";
+import { SeenBefore } from "./SeenBefore";
 import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
-import { ArrowRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
+import { ArrowRight, ChevronRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, ApiError } from "../api";
 import { activityText, actorLabel, DetailsLine, failReason, FailedBadge, fmtIst } from "./Activity";
 import { href, useRoute } from "../router";
-import type { Confidence, DecisionMakerContact, LeadDetail, LeadRow, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
+import type { Confidence, DecisionMakerContact, FactCheckClaim, LeadDetail, LeadRow, FeedbackPart, GateResult, Me, Presence, ResearchData, ResearchRecord, RevealedContact, VerifiedFact } from "../types";
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
@@ -509,6 +510,79 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
+const claimLabel = (c: FactCheckClaim): string =>
+  c.id === "linkedin" ? "Contact's LinkedIn" : c.kind === "company" ? "Company" : c.kind === "registry" ? "Company registration"
+    : c.kind === "pocRole" ? "Contact's role" : c.kind === "financeHead" ? "Finance head" : "Buying trigger";
+/** What a "wrong" verdict did to the research (mirrors applyFactCheck in the service). */
+const wrongLabel = (c: FactCheckClaim, held: boolean): string =>
+  c.kind === "trigger" ? "Wrong · removed" : c.id === "linkedin" ? "Wrong · link removed" : c.kind === "financeHead" ? "Wrong · set to unknown"
+    : c.kind === "pocRole" ? "Wrong · not counted" : held ? "Wrong · lead held" : "Wrong";
+const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+/** A trigger claim starts with its type code ("funding (2026-09): ..."): show the plain label instead. */
+const claimText = (c: FactCheckClaim): string => {
+  if (c.kind !== "trigger") return c.text;
+  const m = /^([a-z_]+)(\s*\(|:)/.exec(c.text);
+  return m && TRIGGER_LABEL[m[1]!] ? TRIGGER_LABEL[m[1]!] + c.text.slice(m[1]!.length) : c.text;
+};
+
+/**
+ * "How we checked this": the second AI pass that re-checked the facts behind the tier (company, registration, the contact's role,
+ * finance head, each buying trigger). Folded by default. Nothing is shown when no check ran on this research.
+ */
+export function FactCheckCard({ data }: { data: ResearchData }) {
+  const fc = data.factCheck;
+  if (!fc || !fc.claims?.length) return null;
+  const n = (v: FactCheckClaim["verdict"]) => fc.claims.filter((c) => c.verdict === v).length;
+  const ok = n("confirmed"), wrong = n("contradicted"), open = n("unverified");
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>How we checked this</CardTitle>
+        <CardDescription>A second AI pass re-checked these facts with fresh web searches{fc.checkedAt ? ` on ${fmtDate(fc.checkedAt)}` : ""}.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <details className="group text-sm">
+          <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-1.5 rounded-md sm:min-h-8 [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+            {ok > 0 && <Badge tone="ok">{ok} confirmed</Badge>}
+            {wrong > 0 && <Badge tone="danger">{wrong} wrong</Badge>}
+            {open > 0 && <Badge tone="warn">{open} could not be checked</Badge>}
+            <span className="text-muted-foreground group-open:hidden">Show each fact</span>
+          </summary>
+          <ul className="mt-3 space-y-3">
+            {fc.claims.map((c) => {
+              const u = safeUrl(c.sourceUrl ?? "");
+              return (
+                <li key={c.id} className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium">{claimLabel(c)}</span>
+                    <Badge tone={c.verdict === "confirmed" ? "ok" : c.verdict === "contradicted" ? "danger" : "warn"}>
+                      {c.verdict === "confirmed" ? "Confirmed" : c.verdict === "contradicted" ? wrongLabel(c, !!fc.failed) : "Could not be checked"}
+                    </Badge>
+                  </div>
+                  <p className="[overflow-wrap:anywhere]">{claimText(c)}</p>
+                  {(c.note || u) && (
+                    <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {c.note}{c.note && u ? " · " : ""}
+                      {u && <a className="text-primary hover:underline" href={u} target="_blank" rel="noopener noreferrer">source<ExternalLink className="ml-1 inline-block h-3 w-3 align-[-1px]" aria-hidden="true" /><span className="sr-only"> (new tab)</span></a>}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {fc.corrections?.length > 0 && (
+            <div className="mt-3">
+              <div className="font-medium">What changed after the check</div>
+              <ul className="list-disc pl-4">{fc.corrections.map((x) => <li key={x}>{sentence(x)}</li>)}</ul>
+            </div>
+          )}
+        </details>
+      </CardContent>
+    </Card>
+  );
+}
+
 const FIELD_NAME: Record<string, string> = { personalEmail: "Personal email", email: "Work email", phone: "Phone", linkedinUrl: "LinkedIn", title: "Title" };
 const FIELD_RANK: Record<string, number> = { personalEmail: 0, email: 1, phone: 2 };
 
@@ -639,6 +713,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
           </CardContent>
         </Card>
       </>
+      <FactCheckCard data={rec.data} />
       <DetailsCard data={rec.data} />
       <TriggersCard data={rec.data} fb={fb} />
       <OutreachCard data={rec.data} fb={fb} />
@@ -734,6 +809,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             lead.freeFacts.clay ? `${lead.freeFacts.clay.name}${lead.freeFacts.clay.size ? `, ${lead.freeFacts.clay.size} staff` : ""}${lead.freeFacts.clay.country ? `, ${lead.freeFacts.clay.country}` : ""} (Clay)` : ""].filter(Boolean).join(" · ")}
         </p>
       )}
+      <SeenBefore className="mb-4" related={d.data.related} canOpen />
       <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} showTier={!gateOn} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />

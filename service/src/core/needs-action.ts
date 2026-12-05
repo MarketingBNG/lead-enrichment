@@ -1,7 +1,11 @@
 import { followUpDue } from "./lead-form.js";
 
-/** Leads a rep must act on now. Untouched: always (red after 1 day). Not Reachable: no contact for 2 days. Follow-up: no contact for 7 days. */
-export const ACTION_RULES = { untouchedRedDays: 1, notReachableDays: 2, followUpDays: 7 } as const;
+/**
+ * Leads a rep must act on now. Untouched: always (red after 1 day). Not Reachable: no contact for 2 days. Follow-up: no contact for 7 days.
+ * coldAfterDays: a Not Reachable or Follow-up lead with nothing on it for this long (added, last contact, last call and its follow-up
+ * task date all older) is "cold": it leaves Needs action and Today for the Cold backlog view. Untouched leads are never cold.
+ */
+export const ACTION_RULES = { untouchedRedDays: 1, notReachableDays: 2, followUpDays: 7, coldAfterDays: 90 } as const;
 
 /** update_status = Zoho still says Untouched Lead although the lead was called: the rep should update the status in Zoho. */
 export type ActionKind = "untouched" | "cnr" | "followup" | "update_status";
@@ -13,6 +17,8 @@ export interface NeedsAction {
   urgent: boolean;
   /** When the wait started; the tab lists the oldest first. */
   sinceAt: string | null;
+  /** Not Reachable / Follow-up with nothing on it for ACTION_RULES.coldAfterDays: shown in the Cold backlog, not in Needs action. */
+  cold?: true;
 }
 
 const DAY = 86_400_000;
@@ -43,20 +49,24 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
   // No contact on record (or the copy of the lead has no contact time yet): the wait starts when the lead last changed in Zoho
   // (usually when it was set to this status), else when it was added. Never earlier than that, so no lead looks overdue just for missing data.
   const from = last ?? ts(l.modifiedAt) ?? created;
+  // Cold: added, last contact, last call and the follow-up task date are all older than coldAfterDays (a missing one does not count).
+  const newest = Math.max(created ?? -Infinity, last ?? -Infinity, ts(l.calledAt) ?? -Infinity,
+    l.followUpAt && l.followUpAt !== "0000-00-00" ? Date.parse(`${l.followUpAt}T00:00:00+05:30`) : -Infinity);
+  const cold = Number.isFinite(newest) && t - newest >= ACTION_RULES.coldAfterDays * DAY ? { cold: true as const } : {};
   // A dated open Zoho task decides on its own (no contact time needed). A task with no date is due now (counted from the last change).
   if (l.status === "Follow-up" && l.followUpAt && l.followUpAt !== "0000-00-00") {
     if (l.followUpAt > istDay(t)) return null;
     const dueAt = Date.parse(`${l.followUpAt}T00:00:00+05:30`);
-    return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString() };
+    return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString(), ...cold };
   }
   if (from === null) return null;
   const sinceAt = new Date(from).toISOString();
   if (l.status === "Not Reachable") {
-    return t - from >= ACTION_RULES.notReachableDays * DAY ? { kind: "cnr", days: daysSince(from), urgent: false, sinceAt } : null;
+    return t - from >= ACTION_RULES.notReachableDays * DAY ? { kind: "cnr", days: daysSince(from), urgent: false, sinceAt, ...cold } : null;
   }
   if (l.status === "Follow-up") {
-    if (l.followUpAt === "0000-00-00") return { kind: "followup", days: daysSince(from), urgent: false, sinceAt };
-    return followUpDue([sinceAt], now, ACTION_RULES.followUpDays) ? { kind: "followup", days: daysSince(from), urgent: false, sinceAt } : null;
+    if (l.followUpAt === "0000-00-00") return { kind: "followup", days: daysSince(from), urgent: false, sinceAt, ...cold };
+    return followUpDue([sinceAt], now, ACTION_RULES.followUpDays) ? { kind: "followup", days: daysSince(from), urgent: false, sinceAt, ...cold } : null;
   }
   return null;
 }

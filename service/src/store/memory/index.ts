@@ -16,6 +16,7 @@ import { createMemoryResearchStore } from "./research.js";
 import { createMemoryLeadMirrorStore } from "./lead-mirror.js";
 import { createMemoryStatusLogStore } from "./status-log.js";
 import { createMemoryActivityStore } from "./activity.js";
+import { createMemoryAiSpendStore } from "./ai-spend.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -209,6 +210,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
     leadMirror: createMemoryLeadMirrorStore(),
     statusLog: createMemoryStatusLogStore(),
     activity: createMemoryActivityStore(),
+    aiSpend: createMemoryAiSpendStore(),
 
     kv: {
       async get(key) { return kv.get(key) ?? null; },
