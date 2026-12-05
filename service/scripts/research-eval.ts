@@ -4,6 +4,8 @@
  *   CONFIG_DIR=../config node --env-file=../.env --import tsx scripts/research-eval.ts --n 20 --out ../research-eval.csv
  * Same leads again (cost / quality comparison): --ids ../research-eval.csv (first column = Zoho ID) [--n 10]
  * Try another search tool without editing config: --tool web_search_20260209
+ * Model comparison on the app's exact prompts: --prompts prompts.json (from POST /research/import {kind:"prompts", ids}) --model claude-opus-5-5
+ *   [--no-factcheck] (research only). Uses the app's answer limit, repair step and fill-in.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { loadAppConfig, loadEnv } from "../src/config/load.js";
@@ -12,6 +14,9 @@ import { createApollo } from "../src/adapters/apollo/index.js";
 import { createZohoCrm } from "../src/adapters/zoho/index.js";
 import { buildResearchPrompt } from "../src/adapters/llm/prompts.js";
 import { ResearchLlmOutput } from "../src/schemas/research.js";
+import { repairResearchOutput } from "../src/research/repair.js";
+import { RESEARCH_FILL_PARTS } from "../src/adapters/llm/fill-in.js";
+import { RESEARCH_MAX_TOKENS } from "../src/research/truncation.js";
 import { mergeDecisionMakers } from "../src/research/contacts.js";
 import { applyTwoSourceRule } from "../src/research/verify.js";
 import { factCheck } from "../src/research/factcheck.js";
@@ -25,7 +30,9 @@ const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`)
 /** --deep: thorough-search instruction; --searches N: override the per-lead search limit (test runs only). */
 const DEEP = process.argv.includes("--deep");
 const SEARCHES = Number(arg("searches", "0")) || 0;
-const log: Logger = { info: () => {}, warn: (o, m) => console.error("warn:", m ?? "", JSON.stringify(o).slice(0, 1500)), error: (o, m) => console.error("error:", m ?? "", JSON.stringify(o)) };
+const NO_FC = process.argv.includes("--no-factcheck");
+const notes: Record<string, number> = {};
+const log: Logger = { info: (_o, m) => { if (m) notes[m] = (notes[m] ?? 0) + 1; }, warn: (o, m) => console.error("warn:", m ?? "", JSON.stringify(o).slice(0, 1500)), error: (o, m) => console.error("error:", m ?? "", JSON.stringify(o)) };
 const csv = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
 
 async function main(): Promise<void> {
@@ -34,7 +41,12 @@ async function main(): Promise<void> {
   const r = config.enrichment.research;
   const n = Number(arg("n", "20"));
   const out = arg("out", "../research-eval.csv");
-  const model = env.RESEARCH_LLM_MODEL ?? env.LLM_MODEL;
+  const model = arg("model", "") || (env.RESEARCH_LLM_MODEL ?? env.LLM_MODEL);
+  const promptsFile = arg("prompts", "");
+  const prompts: Record<string, { system: string; prompt: string }> = promptsFile
+    ? Object.fromEntries((JSON.parse(readFileSync(promptsFile, "utf8")) as { leads: Array<{ id: string; system?: string; prompt?: string }> }).leads
+      .filter((l) => l.system && l.prompt).map((l) => [l.id, { system: l.system!, prompt: l.prompt! }]))
+    : {};
   const crm = createZohoCrm({ env, mapping: config.zoho, policy: config.policy, sla: config.sla, clock: systemClock, log, fetch: globalThis.fetch });
   const llm = createAnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY!, model, log });
   const apollo = createApollo({ apiKey: env.APOLLO_API_KEY!, baseUrl: env.APOLLO_BASE_URL, fetch: globalThis.fetch, clock: systemClock, query: {} });
@@ -44,12 +56,14 @@ async function main(): Promise<void> {
   // Spread across ages: some recent, some older (skip leads the free check would hold anyway).
   const picked: Lead[] = [];
   let cursor: string | undefined;
-  if (idsFile) {
+  if (promptsFile) {
+    for (const id of Object.keys(prompts).slice(0, n)) { const l = await crm.getLead(id).catch(() => null); if (l) picked.push(l); }
+  } else if (idsFile) {
     const ids = readFileSync(idsFile, "utf8").replace(/^\uFEFF/, "").split(/\r?\n/).slice(1)
       .map((l) => l.split(",")[0]!.replace(/"/g, "").trim()).filter(Boolean).slice(0, n);
     for (const id of ids) { const l = await crm.getLead(id).catch(() => null); if (l) picked.push(l); }
   }
-  for (let page = 0; !idsFile && page < 6 && picked.length < n; page++) {
+  for (let page = 0; !idsFile && !promptsFile && page < 6 && picked.length < n; page++) {
     const res = await crm.listLeads({ excludeStatuses: config.enrichment.excludedStatuses, excludeConverted: true, order: "created_desc", limit: 200, ...(cursor ? { cursor } : {}) });
     const ok = res.items.filter((l) => triage(l, config).holdReasons.length === 0);
     for (let i = 0; i < ok.length && picked.length < n; i += Math.max(1, Math.floor(ok.length / 4))) picked.push(ok[i]!);
@@ -68,7 +82,7 @@ async function main(): Promise<void> {
     for (let lead = queue.shift(); lead; lead = queue.shift()) {
       const tier0 = triage(lead, config);
       const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
-      const p = buildResearchPrompt({
+      const p = prompts[lead.id] ?? buildResearchPrompt({
         company: { name: lead.company, ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), ...(lead.country ? { country: lead.country } : {}) },
         poc: { name: pocName, ...(lead.title ? { title: lead.title } : {}), ...(lead.linkedinUrl ? { linkedinUrl: lead.linkedinUrl } : {}) },
         industryOptions: r.industryOptions, maxSearches: r.maxWebSearches,
@@ -77,7 +91,8 @@ async function main(): Promise<void> {
       try {
         const [raw, hits] = await Promise.all([
           llm.structured({ task: "lead_research", system: p.system + (DEEP ? "\nDEEP RESEARCH: an earlier quick pass could not confirm key facts. Search thoroughly: the contact's LinkedIn and other profiles, company team/about pages, registries, news, and the US-India link. Use every search you need." : ""),
-            prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: 8000,
+            prompt: p.prompt, schema: ResearchLlmOutput, maxTokens: promptsFile ? RESEARCH_MAX_TOKENS : 8000,
+            ...(promptsFile ? { repair: (i: unknown) => repairResearchOutput(i)?.output ?? null, fillIn: RESEARCH_FILL_PARTS } : {}),
             webSearch: { maxUses: SEARCHES || r.maxWebSearches, toolType, blockedDomains: r.blockedDomains }, onUsage: (u) => { usage = u; } }),
           tier0.companyDomain ? apollo.searchPeople!({ domain: tier0.companyDomain, seniorities: r.findDecisionMakers.apolloSeniorities, perPage: 10 }).catch(() => []) : Promise.resolve([]),
         ]);
@@ -87,7 +102,7 @@ async function main(): Promise<void> {
         let gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
         let fcNote = "";
         let fcUsd = 0;
-        if (gate.outcome === "pass" && r.factCheck.enabled) {
+        if (gate.outcome === "pass" && r.factCheck.enabled && !NO_FC) {
           const fc = await factCheck(llm, config, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, new Date());
           data = { ...fc.data, factCheck: fc.result };
           gate = decideGate({ lead, tier0, research: data, cfg: config, now: new Date() });
@@ -126,6 +141,6 @@ async function main(): Promise<void> {
     "CHECK: company facts right? (Y/N)", "CHECK: POC verdict right? (Y/N)", "CHECK: decision makers right? (Y/N/partly)",
     "CHECK: finance head right? (Y/N/?)", "CHECK: triggers real? (Y/N/none)", "CHECK: notes"].map(csv).join(",");
   writeFileSync(out, "﻿" + [header, ...rows].join("\r\n"), "utf8");
-  console.log(`\nwrote ${rows.length} rows to ${out}  (~$${usd.toFixed(2)})`);
+  console.log(`\nwrote ${rows.length} rows to ${out}  (~$${usd.toFixed(2)})  ${JSON.stringify(notes)}`);
 }
 main().catch((e) => { console.error(e); process.exit(1); });
