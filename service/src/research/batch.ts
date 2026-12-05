@@ -2,6 +2,7 @@
  * Research held leads through the Anthropic Message Batches API (50% of the normal API price, results within 24h).
  * Same prompt, tools and schema as live research; results go through the normal import path (validation, free Apollo
  * search, gate). No fact check and no enrichment (no extra paid calls). One batch at a time, tracked in kv.
+ * A batch cannot ask the AI again, so answers that come back incomplete are sent once more in a follow-up batch.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
@@ -20,7 +21,8 @@ import { RESEARCH_MAX_TOKENS, recordTruncation } from "./truncation.js";
 const KEY = "research:batch:current";
 const TOOL = "submit_output";
 
-export interface BatchState { batchId: string; model: string; ids: string[]; submittedAt: string; /** Label of the key the batch was submitted with (results must be read with the same key). */ key?: string }
+export interface BatchState { batchId: string; model: string; ids: string[]; submittedAt: string; /** Label of the key the batch was submitted with (results must be read with the same key). */ key?: string;
+  /** The automatic re-send of another batch's incomplete answers: its own failures are not sent again. */ retry?: boolean }
 
 /** Minimal client surface (injected in tests). */
 export interface BatchesClient {
@@ -75,17 +77,17 @@ export const SUBMITTING_KEY = `${KEY}:submitting`;
 const SUBMITTING_STALE_MS = 30 * 60_000;
 const BUILD_CONCURRENCY = 8;
 
-export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
+export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[], opts: { retry?: boolean } = {}): Promise<{ submitted: number; batchId?: string; reason?: string }> {
   const keys = batchKeys(deps);
   if (!keys.length) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
   const busy = await deps.stores.kv.get(SUBMITTING_KEY);
   if (busy && deps.clock.now().getTime() - Date.parse(busy) < SUBMITTING_STALE_MS) return { submitted: 0, reason: "a batch is already being submitted" };
   await deps.stores.kv.set(SUBMITTING_KEY, deps.clock.now().toISOString());
-  try { return await submitHeldBatchInner(deps, limit, keys, onlyIds); } finally { await deps.stores.kv.set(SUBMITTING_KEY, ""); }
+  try { return await submitHeldBatchInner(deps, limit, keys, onlyIds, opts.retry === true); } finally { await deps.stores.kv.set(SUBMITTING_KEY, ""); }
 }
 
-async function submitHeldBatchInner(deps: Deps, limit: number, keys: ReturnType<typeof batchKeys>, onlyIds?: string[]): Promise<{ submitted: number; batchId?: string; reason?: string }> {
+async function submitHeldBatchInner(deps: Deps, limit: number, keys: ReturnType<typeof batchKeys>, onlyIds?: string[], retry = false): Promise<{ submitted: number; batchId?: string; reason?: string }> {
   const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
   // Trademark / hiring-campaign leads are not our service: never sent for paid research in bulk.
   const off = onlyIds?.length ? new Set<string>() : await offServiceIds(deps, held);
@@ -138,20 +140,23 @@ Respond ONLY by calling the \`${TOOL}\` tool once. Do not reply with plain text.
     if (err instanceof AllKeysExhaustedError) return { submitted: 0, reason: err.message };
     throw err;
   }
-  const state: BatchState = { batchId: b.id, model, ids: requests.map((x) => x.custom_id), submittedAt: deps.clock.now().toISOString(), key: keyLabel };
+  const state: BatchState = { batchId: b.id, model, ids: requests.map((x) => x.custom_id), submittedAt: deps.clock.now().toISOString(), key: keyLabel, ...(retry ? { retry: true } : {}) };
   await deps.stores.kv.set(KEY, JSON.stringify(state));
-  deps.log.info({ batchId: b.id, leads: requests.length, model }, "research batch submitted");
+  deps.log.info({ batchId: b.id, leads: requests.length, model, ...(retry ? { retry: true } : {}) }, "research batch submitted");
   return { submitted: requests.length, batchId: b.id };
 }
 
+export interface CollectResult { status: string; imported?: number; pass?: number; failed?: number; /** Incomplete answers sent again in a follow-up batch. */ resent?: number }
+/** More failures than this (and more than a quarter of the batch) point at the batch itself, not at single answers: no automatic re-send. */
+const RESEND_MAX_SMALL = 3;
 /** If the running batch has ended, import every answer and clear it. Safe to call often (hourly job, button). */
-let collecting: Promise<{ status: string; imported?: number; pass?: number; failed?: number }> | null = null;
+let collecting: Promise<CollectResult> | null = null;
 /** The hourly job and the button share one run, so results are never imported twice. */
-export function collectBatch(deps: Deps): Promise<{ status: string; imported?: number; pass?: number; failed?: number }> {
+export function collectBatch(deps: Deps): Promise<CollectResult> {
   collecting ??= collectBatchInner(deps).finally(() => { collecting = null; });
   return collecting;
 }
-async function collectBatchInner(deps: Deps): Promise<{ status: string; imported?: number; pass?: number; failed?: number }> {
+async function collectBatchInner(deps: Deps): Promise<CollectResult> {
   const raw = await deps.stores.kv.get(KEY);
   if (!raw) return { status: "none" };
   const keys = batchKeys(deps);
@@ -161,21 +166,41 @@ async function collectBatchInner(deps: Deps): Promise<{ status: string; imported
   const c = clientFor(deps, kd);
   const b = await c.retrieve(state.batchId);
   if (b.processing_status !== "ended") return { status: b.processing_status };
-  const out = { status: "imported", imported: 0, pass: 0, failed: 0 };
+  const out: CollectResult & { imported: number; pass: number; failed: number } = { status: "imported", imported: 0, pass: 0, failed: 0 };
+  /** Leads with no usable answer (none sent, or sections missing even after the structural repair). */
+  const again: string[] = [];
   for await (const item of await c.results(state.batchId)) {
     const msg = item.result.type === "succeeded" ? item.result.message : undefined;
     const call = msg?.content.find((x) => x.type === "tool_use" && x.name === TOOL);
     if (msg?.stop_reason === "max_tokens") await recordTruncation(deps); // counted on the Ops page; a held lead is simply researched again later
-    if (!call) { out.failed++; continue; }
+    // Sent again only when the AI answered without a usable result: not for a cancelled, expired, errored or refused
+    // request, and not for an answer that ran out of room (the same prompt would be cut off again).
+    const resend = !!msg && msg.stop_reason !== "refusal" && msg.stop_reason !== "max_tokens";
+    if (!call) { out.failed++; if (resend) again.push(item.custom_id); continue; }
     let input = unquoteStrings(call.input);
     const first = ResearchLlmOutput.safeParse(input);
     if (!first.success && first.error.issues.every((i) => i.code === "too_big")) input = trimTooBig(input, first.error.issues as never);
     // One failing lead must not leave the batch stuck (and re-imported in full every hour).
     const res = await importResearch(deps, item.custom_id, input, `${state.model} (batch)`).catch((err) => { deps.log.warn({ zohoLeadId: item.custom_id, err: String(err) }, "batch: import failed for one lead"); return null; });
-    if (res?.status === "done") { out.imported++; if (res.gate?.outcome === "pass") out.pass++; } else out.failed++;
+    if (res?.status === "done") { out.imported++; if (res.gate?.outcome === "pass") out.pass++; }
+    else { out.failed++; if (resend && res?.error?.startsWith("imported research invalid")) again.push(item.custom_id); }
   }
   await deps.stores.kv.set(KEY, "");
   deps.log.info({ batchId: state.batchId, ...out }, "research batch imported");
+  // One more try for the incomplete answers (paid AI, once: a re-send's own failures stay failed).
+  if (again.length && !state.retry) {
+    // A lead researched another way while the batch was running (live research, a manual import) needs no second answer.
+    const since = await deps.stores.research.forLeads(again).catch(() => ({} as Awaited<ReturnType<typeof deps.stores.research.forLeads>>));
+    const todo = again.filter((id) => !(since[id] ?? []).some((r) => r.status === "done" && r.requestedAt > state.submittedAt));
+    if (!todo.length) return out;
+    if (again.length > Math.max(RESEND_MAX_SMALL, state.ids.length / 4)) {
+      deps.log.warn({ batchId: state.batchId, incomplete: again.length, leads: state.ids.length }, "research batch: too many incomplete answers to send again automatically");
+    } else {
+      const r = await submitHeldBatch(deps, todo.length, todo, { retry: true }).catch((err) => { deps.log.warn({ batchId: state.batchId, err: String(err) }, "research batch: could not send the incomplete answers again"); return null; });
+      out.resent = r?.submitted ?? 0;
+      if (r && !r.submitted) deps.log.warn({ batchId: state.batchId, reason: r.reason }, "research batch: incomplete answers not sent again");
+    }
+  }
   return out;
 }
 

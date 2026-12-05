@@ -161,3 +161,85 @@ describe("batch import repairs a mis-shaped answer", () => {
     expect(r2.error).toContain("imported research invalid");
   });
 });
+
+describe("batch sends incomplete answers again, once", () => {
+  async function setup(n: number) {
+    const t = setupEnrichment({});
+    const ids = Array.from({ length: n }, (_, i) => `S${i + 1}`);
+    for (const id of ids) {
+      t.crm.addLead({ id, firstName: "Asha", lastName: "Rao", title: "CEO", company: "Acme", email: `asha@acme${id}.com`, country: "US" } as never);
+      const lead = (await t.deps.crm.getLead(id))!;
+      const gate = { ...decideGate({ lead, tier0: triage(lead, t.deps.config), cfg: t.deps.config, now: new Date() }), outcome: "hold" as const, reasons: ["insufficient_data"] };
+      await t.deps.stores.research.create({ zohoLeadId: id, requestKey: `k-${id}`, reason: "backfill", day: "2026-11-20", status: "skipped", gate });
+    }
+    const answer = await t.llm.structured({ task: "lead_research", system: "s", prompt: "Company: Acme\nPOC: Asha Rao, CEO", schema: ResearchLlmOutput });
+    const { financeTeam: _ft, ...incomplete } = answer;
+    const sent: string[][] = [];
+    /** What each lead answers, per batch (set by the test). */
+    const answers: { current: (id: string) => unknown } = { current: () => answer };
+    const fake: BatchesClient = {
+      async create(p) { sent.push(p.requests.map((r) => r.custom_id)); return { id: `msgbatch_${sent.length}` }; },
+      async retrieve(id) { return { id, processing_status: "ended" }; },
+      async results() {
+        const now = sent.at(-1)!;
+        return (async function* () { for (const id of now) yield answers.current(id) as never; })();
+      },
+    };
+    (t.deps as { batches?: BatchesClient }).batches = fake;
+    (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY = "test";
+    const ok = (id: string, input: unknown) => ({ custom_id: id, result: { type: "succeeded", message: { content: [{ type: "tool_use", name: "submit_output", input }] } } });
+    return { t, ids, sent, answers, answer, incomplete, ok };
+  }
+
+  it("re-sends only the incomplete answers, and does not re-send a re-send", async () => {
+    const { t, sent, answers, answer, incomplete, ok } = await setup(4);
+    answers.current = (id) => id === "S2" ? ok(id, incomplete) : id === "S3" ? { custom_id: id, result: { type: "succeeded", message: { stop_reason: "end_turn", content: [{ type: "text" }] } } } : ok(id, answer);
+    expect((await submitHeldBatch(t.deps, 10)).submitted).toBe(4);
+    expect(await collectBatch(t.deps)).toMatchObject({ status: "imported", imported: 2, failed: 2, resent: 2 });
+    expect(sent).toHaveLength(2);
+    expect([...sent[1]!].sort()).toEqual(["S2", "S3"]);
+    // The follow-up: S2 is complete now, S3 still is not. Nothing is sent a third time.
+    t.clock.advance(3_600_000); // the follow-up batch is collected later (an import is keyed by lead and time)
+    answers.current = (id) => ok(id, id === "S2" ? answer : incomplete);
+    const second = await collectBatch(t.deps);
+    expect(second).toMatchObject({ status: "imported", imported: 1, failed: 1 });
+    expect(second.resent).toBeUndefined();
+    expect(sent).toHaveLength(2);
+    expect((await collectBatch(t.deps)).status).toBe("none");
+    expect((await t.deps.stores.research.forLead("S2"))[0]!.status).toBe("done");
+    expect((await t.deps.stores.research.forLead("S3"))[0]!.status).toBe("failed");
+  });
+
+  it("does not re-send an answer that ran out of room, or a lead researched another way meanwhile", async () => {
+    const { t, sent, answers, answer, incomplete, ok } = await setup(8);
+    answers.current = (id) => id === "S1" ? { custom_id: id, result: { type: "succeeded", message: { stop_reason: "max_tokens", content: [{ type: "text" }] } } }
+      : id === "S2" || id === "S3" ? ok(id, incomplete) : ok(id, answer);
+    await submitHeldBatch(t.deps, 10);
+    t.clock.advance(60_000);
+    // S3 gets researched another way while the batch runs.
+    await t.deps.stores.research.create({ zohoLeadId: "S3", requestKey: "live-S3", reason: "on_demand", day: "2026-03-02", status: "done" });
+    t.clock.advance(60_000);
+    expect(await collectBatch(t.deps)).toMatchObject({ imported: 5, failed: 3, resent: 1 });
+    expect(sent[1]).toEqual(["S2"]);
+  });
+
+  it("does not re-send cancelled, errored or refused requests, or a batch where most answers failed", async () => {
+    const a = await setup(3);
+    a.answers.current = (id) => id === "S1" ? { custom_id: id, result: { type: "canceled" } } : id === "S2" ? { custom_id: id, result: { type: "errored" } }
+      : { custom_id: id, result: { type: "succeeded", message: { stop_reason: "refusal", content: [] } } };
+    await submitHeldBatch(a.t.deps, 10);
+    const r = await collectBatch(a.t.deps);
+    expect(r).toMatchObject({ status: "imported", imported: 0, failed: 3 });
+    expect(r.resent).toBeUndefined();
+    expect(a.sent).toHaveLength(1);
+
+    // 4 of 8 incomplete is more than a quarter of the batch (and more than 3): the batch itself is suspect.
+    const b = await setup(8);
+    b.answers.current = (id) => ["S1", "S2", "S3", "S4"].includes(id) ? b.ok(id, b.incomplete) : b.ok(id, b.answer);
+    await submitHeldBatch(b.t.deps, 20);
+    const r2 = await collectBatch(b.t.deps);
+    expect(r2).toMatchObject({ imported: 4, failed: 4 });
+    expect(r2.resent).toBeUndefined();
+    expect(b.sent).toHaveLength(1);
+  });
+});
