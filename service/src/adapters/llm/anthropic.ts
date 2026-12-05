@@ -161,6 +161,14 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         // Only "too long" text/lists: trim them instead of failing or paying for a retry.
         if (!parsed.success && parsed.error.issues.every(isTooBig)) parsed = args.schema.safeParse(trimTooBig(input, parsed.error.issues));
         if (parsed.success) { args.onUsage?.(usage); return parsed.data; }
+        // Right facts in the wrong shape: let the caller fix the structure instead of paying for another attempt.
+        // Not for a cut-off answer (that has its own handling below).
+        if (args.repair && res.stop_reason !== "max_tokens") {
+          let fixed: unknown = null;
+          try { fixed = args.repair(call.input); } catch { /* a repair that throws is no repair */ }
+          const again = fixed == null ? null : args.schema.safeParse(fixed);
+          if (again?.success) { opts.log.info({ task: args.task, attempt }, "llm: structured output repaired (structure only)"); args.onUsage?.(usage); return again.data; }
+        }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         // Diagnostics: why it stopped, how much it wrote, and the start of what it sent (to tell a cut-off answer from a bad one).
         if (args.failOnTruncate && res.stop_reason === "max_tokens") {

@@ -93,3 +93,39 @@ describe("anthropic structured() failOnTruncate", () => {
     await expect(llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, failOnTruncate: true })).rejects.toMatchObject({ truncated: true });
   });
 });
+
+describe("anthropic structured() repair before a paid retry", () => {
+  const bad = { type: "tool_use", id: "t1", name: "submit_output", input: { wrap: { ok: true } } };
+  const unwrap = (i: unknown) => (i as { wrap?: { ok: boolean } }).wrap ?? null;
+
+  it("uses the repaired answer and does not ask again", async () => {
+    const s = scripted([msg("tool_use", [bad])]);
+    let usage: LlmUsage | undefined;
+    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-4-5", log: testLogger(), clientFactory: s.factory as never });
+    expect(await llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, repair: unwrap, onUsage: (u) => { usage = u; } })).toEqual({ ok: true });
+    expect(s.calls).toHaveLength(1);
+    expect(usage).toMatchObject({ requests: 1 });
+  });
+
+  it("asks again when the repair returns nothing, an invalid answer, or throws", async () => {
+    for (const repair of [() => null, () => ({ ok: "yes" }) as never, () => { throw new Error("boom"); }]) {
+      const s = scripted([msg("tool_use", [bad]), msg("tool_use", [submit])]);
+      const llm = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-4-5", log: testLogger(), clientFactory: s.factory as never });
+      expect(await llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, repair })).toEqual({ ok: true });
+      expect(s.calls).toHaveLength(2);
+    }
+  });
+
+  it("does not repair a valid answer or a cut-off one", async () => {
+    let called = 0;
+    const repair = (i: unknown) => { called++; return unwrap(i); };
+    const s = scripted([msg("tool_use", [submit])]);
+    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-4-5", log: testLogger(), clientFactory: s.factory as never });
+    await llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, repair });
+    const cut = scripted([msg("max_tokens", [bad]), msg("tool_use", [submit])]);
+    const llm2 = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-4-5", log: testLogger(), clientFactory: cut.factory as never });
+    expect(await llm2.structured({ task: "lead_research", system: "s", prompt: "p", schema, repair })).toEqual({ ok: true });
+    expect(cut.calls).toHaveLength(2);
+    expect(called).toBe(0);
+  });
+});

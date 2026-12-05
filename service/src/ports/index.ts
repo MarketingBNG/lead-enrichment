@@ -220,6 +220,8 @@ export interface LlmPort {
     webSearch?: WebSearchOptions;
     /** If the answer is cut short (max_tokens) throw LlmTruncatedError straight away instead of the built-in retry, so the caller can ask for a shorter answer. */
     failOnTruncate?: boolean;
+    /** Tried when an answer fails validation, before paying for another attempt: returns the answer in the right shape, or null. */
+    repair?: (input: unknown) => T | null;
     /** Called once on success with the summed usage of every request made. */
     onUsage?: (u: LlmUsage) => void;
   }): Promise<T>;

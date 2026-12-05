@@ -25,6 +25,7 @@ import { AllKeysExhaustedError } from "../adapters/llm/failover.js";
 import { isTruncated } from "../adapters/llm/truncated.js";
 import { logActivity } from "../services/activity.js";
 import { RESEARCH_MAX_TOKENS, SHORTER_ANSWER_NOTE, recordTruncation } from "./truncation.js";
+import { repairResearchOutput } from "./repair.js";
 
 /** One Activity log row for a research outcome (what the app does by itself). Not awaited; logging never changes research. */
 function logResearch(deps: Parameters<Handler>[0], rec: { zohoLeadId: string }, name: string | null | undefined, action: "research.done" | "research.held" | "research.failed", label: string, details: Record<string, unknown>): void {
@@ -67,16 +68,20 @@ export const handle: Handler = async (deps, event) => {
   if (imported !== undefined) {
     // Research done outside the app (same prompt, run on a Claude subscription): validate it like an LLM answer, no API call.
     const parsed = ResearchLlmOutput.safeParse(imported);
-    if (!parsed.success) {
+    // Right facts in the wrong shape (a batch cannot be asked again): fix the structure before giving up on a paid answer.
+    const fixed = parsed.success ? null : repairResearchOutput(imported);
+    if (fixed) deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, notes: fixed.notes }, "imported research repaired (structure only)");
+    if (!parsed.success && !fixed) {
       if (await deps.stores.research.complete(rec.id, { status: "failed", error: `imported research invalid: ${parsed.error.message.slice(0, 400)}` })) {
         logResearch(deps, rec, leadNameOf(lead), "research.failed", "Research failed: imported research was not valid", { reason: rec.reason, imported: true });
       }
       return;
     }
-    llmOut = parsed.data;
+    llmOut = parsed.success ? parsed.data : fixed!.output;
   } else try {
     const ask = (extra: string) => deps.llm.structured({
       task: "lead_research", system: p.system, prompt: p.prompt + extra, schema: ResearchLlmOutput, maxTokens: RESEARCH_MAX_TOKENS, failOnTruncate: true,
+      repair: (input) => repairResearchOutput(input)?.output ?? null,
       webSearch: { maxUses: r.maxWebSearches, toolType: r.webSearchTool, blockedDomains: r.blockedDomains },
       onUsage: (u) => { usage = usage ? sumUsage(usage, u) : u; },
     });
