@@ -72,12 +72,22 @@ export async function offServiceIds(deps: Deps, ids: string[]): Promise<Set<stri
   return off;
 }
 
+/**
+ * Leads whose batch answer was incomplete twice (a batch and its re-send), with when: never put in a batch again.
+ * Live research can ask the AI again in the same conversation; a batch cannot. A completed research after that time lifts it.
+ */
+const NO_BATCH_KEY = `${KEY}:incomplete-twice`;
+async function noBatchIds(deps: Deps): Promise<Record<string, string>> {
+  try { const raw = await deps.stores.kv.get(NO_BATCH_KEY); const v: unknown = raw ? JSON.parse(raw) : {}; return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, string>) : {}; } catch { return {}; }
+}
+
 /** Set while a submit is building its requests (before any batch exists), so a retry or double click cannot start a second paid batch. */
 export const SUBMITTING_KEY = `${KEY}:submitting`;
 const SUBMITTING_STALE_MS = 30 * 60_000;
 const BUILD_CONCURRENCY = 8;
 
-export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[], opts: { retry?: boolean } = {}): Promise<{ submitted: number; batchId?: string; reason?: string }> {
+export interface SubmitResult { submitted: number; batchId?: string; reason?: string; /** Leads left out because their batch answer was incomplete twice. */ incompleteTwice?: number }
+export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: string[], opts: { retry?: boolean } = {}): Promise<SubmitResult> {
   const keys = batchKeys(deps);
   if (!keys.length) return { submitted: 0, reason: "no ANTHROPIC_API_KEY" };
   if (await deps.stores.kv.get(KEY)) return { submitted: 0, reason: "a batch is already running" };
@@ -87,18 +97,24 @@ export async function submitHeldBatch(deps: Deps, limit: number, onlyIds?: strin
   try { return await submitHeldBatchInner(deps, limit, keys, onlyIds, opts.retry === true); } finally { await deps.stores.kv.set(SUBMITTING_KEY, ""); }
 }
 
-async function submitHeldBatchInner(deps: Deps, limit: number, keys: ReturnType<typeof batchKeys>, onlyIds?: string[], retry = false): Promise<{ submitted: number; batchId?: string; reason?: string }> {
+async function submitHeldBatchInner(deps: Deps, limit: number, keys: ReturnType<typeof batchKeys>, onlyIds?: string[], retry = false): Promise<SubmitResult> {
   const held = onlyIds?.length ? onlyIds : await deps.stores.research.leadIdsByGate({ gate: "hold" });
   // Trademark / hiring-campaign leads are not our service: never sent for paid research in bulk.
   const off = onlyIds?.length ? new Set<string>() : await offServiceIds(deps, held);
   const latest = await deps.stores.research.forLeads(held);
+  // Incomplete twice in a batch: not batched again, also when asked for by id (until a research of the lead completes).
+  const noBatch = await noBatchIds(deps);
+  const blocked = (id: string) => { const at = noBatch[id]; return !!at && !(latest[id] ?? []).some((r) => r.status === "done" && r.requestedAt > at); };
+  const incompleteTwice = held.filter(blocked).length;
+  const left = incompleteTwice ? { incompleteTwice } : {};
   const ids = held.filter((id) => {
+    if (blocked(id)) return false;
     if (onlyIds?.length) return true; // explicit retry list
     if (off.has(id)) return false;
     const r = latest[id]?.[0];
     return !r || r.status === "skipped" || (r.promptVersion ?? "") < RESEARCH_PROMPT_VERSION;
   }).slice(0, Math.max(1, Math.min(limit, 1000)));
-  if (!ids.length) return { submitted: 0, reason: "no held leads need research" };
+  if (!ids.length) return { submitted: 0, reason: onlyIds?.length && incompleteTwice ? "batch answers for these leads were incomplete twice; research them from the lead page" : "no held leads need research", ...left };
   const r = deps.config.enrichment.research;
   const model = batchModel(deps);
   const tools = [
@@ -128,7 +144,7 @@ Respond ONLY by calling the \`${TOOL}\` tool once. Do not reply with plain text.
   };
   await Promise.all(Array.from({ length: Math.min(BUILD_CONCURRENCY, ids.length) }, worker));
   const requests = built.filter((x): x is NonNullable<typeof x> => x !== null);
-  if (!requests.length) return { submitted: 0, reason: "leads not found in Zoho" };
+  if (!requests.length) return { submitted: 0, reason: "leads not found in Zoho", ...left };
   let b: { id: string }, keyLabel: string;
   try {
     // A credit error on one key switches to the next and resubmits the same batch.
@@ -137,13 +153,13 @@ Respond ONLY by calling the \`${TOOL}\` tool once. Do not reply with plain text.
     else ({ b, keyLabel } = await runWithKeys({ keys, state: keyState(deps, keys), task: "lead_research_batch", onSwitch: switchAlert(deps) },
       async (k) => ({ b: await clientFor(deps, k).create({ requests }), keyLabel: k.label })));
   } catch (err) {
-    if (err instanceof AllKeysExhaustedError) return { submitted: 0, reason: err.message };
+    if (err instanceof AllKeysExhaustedError) return { submitted: 0, reason: err.message, ...left };
     throw err;
   }
   const state: BatchState = { batchId: b.id, model, ids: requests.map((x) => x.custom_id), submittedAt: deps.clock.now().toISOString(), key: keyLabel, ...(retry ? { retry: true } : {}) };
   await deps.stores.kv.set(KEY, JSON.stringify(state));
   deps.log.info({ batchId: b.id, leads: requests.length, model, ...(retry ? { retry: true } : {}) }, "research batch submitted");
-  return { submitted: requests.length, batchId: b.id };
+  return { submitted: requests.length, batchId: b.id, ...left };
 }
 
 export interface CollectResult { status: string; imported?: number; pass?: number; failed?: number; /** Incomplete answers sent again in a follow-up batch. */ resent?: number }
@@ -187,6 +203,12 @@ async function collectBatchInner(deps: Deps): Promise<CollectResult> {
   }
   await deps.stores.kv.set(KEY, "");
   deps.log.info({ batchId: state.batchId, ...out }, "research batch imported");
+  // Incomplete again in the re-send: these leads are kept out of every later batch.
+  if (again.length && state.retry) {
+    const at = deps.clock.now().toISOString();
+    await deps.stores.kv.set(NO_BATCH_KEY, JSON.stringify({ ...(await noBatchIds(deps)), ...Object.fromEntries(again.map((id) => [id, at])) }));
+    deps.log.warn({ batchId: state.batchId, leads: again }, "research batch: answers incomplete twice; these leads are not batched again");
+  }
   // One more try for the incomplete answers (paid AI, once: a re-send's own failures stay failed).
   if (again.length && !state.retry) {
     // A lead researched another way while the batch was running (live research, a manual import) needs no second answer.

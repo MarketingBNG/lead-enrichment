@@ -208,6 +208,23 @@ describe("batch sends incomplete answers again, once", () => {
     expect((await collectBatch(t.deps)).status).toBe("none");
     expect((await t.deps.stores.research.forLead("S2"))[0]!.status).toBe("done");
     expect((await t.deps.stores.research.forLead("S3"))[0]!.status).toBe("failed");
+
+    // Incomplete twice: S3 is kept out of every later batch, also when asked for by id.
+    expect(await submitHeldBatch(t.deps, 10, ["S3"])).toMatchObject({ submitted: 0, incompleteTwice: 1 });
+    expect(await submitHeldBatch(t.deps, 10)).toMatchObject({ submitted: 0 });
+    expect(sent).toHaveLength(2);
+    t.clock.advance(60_000);
+    expect(await submitHeldBatch(t.deps, 10, ["S1", "S3"])).toMatchObject({ submitted: 1, incompleteTwice: 1 });
+    expect(sent[2]).toEqual(["S1"]);
+    answers.current = (id) => ok(id, answer);
+    await collectBatch(t.deps);
+    // Once a research of S3 completes (live research), the block is lifted.
+    t.clock.advance(60_000);
+    await t.deps.stores.research.create({ zohoLeadId: "S3", requestKey: "live-S3", reason: "on_demand", day: "2026-03-02", status: "done" });
+    t.clock.advance(60_000);
+    const later = await submitHeldBatch(t.deps, 10, ["S3"]);
+    expect(later).toMatchObject({ submitted: 1 });
+    expect(later.incompleteTwice).toBeUndefined();
   });
 
   it("does not re-send an answer that ran out of room, or a lead researched another way meanwhile", async () => {
