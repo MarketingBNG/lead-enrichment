@@ -559,7 +559,7 @@ export function FactCheckCard({ data }: { data: ResearchData }) {
                 <li key={c.id} className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium">{claimLabel(c, split)}</span>
-                    <Badge tone={c.verdict === "confirmed" ? "ok" : c.verdict === "contradicted" ? "danger" : "warn"}>
+                    <Badge tone={c.verdict === "confirmed" ? "ok" : c.verdict === "contradicted" && !(split && c.id === "company") ? "danger" : "warn"}>
                       {c.verdict === "confirmed" ? "Confirmed" : c.verdict === "contradicted" ? wrongLabel(c, !!fc.failed, split) : "Could not be checked"}
                     </Badge>
                   </div>
