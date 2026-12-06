@@ -4,7 +4,7 @@ import type { ResearchLlmData } from "../../schemas/research.js";
 import type { BriefLlmOutput } from "../../schemas/brief.js";
 import type { DiscoveryExtractionLlmOutput, OutreachDraftLlmOutput } from "../../schemas/llm.js";
 
-export interface LlmCallArgs { task: string; system: string; prompt: string; maxTokens?: number; webSearch?: WebSearchOptions }
+export interface LlmCallArgs { task: string; system: string; prompt: string; maxTokens?: number; webSearch?: WebSearchOptions; images?: string[] }
 export type LlmResponder = (args: LlmCallArgs) => unknown | Promise<unknown>;
 export interface LlmCall extends LlmCallArgs { output?: unknown; error?: string }
 
@@ -127,8 +127,8 @@ export class FakeLlm implements LlmPort {
   }
   callsFor(task: string): LlmCall[] { return this.calls.filter((c) => c.task === task); }
 
-  async structured<T>(args: { task: string; system: string; prompt: string; schema: import("zod").ZodType<T>; maxTokens?: number; webSearch?: WebSearchOptions; onUsage?: (u: LlmUsage) => void }): Promise<T> {
-    const call: LlmCall = { task: args.task, system: args.system, prompt: args.prompt, maxTokens: args.maxTokens, ...(args.webSearch ? { webSearch: args.webSearch } : {}) };
+  async structured<T>(args: { task: string; system: string; prompt: string; schema: import("zod").ZodType<T>; maxTokens?: number; webSearch?: WebSearchOptions; onUsage?: (u: LlmUsage) => void; images?: string[] }): Promise<T> {
+    const call: LlmCall = { task: args.task, system: args.system, prompt: args.prompt, maxTokens: args.maxTokens, ...(args.webSearch ? { webSearch: args.webSearch } : {}), ...(args.images?.length ? { images: args.images } : {}) };
     this.calls.push(call);
     const err = this.failures.get(args.task)?.shift();
     if (err) { call.error = err.message; throw err; }

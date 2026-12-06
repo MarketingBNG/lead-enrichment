@@ -144,6 +144,8 @@ export interface ResearchPromptContext {
   maxSearches: number;
   /** Text of the company's own website, opened directly (search often misses small sites). */
   website?: Array<{ url: string; title: string; text: string }>;
+  /** The lead's website answered but its text could not be read (pictures only, or drawn by JavaScript). */
+  websiteNote?: string;
   /** What the lead asked for on the Zoho form (parsed; see core/lead-form.ts). */
   form?: { services: string[]; reason?: string; timeline?: string };
 }
@@ -156,7 +158,9 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "Prefer the company website, public LinkedIn company/person pages, company registries, Crunchbase and news. Never try to open login-gated pages. Stop searching as soon as you have enough.",
     "company_website (when given) is text we downloaded from the lead's own website. Use it to identify the company, its offices, " +
       "its people and the POC's role; you may cite its URLs as sources. A real business site there means the company exists, so company.found is true " +
-      "unless the site is a parked/for-sale page or clearly a different business.",
+      "unless the site is a parked/for-sale page or clearly a different business. " +
+      "company_website_note (when given) says the lead's site is live but we could not read it: never conclude the company does not exist " +
+      "because of the website; search for the company by its domain and name, and for the POC.",
     "company.found: false when you cannot identify the company confidently; then keep the other company fields unknown/null.",
     "company.industry: exactly one of the provided industry options (use \"Other\" when none fits), or null.",
     "company.publiclyListed: true only if its shares trade on a stock exchange (it or its parent). Large or listed companies usually have in-house finance teams.",
@@ -232,6 +236,7 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     block("poc", ctx.poc),
     block("industry_options", ctx.industryOptions),
     ctx.website?.length ? block("company_website", ctx.website) : "",
+    ctx.websiteNote ? block("company_website_note", ctx.websiteNote) : "",
     ctx.form && (ctx.form.services.length || ctx.form.reason || ctx.form.timeline) ? block("lead_form", ctx.form) : "",
     "Research the company, the point of contact, the company's other decision makers and buying triggers, then submit the result.",
   ].join("\n\n");

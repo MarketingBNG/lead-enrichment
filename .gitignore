@@ -18,3 +18,6 @@ cost-*.log
 service/src/generated/
 problems-and-fixes.md
 .claude/settings.local.json
+
+# Lead data exported for pilots and checks (names, emails): never commit
+docs/pilot-*

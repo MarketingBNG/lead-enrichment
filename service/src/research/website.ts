@@ -181,6 +181,45 @@ export async function readCompanySite(f: typeof fetch | undefined, domain: strin
 /** Phone numbers (last 10 digits) and email addresses shown anywhere on the site's pages (full pages, tel:/mailto: links too). */
 export interface SiteContacts { phones: string[]; emails: string[] }
 
+/**
+ * Whether the lead's site answered, and whether we could read it. A live site with almost no text is not "no business":
+ * it is built from pictures (a scanned brochure) or drawn by JavaScript, which a plain page download cannot read.
+ */
+export interface SiteStatus {
+  live: boolean;
+  readable: boolean;
+  /** Why a live site could not be read: its content is images, or it needs JavaScript. */
+  why?: "images" | "script";
+  /** The main content images (absolute URLs, logos and icons left out), for reading by the AI. */
+  images: string[];
+  url?: string;
+}
+/** Less readable text than this across the pages read: the site counts as unreadable. */
+export const READABLE_CHARS = 200;
+const MAX_IMAGES = 4;
+const NOT_CONTENT_IMAGE = /(logo|icon|favicon|sprite|loader|spinner|avatar|flag|arrow|whatsapp|facebook|instagram|twitter|linkedin|youtube|pixel|blank|placeholder)/i;
+
+/** Content images on a page (jpg, png, webp), in page order, without logos, icons and social buttons. */
+export function contentImages(html: string, base: URL, max = MAX_IMAGES): string[] {
+  const out: string[] = [];
+  for (const tag of html.matchAll(/<img\b[^>]*>/gi)) {
+    // Lazy-loaded images keep the real file in data-src (or data-lazy-src) and a placeholder in src.
+    const attr = (name: string) => new RegExp(`\\s${name}\\s*=\\s*["']([^"']+)["']`, "i").exec(tag[0])?.[1]?.trim();
+    const raw = [attr("data-src"), attr("data-lazy-src"), attr("src")].find((v) => v && !/^data:/i.test(v));
+    if (!raw) continue;
+    let u: URL;
+    try { u = new URL(raw, base); } catch { continue; }
+    if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+    let path = u.pathname;
+    try { path = decodeURIComponent(path); } catch { /* a bad %-escape: test the raw path */ }
+    if (!/\.(jpe?g|png|webp)$/i.test(u.pathname) || NOT_CONTENT_IMAGE.test(path)) continue;
+    const s = u.toString();
+    if (!out.includes(s)) out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 export function contactsIn(html: string): SiteContacts {
   const phones = new Set<string>(), emails = new Set<string>();
   // Numbers written with spaces, dashes, dots or brackets ("+91-78764 52608", "(415) 555-0100"), and tel: links.
@@ -194,28 +233,38 @@ export function contactsIn(html: string): SiteContacts {
 
 /** The pages for research, plus the phones and emails on them (read from the full pages, not the shortened text). */
 export async function readCompanySiteWithContacts(f: typeof fetch | undefined, domain: string | undefined, timeoutMs = 12_000,
-  lookup: HostLookup = defaultLookup): Promise<{ pages: SitePages[]; contacts: SiteContacts }> {
-  const none = { pages: [], contacts: { phones: [], emails: [] } };
+  lookup: HostLookup = defaultLookup): Promise<{ pages: SitePages[]; contacts: SiteContacts; site: SiteStatus }> {
+  const down: SiteStatus = { live: false, readable: false, images: [] };
+  const none = { pages: [], contacts: { phones: [], emails: [] }, site: down };
   if (!f || !siteWorthOpening(domain)) return none;
   const home = (await getPage(f, `https://${domain}`, timeoutMs, lookup)) ?? (await getPage(f, `http://${domain}`, timeoutMs, lookup));
   if (!home) return none;
   const first = htmlToText(home.html);
-  if (first.text.length < 40) return none;
+  const homeImages = contentImages(home.html, new URL(home.url));
+  // Almost no text on the home page: nothing to read as text, but the site is live (pictures, or drawn by JavaScript).
+  if (first.text.length < 40) {
+    return { pages: [], contacts: { phones: [], emails: [] }, site: { live: true, readable: false, why: homeImages.length ? "images" : "script", images: homeImages, url: home.url } };
+  }
   const pages: SitePages[] = [{ url: home.url, title: first.title, text: first.text.slice(0, PAGE_CHARS) }];
   const phones = new Set<string>(), emails = new Set<string>();
   const collect = (html: string) => { const c = contactsIn(html); c.phones.forEach((p) => phones.add(p)); c.emails.forEach((e) => emails.add(e)); };
   collect(home.html);
   const subs = await Promise.all(subpageLinks(home.html, new URL(home.url)).map((u) => getPage(f, u, timeoutMs, lookup)));
+  const images = [...homeImages];
   for (const s of subs) {
     if (!s) continue;
     const t = htmlToText(s.html);
     collect(s.html);
     pages.push({ url: s.url, title: t.title, text: t.text.slice(0, PAGE_CHARS) });
+    for (const u of contentImages(s.html, new URL(s.url))) if (images.length < MAX_IMAGES && !images.includes(u)) images.push(u);
   }
   let left = TOTAL_CHARS;
+  const kept = pages.map((p) => { const text = p.text.slice(0, Math.max(0, left)); left -= text.length; return { ...p, text }; }).filter((p) => p.text);
+  const readable = kept.reduce((n, p) => n + p.text.length, 0) >= READABLE_CHARS;
   return {
-    pages: pages.map((p) => { const text = p.text.slice(0, Math.max(0, left)); left -= text.length; return { ...p, text }; }).filter((p) => p.text),
+    pages: kept,
     contacts: { phones: [...phones], emails: [...emails] },
+    site: readable ? { live: true, readable: true, images: [], url: home.url } : { live: true, readable: false, why: images.length ? "images" : "script", images, url: home.url },
   };
 }
 

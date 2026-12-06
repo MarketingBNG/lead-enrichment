@@ -10,7 +10,8 @@ import { parseLeadForm } from "../core/lead-form.js";
 import type { Handler } from "../deps.js";
 import { buildResearchPrompt, RESEARCH_PROMPT_VERSION } from "../adapters/llm/prompts.js";
 import { tierOfPriority, decideGate, failedResearchGate, emailNameHint, isFreeMail, isUnreadableName, triage, everPassed, waiveOffService } from "../core/gate.js";
-import { leadContactOnSite, readCompanySiteWithContacts } from "./website.js";
+import { contactsIn, leadContactOnSite, readCompanySiteWithContacts } from "./website.js";
+import { readSiteImages } from "./site-images.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { RAW_SEP } from "./orchestrator.js";
 import { checkSite, normalizeSiteUrl } from "./site-check.js";
@@ -137,7 +138,13 @@ export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: N
   const r = cfg.enrichment.research;
   const tier0 = triage(lead, cfg);
   const unreadable = isUnreadableName([lead.firstName, lead.lastName].filter(Boolean).join(" "));
-  const { pages: site, contacts: siteContacts } = await readCompanySiteWithContacts(deps.webFetch, tier0.companyDomain);
+  const { pages: siteText, contacts: siteContacts, site: siteStatus } = await readCompanySiteWithContacts(deps.webFetch, tier0.companyDomain);
+  // A live site with almost no text is pictures or JavaScript, not "no business": read its images, or say it could not be read.
+  const imageText = siteStatus.live && !siteStatus.readable && siteStatus.why === "images" ? await readSiteImages(deps, siteStatus.images, siteStatus.url ?? tier0.companyDomain!) : "";
+  const site = imageText ? [...siteText, { url: siteStatus.url ?? `https://${tier0.companyDomain}`, title: "Text read from the images on the site", text: imageText }] : siteText;
+  const websiteNote = siteStatus.live && !siteStatus.readable && !imageText
+    ? `${siteStatus.url ?? tier0.companyDomain} is live, but has almost no readable text (${siteStatus.why === "images" ? "it is mostly pictures" : "it is probably built with JavaScript"}).`
+    : undefined;
   const p = buildResearchPrompt({
     company: {
       ...(lead.company ? { name: lead.company } : {}),
@@ -155,10 +162,14 @@ export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: N
     industryOptions: r.industryOptions,
     maxSearches: r.maxWebSearches,
     ...(site.length ? { website: site } : {}),
+    ...(websiteNote ? { websiteNote } : {}),
     form: (({ services, reason, timeline }) => ({ services, ...(reason ? { reason } : {}), ...(timeline ? { timeline } : {}) }))(parseLeadForm(lead)),
   });
   // Free: is the lead's own phone or email on their own website? (Read from the pages above; only when the site loaded.)
-  const contactOnSite = site.length ? { ...leadContactOnSite(lead, siteContacts), at: deps.clock.now().toISOString() } : undefined;
+  // Details written in the site's images (a contact card) count like ones in its pages.
+  const fromImages = imageText ? contactsIn(imageText) : { phones: [], emails: [] };
+  const allContacts = { phones: [...new Set([...siteContacts.phones, ...fromImages.phones])], emails: [...new Set([...siteContacts.emails, ...fromImages.emails])] };
+  const contactOnSite = site.length ? { ...leadContactOnSite(lead, allContacts), at: deps.clock.now().toISOString() } : undefined;
   return { tier0, unreadable, p, contactOnSite };
 }
 

@@ -227,6 +227,8 @@ export interface LlmPort {
      * for it again in these parts, each with a strict tool (shape guaranteed, no new searches), before the paid retry.
      */
     fillIn?: string[][];
+    /** Public image URLs shown to the model with the prompt (e.g. a company site that is only pictures). */
+    images?: string[];
     /** Called once on success with the summed usage of every request made. */
     onUsage?: (u: LlmUsage) => void;
   }): Promise<T>;
