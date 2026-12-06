@@ -173,6 +173,8 @@ export interface ApolloPort {
   searchPeople?(q: { domain: string; seniorities: string[]; perPage?: number }): Promise<ApolloPersonHit[]>;
   /** People API Search by LinkedIn profile URL: FREE. The person and their current employer, or null. */
   searchPersonByLinkedin?(linkedinUrl: string): Promise<ApolloPersonHit | null>;
+  /** People API Search by the person's name and company name (keywords): FREE. For leads with no company domain (Gmail). */
+  searchPersonByName?(q: { name: string; company: string }): Promise<ApolloPersonHit[]>;
   /** People Enrichment by Apollo id / LinkedIn / name+domain: 1 credit when found. null = not found (no charge). */
   revealPerson?(q: { apolloId?: string; linkedinUrl?: string; firstName?: string; lastName?: string; domain?: string }): Promise<ApolloRevealed | null>;
 }

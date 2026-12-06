@@ -37,4 +37,24 @@ describe("free Apollo facts", () => {
     expect((await applyApolloFacts(deps({ person }), { ...lead, company: "Natsoft" }, undefined, data(null, false), [], "Chethan Narasimhamurthy")).apolloPoc).toBeUndefined();
     expect((await applyApolloFacts(deps({ person }), lead, undefined, data(null, false), [], "Akash Rachamalla")).apolloPoc).toBeUndefined();
   });
+  it("no company domain (Gmail): searches Apollo by name and company; only the same person at that company counts (Anjali Raikwar)", async () => {
+    const queries: unknown[] = [];
+    const withName = (people: unknown[]) => ({ ...(deps({}) as object), apollo: { searchPeople: async () => [], searchPersonByLinkedin: async () => null,
+      searchPersonByName: async (q: unknown) => { queries.push(q); return people as never; } } }) as never;
+    const hit = { apolloId: "a1", firstName: "Anjali", lastName: "Ra***r", title: "Co-Founder", orgName: "Finearray & co." };
+    const lead = { company: "Finearray & co.", email: "a@gmail.com" };
+    const out = await applyApolloFacts(withName([hit]), lead, undefined, data(null, false), [], "Anjali Raikwar");
+    expect(queries).toEqual([{ name: "Anjali Raikwar", company: "Finearray & co." }]);
+    expect(out.apolloPoc?.title).toBe("Co-Founder");
+    expect(out.apolloCompany).toEqual({ name: "Finearray & co.", people: 1 });
+    expect(out.apolloNameSearchedAt).toBeTruthy();
+    // Same name at another employer, or another person at that employer: not her.
+    expect((await applyApolloFacts(withName([{ ...hit, orgName: "HCLTech" }]), lead, undefined, data(null, false), [], "Anjali Raikwar")).apolloPoc).toBeUndefined();
+    expect((await applyApolloFacts(withName([{ ...hit, firstName: "Priya" }]), lead, undefined, data(null, false), [], "Anjali Raikwar")).apolloPoc).toBeUndefined();
+    // A one-word name or a generic company is never searched.
+    queries.length = 0;
+    await applyApolloFacts(withName([hit]), lead, undefined, data(null, false), [], "Anjali");
+    await applyApolloFacts(withName([hit]), { company: "Self employed" }, undefined, data(null, false), [], "Anjali Raikwar");
+    expect(queries).toEqual([]);
+  });
 });

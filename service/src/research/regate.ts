@@ -7,7 +7,7 @@ import type { Deps } from "../deps.js";
 import { decideGate, GATE_RULES_VERSION, triage, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
-import { applyApolloFacts } from "./contacts.js";
+import { applyApolloFacts, nameSearchable } from "./contacts.js";
 import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { FACTCHECK_PROMPT_VERSION, factCheck } from "./factcheck.js";
 import { checkSite } from "./site-check.js";
@@ -62,8 +62,10 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     out.checked++;
     const t0 = triage(lead, deps.config);
     // Research from before the free Apollo facts existed (own title by LinkedIn, company name, decision makers at the found website): add them once.
-    if (!rec.data.apolloFactsOk && !dry) {
-      const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+    // Held leads with no Apollo title, researched before the name search existed (6 Dec 2026): once more, so it runs.
+    const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+    const nameSearchDue = !wasPass && !rec.data.apolloPoc && !rec.data.apolloNameSearchedAt && nameSearchable(lead.company, pocName);
+    if ((!rec.data.apolloFactsOk || nameSearchDue) && !dry) {
       const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, rec.data, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
       // Apollo refused (rate limit): wait a little, leave this lead for the next run instead of saving "nothing found".
       if (fresh && !fresh.apolloFactsOk) { await new Promise((r) => setTimeout(r, deps.env.NODE_ENV === "test" ? 0 : 5_000)); }
@@ -71,6 +73,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
         // Keep what the earlier lookup had if this one came back empty (Apollo unavailable).
         if (!fresh.decisionMakers?.length && rec.data.decisionMakers?.length) fresh.decisionMakers = rec.data.decisionMakers;
         if (!fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
+        if (!fresh.apolloCompany && rec.data.apolloCompany) fresh.apolloCompany = rec.data.apolloCompany;
         rec.data = fresh;
         await deps.stores.research.setData(rec.id, fresh);
       }

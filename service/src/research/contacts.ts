@@ -7,7 +7,7 @@ import type { Deps } from "../deps.js";
 import type { ApolloPersonHit, ApolloRevealed } from "../ports/index.js";
 import type { DecisionMakerContact, ResearchData, ResearchLlmData } from "../schemas/research.js";
 import type { DecisionMakerConfig } from "../config/schema.js";
-import { classifyTitle, isFreeMail, isPlatformDomain, sameCompanyName } from "../core/gate.js";
+import { classifyTitle, isFreeMail, isJunkCompany, isPlatformDomain, sameCompanyName } from "../core/gate.js";
 import { normalizeDomain } from "../core/normalize.js";
 import { utcDay } from "../enrichment/orchestrator.js";
 
@@ -99,10 +99,34 @@ export async function applyApolloFacts(
       deps.log.warn({ err: String(err) }, "apollo linkedin lookup failed; continuing without it");
     }
   }
+  // No company domain to search (Gmail lead) or the person is not listed under it: search by their name and company name.
+  // Only the same person (first name, last initial) at an employer with the lead's company name counts (Anjali Raikwar,
+  // Co-Founder of Finearray & co., 6 Dec 2026: held as "company not found").
+  if (!pocHit && deps.apollo.searchPersonByName && nameSearchable(lead.company, pocName)) {
+    try {
+      const hits = await deps.apollo.searchPersonByName({ name: pocName, company: lead.company!.trim() });
+      const h = hits.find((x) => sameCompanyName(x.orgName, lead.company) && personKey([x.firstName, x.lastName].filter(Boolean).join(" ")) === personKey(pocName));
+      if (h) {
+        pocHit = h;
+        if (!out.apolloCompany && h.orgName) out = { ...out, apolloCompany: { name: h.orgName, people: 1 } };
+      }
+      out = { ...out, apolloNameSearchedAt: deps.clock.now().toISOString() };
+    } catch (err) {
+      failed = true;
+      deps.log.warn({ err: String(err) }, "apollo name search failed; continuing without it");
+    }
+  }
   out = { ...out, apolloFactsOk: !failed };
-  if (pocHit) out = { ...out, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
+  if (pocHit) out ={ ...out, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
     ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   return out;
+}
+
+/** A name search can only find the right person with a full name (2+ words) and a real company name (not "Self employed"). */
+export function nameSearchable(company: string | null | undefined, pocName: string): boolean {
+  const c = company?.trim() ?? "";
+  return pocName.trim().split(/\s+/).filter((w) => w.length >= 2).length >= 2 && c.length >= 3
+    && !isJunkCompany({ company: c, firstName: pocName.split(/\s+/)[0], lastName: pocName.split(/\s+/).slice(1).join(" ") });
 }
 
 export async function apolloDecisionMakers(deps: Deps, domain: string | undefined, onError?: () => void): Promise<ApolloPersonHit[]> {

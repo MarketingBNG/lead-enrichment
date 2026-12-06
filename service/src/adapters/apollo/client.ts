@@ -101,6 +101,22 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
       return { apolloId: id, firstName: first, ...(last ? { lastName: last } : {}), ...(title ? { title } : {}), linkedinUrl: url,
         ...(org.name ? { orgName: org.name } : {}), ...(org.domain ? { orgDomain: org.domain } : {}) };
     },
+    async searchPersonByName(q): Promise<ApolloPersonHit[]> {
+      // FREE: People API Search by keywords (no credits, never reveals email/phone). The caller checks name and employer.
+      const keywords = `${q.name} ${q.company}`.replace(/\s+/g, " ").trim().slice(0, 200);
+      if (!keywords) return [];
+      const res = await post("/api/v1/mixed_people/api_search", { q_keywords: keywords, page: 1, per_page: 5 });
+      if (!res.ok) throw new Error(`apollo search ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      const out: ApolloPersonHit[] = [];
+      for (const raw of ((((await res.json()) as Raw).people as Raw[] | undefined) ?? [])) {
+        const id = s_(raw.id), first = s_(raw.first_name);
+        if (!id || !first) continue;
+        const org = orgOf(raw), title = s_(raw.title), last = s_(raw.last_name) ?? s_(raw.last_name_obfuscated), li = s_(raw.linkedin_url);
+        out.push({ apolloId: id, firstName: first, ...(last ? { lastName: last } : {}), ...(title ? { title } : {}), ...(li ? { linkedinUrl: li } : {}),
+          ...(org.name ? { orgName: org.name } : {}), ...(org.domain ? { orgDomain: org.domain } : {}) });
+      }
+      return out;
+    },
     async revealPerson(q): Promise<ApolloRevealed | null> {
       // CONSUMES 1 credit when a person is found (People Enrichment). Phone reveal stays off (needs a webhook; ~8 credits).
       const params: Raw = q.apolloId ? { id: q.apolloId }
