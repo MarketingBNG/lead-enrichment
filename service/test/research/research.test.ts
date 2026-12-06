@@ -318,6 +318,27 @@ describe("evaluateLead: research", () => {
     expect((await g("L2")).reasons).toContain("fact_check_failed"); // no paid check in this run: the old failed one still stands
   });
 
+  it("re-check: a lead held only \"for a person\" is re-decided when the fact check is asked for, and released only after it passes", async () => {
+    const { t, add } = setup();
+    add("L1"); add("L2");
+    for (const id of ["L1", "L2"]) {
+      await evaluateLead(t.deps, id, { reason: "new" }); await t.drain();
+      const rec = (await t.deps.stores.research.forLead(id))[0]!;
+      const { factCheck: _, ...data } = rec.data!;
+      await t.deps.stores.research.setData(rec.id, data);
+      await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "hold", reasons: ["needs_review"] }); // low confidence, or a check that errored
+    }
+    // Without the fact check: left for a person, as before.
+    expect((await regateHeld(t.deps, { force: true, noEnrich: true })).nowPass).toEqual([]);
+    t.llm.setResponder("lead_factcheck", ({ prompt }: { prompt: string }) => ({
+      results: [{ id: "identity", verdict: prompt.toLowerCase().includes("acme-l2") ? "contradicted" : "confirmed", note: "n", sourceUrl: null }],
+    }));
+    const r = await regateHeld(t.deps, { force: true, noEnrich: true, factCheck: true });
+    expect(r.nowPass).toEqual(["L1"]);
+    expect(r.factCheckHeld).toEqual(["L2"]);
+    expect((await t.deps.stores.research.forLead("L2"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["fact_check_failed"]) });
+  });
+
   it("ready leads: a website live at research and for sale 30+ days later is researched again (that research decides); recent checks and unclear answers are left", async () => {
     const { t, add } = setup();
     add("L1"); add("L2"); add("L3");
