@@ -95,14 +95,14 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
         factChecked++;
         staleFcFailed = fc.result.failed;
         if (fc.result.failed) factCheckHeld.push(rec.zohoLeadId);
-        // Passed: the old hold reason goes, so the rules below decide on today's facts.
-        if (!fc.result.failed) rec.gate = { ...rec.gate, reasons: rec.gate.reasons.filter((x) => x !== "fact_check_failed") };
       } catch (err) {
         deps.log.warn({ researchId: rec.id, err: String(err) }, "re-check: fact check could not run again; lead left as it is");
         factCheckHeld.push(rec.zohoLeadId);
         continue;
       }
     }
+    // The stored check decides whether the fact check holds this lead; the reason alone only counts for research saved without the check's result.
+    const fcHeld = !!rec.data.factCheck?.failed || (!rec.data.factCheck && rec.gate.reasons.includes("fact_check_failed"));
     let gate = decideGate({ lead, tier0: wasPass ? waiveOffService(t0) : t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
     // Passed before the fact check could hold it (re-check released fact-check holds until 2 Dec 2026), and the new check disproves the company.
     if (wasPass && staleFcFailed) {
@@ -122,7 +122,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     }
     // Still held but for different reasons under today's rules: save them, so the lead shows why it is held now (not a reason since fixed).
     if (!wasPass && gate.outcome === "hold") {
-      const now = [...new Set([...gate.reasons, ...rec.gate.reasons.filter((x) => x === "fact_check_failed"), ...(staleFcFailed ? ["fact_check_failed"] : [])])];
+      const now = [...new Set([...gate.reasons, ...(fcHeld ? ["fact_check_failed"] : [])])];
       if ([...now].sort().join() !== [...rec.gate.reasons].sort().join()) { await save(rec.id, { ...gate, reasons: now }); out.retiered++; }
       continue;
     }
@@ -131,7 +131,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     // A "needs a person" hold that a gate rule added (website/company name, generic name, unknown role) is re-decided like any other;
     // only the one left by a fact check that could not run stays for a person.
     const ruleReview = rec.gate.reasons.some((x) => ["domain_mismatch", "generic_company", "dm_unknown", "company_status_unclear", "company_found_by_name"].includes(x));
-    if (!wasPass && (rec.data.factCheck?.failed || rec.gate.reasons.includes("fact_check_failed") || (rec.gate.reasons.includes("needs_review") && !ruleReview))) continue;
+    if (!wasPass && (fcHeld || (rec.gate.reasons.includes("needs_review") && !ruleReview))) continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {
       if (gate.preScore !== rec.gate.preScore || gate.priority !== rec.gate.priority || gate.tierReason !== rec.gate.tierReason) { await save(rec.id, gate); out.retiered++; }
@@ -165,7 +165,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, enrichment: res.status }, "held lead passes under current gate rules");
   }
   // Passed from the form alone (no research row with data): refresh their tier under the current rules too.
-  for (const id of await deps.stores.research.leadIdsByGate({ gate: "pass" })) {
+  for (const id of only ? [] : await deps.stores.research.leadIdsByGate({ gate: "pass" })) {
     const rec = (await deps.stores.research.forLead(id, 1))[0];
     if (!rec?.gate || rec.status !== "skipped" || rec.gate.review) continue;
     const lead = await deps.crm.getLead(id).catch(() => null);

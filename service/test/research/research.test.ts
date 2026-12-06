@@ -288,6 +288,36 @@ describe("evaluateLead: research", () => {
     expect((await g("L4")).gate).toMatchObject({ outcome: "hold", reasons: ["fact_check_failed"] });
   });
 
+  it("re-check: a lead held for another reason loses \"Company disproved\" once its stored check passes; an old failed check keeps it; ids skip everything else", async () => {
+    const { t, add } = setup();
+    add("L1", { title: "Engineer" }); add("L2", { title: "Engineer" }); add("L3");
+    t.llm.setResponder("lead_research", () => ({
+      company: { found: true, summary: "s", industry: "Software", employeeRange: "51-200", hqCountry: "US", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false },
+      poc: { decisionMaker: "unlikely", confirmedTitle: "Software Engineer", reasoning: "IC role", linkedinFound: true },
+      contacts: [], triggers: [], financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "" }, outreach: { openingLine: "", talkingPoints: [] },
+      verification: { registry: { found: "unknown", legalName: null, jurisdiction: null, status: null, url: null }, companySources: [], usPresenceSources: [], indiaPresenceSources: [], pocRoleSources: [] },
+      sources: [], confidence: "high",
+    }));
+    for (const id of ["L1", "L2"]) { await evaluateLead(t.deps, id, { reason: "new" }); await t.drain(); }
+    const fc = { checkedAt: "2026-12-06T00:00:00.000Z", claims: [], confirmed: 1, contradicted: 0, unverified: 0, corrections: [] };
+    for (const [id, check] of [["L1", { ...fc, promptVersion: "2026-12-06.identity", failed: false }], ["L2", { ...fc, promptVersion: "2026-11-11.1", failed: true }]] as const) {
+      const rec = (await t.deps.stores.research.forLead(id))[0]!;
+      expect(rec.gate?.outcome).toBe("hold");
+      await t.deps.stores.research.setData(rec.id, { ...rec.data!, factCheck: check });
+      await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, reasons: [...rec.gate!.reasons, "fact_check_failed"] });
+    }
+    // L3 passed from the form alone (no research data): a full re-check re-tiers it, an ids run does not touch it.
+    const formGate = { ...(await t.deps.stores.research.forLead("L1"))[0]!.gate!, outcome: "pass" as const, reasons: [] };
+    await t.deps.stores.research.create({ zohoLeadId: "L3", requestKey: "k-L3", reason: "backfill", day: DAY, status: "skipped", gate: formGate });
+    const r = await regateHeld(t.deps, { force: true, noEnrich: true, ids: ["L1", "L2"] });
+    expect(r.checked).toBe(2);
+    expect((await regateHeld(t.deps, { force: true, noEnrich: true, dryRun: true })).checked).toBe(3);
+    const g = async (id: string) => (await t.deps.stores.research.forLead(id))[0]!.gate!;
+    expect((await g("L1")).outcome).toBe("hold");
+    expect((await g("L1")).reasons).not.toContain("fact_check_failed");
+    expect((await g("L2")).reasons).toContain("fact_check_failed"); // no paid check in this run: the old failed one still stands
+  });
+
   it("ready leads: a website live at research and for sale 30+ days later is researched again (that research decides); recent checks and unclear answers are left", async () => {
     const { t, add } = setup();
     add("L1"); add("L2"); add("L3");
