@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFactCheck, claimsOf, factCheck } from "../../src/research/factcheck.js";
+import { applyFactCheck, buildFactCheckPrompt, claimsOf, factCheck } from "../../src/research/factcheck.js";
 import type { ResearchData } from "../../src/schemas/research.js";
 
 const data: ResearchData = {
@@ -17,7 +17,7 @@ const verdicts = (bad: string[]) => ({
 
 describe("fact check", () => {
   it("builds one claim per checkable fact", () => {
-    expect(claimsOf(data, "John Doe").map((c) => c.id)).toEqual(["company", "registry", "poc", "finance", "t0", "t1"]);
+    expect(claimsOf(data, "John Doe").map((c) => c.id)).toEqual(["company", "identity", "registry", "poc", "finance", "t0", "t1"]);
   });
   it("removes wrong triggers and finance head, keeps the rest", () => {
     const r = applyFactCheck(data, verdicts(["t0", "finance"]));
@@ -40,6 +40,34 @@ describe("fact check", () => {
   it("an unverified trigger is no longer a strong type; confirmed ones stay", () => {
     const r = applyFactCheck(data, verdicts2(data, ["t0"]));
     expect(r.data.triggers?.map((t) => t.type)).toEqual(["other", "finance_hiring"]);
+  });
+  // From the 31 leads held by the fact check on 5 Dec 2026: 28 were held for one wrong detail while the company itself checked out.
+  it("a wrong detail in the company summary is noted, not a hold (MarvelSoft: staff count wrong, company real)", () => {
+    const r = applyFactCheck(data, verdicts(["company"]));
+    expect(r.failed).toBe(false);
+    expect(r.corrections.join(" ")).toMatch(/detail in the company summary is wrong/);
+    expect(r.data.company.summary).toBe(data.company.summary);
+  });
+  it("a closed company or a different business holds the lead (Centauruss: listed as shut down)", () => {
+    expect(applyFactCheck(data, verdicts(["identity"])).failed).toBe(true);
+    expect(applyFactCheck(data, verdicts(["company", "identity"])).corrections.join(" ")).not.toMatch(/company itself checks out/);
+  });
+  it("another company's registry record holds the lead (Sharma Surgical: the CIN is Sharma Orthopedic's)", () => {
+    const r = applyFactCheck(data, verdicts(["registry"]));
+    expect(r.failed).toBe(true);
+    expect(r.corrections.join(" ")).toMatch(/registry record is another company's/);
+  });
+  it("the identity claim points at the company claim and the website; the prompt keeps details out of identity", () => {
+    const identity = claimsOf(data, "John Doe").find((c) => c.id === "identity")!;
+    expect(identity.text).toMatch(/claim "company"/);
+    expect(identity.text).toMatch(/acme\.com is its own website/);
+    const noSite = claimsOf({ ...data, company: { ...data.company, website: null } }, "").find((c) => c.id === "identity")!;
+    expect(noSite.text).not.toMatch(/website/);
+    expect(claimsOf({ ...data, company: { ...data.company, found: false } }, "").some((c) => c.id === "identity")).toBe(false);
+    const { system } = buildFactCheckPrompt("Acme", "acme.com", claimsOf(data, "John Doe"), 3);
+    expect(system).toMatch(/identity: contradicted ONLY when/);
+    expect(system).toMatch(/A wrong detail never contradicts identity/);
+    expect(system).toMatch(/registry: contradicted ONLY when the record belongs to a different company/);
   });
   it("retries once on an ordinary error, not on a rate limit", async () => {
     const ok = { results: [{ id: "company", verdict: "confirmed", note: "", sourceUrl: null }] };

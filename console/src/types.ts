@@ -385,7 +385,7 @@ export interface ResearchData {
   factCheck?: FactCheck;
 }
 export interface FactCheckClaim {
-  /** "company" | "registry" | "poc" | "linkedin" | "finance" | "t0".."t4" (a buying trigger). */
+  /** "company" (the summary's details) | "identity" (real, operating, own website; since 6 Dec 2026) | "registry" | "poc" | "linkedin" | "finance" | "t0".."t4" (a buying trigger). */
   id: string; kind: "company" | "registry" | "pocRole" | "financeHead" | "trigger"; text: string;
   verdict: "confirmed" | "contradicted" | "unverified"; note: string; sourceUrl: string | null;
 }

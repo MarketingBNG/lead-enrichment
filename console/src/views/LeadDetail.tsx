@@ -510,13 +510,15 @@ function Verification({ data }: { data: ResearchData }) {
   );
 }
 
-const claimLabel = (c: FactCheckClaim): string =>
-  c.id === "linkedin" ? "Contact's LinkedIn" : c.kind === "company" ? "Company" : c.kind === "registry" ? "Company registration"
+/** Checks since 6 Dec 2026 judge the company twice: "identity" (real, still operating, its own website) and "company" (the summary's details). */
+const claimLabel = (c: FactCheckClaim, split: boolean): string =>
+  c.id === "linkedin" ? "Contact's LinkedIn" : c.id === "identity" ? "Company is real and the website is its own"
+    : c.kind === "company" ? (split ? "Company details" : "Company") : c.kind === "registry" ? "Company registration"
     : c.kind === "pocRole" ? "Contact's role" : c.kind === "financeHead" ? "Finance head" : "Buying trigger";
-/** What a "wrong" verdict did to the research (mirrors applyFactCheck in the service). */
-const wrongLabel = (c: FactCheckClaim, held: boolean): string =>
+/** What a "wrong" verdict did to the research (mirrors applyFactCheck in the service). A wrong detail is only noted; a disproved company holds the lead. */
+const wrongLabel = (c: FactCheckClaim, held: boolean, split: boolean): string =>
   c.kind === "trigger" ? "Wrong · removed" : c.id === "linkedin" ? "Wrong · link removed" : c.kind === "financeHead" ? "Wrong · set to unknown"
-    : c.kind === "pocRole" ? "Wrong · not counted" : held ? "Wrong · lead held" : "Wrong";
+    : c.kind === "pocRole" ? "Wrong · not counted" : split && c.id === "company" ? "Partly wrong · noted" : held ? "Wrong · lead held" : "Wrong";
 const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 /** A trigger claim starts with its type code ("funding (2026-09): ..."): show the plain label instead. */
 const claimText = (c: FactCheckClaim): string => {
@@ -534,6 +536,7 @@ export function FactCheckCard({ data }: { data: ResearchData }) {
   if (!fc || !fc.claims?.length) return null;
   const n = (v: FactCheckClaim["verdict"]) => fc.claims.filter((c) => c.verdict === v).length;
   const ok = n("confirmed"), wrong = n("contradicted"), open = n("unverified");
+  const split = fc.claims.some((c) => c.id === "identity");
   return (
     <Card>
       <CardHeader>
@@ -555,9 +558,9 @@ export function FactCheckCard({ data }: { data: ResearchData }) {
               return (
                 <li key={c.id} className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium">{claimLabel(c)}</span>
+                    <span className="font-medium">{claimLabel(c, split)}</span>
                     <Badge tone={c.verdict === "confirmed" ? "ok" : c.verdict === "contradicted" ? "danger" : "warn"}>
-                      {c.verdict === "confirmed" ? "Confirmed" : c.verdict === "contradicted" ? wrongLabel(c, !!fc.failed) : "Could not be checked"}
+                      {c.verdict === "confirmed" ? "Confirmed" : c.verdict === "contradicted" ? wrongLabel(c, !!fc.failed, split) : "Could not be checked"}
                     </Badge>
                   </div>
                   <p className="[overflow-wrap:anywhere]">{claimText(c)}</p>

@@ -1,7 +1,8 @@
 /**
  * Research maintenance for managers and ops. (Research on one lead is in leads.ts: POST /leads/:id/research.)
  *
- *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call (factCheck: true fact-checks leads before release: paid AI).
+ *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call (factCheck: true fact-checks leads before release
+ *                            and re-runs checks that failed on an older fact-check prompt: paid AI). ids: only these leads.
  *   POST /research/rerun     Paid AI. Researches a set of leads again: { set, limit?, dryRun?, batch?, ids? }.
  *   POST /research/import    Facts found outside the app: { kind: "research" | "prompts" | "free_facts" | "clay_facts", ... }.
  *   GET  /research/batch     The batch that is running, if any.
@@ -83,13 +84,14 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
    * Free: apply the current rules to held leads again. noEnrich: leads that now pass are not sent to paid enrichment.
    * dryRun: change nothing; return how many held leads would pass (and which old reasons held them) under today's rules.
    */
-  api.post<{ Body: { noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean } | undefined }>("/research/recheck", async (req) => {
+  api.post<{ Body: { noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean; ids?: string[] } | undefined }>("/research/recheck", async (req) => {
     managersOnly(req);
     const dryRun = req.body?.dryRun === true;
     const factCheck = req.body?.factCheck === true;
     // The fact check is paid AI. Skipping it quietly would release leads unchecked, so the request is refused instead.
     if (factCheck && !dryRun && await researchPaused(deps)) throw new HttpError(409, "research_paused", { message: "Research is paused. Resume it on the Overview page before running a paid fact check." });
-    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun, factCheck });
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 2000) : undefined;
+    const r = await regateHeld(deps, { force: true, noEnrich: req.body?.noEnrich === true, dryRun, factCheck, ...(ids?.length ? { ids } : {}) });
     return dryRun ? { dryRun: true, checked: r.checked, wouldPass: r.nowPass.length, wouldPassIds: r.nowPass.slice(0, 500), byOldReason: r.wouldPassByOldReason ?? {} }
       : { checked: r.checked, nowPass: r.nowPass.length, nowPassIds: r.nowPass.slice(0, 500),
         ...(factCheck ? { factChecked: r.factChecked ?? 0, factCheckHeld: r.factCheckHeld ?? [] } : {}) };
