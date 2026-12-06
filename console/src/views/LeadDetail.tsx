@@ -527,6 +527,31 @@ const claimText = (c: FactCheckClaim): string => {
   return m && TRIGGER_LABEL[m[1]!] ? TRIGGER_LABEL[m[1]!] + c.text.slice(m[1]!.length) : c.text;
 };
 
+/** A held lead: which checks ran before it was held, so a reviewer sees what was tried and what is left (6 Dec 2026). */
+function ChecksTried({ data, searches }: { data: ResearchData; searches?: number }) {
+  const site: Record<string, string> = { live: "loads", dead: "does not load", parked: "for sale", coming_soon: "coming soon", unknown: "did not answer" };
+  const reg = data.verification?.registry;
+  const apollo = !data.apolloFactsOk ? "not checked"
+    : data.apolloPoc?.title ? `their title: ${data.apolloPoc.title}` : data.apolloCompany?.name ? `knows the company, not their title` : "nothing found";
+  const items: Array<[string, string]> = [
+    ["Web searches", searches === undefined ? "not recorded" : String(searches)],
+    ["Website", data.siteCheck ? site[data.siteCheck.status] ?? data.siteCheck.status : "not checked"],
+    ["Registry", !reg || reg.found === "unknown" ? "not checked" : reg.found === "yes" ? `${reg.legalName ?? "found"}${reg.status ? ` (${reg.status})` : ""}` : "not found"],
+    ["Apollo", apollo],
+    ["Clay", data.clayCompany === undefined ? "not checked" : data.clayCompany ? "knows the company" : "nothing found"],
+    ["Their phone or email on the site", data.contactOnSite ? (data.contactOnSite.phone || data.contactOnSite.email ? "yes" : "no") : "not checked"],
+    ["Fact check", data.factCheck ? (data.factCheck.failed ? "company disproved" : "passed") : "not run"],
+  ];
+  return (
+    <div className="mt-2 rounded-lg border px-4 py-3 text-sm">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">What we checked before holding</p>
+      <ul className="mt-1.5 grid gap-x-6 gap-y-1 sm:grid-cols-2">
+        {items.map(([k, v]) => <li key={k} className="min-w-0 [overflow-wrap:anywhere]"><span className="text-muted-foreground">{k}: </span>{v}</li>)}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * "How we checked this": the second AI pass that re-checked the facts behind the tier (company, registration, the contact's role,
  * finance head, each buying trigger). Folded by default. Nothing is shown when no check ran on this research.
@@ -824,7 +849,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           {!isRep && <TabsTrigger value="history">History</TabsTrigger>}
         </TabsList>
         <TabsContent value="overview">
-          {gateOn && <div className="mb-4"><WhyCard research={summary} role={lead.titleRole} offService={!!lead.offService} /></div>}
+          {gateOn && <div className="mb-4"><WhyCard research={summary} role={lead.titleRole} offService={!!lead.offService} />
+            {summary?.gate === "hold" && research?.lastDone?.data && <ChecksTried data={research.lastDone.data} searches={research.lastDone.usage?.webSearches} />}</div>}
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>

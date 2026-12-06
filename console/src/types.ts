@@ -383,6 +383,13 @@ export interface ResearchData {
   check?: { verified: VerifiedFact[]; downgraded: VerifiedFact[]; registry: boolean; aiConfidence: Confidence };
   /** Second AI pass that re-checked the facts that drive spend and outreach (mirrors service/src/research/factcheck.ts). Absent when no check ran. */
   factCheck?: FactCheck;
+  /** Free checks the service ran (mirrors service/src/schemas/research.ts). Absent: not run; null: run, nothing found. */
+  siteCheck?: { status: string; checkedAt?: string };
+  apolloFactsOk?: boolean;
+  apolloCompany?: { name: string; people: number } | null;
+  apolloPoc?: { title: string | null } | null;
+  clayCompany?: { name: string } | null;
+  contactOnSite?: { phone: boolean; email: boolean; at: string };
 }
 export interface FactCheckClaim {
   /** "company" (the summary's details) | "identity" (real, operating, own website; since 6 Dec 2026) | "registry" | "poc" | "linkedin" | "finance" | "t0".."t4" (a buying trigger). */

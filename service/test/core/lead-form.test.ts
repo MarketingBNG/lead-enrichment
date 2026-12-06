@@ -485,3 +485,59 @@ describe("gate: tier reason lines (tier rules doc)", () => {
     expect(g.tierReason).toMatch(/Not A because: .*(role not backed|company not proven)/);
   });
 });
+
+// From the 6 Dec 2026 check of 52 held leads (7 held wrongly): each rule change here is one of those leads. A second source or the
+// form already showed the lead was real; one rule still held it. Holds for missing data (no company, not found, site down) were right.
+describe("held-lead check, 6 Dec 2026", () => {
+  const lowConf = { confidence: "low" as const, check: { verified: [], downgraded: [], registry: false, aiConfidence: "low" as const } };
+  it("a US state picked on the form is a US company ask (Harjeet Singh: 'investorsWyoming (Tax benefits)', answers joined with no space)", () => {
+    const description = "I run a profitable bootstrapped company in IndiaTo raise venture capital or attract investorsWyoming (Tax benefits)";
+    expect(parseLeadForm({ description }).services).toContain("incorporation");
+    expect(parseLeadForm({ description: "Delaware C corp" }).services).toContain("incorporation");
+    const l = lead({ company: undefined, lastName: "Harjeet Singh", email: "h@gmail.com", phone: "+919800000001", description });
+    const r = research({ ...lowConf, company: { ...research().company, found: false, website: null }, poc: { decisionMaker: "unknown", confirmedTitle: null, reasoning: "r", linkedinFound: false } }, null);
+    expect(gate(l, r).reasons).toEqual([]);
+  });
+  it("'Need to create' with a placeholder website is no company yet, not junk; with a US company ask they are the buyer (Balaji)", () => {
+    const l = lead({ company: "Need to create", lastName: "Balaji", domain: "nil.com", email: "b@gmail.com", phone: "9952000001", description: "Company registration in U.S.Access to the US market" });
+    const t = triage(l, cfg);
+    expect(t).toMatchObject({ individual: true, holdReasons: [] });
+    expect(t.companyDomain).toBeUndefined();
+    expect(gate(l, research({ company: { ...research().company, found: false, website: null } }, null)).reasons).toEqual([]);
+    // No form answer: still held, as missing a company (not as junk).
+    expect(triage(lead({ ...l, description: undefined }), cfg).holdReasons).toEqual(["insufficient_data"]);
+    // A city as the company stays junk; a placeholder website next to a named company is left as it was.
+    expect(triage(lead({ ...l, company: "Mumbai" }), cfg).holdReasons).toContain("junk_lead");
+    expect(triage(lead({ ...l, company: "TCS" }), cfg).companyDomain).toBe("nil.com");
+  });
+  it("US bank account only: an Indian phone or an Indian company form is the India link (EAG Softwares Private Limited)", () => {
+    const l = lead({ company: "EAG Softwares Private Limited", firstName: "Shiva", lastName: "C", email: "s@eagsoftwares.com", phone: "+919300000001", servicesRequired: "US Business Bank Account" });
+    expect(triage(l, cfg).holdReasons).not.toContain("bank_account_only");
+    expect(triage(lead({ ...l, phone: "+14155550100" }), cfg).holdReasons).not.toContain("bank_account_only"); // "Private Limited"
+    expect(triage(lead({ ...l, company: "EAG Softwares", phone: "+14155550100" }), cfg).holdReasons).toContain("bank_account_only");
+  });
+  it("low confidence does not send to a person when a second source proves the company and the contact is a decision maker (ASI Solutions)", () => {
+    const l = lead({ company: "ASI Solutions", firstName: "Tanveer", lastName: "Ahmad", email: "info@asisolutions.in", phone: "+919800000002", country: "India" });
+    const r = (site: string) => research({ ...lowConf, siteCheck: { status: site, url: "https://asisolutions.in/", checkedAt: "x" },
+      poc: { decisionMaker: "likely", confirmedTitle: "Managing Director", reasoning: "r", linkedinFound: false } } as never, "https://asisolutions.in");
+    expect(gate(l, r("live")).reasons).not.toContain("needs_review");
+    // Nothing backs the company: still a person's check.
+    expect(gate(l, r("unknown")).reasons).toContain("needs_review");
+  });
+  it("a Website typed without its ending still names the site research found (Cargo Matters: 'www.cargomatters' for cargomatters.in)", () => {
+    const l = lead({ company: "Cargo Matters", firstName: undefined, lastName: "Cargo Matters", domain: "www.cargomatters", phone: "+918800000001", country: "India" });
+    const r = research({ siteCheck: { status: "live", url: "https://www.cargomatters.in/", checkedAt: "x" } } as never, "https://www.cargomatters.in");
+    expect(gate(l, r).reasons).not.toContain("generic_company");
+    // Another site is not theirs.
+    expect(gate(l, research({ siteCheck: { status: "live", url: "https://cargo.com/", checkedAt: "x" } } as never, "https://cargo.com")).reasons).toContain("generic_company");
+  });
+  it("struck off but the business's website is live: a person checks instead of 'company closed' (Tantra T-Shirts)", () => {
+    const l = lead({ company: "Tantra T-Shirts", firstName: "Ranjiv", lastName: "R", email: "r@tantrauniverse.com", phone: "+919800000003", country: "India" });
+    const r = (site: string) => research({ siteCheck: { status: site, url: "https://tantratshirts.com/", checkedAt: "x" },
+      verification: { registry: { found: "yes", legalName: "TANTRA T-SHIRTS PRIVATE LIMITED", jurisdiction: "India", status: "Strike Off", url: null }, companySources: [], usPresenceSources: [], indiaPresenceSources: [], pocRoleSources: [] } } as never, "https://tantratshirts.com");
+    const live = gate(l, r("live"));
+    expect(live.reasons).toEqual(expect.arrayContaining(["company_status_unclear", "needs_review"]));
+    expect(live.reasons).not.toContain("company_inactive");
+    expect(gate(l, r("dead")).reasons).toContain("company_inactive");
+  });
+});

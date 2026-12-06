@@ -26,7 +26,9 @@ type FormFields = Pick<Lead, "servicesRequired" | "description" | "leadSource" |
 
 const SERVICE_RULES: Array<[ServiceTag, RegExp]> = [
   ["all", /\ball (of )?the above\b/i],
-  ["incorporation", /registration|incorporat|c-?corp|\bllc\b|start (a |an )?us business|complete setup|company formation|form(ing)? (a |an )?(us )?company/i],
+  // A state picked for the company ("Wyoming (Tax benefits)", "Delaware") is a US company ask too (Harjeet Singh, 6 Dec 2026).
+  // No word boundary: Zoho joins the form answers with no space ("...attract investorsWyoming (Tax benefits)").
+  ["incorporation", /registration|incorporat|c-?corp|\bllc\b|start (a |an )?us business|complete setup|company formation|form(ing)? (a |an )?(us )?company|wyoming|delaware/i],
   ["tax_accounting", /\btax|accounting|bookkeep/i],
   ["virtual_office", /virtual office/i],
   ["compliance", /complian/i],

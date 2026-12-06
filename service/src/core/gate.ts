@@ -114,8 +114,10 @@ export function domainMismatch(company: string | undefined, domain: string): boo
 }
 
 const squash = (s: string | undefined | null) => (s ?? "").toLowerCase().replace(/[^a-z]/g, "");
-const JUNK_LEAD_COMPANY = /^(need to create|will disclose later|to be (decided|updated)|tbd|not disclosed|moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
-const FAKE_EMAIL_DOMAIN = /^(noways?|example|test|abc|xyz|none|na|asdf|fake)\.[a-z.]+$/i;
+/** The company field says there is no company yet, or it is not given: no company (a form asking for a US company makes them an individual-track buyer). */
+const NO_COMPANY_YET = /^(need to create|to be (created|formed|decided|updated)|will (create|disclose later)|not (yet|disclosed)|yet to (be )?(create|form|register)\w*|tbd|new company)$/i;
+const JUNK_LEAD_COMPANY = /^(moradabad|gondal|bangalore|bengaluru|mumbai|delhi|new delhi|pune|hyderabad|chennai|kolkata|noida|gurgaon|gurugram|ahmedabad|jaipur|lucknow|indore|surat)$/i;
+const FAKE_EMAIL_DOMAIN = /^(noways?|example|test|abc|xyz|none|na|nil|null|asdf|fake)\.[a-z.]+$/i;
 /** Test records, a city or placeholder as the company, a fake email, or a business name where the person's name should be. */
 export function isJunkLead(lead: Pick<Lead, "company" | "firstName" | "lastName" | "email">): boolean {
   const name = `${lead.firstName ?? ""} ${lead.lastName ?? ""}`.trim();
@@ -147,7 +149,10 @@ function bankAccountOnly(lead: Lead | ListedLead, form: LeadForm, companyDomain?
   if (form.services.length !== 1 || form.services[0] !== "bank_account") return false;
   if (normalizeCountry(lead.country) === "IN") return false;
   const doms = [companyDomain, lead.email?.split("@")[1], normalizeDomain(lead.domain)].filter(Boolean) as string[];
-  return !doms.some((d) => /\.in$/i.test(d.trim()));
+  if (doms.some((d) => /\.in$/i.test(d.trim()))) return false;
+  // Other India links Zoho already has: an Indian phone number, or an Indian company form in the name (EAG Softwares Private Limited, 6 Dec 2026).
+  if ([lead.phone, (lead as { mobile?: string }).mobile].some((p) => /^(\+|00)?91\d{10}$/.test((p ?? "").replace(/[\s()-]/g, "")))) return false;
+  return !/\b(pvt|private limited)\b/i.test(lead.company ?? "");
 }
 /** Only a visa / immigration ask, or only wealth management, and no company service tagged: not something we sell. */
 const VISA_ASK = /\b(visa|immigration|green ?card|h-?1b|eb-?5|l-?1|citizenship|work permit|pr application)\b/i;
@@ -192,11 +197,13 @@ export function triage(lead: Lead | ListedLead, cfg: AppConfig): Tier0Result {
   const form = parseLeadForm(lead);
   if (lead.title && JOB_SEEKER.test(lead.title)) holdReasons.push("job_seeker");
   else if (dm === "not_decision_maker" && g.requireDecisionMaker && !referralPartner) holdReasons.push("not_decision_maker");
-  const companyDomain = companyDomainOf(lead, g.freeMailDomains);
+  let companyDomain = companyDomainOf(lead, g.freeMailDomains);
+  // "Need to create" with a placeholder website ("nil.com"): no company yet, and no site either (Balaji, 6 Dec 2026).
+  if (companyDomain && FAKE_EMAIL_DOMAIN.test(companyDomain) && (!lead.company?.trim() || NO_COMPANY_YET.test(lead.company.trim()))) companyDomain = undefined;
   // Individual track: the form states a service (incorporation, tax...) but there is no real company. The person is
   // forming their own company or has their own tax need: they are the buyer, so no company/role hold.
   let individual = false;
-  const noCompany = !lead.company?.trim() && !companyDomain;
+  const noCompany = (!lead.company?.trim() || NO_COMPANY_YET.test(lead.company.trim())) && !companyDomain;
   const junkCompany = !noCompany && !companyDomain && isJunkCompany(lead);
   if ((noCompany || junkCompany) && form.services.length > 0) individual = true;
   // Family-office / HNI leads often have no company: a person checks them instead of a silent "no data" hold.
@@ -363,6 +370,8 @@ export function researchOnLeadDomain(r: ResearchData | undefined, companyDomain:
   if (!r?.company.found || !companyDomain) return false;
   const host = normalizeDomain(r.company.website ?? undefined);
   if (!host) return false;
+  // A Website typed without its ending ("www.cargomatters") still names the site research found (cargomatters.in).
+  if (!companyDomain.includes(".")) return companyDomain.length > 3 && host.split(".")[0] === companyDomain;
   return host === companyDomain || host.endsWith(`.${companyDomain}`) || companyDomain.endsWith(`.${host}`);
 }
 
@@ -623,8 +632,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const reg = a.research?.verification?.registry;
   // Status prose that mentions closing but is not clear ("not stated", "inactive for e-filing", conflicting sources): a person checks.
   const regState = reg?.found === "yes" ? registryState(reg.status) : "active";
-  if (regState === "closed") reasons.push("company_inactive");
-  else if (regState === "unclear") reasons.push("company_status_unclear", "needs_review");
+  // Struck off, but the business's website is live: the brand may trade through another entity (Tantra T-Shirts, 6 Dec 2026). A person checks.
+  const closedButTrading = regState === "closed" && a.research?.company.found === true && a.research.siteCheck?.status === "live";
+  if (regState === "closed" && !closedButTrading) reasons.push("company_inactive");
+  else if (regState === "unclear" || closedButTrading) reasons.push("company_status_unclear", "needs_review");
   // Unreadable name and the contact's role is not backed by 2 independent sources: a person must check who this is.
   if (a.research && isUnreadableName([a.lead.firstName, a.lead.lastName].filter(Boolean).join(" ")) && a.tier0.dm !== "decision_maker"
     && new Set(a.research.verification?.pocRoleSources ?? []).size < 2) reasons.push("name_unreadable");
@@ -656,7 +667,11 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   // Incorporation track spends no credits automatically, so low confidence does not need a person first.
   // (Not when the person is named as the owner on the website they gave us: research was only unsure about the Zoho name.)
-  if (!reasons.length && g.reviewLowConfidence && !usAsk && !ownerSite && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
+  // Nor when a second source proves the company (live site or registry at the lead's own domain, Apollo/Clay) and the contact is a
+  // decision maker: the facts that decide the call are checked (ASI Solutions: own-domain site live, Apollo title Managing Director, 6 Dec 2026).
+  const companyProven = researchConfirmsLeadCompany(a.research, a.lead.company, a.tier0.companyDomain, a.lead);
+  if (!reasons.length && g.reviewLowConfidence && !usAsk && !ownerSite && !(companyProven && dm === "decision_maker")
+    && a.research?.check && a.research.confidence === "low") reasons.push("needs_review");
   const uniq = [...new Set(reasons)];
   return {
     outcome: uniq.length ? "hold" : "pass", reasons: uniq, dm, dmSource: source, dmBasis,

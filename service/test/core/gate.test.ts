@@ -264,7 +264,8 @@ describe("junk leads", () => {
   it("holds test records, city/placeholder companies, fake emails and business names in the person field", () => {
     expect(j({ firstName: "CNR", lastName: "Test Lead" })).toContain("junk_lead");
     expect(j({ company: "Moradabad" })).toContain("junk_lead");
-    expect(j({ company: "Need to create" })).toContain("junk_lead");
+    // "Need to create" is no company yet, not junk (6 Dec 2026); see lead-form.test.ts "held-lead check" for the no-domain cases.
+    expect(j({ company: "Need to create" })).not.toContain("junk_lead");
     expect(j({ email: "x@noways.com" })).toContain("junk_lead");
     expect(j({ firstName: "Swadeshi", lastName: "Mart" })).toContain("junk_lead");
   });
