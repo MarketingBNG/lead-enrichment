@@ -205,16 +205,18 @@ async function collectBatchInner(deps: Deps): Promise<CollectResult> {
     // Sent again only when the AI answered without a usable result: not for a cancelled, expired, errored or refused
     // request, and not for an answer that ran out of room (the same prompt would be cut off again).
     const resend = !!msg && msg.stop_reason !== "refusal" && msg.stop_reason !== "max_tokens";
-    // A paused turn (searches not finished) is sent again in full; an answer that stopped normally is filled in first.
-    const fillable = resend && msg!.stop_reason !== "pause_turn" && msg!.content.length > 0;
-    if (!call) { if (fillable) fills.push({ id: item.custom_id, content: msg!.content }); else { out.failed++; if (resend) again.push(item.custom_id); } continue; }
+    // Filled in from its own conversation first: an answer that stopped normally, or one cut off by max_tokens (each part is far
+    // shorter than the whole answer). A paused turn (searches not finished) is sent again in full; a refusal is left alone.
+    const cut = msg?.stop_reason === "max_tokens";
+    const fillable = !!msg && msg.stop_reason !== "refusal" && msg.stop_reason !== "pause_turn" && msg.content.length > 0;
+    if (!call) { if (fillable) fills.push({ id: item.custom_id, content: msg!.content, cut }); else { out.failed++; if (resend) again.push(item.custom_id); } continue; }
     let input = unquoteStrings(call.input);
     const first = ResearchLlmOutput.safeParse(input);
     if (!first.success && first.error.issues.every((i) => i.code === "too_big")) input = trimTooBig(input, first.error.issues as never);
     // One failing lead must not leave the batch stuck (and re-imported in full every hour).
     const res = await importResearch(deps, item.custom_id, input, `${state.model} (batch)`).catch((err) => { deps.log.warn({ zohoLeadId: item.custom_id, err: String(err) }, "batch: import failed for one lead"); return null; });
     if (res?.status === "done") { out.imported++; if (res.gate?.outcome === "pass") out.pass++; }
-    else if (fillable && res?.error?.startsWith("imported research invalid")) fills.push({ id: item.custom_id, content: msg!.content });
+    else if (fillable && res?.error?.startsWith("imported research invalid")) fills.push({ id: item.custom_id, content: msg!.content, cut });
     else { out.failed++; if (resend && res?.error?.startsWith("imported research invalid")) again.push(item.custom_id); }
   }
   await deps.stores.kv.set(KEY, "");
@@ -224,7 +226,9 @@ async function collectBatchInner(deps: Deps): Promise<CollectResult> {
     await deps.stores.kv.set(SUBMITTING_KEY, deps.clock.now().toISOString());
     const f = await fillInBatch(deps, state, kd, fills).finally(() => deps.stores.kv.set(SUBMITTING_KEY, ""));
     out.imported += f.imported; out.pass += f.pass; out.failed += f.failed.length; out.filledIn = f.imported;
-    again.push(...f.failed);
+    // A cut-off answer that could not be filled in is not sent again in full (the same prompt would be cut off again).
+    const cutIds = new Set(fills.filter((x) => x.cut).map((x) => x.id));
+    again.push(...f.failed.filter((id) => !cutIds.has(id)));
   }
   deps.log.info({ batchId: state.batchId, ...out }, "research batch imported");
   // Incomplete again in the re-send: these leads are kept out of every later batch.
@@ -250,7 +254,7 @@ async function collectBatchInner(deps: Deps): Promise<CollectResult> {
   return out;
 }
 
-interface FillCandidate { id: string; content: unknown[] }
+interface FillCandidate { id: string; content: unknown[]; /** Cut off by max_tokens. */ cut?: boolean }
 const FILL_CONCURRENCY = 4;
 /**
  * Incomplete batch answers, completed from their own conversation: the searches already made stay in it and the answer is
@@ -260,7 +264,8 @@ const FILL_CONCURRENCY = 4;
 async function fillInBatch(deps: Deps, state: BatchState, kd: LlmKeyDef, fills: FillCandidate[]): Promise<{ imported: number; pass: number; failed: string[] }> {
   const out = { imported: 0, pass: 0, failed: [] as string[] };
   // Many incomplete answers point at the batch itself (same guard as the re-send).
-  if (fills.length > Math.max(RESEND_MAX_SMALL, state.ids.length / 4)) {
+  // (Cut-off answers are not counted: many of them point at the answer limit, not at a broken batch.)
+  if (fills.filter((f) => !f.cut).length > Math.max(RESEND_MAX_SMALL, state.ids.length / 4)) {
     deps.log.warn({ batchId: state.batchId, incomplete: fills.length, leads: state.ids.length }, "research batch: too many incomplete answers to fill in automatically");
     out.failed.push(...fills.map((f) => f.id)); return out;
   }

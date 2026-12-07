@@ -178,11 +178,12 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
         }
         const call = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === "tool_use" && b.name === TOOL_NAME);
         if (!call) {
+          // Also an answer cut off by max_tokens: each part is far shorter than the whole answer, so it fits.
+          { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
           if (args.failOnTruncate && res.stop_reason === "max_tokens") {
             opts.log.warn({ task: args.task, attempt, outputTokens: res.usage?.output_tokens }, "llm: answer cut short (max_tokens)");
             throw new LlmTruncatedError(`${args.task}: answer cut short (max_tokens)`, args.task);
           }
-          if (res.stop_reason !== "max_tokens") { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
           lastIssues = [res.stop_reason === "max_tokens" ? "output truncated (max_tokens)" : "no tool call returned"];
           opts.log.warn({ task: args.task, attempt, stop: res.stop_reason }, "llm: no structured tool call");
           if (res.content.length) messages.push({ role: "assistant", content: res.content as unknown as Anthropic.ContentBlockParam[] });
@@ -202,7 +203,8 @@ export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
           const again = fixed == null ? null : args.schema.safeParse(fixed);
           if (again?.success) { opts.log.info({ task: args.task, attempt }, "llm: structured output repaired (structure only)"); args.onUsage?.(usage); return again.data; }
         }
-        if (res.stop_reason !== "max_tokens") { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
+        // Incomplete or cut off (max_tokens): the parts are far shorter than the whole answer.
+        { const f = await tryFillIn(res); if (f) { args.onUsage?.(usage); return f; } }
         lastIssues = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`);
         // Diagnostics: why it stopped, how much it wrote, and the start of what it sent (to tell a cut-off answer from a bad one).
         if (args.failOnTruncate && res.stop_reason === "max_tokens") {

@@ -181,7 +181,19 @@ describe("anthropic structured() fill-in before a paid retry", () => {
     expect(s.calls.filter((c) => (c.tools as Array<{ name: string }>).some((t) => t.name === FILL_TOOL))).toHaveLength(2);
   });
 
-  it("does not fill in a cut-off answer or a valid one, nor without the option", async () => {
+  it("fills in an answer cut off by max_tokens; if that fails the cut-off is reported as before", async () => {
+    const ok = scripted([msg("max_tokens", [bad])], (keys) => part(keys.includes("a") ? { a: "x" } : { b: { c: "y" } }));
+    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-5-5", log: testLogger(), clientFactory: ok.factory as never });
+    expect(await llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, fillIn: [["a"], ["b"]], failOnTruncate: true })).toEqual({ a: "x", b: { c: "y" } });
+    const noCall = scripted([msg("max_tokens", [{ type: "text", text: "thinking out loud" }])], (keys) => part(keys.includes("a") ? { a: "x" } : { b: { c: "y" } }));
+    const llm2 = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-5-5", log: testLogger(), clientFactory: noCall.factory as never });
+    expect(await llm2.structured({ task: "lead_research", system: "s", prompt: "p", schema, fillIn: [["a"], ["b"]], failOnTruncate: true })).toEqual({ a: "x", b: { c: "y" } });
+    const bad2 = scripted([msg("max_tokens", [bad])], () => new Error("400"));
+    const llm3 = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-5-5", log: testLogger(), clientFactory: bad2.factory as never });
+    await expect(llm3.structured({ task: "lead_research", system: "s", prompt: "p", schema, fillIn: [["a"], ["b"]], failOnTruncate: true })).rejects.toThrow(/max_tokens/);
+  });
+
+  it("does not fill in a valid answer, nor without the option", async () => {
     const good = { type: "tool_use", id: "t2", name: "submit_output", input: { a: "x", b: { c: "z" } } };
     for (const [first, fillIn] of [[[msg("tool_use", [good])], [["a"], ["b"]]], [[msg("tool_use", [bad]), msg("tool_use", [good])], undefined]] as const) {
       const s = scripted([...first], () => new Error("should not be called"));
@@ -189,9 +201,5 @@ describe("anthropic structured() fill-in before a paid retry", () => {
       await llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, ...(fillIn ? { fillIn: fillIn as unknown as string[][] } : {}) });
       expect(s.calls.every((c) => !(c.tools as Array<{ name: string }>).some((t) => t.name === FILL_TOOL))).toBe(true);
     }
-    const cut = scripted([msg("max_tokens", [bad])], () => new Error("should not be called"));
-    const llm = createAnthropicLlm({ apiKey: "k", model: "claude-haiku-5-5", log: testLogger(), clientFactory: cut.factory as never });
-    await expect(llm.structured({ task: "lead_research", system: "s", prompt: "p", schema, fillIn: [["a"], ["b"]], failOnTruncate: true })).rejects.toThrow();
-    expect(cut.calls).toHaveLength(1);
   });
 });

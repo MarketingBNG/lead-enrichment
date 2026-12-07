@@ -190,14 +190,14 @@ describe("batch sends incomplete answers again, once", () => {
     (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY = "test";
     // The fill-in (live calls on the batch's key): fails unless a test says what each part answers.
     const fills: Array<{ keys: string[]; req: Record<string, unknown> }> = [];
-    const fill: { current: (keys: string[]) => unknown } = { current: () => { throw new Error("no fill-in in this test"); } };
+    const fill: { current: (keys: string[], req: { messages: Array<{ content: unknown }> }) => unknown } = { current: () => { throw new Error("no fill-in in this test"); } };
     t.deps.fillInClientFactory = () => ({ messages: { create: async (p) => {
       const tool = (p.tools as Array<{ name: string; input_schema?: { properties?: object } }>).find((x) => x.name === "submit_part")!;
       const keys = Object.keys(tool.input_schema?.properties ?? {});
       fills.push({ keys, req: p as never });
       // A new batch cannot start while the fill-ins run.
       expect(await t.deps.stores.kv.get("research:batch:current:submitting")).toBeTruthy();
-      return fill.current(keys) as never;
+      return fill.current(keys, p as never) as never;
     } } });
     const ok = (id: string, input: unknown) => ({ custom_id: id, result: { type: "succeeded", message: { content: [{ type: "tool_use", name: "submit_output", input }] } } });
     return { t, ids, sent, answers, answer, incomplete, ok, fills, fill };
@@ -227,6 +227,25 @@ describe("batch sends incomplete answers again, once", () => {
     for (const id of ["S2", "S3"]) expect((await t.deps.stores.research.forLead(id)).some((r) => r.status === "done")).toBe(true);
     // The lock that kept new batches away while the fill-ins ran is released.
     expect(await t.deps.stores.kv.get("research:batch:current:submitting")).toBe("");
+  });
+
+  it("fills in an answer cut off by max_tokens; one that cannot be filled in is not sent again in full", async () => {
+    const { t, sent, answers, answer, fills, fill } = await setup(8);
+    const usage = { input_tokens: 100, output_tokens: 10 };
+    const cutOff = (id: string) => ({ custom_id: id, result: { type: "succeeded", message: { stop_reason: "max_tokens", content: [{ type: "thinking", thinking: "..." }, { type: "tool_use", id: `tu-${id}`, name: "submit_output", input: { company: (answer as Record<string, unknown>).company } }] } } });
+    answers.current = (id) => id === "S1" || id === "S2" ? cutOff(id)
+      : { custom_id: id, result: { type: "succeeded", message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t", name: "submit_output", input: answer }] } } };
+    // S1's parts come back; S2's fail.
+    fill.current = (keys, req) => {
+      if (JSON.stringify(req.messages[1]!.content).includes("tu-S2")) throw new Error("400");
+      return { stop_reason: "tool_use", usage, content: [{ type: "tool_use", id: "p", name: "submit_part", input: Object.fromEntries(keys.map((k) => [k, (answer as Record<string, unknown>)[k] ?? []])) }] };
+    };
+    await submitHeldBatch(t.deps, 10);
+    const r = await collectBatch(t.deps);
+    expect(r).toMatchObject({ status: "imported", imported: 7, failed: 1, filledIn: 1 });
+    expect(r.resent).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect((await t.deps.stores.research.forLead("S1")).some((x) => x.status === "done")).toBe(true);
   });
 
   it("does not fill in when research is paused or too many answers are incomplete", async () => {
