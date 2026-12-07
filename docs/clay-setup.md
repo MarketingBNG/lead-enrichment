@@ -1,9 +1,13 @@
 # Clay setup
 
-There are two Clay flows. Zoho is **read-only**: neither flow writes to Zoho.
+There are three Clay flows. Zoho is **read-only**: none of them writes to Zoho.
 
-1. **Enrichment of Zoho leads** (main flow, below): Sales OS pushes a Zoho lead into a Clay table, Clay enriches it and calls back. Results are stored in Sales OS only.
+1. **Enrichment of Zoho leads** (below): Sales OS pushes a Zoho lead into a Clay table, Clay enriches it and calls back. Results are stored in Sales OS only. Costs Clay credits.
 2. **Prospects pushed from Clay** (`/webhooks/clay`, further down): rows for people who are not in Zoho. They go through the existing `lead.enriched` path and, with Zoho read-only, are kept as local Sales OS records (overlay) or parked as a `lead_quality` review. They are never created in Zoho.
+3. **Free search of held leads** (`CLAY_API_KEY`, since 7 Dec 2026): Sales OS looks a held lead's contact up by name at the lead's company with Clay's Public API search, and the company record at its domain. No credits; results count against the plan's search-result quota (free 100 / 30 days, paid 1,000,000 / 30 days). A clear decision-maker title releases the lead; a junior one makes the role clear; an in-between one ("Manager") leaves it to a person. New research asks it for every held lead, before People Data Labs; a daily step works through older held leads (`CLAY_DAILY_LEADS` a day) and stops while the quota is below `CLAY_MIN_QUOTA`. Only search is used, never Clay's enrichment functions (`/routines`, credits). Code: `service/src/research/clay.ts`, `clay-daily.ts`, `adapters/clay/search.ts`.
+
+## 0. Public API key (free search)
+In Clay: **API and CLI → API keys** → create a key with the Public API scope. Put it in Coolify's environment as `CLAY_API_KEY` (never in chat, code or logs) and redeploy. The lead page's "What we checked before holding" list then shows Clay's answer for each held lead ("their title: ...", "knows the company" or "nothing found").
 
 ## 1. Enrichment table (Sales OS → Clay → Sales OS)
 

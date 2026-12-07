@@ -13,6 +13,7 @@ import { createDb, createPgStores } from "./store/postgres/index.js";
 import { createZohoCrm } from "./adapters/zoho/index.js";
 import { createApollo, createApolloEnricher } from "./adapters/apollo/index.js";
 import { createPdl } from "./adapters/pdl/client.js";
+import { createClaySearch } from "./adapters/clay/search.js";
 import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
 import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitchAlert } from "./adapters/llm/index.js";
@@ -169,8 +170,9 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   if (!has(env.CLAY_TABLE_WEBHOOK_URL)) log.warn("[sales-os] CLAY_TABLE_WEBHOOK_URL missing: Clay enrichment disabled.");
 
   const pdl = overrides.pdl ?? (has(env.PDL_API_KEY) ? createPdl({ apiKey: env.PDL_API_KEY!, fetch: f }) : undefined);
+  const claySearch = overrides.claySearch ?? (has(env.CLAY_API_KEY) ? createClaySearch({ apiKey: env.CLAY_API_KEY!, fetch: f }) : undefined);
   return {
-    env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f, ...(pdl ? { pdl } : {}),
+    env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f, ...(pdl ? { pdl } : {}), ...(claySearch ? { claySearch } : {}),
     // Every AI call's usage goes to the spend log (an injected test LLM is used as given).
     llm: overrides.llm ? llm : withSpendLog(llm, { stores, clock, log }),
     bus: overrides.bus ?? unboundBus,

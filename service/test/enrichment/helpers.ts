@@ -18,13 +18,14 @@ export class FakeEnricher implements Enricher {
   }
 }
 
-export function setupEnrichment(opts: MakeTestDepsOptions & { enrichers?: Enrichers } = {}) {
+export function setupEnrichment(opts: MakeTestDepsOptions & { enrichers?: Enrichers; extra?: Partial<Deps> } = {}) {
   const t = makeTestDeps(opts);
   const apollo = new FakeEnricher("apollo", true, { status: "done", data: { title: "CFO", industry: "Fintech", employeeCount: 120 } });
   const clay = new FakeEnricher("clay", true, { status: "pending" });
   const enrichers = opts.enrichers ?? { apollo, clay };
   const { bus: _b, ...noBus } = t.deps;
-  const base = { ...noBus, enrichers };
+  // extra: optional ports the handlers should see (claySearch, pdl...).
+  const base = { ...noBus, enrichers, ...(opts.extra ?? {}) };
   const dispatcher = createDispatcher(base, registry, { sleep: async () => {} });
   const bus = new MemoryBus(dispatcher, { log: t.log });
   dispatcher.setBus(bus);

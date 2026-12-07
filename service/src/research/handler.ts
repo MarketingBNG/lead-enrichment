@@ -20,6 +20,7 @@ import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
 import { applyApolloFacts } from "./contacts.js";
 import { applyPdlFacts, heldOnlyForRole } from "./pdl.js";
+import { applyClayFacts, clayWorthAsking } from "./clay.js";
 import { applyJobCheck } from "./job-check.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
@@ -196,13 +197,21 @@ async function finish(
   const prior = await deps.stores.research.forLead(rec.zohoLeadId, 10);
   // Clay's company record and the person's Clay title come from searches run outside the app (POST /research/import): keep them.
   const prevClay = prior.find((x) => x.id !== rec.id && x.status === "done" && (x.data?.clayCompany || x.data?.clayPoc))?.data;
-  if (prevClay) data = { ...data, ...(prevClay.clayCompany && !data.clayCompany ? { clayCompany: prevClay.clayCompany } : {}), ...(prevClay.clayPoc && !data.clayPoc ? { clayPoc: prevClay.clayPoc } : {}) };
+  // A lookup that found something is not repeated (clayCheckedAt kept); one that found nothing is, as new research may know more.
+  if (prevClay) data = { ...data, ...(prevClay.clayCompany && !data.clayCompany ? { clayCompany: prevClay.clayCompany } : {}), ...(prevClay.clayPoc && !data.clayPoc ? { clayPoc: prevClay.clayPoc } : {}),
+    ...(prevClay.clayCheckedAt && !data.clayCheckedAt ? { clayCheckedAt: prevClay.clayCheckedAt } : {}) };
   // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
   const site = deps.webFetch
     ? await checkSite(data.company.website ?? (tier0.companyDomain ? `https://${tier0.companyDomain}` : undefined), deps.clock.now(), deps.webFetch).catch(() => undefined)
     : undefined;
   if (site) data = { ...data, siteCheck: site };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+  // Held: look the contact and the company up in Clay's search once (no credits; counted against the plan's quota) and decide
+  // again. Before People Data Labs, which charges per match: a Clay title often settles the role first.
+  if (gate.outcome === "hold" && deps.claySearch && clayWorthAsking(gate.reasons)) {
+    const withClay = await applyClayFacts(deps, lead, tier0.companyDomain, data, pocName);
+    if (withClay !== data) { data = withClay; gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() }); }
+  }
   // Held only for want of the contact's role: ask People Data Labs (free plan, capped per month); if PDL has them at another
   // employer, one short AI job check (paid, capped per day; not for imported research). Then decide again.
   if (gate.outcome === "hold" && heldOnlyForRole(gate.reasons) && deps.pdl) {

@@ -17,6 +17,7 @@ import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempt
 import { decideGate, failedResearchGate, triage } from "../core/gate.js";
 import { recheckReadySites, regateHeld, retryNotFoundWithSite } from "../research/regate.js";
 import { pdlDaily } from "../research/pdl-daily.js";
+import { clayDaily } from "../research/clay-daily.js";
 import { evaluateLead, recentlyResearched, researchCapFor, researchAvailable } from "../research/orchestrator.js";
 import { aiKeyUsable } from "../research/credit-retry.js";
 
@@ -170,6 +171,9 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
     .catch((err) => deps.log.warn({ err: String(err) }, "retry of not-found leads failed"));
   // Free, once a day: ready leads' websites checked again after 30 days; a site now for sale or down is held again.
   await recheckReadySites(deps, 100).catch((err) => deps.log.warn({ err: String(err) }, "website re-check of ready leads failed"));
+  // Once a day: held leads never looked up in Clay get its free search (title and company; CLAY_DAILY_LEADS a day, while the
+  // plan's quota lasts). Before PDL, so a Clay title settles a role before a PDL match is spent on it.
+  await clayDaily(deps).catch((err) => deps.log.warn({ err: String(err) }, "daily Clay step failed"));
   // Once a day: a few leads held only for the unknown role are looked up in People Data Labs (free plan) and, when PDL has the
   // contact at another employer, checked by a short AI job check (capped per day).
   await pdlDaily(deps).catch((err) => deps.log.warn({ err: String(err) }, "daily PDL step failed"));

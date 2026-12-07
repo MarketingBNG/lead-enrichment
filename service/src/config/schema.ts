@@ -369,6 +369,12 @@ export const EnvConfig = z.object({
   // Clay enrichment table: the webhook source URL rows are POSTed to, and its optional auth token.
   CLAY_TABLE_WEBHOOK_URL: z.string().optional(),
   CLAY_TABLE_WEBHOOK_TOKEN: z.string().optional(),
+  // Clay Public API key (research/clay.ts): search only, no credits; results count against the plan's quota. Off when missing.
+  CLAY_API_KEY: z.string().optional(),
+  /** Most held leads looked up in Clay per UTC day (each lookup is 1-2 searches, at most 4 results). 0 turns Clay lookups off. */
+  CLAY_DAILY_LEADS: z.coerce.number().int().min(0).default(200),
+  /** Clay lookups stop while the plan's remaining search results for the period are below this (free plan: 100 per 30 days). */
+  CLAY_MIN_QUOTA: z.coerce.number().int().min(0).default(50),
   // People Data Labs (job title by name + company for leads whose role is unknown; free plan ~100 matches a month).
   PDL_API_KEY: z.string().optional(),
   /** Most PDL matches used per calendar month (the free plan has ~100). 0 turns it off. */

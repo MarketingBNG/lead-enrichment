@@ -35,7 +35,9 @@ export interface RegateResult {
  * factCheck also re-runs a check that failed on an older fact-check prompt (held or passed lead): only the new result decides.
  * ids: only these leads.
  */
-export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean; ids?: string[] } = {}): Promise<RegateResult> {
+export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?: boolean; dryRun?: boolean; factCheck?: boolean; ids?: string[];
+  /** Skip the People Data Labs step (and its job check) of a run by ids: the daily Clay step re-checks by id and must not spend them. */
+  noPdl?: boolean } = {}): Promise<RegateResult> {
   const key = regateKey(GATE_RULES_VERSION);
   if (!opts.force && !opts.dryRun && (await deps.stores.kv.get(key))) return { checked: 0, nowPass: [], retiered: 0 };
   const dry = !!opts.dryRun;
@@ -105,7 +107,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     // Held because the role is unknown, asked for by id: look the contact up in People Data Labs once (free plan, capped per month),
     // and when PDL has them at another employer, the AI job check (paid, capped per day). Only for named leads (the daily PDL step
     // names a few): a re-check of every held lead would spend the month's matches on whichever came first.
-    if (!wasPass && !dry && only && deps.pdl && heldOnlyForRole(rec.gate.reasons)) {
+    if (!wasPass && !dry && only && !opts.noPdl && deps.pdl && heldOnlyForRole(rec.gate.reasons)) {
       const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
       let fresh = await applyPdlFacts(deps, lead, t0.companyDomain, rec.data, pocName);
       // Imported research (a subscription answer) gets no paid AI call, as in research itself.

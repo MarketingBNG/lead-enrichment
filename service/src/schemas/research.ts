@@ -169,7 +169,9 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** What PDL's answer was read for (research/pdl.ts PDL_VERSION); absent = 1. */
   pdlVersion?: number;
   /** The contact's current title as Clay's FREE people search has it: the same person found at the lead's company (added from outside, no credits). */
-  clayPoc?: { title: string; company: string | null; linkedinUrl: string | null; at: string } | null };
+  clayPoc?: { title: string; company: string | null; linkedinUrl: string | null; at: string } | null;
+  /** When the app looked the lead up in Clay's search itself (research/clay.ts; once per research): set even when nothing matched. */
+  clayCheckedAt?: string };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

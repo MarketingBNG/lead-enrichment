@@ -394,6 +394,7 @@ export interface ResearchData {
   pdlCheckedAt?: string;
   clayCompany?: { name: string } | null;
   clayPoc?: { title: string } | null;
+  clayCheckedAt?: string;
   contactOnSite?: { phone: boolean; email: boolean; at: string };
 }
 export interface FactCheckClaim {
