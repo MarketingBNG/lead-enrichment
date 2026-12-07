@@ -298,7 +298,7 @@ export type GateOutcome = "pass" | "hold";
 export type ResearchStatus = "none" | "requested" | "done" | "failed" | "skipped";
 export interface GateResult {
   outcome: GateOutcome; reasons: string[]; dm: DmClass; dmSource: "title" | "research" | "both";
-  dmBasis?: "title" | "research" | "both" | "apollo_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
+  dmBasis?: "title" | "research" | "both" | "apollo_title" | "pdl_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
   preScore: number | null; priority?: "P1" | "P2" | "P3"; tierReason?: string; review?: { decision: "approve" | "reject"; by: string; at: string; note?: string; heldFor?: string[] }; matchedSignals: string[]; failedGates: string[];
   basis: "tier0" | "research"; evaluatedAt: string; gateVersion: string;
 }
@@ -388,6 +388,8 @@ export interface ResearchData {
   apolloFactsOk?: boolean;
   apolloCompany?: { name: string; people: number } | null;
   apolloPoc?: { title: string | null } | null;
+  pdlPoc?: { title: string } | null;
+  pdlCheckedAt?: string;
   clayCompany?: { name: string } | null;
   contactOnSite?: { phone: boolean; email: boolean; at: string };
 }

@@ -151,7 +151,11 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** When Apollo was searched by the person's name and company name (leads with no company domain; since 6 Dec 2026). */
   apolloNameSearchedAt?: string;
   /** Matching rules of that search (contacts.ts NAME_SEARCH_VERSION); absent = 1. */
-  apolloNameSearchVersion?: number };
+  apolloNameSearchVersion?: number;
+  /** The contact's current title as People Data Labs has it (same person at the lead's company, research/pdl.ts); null = no usable match. */
+  pdlPoc?: { title: string; company: string | null; linkedinUrl: string | null; likelihood: number } | null;
+  /** When PDL was asked (once per research). */
+  pdlCheckedAt?: string };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

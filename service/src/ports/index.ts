@@ -179,6 +179,16 @@ export interface ApolloPort {
   revealPerson?(q: { apolloId?: string; linkedinUrl?: string; firstName?: string; lastName?: string; domain?: string }): Promise<ApolloRevealed | null>;
 }
 
+/** A People Data Labs match: the person's current job and employer (no contact data). likelihood: PDL's match score, 1-10. */
+export interface PdlPerson {
+  likelihood: number; fullName?: string; firstName?: string; lastName?: string;
+  title?: string; companyName?: string; companyDomain?: string; linkedinUrl?: string;
+}
+export interface PdlPort {
+  /** Person Enrichment by name + company (website or name). 1 credit per match; null = no match (not charged). */
+  findPerson(q: { name: string; company: string }): Promise<PdlPerson | null>;
+}
+
 export interface TranscriptSentence { speaker: string; text: string; startSeconds: number }
 export interface MeetingIntel {
   providerRef: string;

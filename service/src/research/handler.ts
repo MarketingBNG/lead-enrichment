@@ -19,6 +19,7 @@ import { isRejectedBeforeProcessing } from "../enrichment/handler.js";
 import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
 import { applyApolloFacts } from "./contacts.js";
+import { applyPdlFacts, heldOnlyForRole } from "./pdl.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
 import { buildPreCallBrief } from "../services/brief.js";
@@ -197,6 +198,11 @@ async function finish(
     : undefined;
   if (site) data = { ...data, siteCheck: site };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
+  // Held only for want of the contact's role: ask People Data Labs (free plan, capped per month) and decide again.
+  if (gate.outcome === "hold" && heldOnlyForRole(gate.reasons) && deps.pdl) {
+    const withPdl = await applyPdlFacts(deps, lead, tier0.companyDomain, data, pocName);
+    if (withPdl !== data) { data = withPdl; gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() }); }
+  }
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).
   if (gate.outcome === "pass" && r.factCheck.enabled && !importedModel) {

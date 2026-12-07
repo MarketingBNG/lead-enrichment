@@ -154,6 +154,24 @@ describe("decideGate", () => {
     const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" } }, cfg, now });
     expect(g.dmBasis).toBe("apollo_title");
   });
+  it("People Data Labs' title settles an unknown role only (Amit Kumar, Founder of MyOnlineJet, 7 Dec 2026)", () => {
+    const x = lead({ email: "amit@gmail.com", country: "US" });
+    const pdlPoc = { title: "Founder", company: "myonlinejet", linkedinUrl: null, likelihood: 8 };
+    const unknown = decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown", range: "11-50" }), cfg, now });
+    expect(unknown.reasons).toContain("dm_unknown");
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), pdlPoc }, cfg, now });
+    expect(g.reasons).not.toContain("dm_unknown");
+    expect(g.dmBasis).toBe("pdl_title");
+    expect(g.matchedSignals).toContain("pdl_title");
+    // A junior PDL title makes the role clear (not a decision maker), it does not release. ("Site Engineer" is no title the app reads as junior.)
+    const junior = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), pdlPoc: { ...pdlPoc, title: "Junior Accountant" } }, cfg, now });
+    expect(junior.reasons).toContain("not_decision_maker");
+    // A role research already settled, or Apollo's title, wins over PDL.
+    const research_ = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "yes", range: "11-50" }), pdlPoc: { ...pdlPoc, title: "Site Engineer" } }, cfg, now });
+    expect(research_.reasons).not.toContain("not_decision_maker");
+    const apollo = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" }, pdlPoc: { ...pdlPoc, title: "Site Engineer" } }, cfg, now });
+    expect(apollo.dmBasis).toBe("apollo_title");
+  });
   it("holds an unknown role when set to hold", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");
