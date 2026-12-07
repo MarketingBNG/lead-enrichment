@@ -182,6 +182,15 @@ describe("decideGate", () => {
     // A junior Clay title makes the role clear (not a decision maker), it does not release.
     const junior = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now });
     expect(junior.reasons).toContain("not_decision_maker");
+    // An in-between title (influencer) from Clay or PDL does not release: in the dry run "Test Specialist" at Coforge and
+    // "Manager" at Forsa Consultants would have passed as influencers. The role stays unknown for a person.
+    for (const title of ["Test Specialist", "Manager"]) {
+      const mid = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), clayPoc: { ...clayPoc, title } }, cfg, now });
+      expect(mid.outcome, title).toBe("hold");
+      expect(mid.reasons, title).toContain("dm_unknown");
+      const pdl = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), pdlPoc: { title, company: null, linkedinUrl: null, likelihood: 8 } }, cfg, now });
+      expect(pdl.reasons, title).toContain("dm_unknown");
+    }
     // Research's settled role, Apollo's title and PDL's title all win over Clay's.
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "yes", range: "11-50" }), clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).reasons).not.toContain("not_decision_maker");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" }, clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).dmBasis).toBe("apollo_title");

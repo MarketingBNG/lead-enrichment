@@ -466,12 +466,15 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const fromApollo = combined.dm === "unknown" && apolloDm !== "unknown";
   if (fromApollo) combined = { dm: apolloDm, source: "research" };
   // People Data Labs' title (same person at the lead's company, research/pdl.ts) settles a role that is still unknown, nothing more.
+  // Only a clear title settles it: a decision-maker title releases, a junior one holds. An in-between one ("Manager", "Test Specialist"
+  // at a 10,000-person firm) would pass as an influencer on a third party's word, so the role stays unknown and a person decides.
+  const settles = (dm: DmClass) => dm === "decision_maker" || dm === "not_decision_maker";
   const pdlDm = !a.research?.apolloPoc?.title && a.research?.pdlPoc?.title ? classifyTitle(a.research.pdlPoc.title, a.cfg.icp.decisionMaker) : "unknown";
-  const fromPdl = combined.dm === "unknown" && pdlDm !== "unknown";
+  const fromPdl = combined.dm === "unknown" && settles(pdlDm);
   if (fromPdl) combined = { dm: pdlDm, source: "research" };
   // Clay's title (the same person found at the lead's company by Clay's free search) does the same, when Apollo and PDL have none.
   const clayDm = !a.research?.apolloPoc?.title && !a.research?.pdlPoc?.title && a.research?.clayPoc?.title ? classifyTitle(a.research.clayPoc.title, a.cfg.icp.decisionMaker) : "unknown";
-  const fromClay = combined.dm === "unknown" && clayDm !== "unknown";
+  const fromClay = combined.dm === "unknown" && settles(clayDm);
   if (fromClay) combined = { dm: clayDm, source: "research" };
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
