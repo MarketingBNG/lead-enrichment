@@ -8,6 +8,8 @@ import type { Deps } from "../deps.js";
 
 export interface FreeFacts {
   title?: string; org?: string; seniorPeople?: number;
+  /** Where the title came from (absent = Apollo, the first source loaded this way). */
+  titleSource?: "apollo" | "clay";
   clay?: { name: string; size?: string | null; country?: string | null; industry?: string | null; linkedin?: string | null };
   at: string;
 }
@@ -44,7 +46,8 @@ export function withFreeFacts<T extends { title?: string | null; company?: strin
 /** One line for the tier tooltip: where the extra facts came from. */
 export function freeFactsNote(f: FreeFacts | undefined): string {
   if (!f) return "";
-  const parts = [f.title ? `Apollo title: ${f.title}${f.org ? ` at ${f.org}` : ""}` : f.org ? `Apollo company: ${f.org}` : "",
+  const src = f.titleSource === "clay" ? "Clay" : "Apollo";
+  const parts = [f.title ? `${src} title: ${f.title}${f.org ? ` at ${f.org}` : ""}` : f.org ? `${src} company: ${f.org}` : "",
     f.seniorPeople ? `${f.seniorPeople} senior ${f.seniorPeople === 1 ? "person" : "people"} listed in Apollo` : "", f.clay ? `Clay: ${f.clay.name}${f.clay.size ? ` (${f.clay.size})` : ""}` : ""].filter(Boolean);
   return parts.join(" · ");
 }

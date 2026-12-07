@@ -221,7 +221,7 @@ export const REASON_LABEL: Record<string, string> = {
   company_mismatch: "research found a different business than the lead's: check who this is",
 };
 export const SIGNAL_LABEL: Record<string, string> = {
-  apollo_knows_company: "Company listed in Apollo", clay_knows_company: "Company listed in Clay", apollo_title_overrides: "Senior title in Apollo", pdl_title: "Title from People Data Labs",
+  apollo_knows_company: "Company listed in Apollo", clay_knows_company: "Company listed in Clay", apollo_title_overrides: "Senior title in Apollo", pdl_title: "Title from People Data Labs", clay_title: "Title from Clay",
   bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
   timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", website_not_live: "Website down", website_coming_soon: "Site coming soon", company_mismatch: "Company unclear", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
   us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",

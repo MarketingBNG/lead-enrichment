@@ -15,7 +15,7 @@ import { normalizeCountry, normalizeDomain } from "./normalize.js";
 import { parseLeadForm, type LeadForm } from "./lead-form.js";
 
 export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
-export type DmBasis = "title" | "research" | "both" | "apollo_title" | "pdl_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
+export type DmBasis = "title" | "research" | "both" | "apollo_title" | "pdl_title" | "clay_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
 export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
@@ -239,8 +239,8 @@ export function buildPreScoreInput(lead: Lead | ListedLead, now: Date, research?
     normalizeCountry(lead.country), normalizeCountry(c?.hqCountry ?? undefined),
     present(c?.usPresence) ? "US" : undefined, present(c?.indiaPresence) ? "India" : undefined,
   ].filter((x): x is string => !!x))];
-  // Apollo's free people-search title fills a blank role.
-  const title = research?.poc.confirmedTitle ?? lead.title ?? research?.apolloPoc?.title ?? research?.pdlPoc?.title ?? undefined;
+  // Apollo's free people-search title fills a blank role (then People Data Labs', then Clay's).
+  const title = research?.poc.confirmedTitle ?? lead.title ?? research?.apolloPoc?.title ?? research?.pdlPoc?.title ?? research?.clayPoc?.title ?? undefined;
   const company: EnrichedLeadInput["company"] = {
     name: lead.company?.trim() || c?.website || "unknown",
     countries,
@@ -469,6 +469,10 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const pdlDm = !a.research?.apolloPoc?.title && a.research?.pdlPoc?.title ? classifyTitle(a.research.pdlPoc.title, a.cfg.icp.decisionMaker) : "unknown";
   const fromPdl = combined.dm === "unknown" && pdlDm !== "unknown";
   if (fromPdl) combined = { dm: pdlDm, source: "research" };
+  // Clay's title (the same person found at the lead's company by Clay's free search) does the same, when Apollo and PDL have none.
+  const clayDm = !a.research?.apolloPoc?.title && !a.research?.pdlPoc?.title && a.research?.clayPoc?.title ? classifyTitle(a.research.clayPoc.title, a.cfg.icp.decisionMaker) : "unknown";
+  const fromClay = combined.dm === "unknown" && clayDm !== "unknown";
+  if (fromClay) combined = { dm: clayDm, source: "research" };
   const apolloConflict = apolloDm === "not_decision_maker" && combined.dm === "decision_maker" && a.tier0.dm !== "decision_maker"
     && a.research?.poc.decisionMaker !== "yes";
   // The other way round: we would hold this person as "not a decision maker" but Apollo lists a founder / CEO / director title
@@ -490,7 +494,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const ownDomain = combined.dm === "unknown" && ((!roleDoubt && ownDomainContact(a.lead, a.research, a.tier0.companyDomain)) || ownerSite || contactSite);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
-  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? (ownerSite ? "owner_on_site" : contactSite ? "contact_on_site" : "own_domain_email") : fromApollo || apolloSenior ? "apollo_title" : fromPdl ? "pdl_title"
+  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? (ownerSite ? "owner_on_site" : contactSite ? "contact_on_site" : "own_domain_email") : fromApollo || apolloSenior ? "apollo_title" : fromPdl ? "pdl_title" : fromClay ? "clay_title"
     : partner ? "referral_partner" : dm === "decision_maker" ? source
     : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
   if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
@@ -580,7 +584,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const priority = tier;
   const icp = {
     ...base, score, priority,
-    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain && !ownerSite ? [contactSite ? "contact_on_own_site" : "own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(fromPdl ? ["pdl_title"] : []),...(a.research && !a.research.company.found && apolloKnows ? [clayKnows ? "clay_knows_company" : "apollo_knows_company"] : []),
+    matchedSignals: [...base.matchedSignals, ...[...new Set(triggers.map((t) => `trigger:${t.type}`))], ...(noHead ? ["no_finance_head"] : []), ...(sizeUnknown ? ["size_unknown"] : []), ...(ownDomain && !ownerSite ? [contactSite ? "contact_on_own_site" : "own_domain_email"] : []), ...(apolloConfirms ? ["apollo_title_confirms_dm"] : []), ...(apolloSenior ? ["apollo_title_overrides"] : []), ...(fromPdl ? ["pdl_title"] : []), ...(fromClay ? ["clay_title"] : []), ...(a.research && !a.research.company.found && apolloKnows ? [clayKnows ? "clay_knows_company" : "apollo_knows_company"] : []),
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),

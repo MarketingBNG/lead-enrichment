@@ -118,6 +118,27 @@ describe("#24 re-research keeps a manager's review", () => {
   });
 });
 
+describe("re-research keeps Clay's facts loaded from outside (7 Dec 2026 held-lead Clay run)", () => {
+  it("the Clay company record and the person's Clay title carry over to the new research", async () => {
+    const { t, add } = setup();
+    add("L1");
+    await evaluateLead(t.deps, "L1", { reason: "on_demand" });
+    await t.drain();
+    const first = (await t.deps.stores.research.forLead("L1"))[0]!;
+    const clayCompany = { name: "Acme", size: "11-50", employees: 20, country: "US", industry: null, linkedin: null, at: "2026-03-02T00:00:00.000Z" };
+    const clayPoc = { title: "Founder", company: "Acme", linkedinUrl: null, at: "2026-03-02T00:00:00.000Z" };
+    await t.deps.stores.research.setData(first.id, { ...first.data!, clayCompany, clayPoc });
+    t.clock.set(new Date(Date.parse("2026-03-04T05:30:00.000Z")));
+    await evaluateLead(t.deps, "L1", { reason: "on_demand", force: true, noEnrich: true });
+    await t.drain();
+    const done = (await t.deps.stores.research.forLead("L1")).filter((r) => r.status === "done");
+    expect(done.length).toBe(2);
+    expect(done[0]!.id).not.toBe(first.id);
+    expect(done[0]!.data?.clayCompany).toEqual(clayCompany);
+    expect(done[0]!.data?.clayPoc).toEqual(clayPoc);
+  });
+});
+
 describe("bug 4: a manager's rejection survives re-research", () => {
   it("a forced re-research that passes still ends as hold, and is not enriched", async () => {
     const { t, add } = setup();

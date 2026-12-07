@@ -172,6 +172,21 @@ describe("decideGate", () => {
     const apollo = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" }, pdlPoc: { ...pdlPoc, title: "Site Engineer" } }, cfg, now });
     expect(apollo.dmBasis).toBe("apollo_title");
   });
+  it("Clay's title settles an unknown role only, after Apollo and PDL (Walson Data Solutions, 7 Dec 2026 held-lead run)", () => {
+    const x = lead({ email: "saranya@gmail.com", country: "US" });
+    const clayPoc = { title: "Director, Co-Founder", company: "WALSON DATA SOLUTIONS", linkedinUrl: null, at: "2026-12-07T00:00:00Z" };
+    const g = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), clayPoc }, cfg, now });
+    expect(g.reasons).not.toContain("dm_unknown");
+    expect(g.dmBasis).toBe("clay_title");
+    expect(g.matchedSignals).toContain("clay_title");
+    // A junior Clay title makes the role clear (not a decision maker), it does not release.
+    const junior = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now });
+    expect(junior.reasons).toContain("not_decision_maker");
+    // Research's settled role, Apollo's title and PDL's title all win over Clay's.
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "yes", range: "11-50" }), clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).reasons).not.toContain("not_decision_maker");
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" }, clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).dmBasis).toBe("apollo_title");
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), pdlPoc: { title: "Founder", company: null, linkedinUrl: null, likelihood: 8 }, clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).dmBasis).toBe("pdl_title");
+  });
   it("holds an unknown role when set to hold", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: research({ dm: "unknown" }), cfg, now }).reasons).toContain("dm_unknown");

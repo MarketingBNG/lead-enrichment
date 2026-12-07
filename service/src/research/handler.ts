@@ -192,6 +192,10 @@ async function finish(
   if (data.company.website && !normalizeSiteUrl(data.company.website)) data = { ...data, company: { ...data.company, website: null } };
   if (contactOnSite) data = { ...data, contactOnSite };
   data = await applyApolloFacts(deps, lead, tier0.companyDomain, data, llmOut.contacts, pocName);
+  const prior = await deps.stores.research.forLead(rec.zohoLeadId, 10);
+  // Clay's company record and the person's Clay title come from searches run outside the app (POST /research/import): keep them.
+  const prevClay = prior.find((x) => x.id !== rec.id && x.status === "done" && (x.data?.clayCompany || x.data?.clayPoc))?.data;
+  if (prevClay) data = { ...data, ...(prevClay.clayCompany && !data.clayCompany ? { clayCompany: prevClay.clayCompany } : {}), ...(prevClay.clayPoc && !data.clayPoc ? { clayPoc: prevClay.clayPoc } : {}) };
   // Free website check (dead / for sale / coming soon). Runs only where a web fetcher is wired (production), not in tests.
   const site = deps.webFetch
     ? await checkSite(data.company.website ?? (tier0.companyDomain ? `https://${tier0.companyDomain}` : undefined), deps.clock.now(), deps.webFetch).catch(() => undefined)
@@ -220,7 +224,7 @@ async function finish(
     }
   }
   // A manager's approve/reject lives only in gate.review on the old row: carry it over so a re-research never silently loses it.
-  const prevReview = (await deps.stores.research.forLead(rec.zohoLeadId, 10)).find((x) => x.id !== rec.id && x.status === "done" && x.gate?.review)?.gate?.review;
+  const prevReview = prior.find((x) => x.id !== rec.id && x.status === "done" && x.gate?.review)?.gate?.review;
   let approvalHeldOver = false;
   if (prevReview && !gate.review) {
     if (prevReview.decision === "approve") {

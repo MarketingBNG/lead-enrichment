@@ -30,6 +30,7 @@ const DM_BASIS: Record<NonNullable<GateResult["dmBasis"]>, string> = {
   both: "Job title and web research agree",
   apollo_title: "Apollo's title for this person is a decision-maker title",
   pdl_title: "People Data Labs' title for this person is a decision-maker title",
+  clay_title: "Clay's title for this person is a decision-maker title",
   own_domain_email: "Writes from a personal mailbox on the company's own domain, at a small company (size known)",
   owner_on_site: "Named as founder / owner of the business on the website they gave us",
   contact_on_site: "Their own phone or email is the business's contact on the website they gave us",
@@ -540,7 +541,7 @@ function ChecksTried({ data, searches }: { data: ResearchData; searches?: number
     ["Registry", !reg || reg.found === "unknown" ? "not checked" : reg.found === "yes" ? `${reg.legalName ?? "found"}${reg.status ? ` (${reg.status})` : ""}` : "not found"],
     ["Apollo", apollo],
     ["People Data Labs", data.pdlCheckedAt === undefined ? "not checked" : data.pdlPoc ? `their title: ${data.pdlPoc.title}` : "nothing found"],
-    ["Clay", data.clayCompany === undefined ? "not checked" : data.clayCompany ? "knows the company" : "nothing found"],
+    ["Clay", data.clayCompany === undefined && !data.clayPoc ? "not checked" : data.clayPoc ? `their title: ${data.clayPoc.title}` : data.clayCompany ? "knows the company" : "nothing found"],
     ["Their phone or email on the site", data.contactOnSite ? (data.contactOnSite.phone || data.contactOnSite.email ? "yes" : "no") : "not checked"],
     ["Fact check", data.factCheck ? (data.factCheck.failed ? "company disproved" : "passed") : "not run"],
   ];

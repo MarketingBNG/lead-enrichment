@@ -30,8 +30,10 @@ const DAY_MS = 86_400_000;
 type RerunSet = "held" | "passed" | "role_unknown";
 type EvaluateOpts = NonNullable<Parameters<typeof evaluateLead>[2]>;
 
-interface FreeFactItem { zohoLeadId?: string; title?: string; org?: string; seniorPeople?: number; clay?: { name?: string; size?: string | null; country?: string | null; industry?: string | null; linkedin?: string | null } }
-interface ClayFactItem { zohoLeadId?: string; name?: string; size?: string | null; employees?: number | null; country?: string | null; industry?: string | null; linkedin?: string | null }
+interface FreeFactItem { zohoLeadId?: string; title?: string; org?: string; titleSource?: string; seniorPeople?: number; clay?: { name?: string; size?: string | null; country?: string | null; industry?: string | null; linkedin?: string | null } }
+interface ClayFactItem { zohoLeadId?: string; name?: string; size?: string | null; employees?: number | null; country?: string | null; industry?: string | null; linkedin?: string | null;
+  /** The same person found at the lead's company by Clay's people search: their current title. */
+  person?: { title?: string; company?: string | null; linkedin?: string | null } }
 interface ImportBody { kind?: string; zohoLeadId?: string; output?: unknown; model?: string; ids?: string[]; items?: unknown[] }
 
 export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
@@ -162,7 +164,7 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
         const id = str(it?.zohoLeadId, 40); if (!id) return [];
         const title = str(it.title), org = str(it.org), cn = str(it.clay?.name);
         if (!title && !org && !cn) return [];
-        return [{ id, ...(title ? { title } : {}), ...(org ? { org } : {}), ...(typeof it.seniorPeople === "number" && it.seniorPeople > 0 ? { seniorPeople: Math.min(it.seniorPeople, 999) } : {}),
+        return [{ id, ...(title ? { title } : {}), ...(org ? { org } : {}), ...(title && it.titleSource === "clay" ? { titleSource: "clay" as const } : {}), ...(typeof it.seniorPeople === "number" && it.seniorPeople > 0 ? { seniorPeople: Math.min(it.seniorPeople, 999) } : {}),
           ...(cn ? { clay: { name: cn, size: str(it.clay?.size, 40) ?? null, country: str(it.clay?.country, 80) ?? null, industry: str(it.clay?.industry, 120) ?? null, linkedin: str(it.clay?.linkedin, 300) ?? null } } : {}) }];
       });
       return { stored: await saveFreeFacts(deps, items, now) };
@@ -170,12 +172,14 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     if (kind === "clay_facts") {
       let stored = 0, noResearch = 0;
       for (const it of ((b.items ?? []) as ClayFactItem[]).slice(0, 1000)) {
-        const id = str(it?.zohoLeadId, 40), name = str(it?.name);
+        const title = str(it?.person?.title, 120), personCompany = str(it?.person?.company);
+        const id = str(it?.zohoLeadId, 40), name = str(it?.name) ?? (title ? personCompany : undefined);
         if (!id || !name) continue;
         const rec = (await deps.stores.research.forLead(id, 5)).find((r) => r.status === "done" && r.data);
         if (!rec?.data) { noResearch++; continue; }
         await deps.stores.research.setData(rec.id, { ...rec.data, clayCompany: { name, size: str(it.size, 40) ?? null, employees: typeof it.employees === "number" ? it.employees : null,
-          country: str(it.country, 80) ?? null, industry: str(it.industry, 120) ?? null, linkedin: str(it.linkedin, 300) ?? null, at: now } });
+          country: str(it.country, 80) ?? null, industry: str(it.industry, 120) ?? null, linkedin: str(it.linkedin, 300) ?? null, at: now },
+          ...(title ? { clayPoc: { title, company: personCompany ?? name, linkedinUrl: str(it.person?.linkedin, 300) ?? null, at: now } } : {}) });
         stored++;
       }
       return { stored, noResearch };

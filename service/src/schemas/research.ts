@@ -155,7 +155,9 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** The contact's current title as People Data Labs has it (same person at the lead's company, research/pdl.ts); null = no usable match. */
   pdlPoc?: { title: string; company: string | null; linkedinUrl: string | null; likelihood: number } | null;
   /** When PDL was asked (once per research). */
-  pdlCheckedAt?: string };
+  pdlCheckedAt?: string;
+  /** The contact's current title as Clay's FREE people search has it: the same person found at the lead's company (added from outside, no credits). */
+  clayPoc?: { title: string; company: string | null; linkedinUrl: string | null; at: string } | null };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

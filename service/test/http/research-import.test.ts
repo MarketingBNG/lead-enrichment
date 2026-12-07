@@ -50,4 +50,26 @@ describe("research import (subscription runs)", () => {
     expect((await post({ kind: "clay_facts", items: [{ zohoLeadId: "R1", name: "Acme Inc" }] })).json()).toEqual({ stored: 0, noResearch: 1 });
     expect((await post({ kind: "something" })).statusCode).toBe(400);
   });
+  it("Clay's people search: the person's title is stored with the company; a title in the free facts is labelled Clay (7 Dec 2026 held-lead run)", async () => {
+    const t = setup();
+    const mgr = await t.login("mgr_1");
+    const post = (payload: object) => t.app.inject({ method: "POST", url: "/api/research/import", payload, cookies: mgr });
+    const prep = (await post({ kind: "prompts", ids: ["R1"] })).json();
+    const output = await t.llm.structured({ task: "lead_research", system: prep.leads[0].system, prompt: prep.leads[0].prompt, schema: (await import("../../src/schemas/research.js")).ResearchLlmOutput });
+    await post({ zohoLeadId: "R1", output });
+    // Walson Data Solutions: Clay found Saranya Vivekanandan there as "Director, Co-Founder".
+    expect((await post({ kind: "clay_facts", items: [{ zohoLeadId: "R1", name: "WALSON DATA SOLUTIONS", size: "2-10",
+      person: { title: "Director, Co-Founder", company: "WALSON DATA SOLUTIONS", linkedin: "https://www.linkedin.com/in/saran-vivek-aa70a238/" } }] })).json()).toEqual({ stored: 1, noResearch: 0 });
+    const data = (await t.deps.stores.research.forLead("R1"))[0]!.data!;
+    expect(data.clayCompany).toMatchObject({ name: "WALSON DATA SOLUTIONS", size: "2-10" });
+    expect(data.clayPoc).toMatchObject({ title: "Director, Co-Founder", company: "WALSON DATA SOLUTIONS", linkedinUrl: "https://www.linkedin.com/in/saran-vivek-aa70a238/" });
+    // Only the person's company known: it is the company name.
+    await post({ kind: "clay_facts", items: [{ zohoLeadId: "R1", person: { title: "CEO", company: "S.Aradhana Knitting Mills" } }] });
+    expect((await t.deps.stores.research.forLead("R1"))[0]!.data!.clayCompany?.name).toBe("S.Aradhana Knitting Mills");
+    const { loadFreeFacts, freeFactsNote } = await import("../../src/services/free-facts.js");
+    await post({ kind: "free_facts", items: [{ zohoLeadId: "R2", title: "Founder", org: "Arora Energy", titleSource: "clay" }, { zohoLeadId: "R3", title: "CFO", titleSource: "bogus" }] });
+    const facts = await loadFreeFacts(t.deps);
+    expect(freeFactsNote(facts.R2)).toContain("Clay title: Founder at Arora Energy");
+    expect(freeFactsNote(facts.R3)).toContain("Apollo title: CFO");
+  });
 });
