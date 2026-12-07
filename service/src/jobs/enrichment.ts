@@ -16,6 +16,7 @@ import type { Deps } from "../deps.js";
 import { activeEnrichers, capFor, enqueueEnrichment, isExcluded, recentlyAttempted, utcDay } from "../enrichment/orchestrator.js";
 import { decideGate, failedResearchGate, triage } from "../core/gate.js";
 import { recheckReadySites, regateHeld, retryNotFoundWithSite } from "../research/regate.js";
+import { pdlDaily } from "../research/pdl-daily.js";
 import { evaluateLead, recentlyResearched, researchCapFor, researchAvailable } from "../research/orchestrator.js";
 import { aiKeyUsable } from "../research/credit-retry.js";
 
@@ -169,6 +170,9 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
     .catch((err) => deps.log.warn({ err: String(err) }, "retry of not-found leads failed"));
   // Free, once a day: ready leads' websites checked again after 30 days; a site now for sale or down is held again.
   await recheckReadySites(deps, 100).catch((err) => deps.log.warn({ err: String(err) }, "website re-check of ready leads failed"));
+  // Once a day: a few leads held only for the unknown role are looked up in People Data Labs (free plan) and, when PDL has the
+  // contact at another employer, checked by a short AI job check (capped per day).
+  await pdlDaily(deps).catch((err) => deps.log.warn({ err: String(err) }, "daily PDL step failed"));
   const e = deps.config.enrichment;
   // Every AI key out of credit: researching only creates failed rows (and re-requests them hourly). Skip the scan.
   if (researchAvailable(deps) && !(await aiKeyUsable(deps))) { deps.log.warn("backfill paused: no AI key can serve a call"); return { scanned: 0, queued: 0, remaining: 0 }; }

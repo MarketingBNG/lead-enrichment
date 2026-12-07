@@ -103,6 +103,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   const taskModels = {
     ...(has(env.RESEARCH_LLM_MODEL) ? { lead_research: env.RESEARCH_LLM_MODEL!, lead_factcheck: env.RESEARCH_LLM_MODEL!, site_image_text: env.RESEARCH_LLM_MODEL! } : {}),
     lead_factcheck_strong: has(env.VERIFY_LLM_MODEL) ? env.VERIFY_LLM_MODEL! : "claude-sonnet-5-5",
+    ...(has(env.RESEARCH_LLM_MODEL) ? { lead_job_check: env.RESEARCH_LLM_MODEL! } : {}),
   };
   const keyDefs = llmKeyDefs(env);
   if (overrides.llm) llm = overrides.llm;

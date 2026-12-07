@@ -9,6 +9,7 @@ import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
 import { applyApolloFacts, NAME_SEARCH_VERSION, nameSearchable } from "./contacts.js";
 import { applyPdlFacts, heldOnlyForRole } from "./pdl.js";
+import { applyJobCheck } from "./job-check.js";
 import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { FACTCHECK_PROMPT_VERSION, factCheck } from "./factcheck.js";
 import { checkSite } from "./site-check.js";
@@ -101,11 +102,14 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
         if (!dry) await deps.stores.research.setData(rec.id, rec.data);
       }
     }
-    // Held because the role is unknown, asked for by id: look the contact up in People Data Labs once (free plan, capped per month).
-    // Only for named leads: a re-check of every held lead would spend the month's matches on whichever came first.
-    if (!wasPass && !dry && only && deps.pdl && !rec.data.pdlCheckedAt && heldOnlyForRole(rec.gate.reasons)) {
+    // Held because the role is unknown, asked for by id: look the contact up in People Data Labs once (free plan, capped per month),
+    // and when PDL has them at another employer, the AI job check (paid, capped per day). Only for named leads (the daily PDL step
+    // names a few): a re-check of every held lead would spend the month's matches on whichever came first.
+    if (!wasPass && !dry && only && deps.pdl && heldOnlyForRole(rec.gate.reasons)) {
       const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
-      const fresh = await applyPdlFacts(deps, lead, t0.companyDomain, rec.data, pocName);
+      let fresh = await applyPdlFacts(deps, lead, t0.companyDomain, rec.data, pocName);
+      // Imported research (a subscription answer) gets no paid AI call, as in research itself.
+      if (!rec.requestKey.startsWith("import:")) fresh = await applyJobCheck(deps, lead, t0.companyDomain, fresh, pocName);
       if (fresh !== rec.data) { rec.data = fresh; await deps.stores.research.setData(rec.id, fresh); }
     }
     // A fact check that failed on an older prompt (any detail wrong held the lead): run it again; only the new result counts.

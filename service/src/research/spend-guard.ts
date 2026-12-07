@@ -33,7 +33,7 @@ export function usageUsd(u: SpendUsage): number {
 export const SPEND_FEATURES = ["research", "batch", "factcheck", "brief", "draft", "callNotes", "other"] as const;
 export type SpendFeature = (typeof SPEND_FEATURES)[number];
 const FEATURE_OF: Record<string, SpendFeature> = {
-  lead_research: "research", lead_research_batch: "batch", lead_factcheck: "factcheck", lead_factcheck_strong: "factcheck",
+  lead_research: "research", lead_research_batch: "batch", lead_factcheck: "factcheck", lead_factcheck_strong: "factcheck", lead_job_check: "factcheck",
   brief: "brief", outreach_draft: "draft", discovery_extraction: "callNotes",
 };
 export const featureOf = (task: string): SpendFeature => FEATURE_OF[task] ?? "other";

@@ -540,7 +540,9 @@ function ChecksTried({ data, searches }: { data: ResearchData; searches?: number
     ["Website", data.siteCheck ? site[data.siteCheck.status] ?? data.siteCheck.status : "not checked"],
     ["Registry", !reg || reg.found === "unknown" ? "not checked" : reg.found === "yes" ? `${reg.legalName ?? "found"}${reg.status ? ` (${reg.status})` : ""}` : "not found"],
     ["Apollo", apollo],
-    ["People Data Labs", data.pdlCheckedAt === undefined ? "not checked" : data.pdlPoc ? `their title: ${data.pdlPoc.title}` : "nothing found"],
+    ["People Data Labs", data.pdlCheckedAt === undefined ? "not checked" : data.pdlPoc ? `their title: ${data.pdlPoc.title}${data.pdlPoc.via === "history" ? " (job history)" : data.pdlPoc.via === "job_check" ? " (confirmed by web check)" : ""}`
+      : data.pdlOther ? `works at ${data.pdlOther.company ?? "another company"}${data.pdlOther.title ? ` as ${data.pdlOther.title}` : ""} now${data.pdlOther.leftLeadCompanyAt ? `; left this company ${data.pdlOther.leftLeadCompanyAt}` : ""}` : "nothing found"],
+    ...(data.jobCheck ? [["Web check: still at this company?", `${data.jobCheck.atLeadCompany}${data.jobCheck.atLeadCompany === "no" && data.jobCheck.employer ? ` (now at ${data.jobCheck.employer})` : ""}${data.jobCheck.title ? `, ${data.jobCheck.title}` : ""}`] as [string, string]] : []),
     ["Clay", data.clayCompany === undefined && !data.clayPoc ? "not checked" : data.clayPoc ? `their title: ${data.clayPoc.title}` : data.clayCompany ? "knows the company" : "nothing found"],
     ["Their phone or email on the site", data.contactOnSite ? (data.contactOnSite.phone || data.contactOnSite.email ? "yes" : "no") : "not checked"],
     ["Fact check", data.factCheck ? (data.factCheck.failed ? "company disproved" : "passed") : "not run"],

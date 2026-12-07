@@ -11,6 +11,7 @@ export interface PdlOptions { apiKey: string; baseUrl?: string; fetch: typeof fe
 
 type Raw = Record<string, unknown>;
 const s_ = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
+const bare = (site: string | undefined) => site?.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0] || undefined;
 
 export function createPdl(opts: PdlOptions): PdlPort {
   const base = (opts.baseUrl ?? "https://api.peopledatalabs.com").replace(/\/+$/, "");
@@ -26,11 +27,19 @@ export function createPdl(opts: PdlOptions): PdlPort {
       if (!res.ok) throw new Error(`pdl ${res.status}: ${(await res.text()).slice(0, 300)}`);
       const j = (await res.json()) as Raw;
       const d = (j.data && typeof j.data === "object" ? j.data : {}) as Raw;
-      const site = s_(d.job_company_website)?.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0];
       const out: PdlPerson = { likelihood: typeof j.likelihood === "number" ? j.likelihood : 0 };
       const set = (k: keyof PdlPerson, v: string | undefined) => { if (v) (out as unknown as Raw)[k] = v; };
       set("fullName", s_(d.full_name)); set("firstName", s_(d.first_name)); set("lastName", s_(d.last_name));
-      set("title", s_(d.job_title)); set("companyName", s_(d.job_company_name)); set("companyDomain", site); set("linkedinUrl", s_(d.linkedin_url));
+      set("title", s_(d.job_title)); set("companyName", s_(d.job_company_name)); set("companyDomain", bare(s_(d.job_company_website))); set("linkedinUrl", s_(d.linkedin_url));
+      // Job history (free plan returns it, 7 Dec 2026): which companies, which titles, start and end month when PDL knows them.
+      const exp = (Array.isArray(d.experience) ? (d.experience as Raw[]) : []).slice(0, 15).map((e) => {
+        const co = (e.company && typeof e.company === "object" ? e.company : {}) as Raw, t = (e.title && typeof e.title === "object" ? e.title : {}) as Raw;
+        const x: NonNullable<PdlPerson["experience"]>[number] = {};
+        const put = (k: keyof typeof x, v: string | undefined) => { if (v) (x as Raw)[k] = v; };
+        put("company", s_(co.name)); put("companyDomain", bare(s_(co.website))); put("title", s_(t.name)); put("start", s_(e.start_date)); put("end", s_(e.end_date));
+        return x;
+      }).filter((x) => x.company || x.companyDomain);
+      if (exp.length) out.experience = exp;
       return out;
     },
   };

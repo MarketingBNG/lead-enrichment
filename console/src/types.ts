@@ -388,7 +388,9 @@ export interface ResearchData {
   apolloFactsOk?: boolean;
   apolloCompany?: { name: string; people: number } | null;
   apolloPoc?: { title: string | null } | null;
-  pdlPoc?: { title: string } | null;
+  pdlPoc?: { title: string; via?: "history" | "job_check"; sourceUrl?: string | null } | null;
+  pdlOther?: { title: string | null; company: string | null; leadCompanyTitle: string | null; leftLeadCompanyAt: string | null } | null;
+  jobCheck?: { atLeadCompany: "yes" | "no" | "unknown"; title: string | null; employer: string | null; sourceUrl: string | null; note: string } | null;
   pdlCheckedAt?: string;
   clayCompany?: { name: string } | null;
   clayPoc?: { title: string } | null;

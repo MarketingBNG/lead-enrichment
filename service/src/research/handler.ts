@@ -20,6 +20,7 @@ import type { LlmUsage } from "../ports/index.js";
 import { ResearchLlmOutput, trimDetails, type ResearchData } from "../schemas/research.js";
 import { applyApolloFacts } from "./contacts.js";
 import { applyPdlFacts, heldOnlyForRole } from "./pdl.js";
+import { applyJobCheck } from "./job-check.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
 import { buildPreCallBrief } from "../services/brief.js";
@@ -202,10 +203,12 @@ async function finish(
     : undefined;
   if (site) data = { ...data, siteCheck: site };
   let gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() });
-  // Held only for want of the contact's role: ask People Data Labs (free plan, capped per month) and decide again.
+  // Held only for want of the contact's role: ask People Data Labs (free plan, capped per month); if PDL has them at another
+  // employer, one short AI job check (paid, capped per day; not for imported research). Then decide again.
   if (gate.outcome === "hold" && heldOnlyForRole(gate.reasons) && deps.pdl) {
-    const withPdl = await applyPdlFacts(deps, lead, tier0.companyDomain, data, pocName);
-    if (withPdl !== data) { data = withPdl; gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() }); }
+    let next = await applyPdlFacts(deps, lead, tier0.companyDomain, data, pocName);
+    if (!importedModel) next = await applyJobCheck(deps, lead, tier0.companyDomain, next, pocName);
+    if (next !== data) { data = next; gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() }); }
   }
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).

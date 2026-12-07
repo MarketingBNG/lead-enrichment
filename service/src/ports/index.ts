@@ -183,6 +183,8 @@ export interface ApolloPort {
 export interface PdlPerson {
   likelihood: number; fullName?: string; firstName?: string; lastName?: string;
   title?: string; companyName?: string; companyDomain?: string; linkedinUrl?: string;
+  /** Job history; start / end are "YYYY" or "YYYY-MM" when PDL knows them (no end = still there, or not known). */
+  experience?: Array<{ company?: string; companyDomain?: string; title?: string; start?: string; end?: string }>;
 }
 export interface PdlPort {
   /** Person Enrichment by name + company (website or name). 1 credit per match; null = no match (not charged). */

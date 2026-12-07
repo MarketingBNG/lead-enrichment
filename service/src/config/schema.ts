@@ -373,6 +373,10 @@ export const EnvConfig = z.object({
   PDL_API_KEY: z.string().optional(),
   /** Most PDL matches used per calendar month (the free plan has ~100). 0 turns it off. */
   PDL_MONTHLY_CAP: z.coerce.number().int().min(0).default(90),
+  /** Held leads the daily PDL step looks up (research/pdl-daily.ts). 0 turns the step off. */
+  PDL_DAILY_LEADS: z.coerce.number().int().min(0).default(10),
+  /** Most AI job checks a day (research/job-check.ts: does the contact still work at the lead's company? ~2-3 cents each). 0 = off. */
+  JOB_CHECK_DAILY_CAP: z.coerce.number().int().min(0).default(10),
   FIREFLIES_API_KEY: z.string().optional(),
   FIREFLIES_API_URL: z.string().default("https://api.fireflies.ai/graphql"),
   FIREFLIES_WEBHOOK_SECRET: z.string().optional(),

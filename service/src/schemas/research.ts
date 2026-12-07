@@ -153,9 +153,21 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** Matching rules of that search (contacts.ts NAME_SEARCH_VERSION); absent = 1. */
   apolloNameSearchVersion?: number;
   /** The contact's current title as People Data Labs has it (same person at the lead's company, research/pdl.ts); null = no usable match. */
-  pdlPoc?: { title: string; company: string | null; linkedinUrl: string | null; likelihood: number } | null;
+  pdlPoc?: { title: string; company: string | null; linkedinUrl: string | null; likelihood: number;
+    /** Where the title came from when not PDL's current job: PDL's job history (a second current job), or the AI job check. */
+    via?: "history" | "job_check"; sourceUrl?: string | null } | null;
+  /** PDL has the same person at another employer now (research/pdl.ts). leadCompanyTitle / leftLeadCompanyAt: the lead's company in
+   *  their PDL job history (end month = they left). The AI job check asks the web whether they still work at the lead's company. */
+  pdlOther?: { title: string | null; company: string | null; linkedinUrl: string | null; likelihood: number; leadCompanyTitle: string | null; leftLeadCompanyAt: string | null } | null;
+  /** The AI job check's answer (research/job-check.ts): does the contact work at the lead's company now, and as what. */
+  jobCheck?: { atLeadCompany: "yes" | "no" | "unknown"; title: string | null; employer: string | null; sourceUrl: string | null; note: string; at: string } | null;
   /** When PDL was asked (once per research). */
   pdlCheckedAt?: string;
+  /** When the daily PDL step last picked this lead but PDL could not be asked (one-word name, no company, month's matches used):
+   *  it waits 30 days, so it does not take a place every day (research/pdl-daily.ts). */
+  pdlTriedAt?: string;
+  /** What PDL's answer was read for (research/pdl.ts PDL_VERSION); absent = 1. */
+  pdlVersion?: number;
   /** The contact's current title as Clay's FREE people search has it: the same person found at the lead's company (added from outside, no credits). */
   clayPoc?: { title: string; company: string | null; linkedinUrl: string | null; at: string } | null };
 
