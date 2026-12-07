@@ -7,13 +7,13 @@ import type { Db, Row } from "./pool.js";
 
 const opt = (v: unknown): string | null => (v == null ? null : iso(v as Date));
 const toKey = (r: Row): ApiKeyRow => ({
-  id: r.id, name: r.name, prefix: r.prefix, role: r.role as AppRole, actsAsEmail: r.acts_as_email ?? null, canSpend: r.can_spend,
+  id: r.id, name: r.name, prefix: r.prefix, role: r.role as AppRole, actsAsEmail: r.acts_as_email ?? null, actsForAny: r.acts_for_any === true, canSpend: r.can_spend,
   ratePerMin: r.rate_per_min, createdBy: r.created_by, createdAt: iso(r.created_at as Date),
   lastUsedAt: opt(r.last_used_at), expiresAt: opt(r.expires_at), revokedAt: opt(r.revoked_at),
 });
 const toLog = (r: Row): ApiLogRow => ({
   seq: Number(r.seq), keyId: r.key_id ?? null, keyPrefix: r.key_prefix ?? null, method: r.method, route: r.route ?? null, path: r.path,
-  status: r.status, ms: r.ms, ip: r.ip ?? null, errorCode: r.error_code ?? null, at: iso(r.at as Date),
+  status: r.status, ms: r.ms, ip: r.ip ?? null, errorCode: r.error_code ?? null, actedAs: r.acted_as ?? null, at: iso(r.at as Date),
 });
 
 export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeyStore {
@@ -22,7 +22,7 @@ export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeySto
     async create(k) {
       const r = await db.api_keys.create({
         data: {
-          id: ids.next("key"), name: k.name, prefix: k.prefix, hash: k.hash, role: k.role, acts_as_email: k.actsAsEmail, can_spend: k.canSpend,
+          id: ids.next("key"), name: k.name, prefix: k.prefix, hash: k.hash, role: k.role, acts_as_email: k.actsAsEmail, acts_for_any: k.actsForAny, can_spend: k.canSpend,
           rate_per_min: k.ratePerMin, created_by: k.createdBy, created_at: now(), expires_at: k.expiresAt ? new Date(k.expiresAt) : null,
         },
       });
@@ -51,7 +51,7 @@ export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeySto
       await db.api_request_log.create({
         data: {
           key_id: e.keyId, key_prefix: e.keyPrefix, method: e.method, route: e.route, path: e.path, status: e.status, ms: e.ms,
-          ip: e.ip, error_code: e.errorCode, at: now(),
+          ip: e.ip, error_code: e.errorCode, acted_as: e.actedAs, at: now(),
         },
       });
     },
@@ -61,6 +61,7 @@ export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeySto
       const rows = await db.api_request_log.findMany({
         where: {
           ...(f.keyId ? { key_id: f.keyId } : {}),
+          ...(f.actedAs ? { acted_as: f.actedAs } : {}),
           ...(status !== undefined ? { status } : {}),
           ...(at ? { at } : {}),
           ...(f.before !== undefined ? { seq: { lt: BigInt(f.before) } } : {}),

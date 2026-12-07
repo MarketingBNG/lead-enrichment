@@ -13,6 +13,11 @@ export interface ApiKeyRow {
   role: AppRole;
   /** The key sees and acts as this person (their leads, their allocation queue). Null: no person. */
   actsAsEmail: string | null;
+  /**
+   * The key may act for any person, named per call in the x-act-as header (e.g. a dialer serving every rep, after its own
+   * Google sign-in). The call then sees what that person may see, never more than the key's own role.
+   */
+  actsForAny: boolean;
   /** May call endpoints that spend AI/Apollo/Clay credits or act outside the app (email, Zoho). */
   canSpend: boolean;
   ratePerMin: number;
@@ -22,7 +27,7 @@ export interface ApiKeyRow {
   expiresAt: string | null;
   revokedAt: string | null;
 }
-export type NewApiKey = Pick<ApiKeyRow, "name" | "prefix" | "role" | "actsAsEmail" | "canSpend" | "ratePerMin" | "createdBy" | "expiresAt"> & { hash: string };
+export type NewApiKey = Pick<ApiKeyRow, "name" | "prefix" | "role" | "actsAsEmail" | "actsForAny" | "canSpend" | "ratePerMin" | "createdBy" | "expiresAt"> & { hash: string };
 
 export interface ApiLogRow {
   /** Increasing number; also the paging cursor. */
@@ -39,11 +44,15 @@ export interface ApiLogRow {
   ms: number;
   ip: string | null;
   errorCode: string | null;
+  /** The person the call was made for (x-act-as, or the key's fixed "acts as"). */
+  actedAs: string | null;
   at: string;
 }
 export type NewApiLog = Omit<ApiLogRow, "seq" | "at">;
 export interface ApiLogFilter {
   keyId?: string;
+  /** Calls made for this person (lowercase email). */
+  actedAs?: string;
   /** "ok" (< 400), "error" (>= 400) or one status code. */
   status?: "ok" | "error" | number;
   from?: string;
@@ -75,6 +84,7 @@ export const apiLogLimit = (n: number | undefined): number => Math.min(Math.max(
 /** Shared filter, so the memory store matches the Postgres one. */
 export function apiLogMatches(r: ApiLogRow, f: ApiLogFilter): boolean {
   if (f.keyId && r.keyId !== f.keyId) return false;
+  if (f.actedAs && r.actedAs !== f.actedAs) return false;
   if (f.status === "ok" && r.status >= 400) return false;
   if (f.status === "error" && r.status < 400) return false;
   if (typeof f.status === "number" && r.status !== f.status) return false;

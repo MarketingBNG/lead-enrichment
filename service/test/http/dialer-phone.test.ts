@@ -78,4 +78,32 @@ describe("dialer webhook with a phone number", () => {
     const byId = await t.dialer({ leadId: "L1", callId: "d4" });
     expect(byId.json()).toEqual({ ok: true, leadId: "L1" });
   });
+
+  it("takes an API key instead of the secret: a key that acts for anyone, or a manager key; logged in the API log", async () => {
+    const t = await setup();
+    const post = (headers: Record<string, string>, callId: string) =>
+      t.app.inject({ method: "POST", url: "/webhooks/dialer", headers, payload: { phone: "+91 12345 67890", callId } });
+    const dialerKey = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true });
+    const ok = await post({ "x-api-key": dialerKey }, "k1");
+    expect([ok.statusCode, ok.json()]).toEqual([200, { ok: true, leadId: "L1" }]);
+    expect((await post({ authorization: `Bearer ${await t.key({ name: "Mgr", role: "manager" })}` }, "k2")).statusCode).toBe(200);
+    expect((await loadAll(t.deps)).L1!.calls.map((c) => c.id)).toEqual(["k1", "k2"]);
+    // A key for one person cannot post calls; a wrong key is refused even next to the right secret.
+    expect((await post({ "x-api-key": await t.key({ name: "One rep", role: "salesperson", actsAsEmail: "rep1@example.com" }) }, "k3")).statusCode).toBe(403);
+    expect((await post({ "x-api-key": "sos_live_wrong", "x-dialer-secret": "s3cret" }, "k4")).statusCode).toBe(401);
+    expect((await post({}, "k5")).statusCode).toBe(401);
+    const log = (await t.deps.stores.apiKeys!.listLog({})).map((r) => [r.route, r.status]);
+    expect(log).toEqual([["/webhooks/dialer", 401], ["/webhooks/dialer", 403], ["/webhooks/dialer", 200], ["/webhooks/dialer", 200]]);
+  });
+
+  it("webhook calls never count toward the key's calls a minute, so a busy team cannot make it drop call logs", async () => {
+    const t = await setup();
+    const k = await t.key({ name: "Dialer", role: "manager", actsForAny: true, ratePerMin: 1 });
+    const me = () => t.app.inject({ method: "GET", url: "/api/me", headers: { "x-api-key": k } });
+    expect((await me()).statusCode).toBe(200);
+    expect((await me()).statusCode).toBe(429);
+    for (const callId of ["r1", "r2", "r3"]) {
+      expect((await t.app.inject({ method: "POST", url: "/webhooks/dialer", headers: { "x-api-key": k }, payload: { phone: "1234567890", callId, rep: "r1" } })).statusCode).toBe(200);
+    }
+  });
 });

@@ -75,7 +75,11 @@ export function ApiKeysPage() {
                           <div className="font-mono text-xs text-muted-foreground">{k.prefix}…</div>
                         </TableCell>
                         <TableCell className="min-w-0 max-sm:p-0">
-                          <div className="text-sm">{ROLE_LABELS[k.role]}{k.actsAsEmail && <span className="text-muted-foreground"> · as <span className="break-all">{k.actsAsEmail}</span></span>}</div>
+                          <div className="text-sm">
+                            {ROLE_LABELS[k.role]}
+                            {k.actsAsEmail && <span className="text-muted-foreground"> · as <span className="break-all">{k.actsAsEmail}</span></span>}
+                            {k.actsForAny && <span className="text-muted-foreground"> · for any person (x-act-as)</span>}
+                          </div>
                           <div className="text-xs text-muted-foreground">{k.canSpend ? "Can spend credits" : "No paid calls"} · {k.ratePerMin} calls/min{k.expiresAt ? ` · expires ${fmtDate(k.expiresAt)}` : ""}</div>
                         </TableCell>
                         <TableCell className="hidden whitespace-nowrap md:table-cell">{k.lastUsedAt ? fmtDate(k.lastUsedAt) : <span className="text-muted-foreground">Never</span>}</TableCell>
@@ -112,12 +116,13 @@ function CreateKeyDialog({ open, onOpenChange, onCreated }: { open: boolean; onO
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("manager");
   const [actsAs, setActsAs] = useState("");
+  const [forAny, setForAny] = useState(false);
   const [canSpend, setCanSpend] = useState(false);
   const [rate, setRate] = useState("60");
   const [expires, setExpires] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>();
-  useEffect(() => { if (open) { setName(""); setRole("manager"); setActsAs(""); setCanSpend(false); setRate("60"); setExpires(""); setErr(undefined); } }, [open]);
+  useEffect(() => { if (open) { setName(""); setRole("manager"); setActsAs(""); setForAny(false); setCanSpend(false); setRate("60"); setExpires(""); setErr(undefined); } }, [open]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -125,7 +130,7 @@ function CreateKeyDialog({ open, onOpenChange, onCreated }: { open: boolean; onO
     try {
       const k = await api.createApiKey({
         name: name.trim(), role, canSpend,
-        ...(actsAs.trim() ? { actsAsEmail: actsAs.trim().toLowerCase() } : {}),
+        ...(forAny ? { actsForAny: true } : actsAs.trim() ? { actsAsEmail: actsAs.trim().toLowerCase() } : {}),
         ...(rate.trim() ? { ratePerMin: Number(rate) } : {}),
         ...(expires ? { expiresAt: expires } : {}),
       });
@@ -156,11 +161,22 @@ function CreateKeyDialog({ open, onOpenChange, onCreated }: { open: boolean; onO
               </Select>
               <p className="mt-1 text-xs text-muted-foreground">The key can do what a person with this role can do, except admin pages.</p>
             </div>
-            <div>
-              <Label htmlFor="k-as">Acts as {role === "salesperson" ? "(required)" : "(optional)"}</Label>
-              <Input id="k-as" type="email" required={role === "salesperson"} placeholder="name@company.com" value={actsAs} onChange={(e) => setActsAs(e.target.value)} />
-              <p className="mt-1 text-xs text-muted-foreground">The key sees this person's leads and allocation queue.</p>
+            <div className="flex items-start gap-2">
+              <Checkbox id="k-any" className="mt-0.5" checked={forAny} onCheckedChange={(v) => setForAny(v === true)} />
+              <div>
+                <Label htmlFor="k-any">Can act for any person</Label>
+                <p className="text-xs text-muted-foreground">
+                  For an app many people use that signs them in itself, like a dialer. It names the person on each call in the <code className="rounded bg-muted px-1 py-0.5">x-act-as</code> header. The call sees only what that person may see, never more than this role.
+                </p>
+              </div>
             </div>
+            {!forAny && (
+              <div>
+                <Label htmlFor="k-as">Acts as {role === "salesperson" ? "(required)" : "(optional)"}</Label>
+                <Input id="k-as" type="email" required={role === "salesperson"} placeholder="name@company.com" value={actsAs} onChange={(e) => setActsAs(e.target.value)} />
+                <p className="mt-1 text-xs text-muted-foreground">The key sees this person's leads and allocation queue.</p>
+              </div>
+            )}
             <div className="flex items-start gap-2">
               <Checkbox id="k-spend" className="mt-0.5" checked={canSpend} onCheckedChange={(v) => setCanSpend(v === true)} />
               <div>
@@ -206,6 +222,9 @@ function ShowKeyDialog({ created, onClose }: { created: (ApiKey & { key: string 
           <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => void copy()}><Copy /> Copy</Button>
         </div>
         <p className="text-xs text-muted-foreground">Send it as <code className="rounded bg-muted px-1 py-0.5">x-api-key: {created?.prefix}…</code> on calls to the Sales OS service <code className="rounded bg-muted px-1 py-0.5">/api/…</code>.</p>
+        {created?.actsForAny && (
+          <p className="text-xs text-muted-foreground">On each call, also send <code className="rounded bg-muted px-1 py-0.5">x-act-as: person@company.com</code> for the person the app signed in. Keep the key on the app's server, never in a phone app.</p>
+        )}
         <DialogFooter><Button type="button" onClick={onClose}>Done</Button></DialogFooter>
       </DialogContent>
     </Dialog>
@@ -217,13 +236,21 @@ const statusTone = (s: number): Tone => (s >= 500 ? "danger" : s >= 400 ? "warn"
 function ApiLog({ keys }: { keys: ApiKey[] }) {
   const [keyId, setKeyId] = useState("all");
   const [status, setStatus] = useState<"all" | "ok" | "error">("all");
+  const [personInput, setPersonInput] = useState("");
+  const [person, setPerson] = useState("");
   const [rows, setRows] = useState<ApiLogRow[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [err, setErr] = useState<unknown>();
   const [tick, setTick] = useState(0);
-  const q = { ...(keyId !== "all" ? { keyId } : {}), ...(status !== "all" ? { status } : {}), limit: LOG_PAGE };
+  const q = { ...(keyId !== "all" ? { keyId } : {}), ...(person ? { actedAs: person } : {}), ...(status !== "all" ? { status } : {}), limit: LOG_PAGE };
+
+  // The person filter applies once typing pauses.
+  useEffect(() => {
+    const t = setTimeout(() => setPerson(personInput.trim().toLowerCase()), 400);
+    return () => clearTimeout(t);
+  }, [personInput]);
 
   useEffect(() => {
     let alive = true;
@@ -231,7 +258,7 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
     api.apiLog(q).then((r) => { if (alive) { setRows(r.rows); setNext(r.nextCursor); } }, (e) => alive && setErr(e)).finally(() => alive && setLoading(false));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keyId, status, tick]);
+  }, [keyId, person, status, tick]);
 
   const loadMore = async () => {
     if (next === null) return;
@@ -251,6 +278,8 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
             {keys.map((k) => <SelectItem key={k.id} value={k.id}>{k.name}</SelectItem>)}
           </SelectContent>
         </Select>
+        <Input type="search" className="h-8 w-full sm:w-56" placeholder="Person's full email" aria-label="Calls made for this person"
+          value={personInput} onChange={(e) => setPersonInput(e.target.value)} />
         <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
           <SelectTrigger className="h-8 w-[calc(50%-0.25rem)] sm:w-36" aria-label="Result"><SelectValue /></SelectTrigger>
           <SelectContent>
@@ -279,6 +308,7 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
                   <TableCell className="min-w-0 max-sm:p-0">
                     {r.keyId ? <span className="text-sm">{r.keyName ?? r.keyId}</span>
                       : <span className="text-sm text-destructive">Wrong key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>}
+                    {r.actedAs && <div className="text-xs text-muted-foreground break-all">for {r.actedAs}</div>}
                   </TableCell>
                   <TableCell className="min-w-0 max-sm:w-full max-sm:p-0">
                     <span className="font-mono text-xs break-all"><span className="font-semibold">{r.method}</span> {r.path}</span>

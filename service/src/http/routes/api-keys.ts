@@ -1,9 +1,9 @@
 /**
  * API keys for other apps, and the log of their calls (ops_admin, in the console only: API keys cannot reach /api/admin/*).
  *   GET  /api/admin/api-keys              every key (never the key itself)
- *   POST /api/admin/api-keys              {name, role, actsAsEmail?, canSpend?, ratePerMin?, expiresAt?} -> the key, shown once
+ *   POST /api/admin/api-keys              {name, role, actsAsEmail?, actsForAny?, canSpend?, ratePerMin?, expiresAt?} -> the key, shown once
  *   POST /api/admin/api-keys/:id/revoke   the key stops working at once
- *   GET  /api/admin/api-log               ?keyId=&status=ok|error|<code>&from=&to=&cursor=&limit=  newest first
+ *   GET  /api/admin/api-log               ?keyId=&actedAs=&status=ok|error|<code>&from=&to=&cursor=&limit=  newest first
  */
 import type { FastifyInstance } from "fastify";
 import type { RecordRef } from "../../schemas/canonical.js";
@@ -45,7 +45,7 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.get("/admin/api-keys", admin, async () => store().list());
 
-  api.post<{ Body: { name?: unknown; role?: unknown; actsAsEmail?: unknown; canSpend?: unknown; ratePerMin?: unknown; expiresAt?: unknown } | undefined }>("/admin/api-keys", admin, async (req, reply) => {
+  api.post<{ Body: { name?: unknown; role?: unknown; actsAsEmail?: unknown; actsForAny?: unknown; canSpend?: unknown; ratePerMin?: unknown; expiresAt?: unknown } | undefined }>("/admin/api-keys", admin, async (req, reply) => {
     const b = req.body ?? {};
     const name = typeof b.name === "string" ? b.name.trim() : "";
     if (!name || name.length > 60) throw new HttpError(400, "invalid", { message: "Give the key a name (at most 60 characters), e.g. the app that will use it" });
@@ -60,8 +60,13 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
       if ((await removedUsers(deps)).has(email)) throw new HttpError(400, "invalid", { message: "That person was removed from Sales OS" });
       actsAsEmail = email;
     }
-    if (role === "salesperson" && !actsAsEmail) {
-      throw new HttpError(400, "invalid", { message: "A salesperson key must act as a person: salespeople only see their own leads" });
+    if (b.actsForAny !== undefined && typeof b.actsForAny !== "boolean") throw new HttpError(400, "invalid", { message: "actsForAny must be true or false" });
+    const actsForAny = b.actsForAny === true;
+    if (actsForAny && actsAsEmail) {
+      throw new HttpError(400, "invalid", { message: "Choose either one person the key acts as, or 'Can act for any person', not both" });
+    }
+    if (role === "salesperson" && !actsAsEmail && !actsForAny) {
+      throw new HttpError(400, "invalid", { message: "A salesperson key must act as a person (or for any person, named on each call): salespeople only see their own leads" });
     }
 
     if (b.canSpend !== undefined && typeof b.canSpend !== "boolean") throw new HttpError(400, "invalid", { message: "canSpend must be true or false" });
@@ -77,8 +82,11 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
 
     const by = user(req).id;
     const { key, prefix, hash } = newApiKey();
-    const row = await store().create({ name, prefix, hash, role: role as AppRole, actsAsEmail, canSpend: b.canSpend === true, ratePerMin, createdBy: by, expiresAt });
-    await audit(row, "api_key_created", by, { role: { after: row.role }, canSpend: { after: row.canSpend }, ...(actsAsEmail ? { actsAsEmail: { after: actsAsEmail } } : {}) }, `API key "${name}" created by ${by}`);
+    const row = await store().create({ name, prefix, hash, role: role as AppRole, actsAsEmail, actsForAny, canSpend: b.canSpend === true, ratePerMin, createdBy: by, expiresAt });
+    await audit(row, "api_key_created", by, {
+      role: { after: row.role }, canSpend: { after: row.canSpend }, ...(actsAsEmail ? { actsAsEmail: { after: actsAsEmail } } : {}),
+      ...(actsForAny ? { actsForAny: { after: true } } : {}),
+    }, `API key "${name}" created by ${by}`);
     deps.log.info({ event: "api_key_created", keyId: row.id, prefix, by }, "API key created");
     req.activity = { label: `Created API key ${name}`, recordType: "api_key", recordId: row.id, recordName: name };
     // The only time the key is returned: it is not stored and cannot be shown again.
@@ -100,10 +108,11 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
     return row;
   });
 
-  api.get<{ Querystring: { keyId?: string; status?: string; from?: string; to?: string; cursor?: string; limit?: string } }>("/admin/api-log", admin, async (req) => {
+  api.get<{ Querystring: { keyId?: string; actedAs?: string; status?: string; from?: string; to?: string; cursor?: string; limit?: string } }>("/admin/api-log", admin, async (req) => {
     const q = req.query;
     const f: ApiLogFilter = {};
     if (q.keyId) f.keyId = q.keyId;
+    if (q.actedAs?.trim()) f.actedAs = q.actedAs.trim().toLowerCase();
     if (q.status === "ok" || q.status === "error") f.status = q.status;
     else if (q.status) {
       const n = Number(q.status);

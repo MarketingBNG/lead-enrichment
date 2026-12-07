@@ -1,13 +1,17 @@
 /**
  * API keys for other apps (Apollo/Clay style): `x-api-key: sos_live_...` or `Authorization: Bearer sos_live_...` on any /api route.
  * A key acts with its own role (and, optionally, as one person); the route's usual role and ownership checks then apply.
+ * A key with "acts for any" names the person per call in the x-act-as header (a dialer serving every rep after its own
+ * Google sign-in): the call sees what that person may see, never more than the key's own role.
  * Keys never reach /api/admin/*, are rate limited per minute, and need "can spend" for endpoints that spend credits or act
  * outside the app. Every call made with a key, and every call with a wrong key, is written to the API log (no bodies, no query strings).
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from "fastify";
 import type { Deps } from "../deps.js";
-import { isEnvAdmin, removedUsers, requireAuth, resolveZohoUserId } from "./auth.js";
+import type { AppRole } from "../store/roles.js";
+import type { ApiKeyRow } from "../store/api-keys.js";
+import { allowedDomains, isEnvAdmin, removedUsers, requireAuth, resolveRole, resolveZohoUserId } from "./auth.js";
 
 export const API_KEY_PREFIX = "sos_live_";
 /** Characters of a key kept in the clear (shown in the console and the log): "sos_live_" + 7. */
@@ -16,11 +20,20 @@ export const API_KEY_DEFAULT_RATE_PER_MIN = 60;
 /** last_used_at is written at most this often per key. */
 export const API_KEY_TOUCH_MS = 60_000;
 export const API_LOG_RETENTION_DAYS = 90;
+/** Header naming the person a call is for (keys with "acts for any" only). */
+export const ACT_AS_HEADER = "x-act-as";
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ROLE_RANK: Record<AppRole, number> = { salesperson: 0, manager: 1, ops_admin: 2 };
+/** The lower of two roles: a person's own role, capped at the key's. */
+export const lowerRole = (a: AppRole, b: AppRole): AppRole => (ROLE_RANK[a] <= ROLE_RANK[b] ? a : b);
 
 declare module "fastify" {
   interface FastifyRequest {
-    /** Set when the request carried an API key: the key's id (null when the key was wrong) and its shown prefix. */
-    apiKey: { id: string | null; prefix: string | null } | null;
+    /**
+     * Set when the request carried an API key: the key's id (null when the key was wrong), its shown prefix and the person
+     * the call was made for (x-act-as, or the key's fixed acts-as email).
+     */
+    apiKey: { id: string | null; prefix: string | null; actedAs?: string | null } | null;
     /** The `error` code of an error response, for the API log. */
     apiErrorCode?: string;
   }
@@ -102,48 +115,91 @@ async function touchKey(deps: Deps, keyId: string): Promise<void> {
   await deps.stores.apiKeys?.touch(keyId);
 }
 
-/** Authenticates a request that carries an API key. Sends the error reply itself; on success sets req.user. */
-async function authenticateKey(deps: Deps, req: FastifyRequest, reply: FastifyReply, key: string): Promise<unknown> {
+/**
+ * Looks up the key and checks it is live and within its calls a minute. On failure sends the error reply itself and
+ * returns null; otherwise returns the key's row. Sets req.apiKey so the call is logged either way.
+ * `rateLimit: false` (the dialer webhook): the call neither counts toward nor is refused by the calls-a-minute limit, so a
+ * busy team's API calls can never make Sales OS drop a call log (the secret path has no limit either).
+ */
+export async function checkApiKey(deps: Deps, req: FastifyRequest, reply: FastifyReply, key: string, opts: { rateLimit?: boolean } = {}): Promise<ApiKeyRow | null> {
   req.apiKey = { id: null, prefix: key.startsWith(API_KEY_PREFIX) ? key.slice(0, API_KEY_SHOWN_CHARS) : null };
+  // Not awaited: a reply is thenable (it settles once the response is sent), and the caller only returns after this.
+  const fail = (code: number, body: Record<string, string>): null => { void reply.code(code).send(body); return null; };
   const store = deps.stores.apiKeys;
-  if (!store) return reply.code(401).send({ error: "unauthorized", message: "API keys are not enabled" });
+  if (!store) return fail(401, { error: "unauthorized", message: "API keys are not enabled" });
   const row = await store.byHash(hashKey(key));
-  if (!row) return reply.code(401).send({ error: "unauthorized", message: "Invalid API key" });
+  if (!row) return fail(401, { error: "unauthorized", message: "Invalid API key" });
   req.apiKey = { id: row.id, prefix: row.prefix };
-  if (row.revokedAt) return reply.code(401).send({ error: "unauthorized", message: "This API key was revoked" });
-  if (row.expiresAt && Date.parse(row.expiresAt) <= deps.clock.now().getTime()) return reply.code(401).send({ error: "unauthorized", message: "This API key has expired" });
-
-  const wait = takeToken(deps, row.id, row.ratePerMin);
+  if (row.revokedAt) return fail(401, { error: "unauthorized", message: "This API key was revoked" });
+  if (row.expiresAt && Date.parse(row.expiresAt) <= deps.clock.now().getTime()) return fail(401, { error: "unauthorized", message: "This API key has expired" });
+  const wait = opts.rateLimit === false ? 0 : takeToken(deps, row.id, row.ratePerMin);
   if (wait > 0) {
     reply.header("retry-after", String(Math.max(1, Math.ceil(wait / 1000))));
-    return reply.code(429).send({ error: "rate_limited", message: `This key may make ${row.ratePerMin} calls a minute` });
+    return fail(429, { error: "rate_limited", message: `This key may make ${row.ratePerMin} calls a minute` });
   }
+  try { await touchKey(deps, row.id); } catch (err) {
+    deps.log.warn({ event: "api_key_touch_failed", err: err instanceof Error ? err.message : String(err) }, "could not record API key use");
+  }
+  return row;
+}
+
+/** The x-act-as header: undefined when absent, null when present but not one usable email. */
+function actAsFrom(req: FastifyRequest): string | null | undefined {
+  const h = req.headers[ACT_AS_HEADER];
+  if (h === undefined) return undefined;
+  if (typeof h !== "string") return null;
+  const email = h.trim().toLowerCase();
+  return EMAIL_RE.test(email) ? email : null;
+}
+
+/** Authenticates a request that carries an API key. Sends the error reply itself; on success sets req.user. */
+async function authenticateKey(deps: Deps, req: FastifyRequest, reply: FastifyReply, key: string): Promise<unknown> {
+  const row = await checkApiKey(deps, req, reply, key);
+  if (!row) return reply;
   if ((req.routeOptions.url ?? "").startsWith("/api/admin/")) {
     return reply.code(403).send({ error: "forbidden", message: "API keys cannot use admin endpoints" });
   }
 
+  // The person the call is for: named per call (x-act-as, keys that act for anyone) or fixed on the key.
+  const actAs = actAsFrom(req);
+  if (actAs !== undefined && !row.actsForAny) {
+    return reply.code(403).send({ error: "act_as_not_allowed", message: `This API key cannot act for other people. Leave out ${ACT_AS_HEADER}, or use a key with 'Can act for any person'.` });
+  }
+  if (actAs === null) return reply.code(400).send({ error: "invalid_act_as", message: `${ACT_AS_HEADER} must be one email address` });
+  if (actAs === undefined && row.actsForAny && row.role === "salesperson") {
+    return reply.code(400).send({ error: "act_as_required", message: `Send ${ACT_AS_HEADER} with the email of the person this call is for` });
+  }
+  const person = actAs ?? row.actsAsEmail;
+  req.apiKey = { id: row.id, prefix: row.prefix, actedAs: person };
+  if (actAs && !allowedDomains(deps).includes(actAs.split("@")[1]!)) {
+    return reply.code(403).send({ error: "forbidden", message: `${actAs}: that email's domain isn't allowed in Sales OS` });
+  }
+
   let zohoUserId: string | undefined;
-  if (row.actsAsEmail) {
-    if (!isEnvAdmin(deps, row.actsAsEmail)) {
+  let role = row.role;
+  if (person) {
+    if (!isEnvAdmin(deps, person)) {
       let removed: boolean;
-      try { removed = (await removedUsers(deps)).has(row.actsAsEmail); } catch (err) {
+      try { removed = (await removedUsers(deps)).has(person); } catch (err) {
         deps.log.error({ event: "removed_users_read_failed", err: err instanceof Error ? err.message : String(err) }, "could not read the removed-users list; refusing the API key");
         return reply.code(503).send({ error: "unavailable", message: "Could not check access right now. Try again in a moment." });
       }
-      if (removed) return reply.code(403).send({ error: "forbidden", message: "The person this key acts as was removed from Sales OS" });
+      if (removed) {
+        return reply.code(403).send({ error: "forbidden", message: actAs ? `${actAs} was removed from Sales OS` : "The person this key acts as was removed from Sales OS" });
+      }
     }
-    zohoUserId = await resolveZohoUserId(deps, row.actsAsEmail);
+    zohoUserId = await resolveZohoUserId(deps, person);
+    // A call for a named person gets that person's own role, never more than the key's.
+    if (actAs) role = lowerRole(row.role, (await resolveRole(deps, actAs)).role);
   }
   req.user = {
-    id: `api:${row.id}`, name: `API: ${row.name}`, role: row.role,
-    ...(row.actsAsEmail ? { email: row.actsAsEmail } : {}), ...(zohoUserId ? { zohoUserId } : {}),
+    // A call for a named person gets its own id, so per-person caps, snoozes and "by" fields never mix two people on one key.
+    id: actAs ? `api:${row.id}:${actAs}` : `api:${row.id}`, name: actAs ? `${actAs} via API: ${row.name}` : `API: ${row.name}`, role,
+    ...(person ? { email: person } : {}), ...(zohoUserId ? { zohoUserId } : {}),
   };
 
   if (!row.canSpend && needsSpend(req)) {
     return reply.code(403).send({ error: "spend_not_allowed", message: "This endpoint spends credits or acts outside the app. Turn on 'Can spend' for this API key." });
-  }
-  try { await touchKey(deps, row.id); } catch (err) {
-    deps.log.warn({ event: "api_key_touch_failed", err: err instanceof Error ? err.message : String(err) }, "could not record API key use");
   }
   return undefined;
 }
@@ -180,7 +236,7 @@ export async function logApiCall(deps: Deps, req: FastifyRequest, reply: Fastify
     await store.log({
       keyId: k.id, keyPrefix: k.prefix, method: req.method, route: req.routeOptions.url ?? null,
       path: req.url.split("?")[0]!.slice(0, 500), status: reply.statusCode, ms: Math.round(reply.elapsedTime),
-      ip: req.ip ?? null, errorCode: req.apiErrorCode ?? null,
+      ip: req.ip ?? null, errorCode: req.apiErrorCode ?? null, actedAs: k.actedAs ?? null,
     });
   } catch (err) {
     deps.log.warn({ event: "api_log_write_failed", err: err instanceof Error ? err.message : String(err) }, "could not write the API log");

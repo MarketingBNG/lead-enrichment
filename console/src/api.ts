@@ -87,9 +87,10 @@ export const api = {
   /** The returned `key` is shown once and cannot be fetched again. */
   createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),
   revokeApiKey: (id: string) => request<ApiKey>("POST", `/sapi/admin/api-keys/${enc(id)}/revoke`),
-  apiLog: (q: { keyId?: string; status?: "ok" | "error"; cursor?: number; limit?: number } = {}) => {
+  apiLog: (q: { keyId?: string; actedAs?: string; status?: "ok" | "error"; cursor?: number; limit?: number } = {}) => {
     const p = new URLSearchParams();
     if (q.keyId) p.set("keyId", q.keyId);
+    if (q.actedAs) p.set("actedAs", q.actedAs);
     if (q.status) p.set("status", q.status);
     if (q.cursor) p.set("cursor", String(q.cursor));
     if (q.limit) p.set("limit", String(q.limit));

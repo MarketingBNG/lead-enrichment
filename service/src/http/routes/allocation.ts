@@ -16,6 +16,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireRole } from "../auth.js";
+import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
@@ -233,14 +234,25 @@ export async function allocatedLeadForPhone(deps: RouteCtx["deps"], phone: strin
 }
 
 /**
- * Dialer call-log webhook (any provider): header x-dialer-secret;
+ * Dialer call-log webhook (any provider): header x-dialer-secret, or an API key (x-api-key / Bearer) that acts for any
+ * person or has a manager / admin role (logged in the API log like any key call);
  * body {leadId | phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}. With only a phone number, the call goes to the
  * allocated lead with that number (see allocatedLeadForPhone); 404 {ok:false, error:"no_allocated_lead"} when there is none.
  */
 export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps"]): void {
   app.post<{ Body: Record<string, unknown> }>("/dialer", async (req, reply) => {
-    const secret = deps.env.DIALER_WEBHOOK_SECRET;
-    if (!secret || !safeEq(req.headers["x-dialer-secret"], secret)) return reply.code(401).send({ error: "unauthorized" });
+    // An API key (x-api-key / Bearer) works instead of the secret: one that acts for any person, or a manager / admin key.
+    const key = apiKeyFrom(req);
+    if (key !== undefined) {
+      const row = await checkApiKey(deps, req, reply, key, { rateLimit: false });
+      if (!row) return reply;
+      if (!row.actsForAny && row.role === "salesperson") {
+        return reply.code(403).send({ error: "forbidden", message: "This API key acts for one person only; use a key that can act for any person, or a manager key" });
+      }
+    } else {
+      const secret = deps.env.DIALER_WEBHOOK_SECRET;
+      if (!secret || !safeEq(req.headers["x-dialer-secret"], secret)) return reply.code(401).send({ error: "unauthorized" });
+    }
     const b = req.body ?? {};
     let leadId = String(b.leadId ?? b.lead_id ?? b.CustomField ?? "");
     const callId = String(b.callId ?? b.call_id ?? b.CallSid ?? "");

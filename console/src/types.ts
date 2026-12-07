@@ -12,14 +12,16 @@ export interface Me {
 export interface AdminUser { email: string; name: string | null; role: Role; source: "env" | "db" | "default"; lastSeenAt: string | null; locked: boolean }
 /** An API key for another app (the key itself is only returned once, on create). */
 export interface ApiKey {
-  id: string; name: string; prefix: string; role: Role; actsAsEmail: string | null; canSpend: boolean; ratePerMin: number;
+  id: string; name: string; prefix: string; role: Role; actsAsEmail: string | null;
+  /** May act for any person, named on each call in the x-act-as header. */
+  actsForAny: boolean; canSpend: boolean; ratePerMin: number;
   createdBy: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revokedAt: string | null;
 }
-export interface NewApiKeyInput { name: string; role: Role; actsAsEmail?: string; canSpend: boolean; ratePerMin?: number; expiresAt?: string }
-/** One call made with an API key (keyId null: a wrong key). */
+export interface NewApiKeyInput { name: string; role: Role; actsAsEmail?: string; actsForAny?: boolean; canSpend: boolean; ratePerMin?: number; expiresAt?: string }
+/** One call made with an API key (keyId null: a wrong key). actedAs: the person the call was made for. */
 export interface ApiLogRow {
   seq: number; keyId: string | null; keyName: string | null; keyPrefix: string | null; method: string; route: string | null; path: string;
-  status: number; ms: number; ip: string | null; errorCode: string | null; at: string;
+  status: number; ms: number; ip: string | null; errorCode: string | null; actedAs: string | null; at: string;
 }
 
 export type RecordType = "lead" | "contact" | "account" | "opportunity" | "task" | "event" | "conversation";

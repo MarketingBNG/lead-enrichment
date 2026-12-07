@@ -46,6 +46,12 @@ curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
 - **What a key can do:**
   - A key has a **role** (salesperson, manager or ops_admin) and gets exactly that role's access.
   - A key can **act as** a person (`actsAsEmail`). It then sees that person's leads, reviews and allocation queue, as the person would. A salesperson key must act as someone. A key whose person was removed from Sales OS gets 403.
+  - A key can instead **act for any person** (`actsForAny`). This is for an app many people use that signs them in itself, such as a dialer. The app names the person on each call in the `x-act-as: person@company.com` header.
+    - The call sees what that person may see: their own role, capped at the key's role. For example, a manager named on a salesperson key gets salesperson access.
+    - The same rules as console sign-in apply. The email's domain must be in `ALLOWED_EMAIL_DOMAINS`, and a person removed from Sales OS gets 403.
+    - Without the header, a salesperson key returns 400 `act_as_required`. A manager or admin key acts with its own role.
+    - `x-act-as` on any other key returns 403 `act_as_not_allowed`.
+    - `GET /api/me` returns `id: "api:<keyId>:<email>"`, the person's `email` and `role`, and `name: "<email> via API: <key name>"`. Each person is a separate caller: per-person caps, snoozes and "by" fields never mix two people on one key.
   - Changes are audited with `actorId = api:<keyId>` and, where routes set it, `source = "api"`. `GET /api/me` returns `{id: "api:<keyId>", role, email, apiKey: true}`.
 - **Never with a key:** `/api/admin/*`, which covers users, roles and API keys themselves (403).
 - **"Can spend" (off by default)** is needed for endpoints that spend AI, Apollo or Clay credits or act outside the app. Without it these return 403 `spend_not_allowed`:
@@ -63,20 +69,21 @@ curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
 - **Rate limit:** each key has its own calls-per-minute limit (default 60, at most 600). Over the limit returns 429 `rate_limited` with a `Retry-After` header in seconds.
 - **Errors:**
   - 401 `unauthorized`: wrong, revoked or expired key.
-  - 403 `forbidden`: role, ownership or admin page.
+  - 400 `act_as_required` or `invalid_act_as`; 403 `act_as_not_allowed` (see "act for any person" above).
+  - 403 `forbidden`: role, ownership, admin page, or a removed person or disallowed domain in `x-act-as`.
   - 403 `spend_not_allowed`.
   - 429 `rate_limited`, or a cap: `research_capped`, `capped`, `user_capped`.
 - **Call log:** every call made with a key is stored in `api_request_log` and shown in **Admin → API keys → Call log**. Calls with a wrong key are logged too, with the key prefix only.
-  - Stored for each call: key, method, route, path, status, ms, ip and error code.
+  - Stored for each call: key, method, route, path, status, ms, ip, error code, and the person the call was made for (`x-act-as`, or the key's acts-as email).
   - Request bodies and query strings are never stored.
   - Rows are kept 90 days (daily `apiLogPurge` job).
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/admin/api-keys` | **ops_admin, console only.** `ApiKey[]`, newest first: `{id, name, prefix, role, actsAsEmail, canSpend, ratePerMin, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt}`. Never the key or its hash |
-| POST | `/api/admin/api-keys` `{name, role, actsAsEmail?, canSpend?, ratePerMin?, expiresAt?}` | **ops_admin, console only.** 201 with the `ApiKey` plus `key`, the only time it is returned. `expiresAt` is a date (end of that UTC day) or a timestamp. Audited as `api_key_created` |
+| GET | `/api/admin/api-keys` | **ops_admin, console only.** `ApiKey[]`, newest first: `{id, name, prefix, role, actsAsEmail, actsForAny, canSpend, ratePerMin, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt}`. Never the key or its hash |
+| POST | `/api/admin/api-keys` `{name, role, actsAsEmail?, actsForAny?, canSpend?, ratePerMin?, expiresAt?}` | **ops_admin, console only.** 201 with the `ApiKey` plus `key`, the only time it is returned. `actsAsEmail` and `actsForAny` cannot both be set. `expiresAt` is a date (end of that UTC day) or a timestamp. Audited as `api_key_created` |
 | POST | `/api/admin/api-keys/:id/revoke` | **ops_admin, console only.** The key stops working at once. Audited as `api_key_revoked` |
-| GET | `/api/admin/api-log?keyId=&status=ok\|error\|<code>&from=&to=&cursor=&limit=` | **ops_admin, console only.** `{rows:[{seq, keyId, keyName, keyPrefix, method, route, path, status, ms, ip, errorCode, at}], nextCursor}`, newest first, `limit` up to 500 (default 100). Pass `nextCursor` back as `cursor` for the next page |
+| GET | `/api/admin/api-log?keyId=&actedAs=&status=ok\|error\|<code>&from=&to=&cursor=&limit=` | **ops_admin, console only.** `{rows:[{seq, keyId, keyName, keyPrefix, method, route, path, status, ms, ip, errorCode, actedAs, at}], nextCursor}`, newest first, `limit` up to 500 (default 100). Pass `nextCursor` back as `cursor` for the next page |
 
 ### Phone lookup (dialers)
 
@@ -89,6 +96,20 @@ curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
 - **Salesperson keys** see only leads they own or that were allocated to them.
 - **Lead mirror required:** without it the call returns 501.
 - **Cost:** free; no "Can spend" needed.
+
+### Connecting a dialer (one key for every rep)
+
+The dialer signs each rep in itself (UIC Dialer uses their Google account). Sales OS needs no OAuth for this.
+1. In **Admin → API keys**, create one key with **Can act for any person** on and "Can spend" off. Salesperson role is enough for reps' own lists. Set "Calls a minute" to fit the team.
+2. Keep the key on the dialer's server only, never in the phone app.
+3. On each call, the dialer's server sends `x-api-key` and `x-act-as: <the signed-in rep's email>`. The rep then sees only their own leads:
+   - `GET /api/allocation/mine`: who to call (open leads, callbacks, outcome pending).
+   - `GET /api/leads/:id`: phone number and research.
+   - `GET /api/leads/by-phone?phone=`: who is calling.
+   - `POST /api/allocation/lead/:id/call` and `/outcome`.
+4. Call logs go to `POST /webhooks/dialer` with the same key (no `x-act-as` needed); `DIALER_WEBHOOK_SECRET` is not needed. These webhook calls don't count toward the key's calls a minute, so a busy team never makes Sales OS drop a call log.
+
+New reps need no new key. A rep removed from Sales OS is refused at once. Revoking the one key cuts the dialer off. The call log shows which rep each call was for.
 
 ### Endpoint index
 
@@ -177,7 +198,7 @@ A salesperson sees and enriches only leads they own in Zoho. Managers and ops se
 |---|---|---|
 | POST | `/webhooks/clay` | Header `x-clay-secret` = `CLAY_WEBHOOK_SECRET` |
 | POST | `/webhooks/clay/enrichment` | Header `x-clay-secret` = `CLAY_WEBHOOK_SECRET`. Body `{request_id, zoho_lead_id, ...fields}` (docs/clay-setup.md). 200 `{ok, status}`; duplicate 200 `{ok, duplicate:true}`; unknown `request_id` or mismatched `zoho_lead_id` 404 |
-| POST | `/webhooks/dialer` | Header `x-dialer-secret` = `DIALER_WEBHOOK_SECRET`. Body `{leadId \| phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}`. With only `phone` (any format, last 10 digits), the call goes to the lead Sales OS allocated with that number: open first, then the same `rep`, then the newest. 200 `{ok:true, leadId}`; 404 `no_allocated_lead`; 400 without `callId` or a usable lead id or phone |
+| POST | `/webhooks/dialer` | Header `x-dialer-secret` = `DIALER_WEBHOOK_SECRET`, or an API key (`x-api-key` / Bearer) that can act for any person or has a manager / admin role (a key for one person gets 403; a key is judged on its own, so a wrong key is 401 even with the secret). Key calls are in the API call log and don't count toward the key's calls a minute. Body `{leadId \| phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}`. With only `phone` (any format, last 10 digits), the call goes to the lead Sales OS allocated with that number: open first, then the same `rep`, then the newest. 200 `{ok:true, leadId}`; 404 `no_allocated_lead`; 400 without `callId` or a usable lead id or phone |
 | POST | `/webhooks/fireflies` | Signature header verified with `FIREFLIES_WEBHOOK_SECRET` |
 | POST | `/webhooks/zoho/:event` | Query `?token=` = `ZOHO_WEBHOOK_TOKEN`. `event` is `owner-changed`, `stage-changed`, `meeting-created`, `email-received` or `record-updated` |
 

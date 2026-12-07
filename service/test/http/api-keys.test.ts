@@ -10,7 +10,7 @@ const held: GateResult = { outcome: "hold", reasons: ["needs_review"], dm: "deci
   matchedSignals: [], failedGates: [], basis: "research", evaluatedAt: "2026-11-20T00:00:00Z", gateVersion: "x" };
 
 async function setup() {
-  const t = setupEnrichment({ env: { ALLOWED_EMAIL_DOMAINS: "example.com" } });
+  const t = setupEnrichment({ env: { ALLOWED_EMAIL_DOMAINS: "example.com", MANAGER_EMAILS: "boss@example.com" } });
   t.crm.addLead({ id: "H1", lastName: "Mine", company: "A", ownerId: "rep_1", createdAt: "2026-11-16T17:30:00.000Z" } as never);
   t.crm.addLead({ id: "X1", lastName: "Theirs", company: "B", ownerId: "rep_2", createdAt: "2026-11-17T17:30:00.000Z" } as never);
   const app = buildServer(t.deps, { dispatcher: t.dispatcher, services: {} as HttpServices });
@@ -175,5 +175,66 @@ describe("API keys", () => {
     await t.call(k.key, "GET", "/api/me");
     expect(await purgeApiLog(t.deps)).toEqual({ deleted: 1 });
     expect(await t.deps.stores.apiKeys!.listLog({})).toHaveLength(1);
+  });
+});
+
+describe("API keys that act for any person (x-act-as)", () => {
+  const as = (t: Awaited<ReturnType<typeof setup>>, key: string, email: string | string[], url: string) =>
+    t.app.inject({ method: "GET", url, headers: { "x-api-key": key, "x-act-as": email } });
+
+  it("each call names the person: it sees only what they may see, never more than the key's role, and the log says who", async () => {
+    const t = await setup();
+    const k = await t.createKey({ name: "Dialer", role: "manager", actsForAny: true });
+    expect((await t.app.inject({ method: "GET", url: "/api/admin/api-keys", cookies: t.ops })).json()[0]).toMatchObject({ actsForAny: true, actsAsEmail: null });
+
+    const me = await as(t, k.key, " Rep1@Example.com ", "/api/me");
+    expect(me.json()).toMatchObject({ id: `api:${k.id}:rep1@example.com`, email: "rep1@example.com", role: "salesperson", name: "rep1@example.com via API: Dialer" });
+    // Each person on the key is a separate caller (per-person caps, snoozes and "by" fields).
+    expect((await as(t, k.key, "rep2@example.com", "/api/me")).json().id).toBe(`api:${k.id}:rep2@example.com`);
+    expect((await as(t, k.key, "rep1@example.com", "/api/leads")).json().items.map((i: { id: string }) => i.id)).toEqual(["H1"]);
+    expect((await as(t, k.key, "rep1@example.com", "/api/leads/X1")).statusCode).toBe(403);
+    // A manager named on the call is a manager; without the header the key acts with its own role.
+    expect((await as(t, k.key, "boss@example.com", "/api/me")).json().role).toBe("manager");
+    expect((await t.call(k.key, "GET", "/api/me")).json()).toMatchObject({ role: "manager", email: null });
+
+    const log = (await t.app.inject({ method: "GET", url: "/api/admin/api-log", cookies: t.ops })).json().rows as Array<{ actedAs: string | null }>;
+    expect(log.map((r) => r.actedAs)).toEqual([null, "boss@example.com", "rep1@example.com", "rep1@example.com", "rep2@example.com", "rep1@example.com"]);
+    const mine = (await t.app.inject({ method: "GET", url: "/api/admin/api-log?actedAs=REP1@example.com", cookies: t.ops })).json().rows;
+    expect(mine).toHaveLength(3);
+  });
+
+  it("a salesperson key that acts for anyone caps a manager at salesperson and needs the header", async () => {
+    const t = await setup();
+    const k = await t.createKey({ name: "Dialer", role: "salesperson", actsForAny: true });
+    expect((await as(t, k.key, "boss@example.com", "/api/me")).json().role).toBe("salesperson");
+    const none = await t.call(k.key, "GET", "/api/leads");
+    expect(none.statusCode).toBe(400);
+    expect(none.json().error).toBe("act_as_required");
+  });
+
+  it("refuses x-act-as on other keys, bad emails, other domains and removed people", async () => {
+    const t = await setup();
+    const k = await t.createKey({ name: "Dialer", role: "manager", actsForAny: true });
+    const plain = await t.createKey({ name: "Plain", role: "manager" });
+    const r1 = await as(t, plain.key, "rep1@example.com", "/api/me");
+    expect([r1.statusCode, r1.json().error]).toEqual([403, "act_as_not_allowed"]);
+    const r2 = await as(t, k.key, "not an email", "/api/me");
+    expect([r2.statusCode, r2.json().error]).toEqual([400, "invalid_act_as"]);
+    expect((await as(t, k.key, ["rep1@example.com", "rep2@example.com"], "/api/me")).statusCode).toBe(400);
+    expect((await as(t, k.key, "someone@other.com", "/api/me")).statusCode).toBe(403);
+    await t.app.inject({ method: "DELETE", url: `/api/admin/users/${encodeURIComponent("rep1@example.com")}`, cookies: t.ops });
+    const gone = await as(t, k.key, "rep1@example.com", "/api/leads");
+    expect(gone.statusCode).toBe(403);
+    expect(gone.json().message).toMatch(/removed/);
+    // Admin endpoints stay closed whoever is named.
+    expect((await as(t, k.key, "ops@example.com", "/api/admin/users")).statusCode).toBe(403);
+  });
+
+  it("create: not together with one fixed person; must be true or false", async () => {
+    const t = await setup();
+    const bad = async (body: object) => (await t.app.inject({ method: "POST", url: "/api/admin/api-keys", payload: body, cookies: t.ops })).statusCode;
+    expect(await bad({ name: "x", role: "manager", actsForAny: true, actsAsEmail: "rep1@example.com" })).toBe(400);
+    expect(await bad({ name: "x", role: "manager", actsForAny: "yes" })).toBe(400);
+    expect(await bad({ name: "x", role: "salesperson", actsForAny: true })).toBe(201);
   });
 });

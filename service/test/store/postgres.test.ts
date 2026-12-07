@@ -3,6 +3,8 @@ import { createDb, createPgStores, migrate, type Db } from "../../src/store/post
 import { sequentialIds } from "../../src/util/ids.js";
 import { storeContract } from "./contract.js";
 import { leadMirrorContract } from "./lead-mirror-contract.js";
+import { apiKeysContract } from "./api-keys-contract.js";
+import { createPgApiKeyStore } from "../../src/store/postgres/api-keys.js";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -25,6 +27,11 @@ describe.skipIf(!url)("postgres stores (prisma)", () => {
   storeContract("postgres", async (clock) => {
     await reset();
     return createPgStores(db, clock, sequentialIds());
+  });
+
+  apiKeysContract("postgres", async (clock) => {
+    await db.$executeRawUnsafe("TRUNCATE api_keys, api_request_log RESTART IDENTITY");
+    return createPgApiKeyStore(db, clock, sequentialIds());
   });
 
   it("migrate is idempotent and records the baseline", async () => {
