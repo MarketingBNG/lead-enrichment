@@ -195,6 +195,13 @@ describe("decideGate", () => {
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "yes", range: "11-50" }), clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).reasons).not.toContain("not_decision_maker");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Founder & CEO" }, clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).dmBasis).toBe("apollo_title");
     expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), pdlPoc: { title: "Founder", company: null, linkedinUrl: null, likelihood: 8 }, clayPoc: { ...clayPoc, title: "Junior Accountant" } }, cfg, now }).dmBasis).toBe("pdl_title");
+    // An Apollo title the app cannot read does not block Clay's (Shweta Pokhriyal: Apollo "Chief Marketing Strategist", Clay "Founder and Marketing Strategist").
+    const shweta = decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Chief Marketing Strategist" },
+      clayPoc: { ...clayPoc, title: "Founder and Marketing Strategist" } }, cfg, now });
+    expect(shweta.dmBasis).toBe("clay_title");
+    expect(shweta.reasons).not.toContain("dm_unknown");
+    expect(decideGate({ lead: x, tier0: triage(x, cfg), research: { ...research({ dm: "unknown", range: "11-50" }), apolloPoc: { apolloId: "a1", title: "Chief Marketing Strategist" },
+      pdlPoc: { title: "Founder", company: null, linkedinUrl: null, likelihood: 8 } }, cfg, now }).dmBasis).toBe("pdl_title");
   });
   it("holds an unknown role when set to hold", () => {
     const x = lead({ title: "Software Engineer", email: "info@acme.com", country: "US" });
