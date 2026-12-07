@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { setupEnrichment } from "../enrichment/helpers.js";
 import { evaluateLead } from "../../src/research/orchestrator.js";
 import { LlmTruncatedError } from "../../src/adapters/llm/truncated.js";
-import { truncationCount, SHORTER_ANSWER_NOTE } from "../../src/research/truncation.js";
+import { cutShortTooMany, researchAnswerCount, truncationCount, SHORTER_ANSWER_NOTE } from "../../src/research/truncation.js";
 
 const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never;
 const answer = () => ({
@@ -53,5 +53,21 @@ describe("research answer cut short (max_tokens)", () => {
     await t.drain();
     expect(t.llm.callsFor("lead_research")).toHaveLength(1);
     expect(await truncationCount(t.deps)).toBe(0);
+  });
+});
+
+describe("cut-short warning (Admin health line)", () => {
+  it("warns only from 5 cut-short answers and over 1% of the week's answers", () => {
+    expect(cutShortTooMany(4, 100)).toBe(false); // under the minimum
+    expect(cutShortTooMany(7, 2000)).toBe(false); // 0.35%: normal (7 Dec 2026 false alarm)
+    expect(cutShortTooMany(20, 2000)).toBe(false); // exactly 1%
+    expect(cutShortTooMany(21, 2000)).toBe(true);
+    expect(cutShortTooMany(5, 0)).toBe(true); // answers unknown: the count alone
+  });
+  it("counts the week's AI research answers", async () => {
+    const t = setup();
+    await evaluateLead(t.deps, "L1", { reason: "on_demand" });
+    await t.drain();
+    expect(await researchAnswerCount(t.deps)).toBe(1);
   });
 });

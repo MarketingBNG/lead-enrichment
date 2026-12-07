@@ -5,7 +5,7 @@ import { keysForTask, KeyState, llmKeyDefs } from "../../adapters/llm/keys.js";
 import type { Deps } from "../../deps.js";
 import { EventStatus } from "../../schemas/events.js";
 import { creditFailedLeadIds } from "../../research/credit-retry.js";
-import { truncationCount } from "../../research/truncation.js";
+import { cutShortTooMany, researchAnswerCount, truncationCount } from "../../research/truncation.js";
 import { convertedMirrorCheck } from "../../services/lead-mirror.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
@@ -57,6 +57,8 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.get("/ops/summary", ops, async () => {
     const byStatus = await eventsByStatus(deps);
+    const cutShort = await truncationCount(deps, 7);
+    const answers = cutShort > 0 ? await researchAnswerCount(deps, 7) : 0;
     const total = Object.values(byStatus).reduce((a, b) => a + b, 0);
     return {
       eventsByStatus: byStatus,
@@ -70,7 +72,11 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
       /** Leads whose research failed for lack of AI credit in the last 3 days and are still waiting for an automatic re-run (re-run leads are not counted). */
       creditFailedResearch: (await creditFailedLeadIds(deps)).length,
       /** Research answers the AI cut short (ran out of room) in the last 7 days. */
-      researchCutShort: await truncationCount(deps, 7),
+      researchCutShort: cutShort,
+      /** AI research answers in the same 7 days (only counted when something was cut short). */
+      researchAnswers: answers,
+      /** Cut short often enough to need a look: over 1% of the week's answers (a few are normal and asked again). */
+      researchCutShortHigh: cutShortTooMany(cutShort, answers),
     };
   });
 }

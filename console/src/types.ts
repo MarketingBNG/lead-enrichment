@@ -228,6 +228,8 @@ export interface OpsSummary {
   errorRate: number;
   creditFailedResearch?: number;
   researchCutShort?: number;
+  researchAnswers?: number;
+  researchCutShortHigh?: boolean;
   leadMirrorConverted?: { ok: boolean; mirrorReady: boolean; converted: number; total: number; message: string | null };
 }
 
