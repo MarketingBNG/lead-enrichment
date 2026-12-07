@@ -149,7 +149,9 @@ export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<Resear
   /** False when that lookup failed (Apollo busy): the free refresh tries again. */
   apolloFactsOk?: boolean;
   /** When Apollo was searched by the person's name and company name (leads with no company domain; since 6 Dec 2026). */
-  apolloNameSearchedAt?: string };
+  apolloNameSearchedAt?: string;
+  /** Matching rules of that search (contacts.ts NAME_SEARCH_VERSION); absent = 1. */
+  apolloNameSearchVersion?: number };
 
 /** Lenient limits above avoid paid retries; trim to display sizes when saving. */
 export function trimDetails<T extends { details?: Record<string, unknown> | null }>(o: T): T {

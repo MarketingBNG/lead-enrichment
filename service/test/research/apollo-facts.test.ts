@@ -1,7 +1,7 @@
 /** Fixes from the full Apollo comparison (3 Dec 2026): own title by LinkedIn, decision makers at the found website, platform "websites". */
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { applyApolloFacts } from "../../src/research/contacts.js";
+import { applyApolloFacts, samePerson, sameNamedCompany } from "../../src/research/contacts.js";
 import { loadAppConfig } from "../../src/config/load.js";
 import type { ResearchData } from "../../src/schemas/research.js";
 
@@ -56,5 +56,19 @@ describe("free Apollo facts", () => {
     await applyApolloFacts(withName([hit]), lead, undefined, data(null, false), [], "Anjali");
     await applyApolloFacts(withName([hit]), { company: "Self employed" }, undefined, data(null, false), [], "Anjali Raikwar");
     expect(queries).toEqual([]);
+  });
+  it("name search matches strictly: the same company name and the same person, not one shared word (6 Dec 2026 run)", () => {
+    // Kept in the run: same company, or the lead's name followed by more.
+    for (const [a, b] of [["Finearray & co.", "Finearray & co."], ["Marktine Technology", "Marktine Technology Solutions Pvt Ltd"], ["Tcs", "TCS"],
+      ["Embroshyal private limited", "Embroshyal Private Limited"], ["Galway", "Galway Official"]]) expect(sameNamedCompany(a, b), `${a} / ${b}`).toBe(true);
+    // Wrong in the run: one shared word, generic names, a short name followed by more.
+    for (const [a, b] of [["business", "Orange Business"], ["farmer", "Farmer Brothers"], ["digital marketing", "Digital Marketing"], ["Self", "Self."],
+      ["Alok enterprise", "mTraction Enterprise"], ["Zion", "Zion Werkstatt Pvt. Ltd."]]) expect(sameNamedCompany(a, b), `${a} / ${b}`).toBe(false);
+    expect(samePerson("Anjali Raikwar", "Anjali", "Ra***r")).toBe(true);
+    expect(samePerson("Anjali Raikwar", "Anjali", "Raikwar")).toBe(true);
+    expect(samePerson("Anjali Raikwar", "Anjali", "Ro***r")).toBe(false);
+    expect(samePerson("Anjali Raikwar", "Anjali", "Ra***t")).toBe(false);
+    expect(samePerson("Anjali Raikwar", "Anita", "Ra***r")).toBe(false);
+    expect(samePerson("Anjali", "Anjali", "Ra***r")).toBe(false);
   });
 });

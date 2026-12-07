@@ -7,7 +7,7 @@ import type { Deps } from "../deps.js";
 import { decideGate, GATE_RULES_VERSION, triage, waiveOffService } from "../core/gate.js";
 import { enqueueEnrichment } from "../enrichment/orchestrator.js";
 import { evaluateLead } from "./orchestrator.js";
-import { applyApolloFacts, nameSearchable } from "./contacts.js";
+import { applyApolloFacts, NAME_SEARCH_VERSION, nameSearchable } from "./contacts.js";
 import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { FACTCHECK_PROMPT_VERSION, factCheck } from "./factcheck.js";
 import { checkSite } from "./site-check.js";
@@ -65,17 +65,31 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     // Held leads with no Apollo title, researched before the name search existed (6 Dec 2026): once more, so it runs.
     const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
     const nameSearchDue = !wasPass && !rec.data.apolloPoc && !rec.data.apolloNameSearchedAt && nameSearchable(lead.company, pocName);
-    if ((!rec.data.apolloFactsOk || nameSearchDue) && !dry) {
-      const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, rec.data, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
+    // The first name search (6 Dec 2026) matched loosely ("business" / Orange Business): a title it gave is looked up again with the
+    // strict match, held or passed, and the earlier title and company are not kept.
+    const nameRedo = !!rec.data.apolloNameSearchedAt && (rec.data.apolloNameSearchVersion ?? 1) < NAME_SEARCH_VERSION && !!rec.data.apolloPoc;
+    const passedOnLooseMatch = wasPass && nameRedo && (rec.gate.evaluatedAt ?? "") >= rec.data.apolloNameSearchedAt!;
+    if ((!rec.data.apolloFactsOk || nameSearchDue || nameRedo) && !dry) {
+      const input = nameRedo ? { ...rec.data, apolloPoc: undefined, apolloCompany: undefined } : rec.data;
+      const fresh = await applyApolloFacts(deps, lead, t0.companyDomain, input, (rec.data.decisionMakers ?? []).filter((d) => d.source === "web") as never, pocName).catch(() => null);
       // Apollo refused (rate limit): wait a little, leave this lead for the next run instead of saving "nothing found".
       if (fresh && !fresh.apolloFactsOk) { await new Promise((r) => setTimeout(r, deps.env.NODE_ENV === "test" ? 0 : 5_000)); }
       else if (fresh) {
         // Keep what the earlier lookup had if this one came back empty (Apollo unavailable).
         if (!fresh.decisionMakers?.length && rec.data.decisionMakers?.length) fresh.decisionMakers = rec.data.decisionMakers;
-        if (!fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
-        if (!fresh.apolloCompany && rec.data.apolloCompany) fresh.apolloCompany = rec.data.apolloCompany;
+        const looseTitleGone = nameRedo && fresh.apolloPoc?.apolloId !== rec.data.apolloPoc?.apolloId;
+        if (!nameRedo && !fresh.apolloPoc && rec.data.apolloPoc) fresh.apolloPoc = rec.data.apolloPoc;
+        if (!nameRedo && !fresh.apolloCompany && rec.data.apolloCompany) fresh.apolloCompany = rec.data.apolloCompany;
+        if (!fresh.apolloPoc) delete fresh.apolloPoc;
+        if (!fresh.apolloCompany) delete fresh.apolloCompany;
         rec.data = fresh;
         await deps.stores.research.setData(rec.id, fresh);
+        // Released on a title the strict match does not give (a different person or none): decide it again (held if today's rules say so).
+        // A title the strict match confirms leaves the earlier decision as it was.
+        if (passedOnLooseMatch && looseTitleGone) {
+          const again = decideGate({ lead, tier0: t0, research: rec.data, cfg: deps.config, now: deps.clock.now() });
+          if (again.outcome === "hold") { await save(rec.id, again); out.retiered++; continue; }
+        }
       }
     }
     // Held because the role is unknown, researched before the website match existed: is their phone/email on their own site? (free)

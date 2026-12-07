@@ -105,12 +105,13 @@ export async function applyApolloFacts(
   if (!pocHit && deps.apollo.searchPersonByName && nameSearchable(lead.company, pocName)) {
     try {
       const hits = await deps.apollo.searchPersonByName({ name: pocName, company: lead.company!.trim() });
-      const h = hits.find((x) => sameCompanyName(x.orgName, lead.company) && personKey([x.firstName, x.lastName].filter(Boolean).join(" ")) === personKey(pocName));
+      // Strict, unlike a hit at the lead's own domain: one shared word ("business" / Orange Business) or a last initial is not enough.
+      const h = hits.find((x) => sameNamedCompany(lead.company, x.orgName) && samePerson(pocName, x.firstName, x.lastName));
       if (h) {
         pocHit = h;
         if (!out.apolloCompany && h.orgName) out = { ...out, apolloCompany: { name: h.orgName, people: 1 } };
       }
-      out = { ...out, apolloNameSearchedAt: deps.clock.now().toISOString() };
+      out = { ...out, apolloNameSearchedAt: deps.clock.now().toISOString(), apolloNameSearchVersion: NAME_SEARCH_VERSION };
     } catch (err) {
       failed = true;
       deps.log.warn({ err: String(err) }, "apollo name search failed; continuing without it");
@@ -120,6 +121,33 @@ export async function applyApolloFacts(
   if (pocHit) out ={ ...out, apolloPoc: { apolloId: pocHit.apolloId, title: pocHit.title ?? null,
     ...(pocHit.hasEmail !== undefined ? { hasEmail: pocHit.hasEmail } : {}), ...(pocHit.hasDirectPhone !== undefined ? { hasDirectPhone: pocHit.hasDirectPhone } : {}) } };
   return out;
+}
+
+/** 2: strict name and company match (6 Dec 2026). Version 1 matched on one shared company word and the last initial; its titles are redone. */
+export const NAME_SEARCH_VERSION = 2;
+
+const LEGAL_WORDS = new Set(["pvt", "private", "ltd", "limited", "llp", "llc", "inc", "co", "company", "corp", "corporation", "the", "and", "of", "india", "group"]);
+const GENERIC_WORDS = new Set(["business", "self", "farmer", "digital", "marketing", "services", "service", "solutions", "solution", "enterprise", "enterprises",
+  "traders", "trading", "consultancy", "consulting", "consultant", "technologies", "technology", "tech", "global", "international", "industries", "works", "store", "shop", "official", "support"]);
+const words = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+/** Apollo's employer is the lead's company: the same name once legal words go, or the lead's name (5+ letters) followed by more
+ *  ("Marktine Technology" / "Marktine Technology Solutions Pvt Ltd"). A name of only generic words ("digital marketing") never matches. */
+export function sameNamedCompany(leadCompany: string | null | undefined, org: string | null | undefined): boolean {
+  const a = words(leadCompany).filter((w) => !LEGAL_WORDS.has(w)), b = words(org).filter((w) => !LEGAL_WORDS.has(w));
+  if (!a.length || !b.length || !a.some((w) => w.length >= 3 && !GENERIC_WORDS.has(w))) return false;
+  if (a.join(" ") === b.join(" ")) return true;
+  return a.join("").length >= 5 && a.every((w, i) => b[i] === w);
+}
+/** Same first name, and the last name fits Apollo's (often masked: "Ra***r" = starts "ra", ends "r"). */
+export function samePerson(pocName: string, first: string | undefined, last: string | undefined): boolean {
+  const p = words(pocName);
+  if (p.length < 2 || !first || !last || words(first)[0] !== p[0]) return false;
+  const ln = p[p.length - 1]!, l = last.toLowerCase();
+  if (l.includes("*")) {
+    const pre = l.split("*")[0]!.replace(/[^a-z]/g, ""), suf = l.split("*").pop()!.replace(/[^a-z]/g, "");
+    return !!pre && ln.startsWith(pre) && ln.endsWith(suf);
+  }
+  return words(l).pop() === ln;
 }
 
 /** A name search can only find the right person with a full name (2+ words) and a real company name (not "Self employed"). */

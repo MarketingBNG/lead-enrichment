@@ -339,6 +339,38 @@ describe("evaluateLead: research", () => {
     expect((await t.deps.stores.research.forLead("L2"))[0]!.gate).toMatchObject({ outcome: "hold", reasons: expect.arrayContaining(["fact_check_failed"]) });
   });
 
+  it("re-check: titles from the first, loose Apollo name search are looked up again strictly; a lead released on a wrong one goes back to held", async () => {
+    const { t, add } = setup();
+    add("L1", { title: undefined, firstName: "Amit", lastName: "Singh", company: "business" }); add("L2", { title: undefined });
+    t.llm.setResponder("lead_research", () => ({
+      company: { found: true, summary: "s", industry: "Software", employeeRange: "51-200", hqCountry: "US", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: null, signals: [], publiclyListed: false },
+      poc: { decisionMaker: "unknown", confirmedTitle: null, reasoning: "not found", linkedinFound: false },
+      contacts: [], triggers: [], financeTeam: { hasFinanceHead: "unknown", financeHeadName: null, note: "" }, outreach: { openingLine: "", talkingPoints: [] },
+      verification: { registry: { found: "unknown", legalName: null, jurisdiction: null, status: null, url: null }, companySources: [], usPresenceSources: [], indiaPresenceSources: [], pocRoleSources: [] },
+      sources: [], confidence: "high",
+    }));
+    for (const id of ["L1", "L2"]) { await evaluateLead(t.deps, id, { reason: "new" }); await t.drain(); }
+    const searchedAt = "2026-03-02T06:00:00.000Z";
+    for (const [id, org] of [["L1", "Orange Business"], ["L2", "Acme Pvt Ltd"]] as const) {
+      const rec = (await t.deps.stores.research.forLead(id))[0]!;
+      // As the first name search left it: a title, the company, no version; then released by that run.
+      await t.deps.stores.research.setData(rec.id, { ...rec.data!, apolloPoc: { apolloId: id === "L1" ? "x" : "y", title: "Founder" }, apolloCompany: { name: org, people: 1 }, apolloNameSearchedAt: searchedAt, apolloFactsOk: true });
+      await t.deps.stores.research.setGate(rec.id, { ...rec.gate!, outcome: "pass", reasons: [], evaluatedAt: "2026-03-02T06:00:05.000Z" });
+    }
+    (t.deps.apollo as { searchPersonByName?: unknown }).searchPersonByName = async (q: { company: string }) =>
+      q.company === "business" ? [{ apolloId: "x", firstName: "Amit", lastName: "Si***h", title: "Founder", orgName: "Orange Business" }]
+        : [{ apolloId: "y", firstName: "Asha", lastName: "Ra***o", title: "Founder", orgName: "Acme Pvt Ltd" }];
+    await regateHeld(t.deps, { force: true, noEnrich: true });
+    const g = async (id: string) => (await t.deps.stores.research.forLead(id))[0]!;
+    // L1: "business" never matches Orange Business strictly: title gone, and the lead is decided again (held).
+    expect((await g("L1")).data?.apolloPoc).toBeUndefined();
+    expect((await g("L1")).data?.apolloNameSearchVersion).toBe(2);
+    expect((await g("L1")).gate?.outcome).toBe("hold");
+    // L2: same person at the same company: kept, still passed.
+    expect((await g("L2")).data?.apolloPoc?.title).toBe("Founder");
+    expect((await g("L2")).gate?.outcome).toBe("pass");
+  });
+
   it("ready leads: a website live at research and for sale 30+ days later is researched again (that research decides); recent checks and unclear answers are left", async () => {
     const { t, add } = setup();
     add("L1"); add("L2"); add("L3");
