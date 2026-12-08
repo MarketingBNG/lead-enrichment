@@ -130,8 +130,8 @@ When a lead is given to a rep, moved to another rep, or closed, Sales OS sends `
 | GET | `/api/admin/dialer-link` | **ops_admin, console only.** `{url, enabled, token: {set, hint}, updatedAt, updatedBy, lastSend}` |
 | PUT | `/api/admin/dialer-link` `{url?, token?, enabled?}` | **ops_admin.** A new token replaces the old (20 to 500 characters). `token: null` removes it and switches the link off. Switching on needs an address and token. Audited as `dialer_link_updated`, never with the token |
 | POST | `/api/admin/dialer-link/test` | **ops_admin.** Posts `{"event":"test"}` now. Returns `{status, ok, body}` |
-| PUT | `/api/dialer-link` `{url, token}` | **The dialer's own key only** (one that can act for any person; no `x-act-as`, or 400). Same checks as Admin. Saves the link, switches it on, then sends `{"event":"test"}` and returns `{ok, status}`. An address that redirects (3xx) is saved switched off. Audited as `dialer_link_updated` by `api:<keyId>`, source `api` |
-| GET | `/api/dialer-link` | **The dialer's own key only.** `{url, enabled, lastEventAt, lastStatus}`, never the token |
+| PUT | `/api/dialer-link` `{url, token}` | **The dialer's own key only** (one that can act for any person; no `x-act-as`, or 400). Same checks as Admin. Saves the link, switches it on, then sends `{"event":"test"}` and returns `{ok, status, ms}`, plus `error` (the real reason, e.g. `TypeError: fetch failed (UND_ERR_SOCKET …)`) when not ok; status 0 = no answer. An address that redirects (3xx) is saved switched off. Audited as `dialer_link_updated` by `api:<keyId>`, source `api` |
+| GET | `/api/dialer-link` | **The dialer's own key only.** `{url, enabled, lastEventAt, lastStatus, lastError}`, never the token |
 
 ### Endpoint index
 

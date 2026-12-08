@@ -18,7 +18,7 @@ export type DialerEvent = "allocated" | "moved" | "closed";
 
 export interface DialerLink { url: string | null; token: string | null; enabled: boolean; updatedAt?: string; updatedBy?: string }
 /** The last send (event or test), for the settings screen. */
-export interface DialerSend { at: string; event: string; leadId?: string; status: number; ok: boolean; error?: string }
+export interface DialerSend { at: string; event: string; leadId?: string; status: number; ok: boolean; ms?: number; error?: string }
 
 const EMPTY: DialerLink = { url: null, token: null, enabled: false };
 
@@ -71,8 +71,9 @@ function isPrivateIp(host: string): boolean {
 }
 
 /** One POST to the dialer. status 0 = no answer (network error or timeout). Never throws. */
-export async function postDialerEvent(link: Pick<DialerLink, "url" | "token">, body: Record<string, unknown>): Promise<{ status: number; ok: boolean; text: string }> {
-  if (!link.url || !link.token) return { status: 0, ok: false, text: "The address or token is missing" };
+export async function postDialerEvent(link: Pick<DialerLink, "url" | "token">, body: Record<string, unknown>): Promise<{ status: number; ok: boolean; text: string; ms: number }> {
+  if (!link.url || !link.token) return { status: 0, ok: false, text: "The address or token is missing", ms: 0 };
+  const t0 = Date.now();
   try {
     const res = await fetch(link.url, {
       method: "POST",
@@ -82,12 +83,26 @@ export async function postDialerEvent(link: Pick<DialerLink, "url" | "token">, b
       // Never follow a redirect: the admin-set address is the only place the token goes.
       redirect: "manual",
     });
-    if (res.status >= 300 && res.status < 400) return { status: res.status, ok: false, text: "The dialer address redirects elsewhere; use the final address" };
+    if (res.status >= 300 && res.status < 400) return { status: res.status, ok: false, text: "The dialer address redirects elsewhere; use the final address", ms: Date.now() - t0 };
     const text = (await res.text().catch(() => "")).slice(0, 300);
-    return { status: res.status, ok: res.ok, text };
+    return { status: res.status, ok: res.ok, text, ms: Date.now() - t0 };
   } catch (err) {
-    return { status: 0, ok: false, text: err instanceof Error ? err.message : String(err) };
+    return { status: 0, ok: false, text: fetchErrorText(err), ms: Date.now() - t0 };
   }
+}
+
+/** The real reason a fetch threw: Node only says "fetch failed" and puts the network error (ECONNRESET, a TLS or header error) in `cause`. */
+export function fetchErrorText(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const c = (err as { cause?: unknown }).cause as { code?: unknown; message?: unknown; name?: unknown } | undefined;
+  const cause = c && typeof c === "object"
+    ? [typeof c.code === "string" ? c.code : null, typeof c.message === "string" ? c.message : null].filter(Boolean).join(" ")
+    : c !== undefined ? String(c) : "";
+  return `${err.name}: ${err.message}${cause ? ` (${cause})` : ""}`.slice(0, 300);
+}
+
+function logFailedSend(deps: Pick<Deps, "log">, event: string, r: { status: number; text: string; ms: number }, leadId?: string): void {
+  deps.log.warn({ event: "dialer_send_failed", dialerEvent: event, leadId, status: r.status, ms: r.ms, error: r.text }, "the dialer did not take a send");
 }
 
 const isOpen = (a: Assignment | undefined): a is Assignment => !!a && !a.closed && !!a.rep;
@@ -129,15 +144,17 @@ export const handleDialerNotify: Handler = async (deps, env) => {
   if (!link.enabled || !link.url || !link.token) return;
   const event = String(env.data.event ?? ""), leadId = String(env.data.leadId ?? "");
   const r = await postDialerEvent(link, { event, leadId });
-  await recordSend(deps, { at: deps.clock.now().toISOString(), event, leadId, status: r.status, ok: r.ok, ...(r.ok ? {} : { error: r.text || `HTTP ${r.status}` }) });
+  await recordSend(deps, { at: deps.clock.now().toISOString(), event, leadId, status: r.status, ok: r.ok, ms: r.ms, ...(r.ok ? {} : { error: r.text || `HTTP ${r.status}` }) });
   if (r.ok) return;
+  logFailedSend(deps, event, r, leadId);
   if (r.status === 0 || r.status === 408 || r.status === 429 || r.status >= 500) throw new Error(`dialer did not take the update (${r.status || "no answer"}): ${r.text}`);
   deps.log.warn({ event: "dialer_notify_refused", status: r.status, leadId }, "the dialer refused the update (check the address and token)");
 };
 
 /** "Send test event": posts {"event":"test"} now and returns the dialer's answer. */
-export async function sendDialerTest(deps: Deps, link: DialerLink): Promise<{ status: number; ok: boolean; body: string }> {
+export async function sendDialerTest(deps: Deps, link: DialerLink): Promise<{ status: number; ok: boolean; body: string; ms: number }> {
   const r = await postDialerEvent(link, { event: "test" });
-  await recordSend(deps, { at: deps.clock.now().toISOString(), event: "test", status: r.status, ok: r.ok, ...(r.ok ? {} : { error: r.text || `HTTP ${r.status}` }) });
-  return { status: r.status, ok: r.ok, body: r.text };
+  await recordSend(deps, { at: deps.clock.now().toISOString(), event: "test", status: r.status, ok: r.ok, ms: r.ms, ...(r.ok ? {} : { error: r.text || `HTTP ${r.status}` }) });
+  if (!r.ok) logFailedSend(deps, "test", r);
+  return { status: r.status, ok: r.ok, body: r.text, ms: r.ms };
 }

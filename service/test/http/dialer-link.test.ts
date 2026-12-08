@@ -60,7 +60,7 @@ describe("dialer link settings", () => {
     expect((await t.app.inject({ method: "POST", url: "/api/admin/dialer-link/test", cookies: t.ops })).statusCode).toBe(400);
     await t.put({ url: URL_, token: "uicl_secret_token_1234" });
     const r = await t.app.inject({ method: "POST", url: "/api/admin/dialer-link/test", cookies: t.ops });
-    expect(r.json()).toEqual({ status: 202, ok: true, body: '{"accepted":true}' });
+    expect(r.json()).toEqual({ status: 202, ok: true, body: '{"accepted":true}', ms: expect.any(Number) });
     expect(t.posts).toEqual([{ url: URL_, auth: "Bearer uicl_secret_token_1234", body: { event: "test" } }]);
     t.setAnswer(401);
     expect((await t.app.inject({ method: "POST", url: "/api/admin/dialer-link/test", cookies: t.ops })).json()).toMatchObject({ status: 401, ok: false });
@@ -132,7 +132,8 @@ describe("PUT/GET /api/dialer-link (the dialer sets its own link)", () => {
     const put = (key: string, payload: object, extra: Record<string, string> = {}) => t.app.inject({ method: "PUT", url: "/api/dialer-link", headers: { "x-api-key": key, ...extra }, payload });
     const tok = "uicl_dialer_token_abcdef123456";
     const r = await put(dialer, { url: URL_, token: tok });
-    expect([r.statusCode, r.json()]).toEqual([200, { ok: true, status: 202 }]);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ ok: true, status: 202, ms: expect.any(Number) });
     expect(t.posts.at(-1)).toEqual({ url: URL_, auth: `Bearer ${tok}`, body: { event: "test" } });
     const g = await t.app.inject({ method: "GET", url: "/api/dialer-link", headers: { "x-api-key": dialer } });
     expect(g.json()).toMatchObject({ url: URL_, enabled: true, lastStatus: 202 });
@@ -155,7 +156,18 @@ describe("PUT/GET /api/dialer-link (the dialer sets its own link)", () => {
     const dialer = (await t.app.inject({ method: "POST", url: "/api/admin/api-keys", payload: { name: "D", role: "salesperson", actsForAny: true }, cookies: t.ops })).json().key as string;
     t.setAnswer(302);
     const r = await t.app.inject({ method: "PUT", url: "/api/dialer-link", headers: { "x-api-key": dialer }, payload: { url: URL_, token: "uicl_dialer_token_abcdef123456" } });
-    expect(r.json()).toEqual({ ok: false, status: 302 });
+    expect(r.json()).toMatchObject({ ok: false, status: 302, error: expect.stringMatching(/redirects/) });
     expect((await t.app.inject({ method: "GET", url: "/api/dialer-link", headers: { "x-api-key": dialer } })).json().enabled).toBe(false);
+  });
+  it("a send that throws reports the real network error (cause code), in the reply, GET and the log", async () => {
+    const t = await setup();
+    const dialer = (await t.app.inject({ method: "POST", url: "/api/admin/api-keys", payload: { name: "D", role: "salesperson", actsForAny: true }, cookies: t.ops })).json().key as string;
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) }));
+    const warn = vi.spyOn(t.deps.log, "warn");
+    const r = await t.app.inject({ method: "PUT", url: "/api/dialer-link", headers: { "x-api-key": dialer }, payload: { url: URL_, token: "uicl_dialer_token_abcdef123456" } });
+    expect(r.json()).toMatchObject({ ok: false, status: 0, error: "TypeError: fetch failed (UND_ERR_SOCKET other side closed)" });
+    const g = (await t.app.inject({ method: "GET", url: "/api/dialer-link", headers: { "x-api-key": dialer } })).json();
+    expect(g).toMatchObject({ lastStatus: 0, lastError: expect.stringMatching(/UND_ERR_SOCKET/) });
+    expect(warn.mock.calls.some(([o]) => (o as { event?: string }).event === "dialer_send_failed" && /UND_ERR_SOCKET/.test(String((o as { error?: string }).error)))).toBe(true);
   });
 });

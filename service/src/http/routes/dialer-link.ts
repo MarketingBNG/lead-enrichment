@@ -65,11 +65,11 @@ export function registerDialerLink(api: FastifyInstance, ctx: RouteCtx): void {
     return row;
   };
 
-  // GET /api/dialer-link (dialer key): {url, enabled, lastEventAt, lastStatus}. Never the token.
+  // GET /api/dialer-link (dialer key): {url, enabled, lastEventAt, lastStatus, lastError}. Never the token.
   api.get("/dialer-link", async (req) => {
     await dialerKey(req);
     const [l, last] = [await loadDialerLink(deps), await lastDialerSend(deps)];
-    return { url: l.url, enabled: l.enabled, lastEventAt: last?.at ?? null, lastStatus: last?.status ?? null };
+    return { url: l.url, enabled: l.enabled, lastEventAt: last?.at ?? null, lastStatus: last?.status ?? null, lastError: last && !last.ok ? last.error ?? null : null };
   });
 
   // PUT /api/dialer-link (dialer key) {url, token}: saves the Dialer link, switches it on, then sends {"event":"test"} -> {ok, status}.
@@ -96,7 +96,7 @@ export function registerDialerLink(api: FastifyInstance, ctx: RouteCtx): void {
       source: "api", workflowVersion: deps.env.WORKFLOW_VERSION, actorType: "human", actorId: by, reason: `Dialer link set by API key "${row.name}"`,
     });
     req.activity = { label: `Dialer link set by API key ${row.name}: test ${r.ok ? "accepted" : `failed (${r.status || "no answer"})`}` };
-    return { ok: r.ok, status: r.status };
+    return { ok: r.ok, status: r.status, ms: r.ms, ...(r.ok ? {} : { error: r.body || `HTTP ${r.status}` }) };
   });
 
   api.post("/admin/dialer-link/test", admin, async (req) => {
