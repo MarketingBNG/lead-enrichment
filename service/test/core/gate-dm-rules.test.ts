@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
-import { confirmedOtherDm, decideGate, isBigEmployer, researchContradiction, triage } from "../../src/core/gate.js";
+import { confirmedOtherDm, contactTiedToCompany, decideGate, isBigEmployer, ownerLevelTitle, researchContradiction, triage } from "../../src/core/gate.js";
 import type { DecisionMakerContact, ResearchData } from "../../src/schemas/research.js";
 import type { AppConfig } from "../../src/config/schema.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
@@ -94,6 +94,80 @@ describe("otherDmRelease: guards (review of 8 Dec)", () => {
   it("never for a big firm, even with the big-employer switch off", () => {
     const r = research({ company: { employeeRange: "5000+" }, decisionMakers: [DIRECTOR] });
     expect(decide(person({ employeeCount: undefined }), r, cfg).dmBasis).not.toBe("other_decision_maker");
+  });
+});
+
+describe("guards from the live preview of 8 Dec (135 releases checked by hand)", () => {
+  const cfg = withGate({ otherDmRelease: true, strongCompanyFindDm: true });
+  const lyptus = (over: Partial<ResearchData> = {}) => research({
+    company: { website: "https://lyptus-tech.com" }, apolloCompany: { name: "Lyptus Technologies", people: 10 } as ResearchData["apolloCompany"],
+    decisionMakers: [{ ...DIRECTOR, name: "Srinidhi Kadagattur", title: "CEO", source: "both" }],
+    siteCheck: { status: "live", url: "https://lyptus-tech.com", checkedAt: now.toISOString() }, ...over,
+  });
+  it("a free-mail contact whose company field names another business is not tied to the website's company: nothing stands in for them", () => {
+    const l = person({ email: "oyag1.technologies@gmail.com", company: "Tech Mahidnra", domain: "www.lyptus-tech.com" });
+    const g = decide(l, lyptus(), cfg);
+    expect(g.dmBasis).not.toBe("other_decision_maker");
+    expect(g.outcome).toBe("hold");
+    for (const company of ["Studying", "No", "Xyz", "Self", "bussiness man", "Digital", "जातिगत आरक्षण"]) {
+      expect(decide(person({ email: "a.b@gmail.com", company, domain: "lyptus-tech.com" }), lyptus(), cfg).dmBasis, company).not.toBe("other_decision_maker");
+    }
+  });
+  it("tied by the company name (Apollo's or the registry's name, or the website's own name), or by an email at the domain", () => {
+    for (const company of ["Lyptus", "Lyptus Tech Pvt Ltd"]) {
+      expect(decide(person({ email: "a.b@gmail.com", company, domain: "lyptus-tech.com" }), lyptus(), cfg).dmBasis, company).toBe("other_decision_maker");
+    }
+    // A junk company field next to a mailbox at the domain: the email ties them.
+    expect(decide(person({ email: "info@lyptus-tech.com", company: "Self", domain: "lyptus-tech.com" }), lyptus(), cfg).dmBasis).toBe("other_decision_maker");
+    const tie = (company: string, site: string) => contactTiedToCompany({ company, email: "x@gmail.com" }, research({ company: { website: site } }), site, shipped.enrichment.gate.freeMailDomains);
+    expect(tie("Pay your taxes", "payurtaxes.com")).toBe(true);
+    expect(tie("Sai Enterprises", "sai.in")).toBe(true);
+    expect(tie("Sai Enterprises", "sai-group.in")).toBe(true);
+    // A short word inside a longer site name is chance, not a tie.
+    expect(tie("Ram Traders", "programmers.com")).toBe(false);
+    expect(tie("Sai Enterprises", "saitech.in")).toBe(false);
+  });
+  it("strong company, find the decision maker: also only when the contact is tied to it", () => {
+    const r = research({ ...strong, company: { website: "acme.com" } });
+    expect(decide(person({ email: "kid@gmail.com", company: "Studying", domain: "acme.com" }), r, cfg).matchedSignals).not.toContain("find_decision_maker");
+    expect(decide(person({ email: "kid@gmail.com", company: "", domain: "acme.com" }), r, cfg).matchedSignals).not.toContain("find_decision_maker");
+    expect(decide(person({ email: "kid@gmail.com", company: "Acme", domain: "acme.com" }), r, cfg).matchedSignals).toContain("find_decision_maker");
+  });
+  it("only an owner-level title stands in for the contact", () => {
+    for (const t of ["Founder", "Co-Founder & CFO", "CEO (per company About page)", "Chief Executive Officer", "Managing Director", "Owner & Managing Director", "Director",
+      "Director (DIN 00392737)", "Founder & Director", "Director & Founder", "Partner", "Managing Partner", "Founder/ Scrum Master", "Business Owner and Director",
+      "Vice-Chairman & Managing Director", "President", "President & CEO", "Chairman"]) {
+      expect(ownerLevelTitle(t), t).toBe(true);
+    }
+    for (const t of ["Assistant Director of Admissions", "Deputy General Manager of Finance", "Chief Human Resources Officer", "Sales Director", "Creative Director",
+      "SAP Account Director", "Director of Business Development Western Region", "CTO (Chief Technology Officer)", "Chief Operating Officer", "Vice President",
+      "Chief Business Development Officer", "Product Owner", "President: Advisory Board of Directors", "Ex-CEO", "Business Partner", "Director, Sales",
+      "Director - Business Development", "Director (Technology)", "Partner, Sales", "President - Sales", "Chief of Staff to CEO", "Founder Office Executive", "PA to MD", null]) {
+      expect(ownerLevelTitle(t), String(t)).toBe(false);
+    }
+    expect(decide(person(), research({ decisionMakers: [{ ...DIRECTOR, title: "Sales Director" }] }), cfg).dmBasis).not.toBe("other_decision_maker");
+  });
+  it("Apollo's people at a company of another name (a shop page on a site builder) do not count", () => {
+    const site = "royal-maratha-novelty.grexa.site";
+    const r = research({ company: { website: `https://${site}` }, apolloCompany: { name: "NetCore global solutions", people: 10 } as ResearchData["apolloCompany"],
+      decisionMakers: [{ ...DIRECTOR, name: "Vinit Singh", title: "Owner & Managing Director" }], siteCheck: { status: "live", url: `https://${site}`, checkedAt: now.toISOString() } });
+    expect(confirmedOtherDm(r, site, { firstName: "Ashish", lastName: "Mane", company: "royal Maratha Novelty gift house" })).toBeUndefined();
+    expect(confirmedOtherDm({ ...r, apolloCompany: { name: "Royal Maratha Novelty", people: 3 } as ResearchData["apolloCompany"] }, site,
+      { firstName: "Ashish", lastName: "Mane", company: "royal Maratha Novelty gift house" })?.name).toBe("Vinit Singh");
+    // An Apollo name of generic words only proves nothing either.
+    expect(confirmedOtherDm({ ...r, apolloCompany: { name: "Tech Solutions", people: 3 } as ResearchData["apolloCompany"] }, site,
+      { firstName: "Ashish", lastName: "Mane", company: "royal Maratha Novelty gift house" })).toBeUndefined();
+  });
+  it("the big-employer guard never releases: points it takes away still send an unknown role to a person", () => {
+    const mi = research({ company: { website: "https://www.milifestylemarketing.com/", employeeRange: "unknown" },
+      details: { annualRevenueUsd: 115_000_000, revenueBasis: "estimated" } as ResearchData["details"] });
+    const l = { ...person({ email: "milifestyle@gmail.com", company: "Equitas Small Finance Bank", domain: "https://www.milifestylemarketing.com/", employeeCount: undefined }),
+      servicesRequired: "US company incorporation" } as ReturnType<typeof lead>;
+    const off = decide(l, mi, shipped);
+    const on = decide(l, mi, withGate({ bigEmployerGuard: true }));
+    expect(on.matchedSignals).toContain("big_employer");
+    expect(on.outcome).toBe(off.outcome);
+    expect(on.reasons).toEqual(expect.arrayContaining(off.reasons));
   });
 });
 

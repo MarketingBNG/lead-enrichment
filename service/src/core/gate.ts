@@ -477,13 +477,40 @@ const onSite = (url: string | null | undefined, site: string | undefined) => {
  * twoSources: found by both the web research and Apollo.
  */
 export function confirmedOtherDm(r: ResearchData | undefined, companyDomain: string | undefined,
-  contact?: Pick<Lead, "firstName" | "lastName">): { name: string; title: string | null; twoSources: boolean } | undefined {
+  contact?: Pick<Lead, "firstName" | "lastName"> & { company?: string | null }): { name: string; title: string | null; twoSources: boolean } | undefined {
   // Only at the lead's own domain: Apollo searches research's site when the lead has none, and that can be another company of the same name.
   if (!companyDomain || isPlatformDomain(companyDomain) || !researchOnLeadDomain(r, companyDomain)) return undefined;
+  // Apollo's people belong to the company Apollo matched: when that is not the lead's (NetCore for a shop on a grexa.site page), they don't count.
+  const apolloName = r?.apolloCompany?.name;
+  // A name of generic words only ("Tech Solutions") ties only when the website's name holds it whole.
+  const siteName = companyDomain.toLowerCase().replace(/^www\./, "").split(".")[0]?.replace(/[^a-z0-9]/g, "") ?? "";
+  const apolloHere = !apolloName || companyNamesMatch(apolloName, contact?.company) || nameOnSite(apolloName, companyDomain)
+    || (!keyWords(apolloName).length && squash(apolloName).length >= 4 && siteName.includes(squash(apolloName)));
   const p = (r?.decisionMakers ?? [])
-    .filter((x) => x.decisionMaker === "yes" && (x.source !== "web" || onSite(x.sourceUrl, companyDomain)) && !samePerson(x.name, contact))
+    .filter((x) => x.decisionMaker === "yes" && ownerLevelTitle(x.title)
+      && (x.source === "web" ? onSite(x.sourceUrl, companyDomain) : apolloHere || (x.source === "both" && onSite(x.sourceUrl, companyDomain)))
+      && !samePerson(x.name, contact))
     .sort((x, y) => Number(y.source === "both") - Number(x.source === "both"))[0];
   return p ? { name: p.name, title: p.title, twoSources: p.source === "both" } : undefined;
+}
+
+// Who can buy for the company in place of the contact: an owner, founder, CEO, MD, chairman, president, partner, a board director, or the
+// finance head. Not a functional head ("Sales Director", "Director of Business Development", "Chief Human Resources Officer", CTO, COO)
+// and not a deputy, assistant or vice (live preview of 8 Dec 2026: such titles were counted as decision makers).
+const TOP_ROLE = /\b(co-?founder|founder|owner|proprietor|promoter|ceo|chief executive|managing director|chairman|chairperson|managing partner|cfo|chief financial officer|finance director|director of finance|head of finance|finance head)\b/i;
+// A bare "Director", "Partner" or "President" is a top role only on its own or next to other top roles: "Director, Sales",
+// "Director (Technology)" and "President - Sales" are functional heads.
+const BARE_ROLE = /^(?:(?:whole[- ]?time|executive|board|company)\s+)?director$|^(?:senior\s+|founding\s+|equity\s+)?partner$|^president$|^md$/i;
+const NOT_TOP = /\b(vice|vp|assistant|asst|associate|deputy|advisory|advisor|former|ex|board member|chief of staff|office|secretary|to|pa|(?:product|process|account|data|service)\s+owner)\b/i;
+// Notes research adds to a title ("Director (DIN 00392737)", "CEO (per company About page)"): not part of the role.
+const TITLE_NOTE = /^(?:din|cin|since)\b|^\d|\bper\b|\blisted\b|\bwebsite\b|\bmca\b/i;
+export function ownerLevelTitle(title: string | null | undefined): boolean {
+  if (!title) return false;
+  const parts = title.split(/[,;/&|()@·–]|\s-\s|\b(?:and|cum)\b/i).map((p) => p.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim())
+    .filter((p) => p && !TITLE_NOTE.test(p));
+  const top = (p: string) => !NOT_TOP.test(p) && TOP_ROLE.test(p);
+  const bare = (p: string) => !NOT_TOP.test(p) && BARE_ROLE.test(p);
+  return parts.some(top) || (parts.some(bare) && parts.every((p) => top(p) || bare(p)));
 }
 
 /** The decision maker listed is the contact themself (Apollo masks last names: same first name and last initial). */
@@ -575,7 +602,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     || new Set(a.research?.verification?.pocRoleSources ?? []).size >= 2);
   const bigFirm = !individual && !partner && !confirmedContactDm && isBigEmployer(a.lead, a.research, g);
   const big = g.bigEmployerGuard && bigFirm;
-  const otherDm = g.otherDmRelease && !bigFirm && !individual && !partner && dm !== "decision_maker" && !!a.research && !isJunkCompany(a.lead)
+  // Someone else (or "find the decision maker") stands in for the contact only when the contact is at that company.
+  const tied = contactTiedToCompany(a.lead, a.research, a.tier0.companyDomain, g.freeMailDomains);
+  const otherDm = g.otherDmRelease && !bigFirm && !individual && !partner && dm !== "decision_maker" && !!a.research && !isJunkCompany(a.lead) && tied
     && researchConfirmsLeadCompany(a.research, a.lead.company, a.tier0.companyDomain, a.lead) && !realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company)
     ? confirmedOtherDm(a.research, a.tier0.companyDomain, a.lead) : undefined;
   // otherDm first: an outside title that made the contact junior must not show as "a decision-maker title".
@@ -603,9 +632,12 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
     || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
   // A big employer's revenue says nothing about an employee who wrote to us (bigEmployerGuard).
+  const bandFor = (v: number | undefined) => typeof v === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => v >= b.minUsd) : undefined;
   const revenue = big ? undefined : countedRevenue(a.research, g.revenueStatedOnly);
-  const band = typeof revenue === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => revenue >= b.minUsd) : undefined;
+  const band = bandFor(revenue);
   const revenuePoints = band?.points ?? 0;
+  // The guard only adds holds: the points it takes away still count toward sending an unknown role to a person (Equitas / Mi Lifestyle).
+  const hiddenRevenuePoints = big ? bandFor(countedRevenue(a.research, g.revenueStatedOnly))?.points ?? 0 : 0;
   const revenueSignal = band ? (band.minUsd >= 5_000_000 ? "revenue_5m" : band.minUsd >= 1_000_000 ? "revenue_1m" : "revenue_over_min") : undefined;
   const usHiring = triggers.some((t) => t.type === "us_hiring");
   const stage = a.research?.details?.businessStage;
@@ -765,14 +797,15 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // strongCompanyFindDm: unless the lead is Tier A on everything but the role (and nobody else was found): then it passes at the top
   // of Tier B for the rep to find the decision maker, instead of waiting for a person's check.
   const dmOnlyMissing = missingA.length > 0 && missingA.every((m) => m === "decision maker not confirmed" || m === "role not backed by 2 sources");
-  const findDm = g.strongCompanyFindDm && dm === "unknown" && !otherDm && !bigFirm && !roleDoubt && !partner && !individual && !noRealCompany
+  const findDm = g.strongCompanyFindDm && dm === "unknown" && !otherDm && !bigFirm && !roleDoubt && !partner && !individual && !noRealCompany && tied
     && rawPriority === "P1" && dmOnlyMissing && !reasons.some((r) => r !== "dm_unknown");
   if (findDm) {
     tierReason = `Tier B: strong company, find the decision maker · ${tierReason.replace(/^Tier B: /, "")}`;
     icp.matchedSignals.push("find_decision_maker");
     const i = reasons.indexOf("dm_unknown"); if (i >= 0) reasons.splice(i, 1);
   }
-  if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && !otherDm && !findDm && icp.score >= g.reviewUnknownRoleAtScore
+  if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && !otherDm && !findDm
+    && Math.min(100, icp.score + hiddenRevenuePoints) >= g.reviewUnknownRoleAtScore
     && !reasons.some((r) => r !== "dm_unknown")) reasons.push("dm_unknown", "needs_review");
   // bigEmployerGuard: an employee of a big firm (not a confirmed decision maker there) is checked by a person; asking us for a
   // US company is still their own ask.
@@ -812,4 +845,46 @@ const nameTokens = (s: string | undefined | null): string[] => (s ?? "").toLower
 export function sameCompanyName(a: string | undefined | null, b: string | undefined | null): boolean {
   const A = nameTokens(a), B = new Set(nameTokens(b));
   return A.some((t) => B.has(t));
+}
+
+// Words that name no company on their own ("Tech", "Digital", "Healthcare") and placeholders typed into the company field ("Xyz", "Self").
+const GENERIC_NAME_WORDS = new Set([...NAME_STOP, ...NAME_FILLER, "tech", "info", "infotech", "soft", "software", "system", "systems", "digital", "media",
+  "marketing", "healthcare", "health", "care", "trading", "traders", "exports", "export", "imports", "import", "associates", "ventures", "labs", "infra",
+  "engineering", "works", "business", "bussiness", "businessman", "man", "self", "employed", "any", "xyz", "abc", "none", "nil", "test"]);
+const keyWords = (s: string | undefined | null): string[] => (s ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length > 2 && !GENERIC_NAME_WORDS.has(t));
+/** Two company names share a distinctive word; generic words and placeholders do not count. */
+export function companyNamesMatch(a: string | undefined | null, b: string | undefined | null): boolean {
+  const B = new Set(keyWords(b));
+  return keyWords(a).some((t) => B.has(t));
+}
+
+/**
+ * The contact belongs to the company research found: their own (not free) email is at its domain, or the Zoho company name names it
+ * (Apollo's, Clay's or the registry's name, or the website's own name). Another decision maker there, or "find the decision maker", only
+ * stands in for the contact then: a free-mail contact who typed "Tech Mahidnra", "Studying" or "No" next to someone's website may not work there.
+ */
+export function contactTiedToCompany(lead: Pick<Lead, "company" | "email">, r: ResearchData | undefined, companyDomain: string | undefined, freeMailDomains: string[]): boolean {
+  const host = normalizeDomain(r?.company.website ?? undefined);
+  const sites = [companyDomain, host].filter((s): s is string => !!s);
+  const email = lead.email?.trim().toLowerCase();
+  if (email?.includes("@") && !isFreeMail(email, freeMailDomains)) {
+    const d = normalizeDomain(email.split("@")[1]);
+    if (d && sites.some((s) => d === s || d.endsWith(`.${s}`) || s.endsWith(`.${d}`))) return true;
+  }
+  if (!keyWords(lead.company).length) return false;
+  if ([r?.apolloCompany?.name, r?.clayCompany?.name, r?.verification?.registry?.legalName].some((n) => companyNamesMatch(lead.company, n))) return true;
+  return sites.some((s) => nameOnSite(lead.company, s));
+}
+
+/**
+ * The website's own name carries a distinctive word of the company name ("Pay your taxes" on payurtaxes.com). A 3-letter word or the
+ * initials only count as the whole name, or followed by a hyphen or digits ("ram" is inside programmers.com, "sai" inside saitech.in).
+ */
+export function nameOnSite(name: string | undefined | null, site: string): boolean {
+  const key = keyWords(name);
+  if (!key.length) return false;
+  const h = site.toLowerCase().replace(/^www\./, "").split(".")[0] ?? "";
+  const whole = (w: string) => h === w || (h.startsWith(w) && /^(?:-.*|\d+)$/.test(h.slice(w.length))) || h.endsWith(`-${w}`);
+  const initials = (name ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => w[0]).join("");
+  return key.some((w) => w.length >= 4 ? h.includes(w) || (h.length >= 4 && w.includes(h)) : whole(w)) || (initials.length >= 3 && whole(initials));
 }
