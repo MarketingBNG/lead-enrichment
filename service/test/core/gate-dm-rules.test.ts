@@ -60,6 +60,14 @@ describe("otherDmRelease: another decision maker at the company", () => {
     expect(g.priority).toBe("P1");
     expect(g.tierReason).toMatch(/^Tier A: decision maker at the company: Sunil Mehta \(Director\), 2 sources/);
   });
+  it("a free-mail contact tied only by the company name they typed stops at Tier B (Later / later.com, 8 Dec)", () => {
+    const l = person({ email: "write2mario@gmail.com", company: "Acme", domain: "acme.com" });
+    const g = decide(l, research({ ...strong, decisionMakers: [{ ...DIRECTOR, title: "Chief Executive Officer", source: "both" }] }), withGate({ otherDmRelease: true }));
+    expect(g.outcome).toBe("pass");
+    expect(g.dmBasis).toBe("other_decision_maker");
+    expect(g.priority).toBe("P2");
+    expect(g.tierReason).toContain("contact's own email is not at the company");
+  });
   it("a name only the AI found elsewhere on the web does not count; one on the company's own site does", () => {
     const cfg = withGate({ otherDmRelease: true });
     const web: DecisionMakerContact = { ...DIRECTOR, source: "web", apolloId: undefined, sourceUrl: "https://www.zaubacorp.com/acme" };
@@ -136,7 +144,7 @@ describe("guards from the live preview of 8 Dec (135 releases checked by hand)",
   it("only an owner-level title stands in for the contact", () => {
     for (const t of ["Founder", "Co-Founder & CFO", "CEO (per company About page)", "Chief Executive Officer", "Managing Director", "Owner & Managing Director", "Director",
       "Director (DIN 00392737)", "Founder & Director", "Director & Founder", "Partner", "Managing Partner", "Founder/ Scrum Master", "Business Owner and Director",
-      "Vice-Chairman & Managing Director", "President", "President & CEO", "Chairman", "Founder & CEO, Acme India Pvt Ltd", "Director (listed as Chairman on website)"]) {
+      "Vice-Chairman & Managing Director", "President", "President & CEO", "Chairman", "Founder & CEO, Acme India Pvt Ltd", "Director (listed as Chairman on website)", "Founder, India", "CEO | Global", "Founder & CEO (India)"]) {
       expect(ownerLevelTitle(t), t).toBe(true);
     }
     for (const t of ["Assistant Director of Admissions", "Deputy General Manager of Finance", "Chief Human Resources Officer", "Sales Director", "Creative Director",
@@ -246,6 +254,14 @@ describe("roleOneSolidSource: Tier A on one solid source for the contact's role"
     expect(off.tierReason).toContain("role not backed by 2 sources");
     const on = decide(person(), r, withGate({ roleOneSolidSource: true }));
     expect(on.priority).toBe("P1");
+  });
+  it("only an owner-level outside title: a functional chief stays Tier B (Chief Research Officer, Head of Operations, 8 Dec)", () => {
+    for (const title of ["Chief Research Officer", "Director of Operations", "Head of Operations"]) {
+      const r = research({ ...strong, apolloPoc: { apolloId: "p1", title } });
+      const g = decide(person(), r, withGate({ roleOneSolidSource: true }));
+      expect(g.dm, title).toBe("decision_maker");
+      expect(g.priority, title).toBe("P2");
+    }
   });
   it("not when research doubted the role (Apollo's senior title overrode an \"unlikely\")", () => {
     const r = research({ ...strong, apolloPoc: { apolloId: "p1", title: "Founder" }, poc: { decisionMaker: "unlikely", confirmedTitle: null, reasoning: "r", linkedinFound: false } });

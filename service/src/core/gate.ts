@@ -503,6 +503,7 @@ const TOP_ROLE = /\b(co-?founder|founder|owner|proprietor|promoter|ceo|chief exe
 const BARE_ROLE = /^(?:(?:whole[- ]?time|executive|board|company)\s+)?director$|^(?:senior\s+|founding\s+|equity\s+)?partner$|^president$|^md$/i;
 const NOT_TOP = /\b(vice|vp|assistant|asst|associate|deputy|advisory|advisor|former|ex|board member|chief of staff|office|secretary|to|pa|regional|zonal|area|country|emea|apac|americas|latam|(?:product|process|account|data|service)\s+owner)\b/i;
 // A region or unit after the role ("Managing Director, Quantum, EMEA"): a big firm's regional head, not the owner.
+const OWNER_ROLE_WORD = /\b(co-?founder|founder|owner|proprietor|promoter|ceo|chief executive|chairman|chairperson)\b/i;
 const REGION_PART = /^(?:emea|apac|apj|americas|latam|asia|asia pacific|europe|middle east|africa|india|us|usa|uk|north america|south asia|global|international|worldwide|[a-z ]*\b(?:region|zone))$/i;
 // Notes research adds to a title ("Director (DIN 00392737)", "CEO (per company About page)"): not part of the role.
 const TITLE_NOTE = /^(?:din|cin|since)\b|^\d|\bper\b|\blisted\b|\bwebsite\b|\bmca\b/i;
@@ -510,8 +511,9 @@ export function ownerLevelTitle(title: string | null | undefined): boolean {
   if (!title) return false;
   const parts = title.split(/[,;/&|()@·–]|\s-\s|\b(?:and|cum)\b/i).map((p) => p.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim())
     .filter((p) => p && !TITLE_NOTE.test(p));
-  if (parts.some((p) => REGION_PART.test(p))) return false;
-  const top =(p: string) => !NOT_TOP.test(p) && TOP_ROLE.test(p);
+  // The owner stays the owner wherever the title says they sit ("Founder, India"); an MD or director with a region is a regional head.
+  if (parts.some((p) => REGION_PART.test(p)) && !parts.some((p) => !NOT_TOP.test(p) && OWNER_ROLE_WORD.test(p))) return false;
+  const top = (p: string) => !NOT_TOP.test(p) && TOP_ROLE.test(p);
   const bare = (p: string) => !NOT_TOP.test(p) && BARE_ROLE.test(p);
   return parts.some(top) || (parts.some(bare) && parts.every((p) => top(p) || bare(p)));
 }
@@ -683,12 +685,17 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
   // Tier A basic checks: the contact's role backed by 2 independent sources, and the company proven real (registry or live site).
   const roleSources = new Set(a.research?.verification?.pocRoleSources ?? []).size;
-  // roleOneSolidSource: one solid source is enough (own-domain email, owner on own site, an outside title, Zoho title + research agree).
+  // roleOneSolidSource: one solid source is enough (own-domain email, owner on own site, an owner-level outside title, Zoho title + research agree).
+  // An outside title only when it names an owner (founder, CEO, MD...): "Chief Research Officer" or "Head of Operations" stays Tier B.
+  const outsideTitle = dmBasis === "apollo_title" ? a.research?.apolloPoc?.title : dmBasis === "pdl_title" ? a.research?.pdlPoc?.title
+    : dmBasis === "clay_title" ? a.research?.clayPoc?.title : undefined;
   const solidRole = g.roleOneSolidSource && dm === "decision_maker" && !roleDoubt
-    && (["own_domain_email", "owner_on_site", "apollo_title", "pdl_title", "clay_title"].includes(dmBasis) || (dmBasis === "both" && roleSources >= 1));
+    && (["own_domain_email", "owner_on_site"].includes(dmBasis) || ownerLevelTitle(outsideTitle) || (dmBasis === "both" && roleSources >= 1));
   const roleChecked = roleSources >= 2 || a.tier0.dm === "decision_maker" && roleSources >= 1 || solidRole;
-  // Tier A's decision maker: the contact, or (otherDmRelease) another decision maker at the company found by 2 sources.
-  const dmForA = dm === "decision_maker" || !!otherDm?.twoSources;
+  // Tier A's decision maker: the contact, or (otherDmRelease) another decision maker at the company found by 2 sources, when the
+  // contact's own work email shows they are there (a free-mail contact tied only by the company name they typed stops at Tier B).
+  const workEmail = workEmailAtCompany(a.lead, a.research, a.tier0.companyDomain, g.freeMailDomains);
+  const dmForA = dm === "decision_maker" || (!!otherDm?.twoSources && workEmail);
   const registered = a.research?.verification?.registry?.found === "yes";
   const siteLive = a.research?.siteCheck?.status === "live";
   const companyReal = registered || siteLive;
@@ -696,7 +703,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const dmWord = dm === "decision_maker" ? (roleSources >= 2 ? `decision maker confirmed (${roleSources} sources)` : "decision maker")
     : otherDm ? `decision maker at the company: ${otherDm.name}${otherDm.title ? ` (${otherDm.title})` : ""}${otherDm.twoSources ? ", 2 sources" : ""}` : "";
   const missingA = [
-    ...(!dmForA ? ["decision maker not confirmed"] : dm === "decision_maker" && !roleChecked ? ["role not backed by 2 sources"] : []),
+    ...(!dmForA ? [otherDm?.twoSources ? "contact's own email is not at the company" : "decision maker not confirmed"]
+      : dm === "decision_maker" && !roleChecked ? ["role not backed by 2 sources"] : []),
     ...(!hasContact ? ["no phone or email"] : []), ...(!strong ? ["no strong signal (good fit only)"] : []),
     ...(!companyReal && !individual ? ["company not proven (no registry match or live site)"] : []),
   ];
@@ -861,19 +869,23 @@ export function companyNamesMatch(a: string | undefined | null, b: string | unde
   return keyWords(a).some((t) => B.has(t));
 }
 
+/** The contact's own (not free) email is at the company's domain or at the website research found. */
+export function workEmailAtCompany(lead: Pick<Lead, "email">, r: ResearchData | undefined, companyDomain: string | undefined, freeMailDomains: string[]): boolean {
+  const sites = [companyDomain, normalizeDomain(r?.company.website ?? undefined)].filter((s): s is string => !!s);
+  const email = lead.email?.trim().toLowerCase();
+  if (!email?.includes("@") || isFreeMail(email, freeMailDomains)) return false;
+  const d = normalizeDomain(email.split("@")[1]);
+  return !!d && sites.some((s) => d === s || d.endsWith(`.${s}`) || s.endsWith(`.${d}`));
+}
+
 /**
  * The contact belongs to the company research found: their own (not free) email is at its domain, or the Zoho company name names it
  * (Apollo's, Clay's or the registry's name, or the website's own name). Another decision maker there, or "find the decision maker", only
  * stands in for the contact then: a free-mail contact who typed "Tech Mahidnra", "Studying" or "No" next to someone's website may not work there.
  */
 export function contactTiedToCompany(lead: Pick<Lead, "company" | "email">, r: ResearchData | undefined, companyDomain: string | undefined, freeMailDomains: string[]): boolean {
-  const host = normalizeDomain(r?.company.website ?? undefined);
-  const sites = [companyDomain, host].filter((s): s is string => !!s);
-  const email = lead.email?.trim().toLowerCase();
-  if (email?.includes("@") && !isFreeMail(email, freeMailDomains)) {
-    const d = normalizeDomain(email.split("@")[1]);
-    if (d && sites.some((s) => d === s || d.endsWith(`.${s}`) || s.endsWith(`.${d}`))) return true;
-  }
+  if (workEmailAtCompany(lead, r, companyDomain, freeMailDomains)) return true;
+  const sites = [companyDomain, normalizeDomain(r?.company.website ?? undefined)].filter((s): s is string => !!s);
   if (!keyWords(lead.company).length) return false;
   if ([r?.apolloCompany?.name, r?.clayCompany?.name, r?.verification?.registry?.legalName].some((n) => companyNamesMatch(lead.company, n))) return true;
   return sites.some((s) => nameOnSite(lead.company, s));
