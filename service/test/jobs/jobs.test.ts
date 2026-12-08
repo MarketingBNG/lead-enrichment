@@ -5,7 +5,7 @@ import type { Deps } from "../../src/deps.js";
 import type { EventEnvelope } from "../../src/schemas/events.js";
 import type { EnrichedLeadInput } from "../../src/schemas/canonical.js";
 import { apolloPoll, firefliesPoll, followupScan, reconciliation, staleScan, APOLLO_CURSOR_KEY, RECONCILIATION_KEY } from "../../src/jobs/index.js";
-import { startScheduler } from "../../src/jobs/scheduler.js";
+import { DUE_CHECK_EVERY_MS, DUE_CHECK_FROM_MS, JOBS, lastRunKey, runIsDue, startScheduler, type JobName } from "../../src/jobs/scheduler.js";
 
 /** Deps whose bus only records published envelopes. */
 function capture() {
@@ -107,5 +107,73 @@ describe("jobs", () => {
     expect(t.log.lines.some((l) => l.level === "error" && /job failed/.test(l.msg ?? ""))).toBe(true);
     s.stop();
     expect(cleared).toBe(1);
+  });
+
+  it("a daily job runs when it is due, even when the app restarts more often than once a day", async () => {
+    const t = makeTestDeps();
+    const H = 60 * 60_000;
+    const runsOf = () => t.log.lines.filter((l) => /^scheduler: job (done|failed)$/.test(l.msg ?? "") && (l.obj as { job?: string }).job === "reconciliation").length;
+    const off = Object.fromEntries(Object.keys(JOBS).map((k) => [k, 0])) as Record<JobName, number>;
+    const start = () => {
+      const timers: number[] = [];
+      const s = startScheduler(t.deps, t.bus as MemoryBus, { intervals: { ...off, reconciliation: 24 * H }, setInterval: (_fn, ms) => { timers.push(ms); return timers.length; } });
+      return { s, timers };
+    };
+    const first = start();
+    // Checked every 5 minutes instead of a 24-hour timer; never run before, so it runs at the first check.
+    expect(first.timers).toEqual([DUE_CHECK_EVERY_MS]);
+    expect(await first.s.checkDue("reconciliation")).toBe(true);
+    expect(JSON.parse((await t.deps.stores.kv.get(lastRunKey("reconciliation")))!)).toMatchObject({ startedAt: t.clock.now().getTime(), finishedAt: t.clock.now().getTime() });
+    expect(await first.s.checkDue("reconciliation")).toBe(false);
+    // A restart 23 hours later (a push): not due yet.
+    t.clock.advance(23 * H);
+    expect(await start().s.checkDue("reconciliation")).toBe(false);
+    // The same process 24 hours after the last start, checked a few ms early: still runs (no drift to the next check).
+    t.clock.advance(H - 50);
+    expect(await first.s.checkDue("reconciliation")).toBe(true);
+    // A restart one day later: due again (a bare 24-hour timer would have waited another day after the restart).
+    t.clock.advance(24 * H);
+    expect(await start().s.checkDue("reconciliation")).toBe(true);
+    expect(runsOf()).toBe(3);
+  });
+
+  it("a run that never finished (killed by a deploy, or failed) is tried again within the hour, not a day later", async () => {
+    const t = makeTestDeps();
+    const H = 60 * 60_000;
+    const now = () => t.clock.now().getTime();
+    const off = Object.fromEntries(Object.keys(JOBS).map((k) => [k, 0])) as Record<JobName, number>;
+    const s = startScheduler(t.deps, t.bus as MemoryBus, { intervals: { ...off, reconciliation: 24 * H }, setInterval: () => 1 });
+    // Started 30 minutes ago and never finished (the process was killed mid-run, or the other instance is still on it).
+    await t.deps.stores.kv.set(lastRunKey("reconciliation"), JSON.stringify({ startedAt: now() - 30 * 60_000 }));
+    expect(await s.checkDue("reconciliation")).toBe(false);
+    t.clock.advance(30 * 60_000);
+    expect(await s.checkDue("reconciliation")).toBe(true);
+    // A stamp from the future (clock or hand edit gone wrong) never blocks the job.
+    await t.deps.stores.kv.set(lastRunKey("reconciliation"), JSON.stringify({ startedAt: now() + 10 * H, finishedAt: now() + 10 * H }));
+    expect(await s.checkDue("reconciliation")).toBe(true);
+    // Garbage in kv: a new process (nothing in memory) takes it as never run; this one still remembers its own run.
+    await t.deps.stores.kv.set(lastRunKey("reconciliation"), "not json");
+    expect(await s.checkDue("reconciliation")).toBe(false);
+    const fresh = startScheduler(t.deps, t.bus as MemoryBus, { intervals: { ...off, reconciliation: 24 * H }, setInterval: () => 1 });
+    await t.deps.stores.kv.set(lastRunKey("reconciliation"), "not json");
+    expect(await fresh.checkDue("reconciliation")).toBe(true);
+  });
+
+  it("a failed run stays unfinished, so it is retried within the hour", () => {
+    const H = 60 * 60_000, t0 = Date.parse("2026-03-02T00:00:00Z");
+    expect(runIsDue({ startedAt: t0 }, t0 + 59 * 60_000, 24 * H)).toBe(false);
+    expect(runIsDue({ startedAt: t0 }, t0 + H, 24 * H)).toBe(true);
+    expect(runIsDue({ startedAt: t0, finishedAt: t0 + 1000 }, t0 + H, 24 * H)).toBe(false);
+    expect(runIsDue({ startedAt: t0, finishedAt: t0 + 1000 }, t0 + H - 60_000, H)).toBe(true); // hourly job, checked a minute early
+    expect(runIsDue({ startedAt: t0, finishedAt: t0 + 1000 }, t0 + H - 5 * 60_000, H)).toBe(false);
+    expect(runIsDue(null, t0, H)).toBe(true);
+  });
+
+  it("only jobs of an hour or more are due-checked; fast jobs keep their plain timer", () => {
+    const t = makeTestDeps();
+    const timers: number[] = [];
+    const off = Object.fromEntries(Object.keys(JOBS).map((k) => [k, 0])) as Record<JobName, number>;
+    startScheduler(t.deps, t.bus as MemoryBus, { intervals: { ...off, allocationSweep: 60_000, sendSweep: DUE_CHECK_FROM_MS - 60_000, spendGuard: DUE_CHECK_FROM_MS }, setInterval: (_fn, ms) => { timers.push(ms); return 1; } });
+    expect(timers.sort((x, y) => x - y)).toEqual([60_000, DUE_CHECK_EVERY_MS, DUE_CHECK_FROM_MS - 60_000]);
   });
 });
