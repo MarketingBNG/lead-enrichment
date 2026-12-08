@@ -4,7 +4,7 @@
  *   PUT  /api/admin/dialer-link        {url?, token?, enabled?}  token: a new one replaces the old; null removes it (and switches off)
  *   POST /api/admin/dialer-link/test   posts {"event":"test"} to the dialer now -> {status, ok, body}
  */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { RecordRef } from "../../schemas/canonical.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
@@ -56,6 +56,47 @@ export function registerDialerLink(api: FastifyInstance, ctx: RouteCtx): void {
     });
     req.activity = { label: `Dialer link: ${changed.join(", ")}` };
     return view();
+  });
+
+  /** Only a connected dialer's key (one that can act for any person) may set its own link. */
+  const dialerKey = async (req: FastifyRequest) => {
+    const row = req.apiKey?.id ? await deps.stores.apiKeys?.get(req.apiKey.id) : null;
+    if (!row?.actsForAny) throw new HttpError(403, "forbidden", { message: "Only a dialer's API key (one that can act for any person) can use this endpoint" });
+    return row;
+  };
+
+  // GET /api/dialer-link (dialer key): {url, enabled, lastEventAt, lastStatus}. Never the token.
+  api.get("/dialer-link", async (req) => {
+    await dialerKey(req);
+    const [l, last] = [await loadDialerLink(deps), await lastDialerSend(deps)];
+    return { url: l.url, enabled: l.enabled, lastEventAt: last?.at ?? null, lastStatus: last?.status ?? null };
+  });
+
+  // PUT /api/dialer-link (dialer key) {url, token}: saves the Dialer link, switches it on, then sends {"event":"test"} -> {ok, status}.
+  api.put<{ Body: { url?: unknown; token?: unknown } | undefined }>("/dialer-link", async (req) => {
+    const row = await dialerKey(req);
+    const b = req.body ?? {};
+    const url = typeof b.url === "string" ? b.url.trim() : "";
+    if (!url) throw new HttpError(400, "invalid", { message: "url is required" });
+    const problem = dialerUrlProblem(url, deps.env.NODE_ENV === "production");
+    if (problem) throw new HttpError(400, "invalid", { message: problem });
+    const token = typeof b.token === "string" ? b.token.trim() : "";
+    if (token.length < 20 || token.length > 500 || /\s/.test(token)) throw new HttpError(400, "invalid", { message: "token must be 20 to 500 characters, no spaces" });
+    const cur = await loadDialerLink(deps);
+    const by = `api:${row.id}`;
+    const next = { url, token, enabled: true, updatedAt: deps.clock.now().toISOString(), updatedBy: by };
+    await saveDialerLink(deps, next);
+    const r = await sendDialerTest(deps, next);
+    // An address that redirects is not used: the token only ever goes to the address given.
+    if (r.status >= 300 && r.status < 400) await saveDialerLink(deps, { ...next, enabled: false });
+    const on = !(r.status >= 300 && r.status < 400);
+    await deps.stores.audit.append({
+      record: { type: "dialer_link", id: "dialer" } as unknown as RecordRef, action: "dialer_link_updated",
+      fields: { changed: { after: `set by API key${on ? ", switched on" : " (address redirects: left off)"}` }, url: { before: cur.url, after: url } },
+      source: "api", workflowVersion: deps.env.WORKFLOW_VERSION, actorType: "human", actorId: by, reason: `Dialer link set by API key "${row.name}"`,
+    });
+    req.activity = { label: `Dialer link set by API key ${row.name}: test ${r.ok ? "accepted" : `failed (${r.status || "no answer"})`}` };
+    return { ok: r.ok, status: r.status };
   });
 
   api.post("/admin/dialer-link/test", admin, async (req) => {

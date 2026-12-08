@@ -20,6 +20,8 @@ export const API_KEY_DEFAULT_RATE_PER_MIN = 60;
 /** last_used_at is written at most this often per key. */
 export const API_KEY_TOUCH_MS = 60_000;
 export const API_LOG_RETENTION_DAYS = 90;
+/** Endpoints for the calling app itself, not for a person: a key that acts for anyone calls them without x-act-as. */
+export const APP_ROUTES = new Set(["/api/dialer-link"]);
 /** Header naming the person a call is for (keys with "acts for any" only). */
 export const ACT_AS_HEADER = "x-act-as";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -166,7 +168,10 @@ async function authenticateKey(deps: Deps, req: FastifyRequest, reply: FastifyRe
     return reply.code(403).send({ error: "act_as_not_allowed", message: `This API key cannot act for other people. Leave out ${ACT_AS_HEADER}, or use a key with 'Can act for any person'.` });
   }
   if (actAs === null) return reply.code(400).send({ error: "invalid_act_as", message: `${ACT_AS_HEADER} must be one email address` });
-  if (actAs === undefined && row.actsForAny && row.role === "salesperson") {
+  // The app's own settings (e.g. a dialer setting its Dialer link) are not done for a person: no x-act-as there.
+  const appRoute = APP_ROUTES.has(req.routeOptions.url ?? "");
+  if (appRoute && actAs !== undefined) return reply.code(400).send({ error: "invalid_act_as", message: `Leave out ${ACT_AS_HEADER} on this endpoint` });
+  if (actAs === undefined && row.actsForAny && row.role === "salesperson" && !appRoute) {
     return reply.code(400).send({ error: "act_as_required", message: `Send ${ACT_AS_HEADER} with the email of the person this call is for` });
   }
   const person = actAs ?? row.actsAsEmail;

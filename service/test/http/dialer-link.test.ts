@@ -123,3 +123,39 @@ describe("dialer link address checks", () => {
     expect(spy.mock.calls[0]![1]).toMatchObject({ redirect: "manual" });
   });
 });
+
+describe("PUT/GET /api/dialer-link (the dialer sets its own link)", () => {
+  it("a dialer key saves the link, switches it on, sends a test and reads it back without the token; audited", async () => {
+    const t = await setup();
+    const mk = async (body: object) => (await t.app.inject({ method: "POST", url: "/api/admin/api-keys", payload: body, cookies: t.ops })).json().key as string;
+    const dialer = await mk({ name: "UIC Dialer", role: "salesperson", actsForAny: true });
+    const put = (key: string, payload: object, extra: Record<string, string> = {}) => t.app.inject({ method: "PUT", url: "/api/dialer-link", headers: { "x-api-key": key, ...extra }, payload });
+    const tok = "uicl_dialer_token_abcdef123456";
+    const r = await put(dialer, { url: URL_, token: tok });
+    expect([r.statusCode, r.json()]).toEqual([200, { ok: true, status: 202 }]);
+    expect(t.posts.at(-1)).toEqual({ url: URL_, auth: `Bearer ${tok}`, body: { event: "test" } });
+    const g = await t.app.inject({ method: "GET", url: "/api/dialer-link", headers: { "x-api-key": dialer } });
+    expect(g.json()).toMatchObject({ url: URL_, enabled: true, lastStatus: 202 });
+    expect(g.json().lastEventAt).toBeTruthy();
+    expect(g.body).not.toContain(tok);
+    expect((await t.app.inject({ method: "GET", url: "/api/admin/dialer-link", cookies: t.ops })).json()).toMatchObject({ enabled: true, token: { set: true, hint: "3456" } });
+    const audit = JSON.stringify(await t.deps.stores.audit.forRecord({ type: "dialer_link", id: "dialer" } as never));
+    expect(audit).toContain("UIC Dialer");
+    expect(audit).not.toContain(tok);
+    // Refused: other keys, console users, x-act-as, bad url or token.
+    expect((await put(await mk({ name: "Mgr", role: "manager" }), { url: URL_, token: tok })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "PUT", url: "/api/dialer-link", cookies: t.ops, payload: { url: URL_, token: tok } })).statusCode).toBe(403);
+    expect((await put(dialer, { url: URL_, token: tok }, { "x-act-as": "rep1@example.com" })).statusCode).toBe(400);
+    expect((await put(dialer, { url: "http://calls.example.com/x", token: tok })).statusCode).toBe(400);
+    expect((await put(dialer, { url: URL_, token: "short" })).statusCode).toBe(400);
+  });
+
+  it("an address that redirects is saved switched off and reported", async () => {
+    const t = await setup();
+    const dialer = (await t.app.inject({ method: "POST", url: "/api/admin/api-keys", payload: { name: "D", role: "salesperson", actsForAny: true }, cookies: t.ops })).json().key as string;
+    t.setAnswer(302);
+    const r = await t.app.inject({ method: "PUT", url: "/api/dialer-link", headers: { "x-api-key": dialer }, payload: { url: URL_, token: "uicl_dialer_token_abcdef123456" } });
+    expect(r.json()).toEqual({ ok: false, status: 302 });
+    expect((await t.app.inject({ method: "GET", url: "/api/dialer-link", headers: { "x-api-key": dialer } })).json().enabled).toBe(false);
+  });
+});
