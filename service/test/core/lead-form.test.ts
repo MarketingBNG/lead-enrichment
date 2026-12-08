@@ -468,6 +468,24 @@ describe("tier: revenue as a strong reason", () => {
     if (big.priority === "P1") expect(big.tierReason).toMatch(/^Tier A/);
     expect(["P1", "P2"]).toContain(big.priority);
   });
+  it("R03 stated-only: an estimated or unrecorded revenue adds no points and is not a Tier A reason; a stated one still counts", () => {
+    const on = { ...cfg, enrichment: { ...cfg.enrichment, gate: { ...cfg.enrichment.gate, revenueStatedOnly: true } } };
+    const at = (c: typeof cfg, basis?: "stated" | "estimated", usd: number | null = 5_000_000) => decideGate({ lead: lead(base), tier0: triage(lead(base), c), now, cfg: c,
+      research: research({ details: { annualRevenueUsd: usd, ...(basis ? { revenueBasis: basis } : {}) } } as never) });
+    const noRevenue = at(cfg, undefined, null);
+    expect(cfg.enrichment.gate.revenueStatedOnly).toBe(false);
+    const offEst = at(cfg, "estimated"), onEst = at(on, "estimated"), onNone = at(on), onStated = at(on, "stated");
+    expect(offEst.matchedSignals).toContain("revenue_5m");
+    expect(offEst.tierReason).toContain("big company (revenue)");
+    for (const g of [onEst, onNone]) {
+      expect(g.matchedSignals).not.toContain("revenue_5m");
+      expect(g.tierReason).not.toContain("big company (revenue)");
+      expect(g.preScore).toBe(noRevenue.preScore);
+      expect(g.priority).toBe(noRevenue.priority);
+    }
+    expect(onStated.matchedSignals).toContain("revenue_5m");
+    expect(onStated.preScore).toBe(offEst.preScore);
+  });
 });
 
 describe("gate: tier reason lines (tier rules doc)", () => {

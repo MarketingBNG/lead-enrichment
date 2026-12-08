@@ -3,6 +3,7 @@
  *
  *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call (factCheck: true fact-checks leads before release
  *                            and re-runs checks that failed on an older fact-check prompt: paid AI). ids: only these leads.
+ *   GET  /research/revenue-rule-preview  Free. How tiers would change if only a stated revenue figure counted (R03); saves nothing.
  *   POST /research/rerun     Paid AI. Researches a set of leads again: { set, limit?, dryRun?, batch?, ids? }.
  *   POST /research/import    Facts found outside the app: { kind: "research" | "prompts" | "free_facts" | "clay_facts", ... }.
  *   GET  /research/batch     The batch that is running, if any.
@@ -15,6 +16,7 @@ import { saveFreeFacts } from "../../services/free-facts.js";
 import { evaluateLead } from "../../research/orchestrator.js";
 import { outdatedPassed, outdatedRoleUnknown } from "../../research/gaps.js";
 import { regateHeld } from "../../research/regate.js";
+import { previewRevenueRule } from "../../research/revenue-preview.js";
 import { researchPromptFor } from "../../research/handler.js";
 import { importResearch } from "../../research/import.js";
 import { batchStatus, collectBatch, offServiceIds, submitHeldBatch } from "../../research/batch.js";
@@ -80,6 +82,13 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     const value = await setResearchPause(deps, req.body.paused, { id: u.id, ...(u.name ? { name: u.name } : {}) }, reason);
     deps.log.warn({ event: req.body.paused ? "research_paused" : "research_resumed", by: u.id }, req.body.paused ? "AI research paused" : "AI research resumed");
     return value;
+  });
+
+  /** Free preview (R03): how tiers would change if only a revenue figure a source states counted. Nothing is saved. */
+  api.get("/research/revenue-rule-preview", async (req) => {
+    managersOnly(req);
+    const r = await previewRevenueRule(deps);
+    return r;
   });
 
   /**

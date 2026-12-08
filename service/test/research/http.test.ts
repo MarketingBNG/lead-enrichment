@@ -141,6 +141,25 @@ describe("GET /api/overview", () => {
     expect((await t.app.inject({ method: "GET", url: "/api/research/batch", cookies: mgr })).statusCode).toBe(200);
   });
 
+  it("revenue rule preview (R03): counts leads with an unstated revenue figure and the tier moves; managers only; saves nothing", async () => {
+    const t = setup();
+    const mgr = await t.login("mgr_1"), rep = await t.login("rep_1");
+    await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    await t.drain();
+    const [rec] = await t.deps.stores.research.forLead("R1", 1);
+    const data = { ...rec!.data!, details: { ...rec!.data!.details, annualRevenueUsd: 5_000_000, revenueBasis: "estimated" as const } };
+    await t.deps.stores.research.setData(rec!.id, data);
+    const url = "/api/research/revenue-rule-preview";
+    expect((await t.app.inject({ method: "GET", url, cookies: rep })).statusCode).toBe(403);
+    const r = (await t.app.inject({ method: "GET", url, cookies: mgr })).json();
+    expect(r).toMatchObject({ ruleOn: false, checked: 1, byBasis: { estimated: 1, unknown: 0, notRecorded: 0 } });
+    expect(typeof r.tierChanges).toBe("object");
+    // A stated figure is not affected, so it is not counted.
+    await t.deps.stores.research.setData(rec!.id, { ...data, details: { ...data.details, revenueBasis: "stated" } });
+    expect((await t.app.inject({ method: "GET", url, cookies: mgr })).json().checked).toBe(0);
+    expect((await t.deps.stores.research.forLead("R1", 1))[0]!.gate).toEqual(rec!.gate);
+  });
+
   it("requires sign-in", async () => {
     const t = setup();
     expect((await t.app.inject({ method: "GET", url: "/api/overview" })).statusCode).toBe(401);

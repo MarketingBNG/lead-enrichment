@@ -438,6 +438,16 @@ export function realCompanyMismatch(r: ResearchData | undefined, companyDomain: 
   return companyMismatch(r) && !researchOnLeadDomain(r, companyDomain) && !registryNamesLead(r, leadCompany, companyDomain);
 }
 
+/**
+ * The revenue figure the score and Tier A may use. With statedOnly (R03), only a figure a source states counts: an AI estimate
+ * (or research saved before the basis was recorded) adds no points and is not a "big company" reason.
+ */
+export function countedRevenue(research: ResearchData | undefined, statedOnly: boolean): number | undefined {
+  const v = research?.details?.annualRevenueUsd;
+  if (typeof v !== "number") return undefined;
+  return statedOnly && research?.details?.revenueBasis !== "stated" ? undefined : v;
+}
+
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   if (a.research) a = { ...a, research: withProvenUsPresence(a.research) };
   const g = a.cfg.enrichment.gate;
@@ -522,7 +532,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const referral = form.source === "referral";
   const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
     || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
-  const revenue = a.research?.details?.annualRevenueUsd;
+  const revenue = countedRevenue(a.research, g.revenueStatedOnly);
   const band = typeof revenue === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => revenue >= b.minUsd) : undefined;
   const revenuePoints = band?.points ?? 0;
   const revenueSignal = band ? (band.minUsd >= 5_000_000 ? "revenue_5m" : band.minUsd >= 1_000_000 ? "revenue_1m" : "revenue_over_min") : undefined;

@@ -191,7 +191,8 @@ export const EnrichmentConfig = z.object({
     complianceGapBonus: z.number().int().min(0).max(50).default(5),
     /** Annual revenue (USD) that counts as a strong Tier A reason: a big company (Rs 10 Cr+). */
     strongRevenueUsd: z.number().min(0).default(1_200_000),
-    /** Points by annual revenue (stated or estimated by research): the highest band reached counts. */
+    /** Only a revenue figure a source states counts for revenue points and the "big company" Tier A reason (R03). Off: AI estimates count too. */
+    revenueStatedOnly: z.boolean().default(false),
     /** Points by Zoho Lead_Source (regex, case-insensitive; first match wins). Learned from converted leads since Jan 2024 (base 3.6%). */
     leadSourcePoints: z.array(z.object({ pattern: z.string(), points: z.number().int().min(-50).max(50) })).default([
       { pattern: "^whatsapp$", points: 5 },            // 9% converted
@@ -208,6 +209,7 @@ export const EnrichmentConfig = z.object({
     holdLocalIndiaOnly: z.boolean().default(true),
     /** Lead email on a company domain (not free mail): 8.4% converted vs 3.1% for free mail. */
     corporateEmailBonus: z.number().int().min(0).max(50).default(5),
+    /** Points by annual revenue (stated, or estimated by research unless revenueStatedOnly): the highest band reached counts. */
     revenueBands: z.array(z.object({ minUsd: z.number().min(0), points: z.number().int().min(-50).max(50) })).default([
       { minUsd: 150_000, points: 5 }, { minUsd: 1_000_000, points: 10 }, { minUsd: 5_000_000, points: 15 },
     ]),

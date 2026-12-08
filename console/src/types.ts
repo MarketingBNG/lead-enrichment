@@ -18,6 +18,16 @@ export interface ApiKey {
   createdBy: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revokedAt: string | null;
 }
 export interface NewApiKeyInput { name: string; role: Role; actsAsEmail?: string; actsForAny?: boolean; canSpend: boolean; ratePerMin?: number; expiresAt?: string }
+/** R03 preview: tiers if only a revenue figure a source states counted. */
+export interface RevenueRulePreview {
+  ruleOn: boolean;
+  checked: number;
+  byBasis: { estimated: number; unknown: number; notRecorded: number };
+  tierChanges: Record<string, number>;
+  outcomeChanges: Record<string, number>;
+  examples: Array<{ leadId: string; company: string | null; revenueUsd: number; basis: string; from: string; to: string; outcome?: string }>;
+}
+
 /** Instant updates to the dialer (Admin). The token itself is never sent back, only its last 4 characters. */
 export interface DialerLinkView {
   url: string | null; enabled: boolean; token: { set: boolean; hint: string | null }; updatedAt: string | null; updatedBy: string | null;
