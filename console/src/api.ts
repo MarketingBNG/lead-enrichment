@@ -1,6 +1,6 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
-  ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, NewApiKeyInput, Role,
+  ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, DialerLinkView, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause } from "./types";
@@ -86,6 +86,9 @@ export const api = {
   apiKeys: () => request<ApiKey[]>("GET", "/sapi/admin/api-keys"),
   /** The returned `key` is shown once and cannot be fetched again. */
   createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),
+  dialerLink: () => request<DialerLinkView>("GET", "/sapi/admin/dialer-link"),
+  saveDialerLink: (b: { url?: string | null; token?: string | null; enabled?: boolean }) => request<DialerLinkView>("PUT", "/sapi/admin/dialer-link", b),
+  testDialerLink: () => request<{ status: number; ok: boolean; body: string }>("POST", "/sapi/admin/dialer-link/test"),
   revokeApiKey: (id: string) => request<ApiKey>("POST", `/sapi/admin/api-keys/${enc(id)}/revoke`),
   apiLog: (q: { keyId?: string; actedAs?: string; status?: "ok" | "error"; cursor?: number; limit?: number } = {}) => {
     const p = new URLSearchParams();

@@ -18,6 +18,11 @@ export interface ApiKey {
   createdBy: string; createdAt: string; lastUsedAt: string | null; expiresAt: string | null; revokedAt: string | null;
 }
 export interface NewApiKeyInput { name: string; role: Role; actsAsEmail?: string; actsForAny?: boolean; canSpend: boolean; ratePerMin?: number; expiresAt?: string }
+/** Instant updates to the dialer (Admin). The token itself is never sent back, only its last 4 characters. */
+export interface DialerLinkView {
+  url: string | null; enabled: boolean; token: { set: boolean; hint: string | null }; updatedAt: string | null; updatedBy: string | null;
+  lastSend: { at: string; event: string; leadId?: string; status: number; ok: boolean; error?: string } | null;
+}
 /** One call made with an API key (keyId null: a wrong key). actedAs: the person the call was made for. */
 export interface ApiLogRow {
   seq: number; keyId: string | null; keyName: string | null; keyPrefix: string | null; method: string; route: string | null; path: string;

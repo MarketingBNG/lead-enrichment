@@ -8,6 +8,7 @@ import type { Dispatcher } from "../bus/dispatcher.js";
 import { registerAuth, registerMe } from "./auth.js";
 import { captureErrorCode, logApiCall, requireAuthOrApiKey } from "./api-key-auth.js";
 import { registerApiKeys } from "./routes/api-keys.js";
+import { registerDialerLink } from "./routes/dialer-link.js";
 import { registerHealthAndMetrics } from "./metrics.js";
 import { registerActivity } from "./routes/activity.js";
 import { activityHook, webhookActivityHook } from "../services/activity.js";
@@ -116,6 +117,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerOps(api, ctx);
     registerAdmin(api, ctx);
     registerApiKeys(api, ctx);
+    registerDialerLink(api, ctx);
     registerAllocation(api, ctx);
     registerSalesReport(api, ctx);
     registerActivity(api, ctx);

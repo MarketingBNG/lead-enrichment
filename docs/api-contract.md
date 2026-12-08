@@ -111,6 +111,26 @@ The dialer signs each rep in itself (UIC Dialer uses their Google account). Sale
 
 New reps need no new key. A rep removed from Sales OS is refused at once. Revoking the one key cuts the dialer off. The call log shows which rep each call was for.
 
+### Instant updates to the dialer (Admin → Dialer link)
+
+When a lead is given to a rep, moved to another rep, or closed, Sales OS sends `POST <address>` with `Authorization: Bearer <token>` and the body `{"event": "allocated" | "moved" | "closed", "leadId": "<id>"}`. The dialer answers quickly and then reads that rep's `GET /api/allocation/mine` itself.
+- **Order isn't guaranteed.** Treat an event as "something changed for this lead", not as the final state; the rep's list is the truth.
+- **Settings:** an ops admin sets the address, token and on/off switch in the console. The token is never shown again, only its last 4 characters.
+  - The address must be https. On the live server it must be a public host, with no password in it.
+  - Redirects are not followed.
+  - "Send test event" posts `{"event": "test"}` and shows the answer.
+- **Sending:** each change is a `dialer.notify` job.
+  - No answer, 408, 429 or 5xx is retried with backoff, then dead-lettered (Admin → Ops).
+  - Any other 4xx is logged and not retried.
+  - Changes made while the link is off are not sent later.
+  - A failed send never holds up allocation.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/admin/dialer-link` | **ops_admin, console only.** `{url, enabled, token: {set, hint}, updatedAt, updatedBy, lastSend}` |
+| PUT | `/api/admin/dialer-link` `{url?, token?, enabled?}` | **ops_admin.** A new token replaces the old (20 to 500 characters). `token: null` removes it and switches the link off. Switching on needs an address and token. Audited as `dialer_link_updated`, never with the token |
+| POST | `/api/admin/dialer-link/test` | **ops_admin.** Posts `{"event":"test"}` now. Returns `{status, ok, body}` |
+
 ### Endpoint index
 
 Everything a key can call. "Mgr" means manager or ops_admin; "own" means a salesperson only sees or acts on their own (or allocated) records. 💳 means the key needs "Can spend".

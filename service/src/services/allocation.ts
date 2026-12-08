@@ -17,6 +17,7 @@ import { findResearchedDuplicate } from "./duplicates.js";
 import { logActivity, type ActivityInput } from "./activity.js";
 import { removedUsers } from "../http/auth.js";
 import type { GateResult } from "../core/gate.js";
+import { loadDialerLink, notifyDialer } from "./dialer-link.js";
 import type { ListedLead, ResearchRecord } from "../ports/index.js";
 import type { Lead } from "../schemas/canonical.js";
 
@@ -56,7 +57,16 @@ export async function loadAll(deps: Deps): Promise<Record<string, Assignment>> {
   const raw = await deps.stores.kv.get(ALL_KEY);
   return raw ? (JSON.parse(raw) as Record<string, Assignment>) : {};
 }
-const saveAll = (deps: Deps, all: Record<string, Assignment>) => deps.stores.kv.set(ALL_KEY, JSON.stringify(all));
+/**
+ * Every allocation change is saved here. With the dialer link on, the state before the save is compared with the new one
+ * and each lead given, moved or closed is sent to the dialer (queued, not awaited: a failed send never blocks allocation).
+ */
+async function saveAll(deps: Deps, all: Record<string, Assignment>): Promise<void> {
+  const link = await loadDialerLink(deps).catch(() => null);
+  const prev = link?.enabled ? await deps.stores.kv.get(ALL_KEY).catch(() => undefined) : undefined;
+  await deps.stores.kv.set(ALL_KEY, JSON.stringify(all));
+  if (prev !== undefined) void notifyDialer(deps, prev, all);
+}
 
 const nowIso = (deps: Deps) => deps.clock.now().toISOString();
 const ev = (deps: Deps, e: Omit<AllocEvent, "at">): AllocEvent => ({ at: nowIso(deps), ...e });

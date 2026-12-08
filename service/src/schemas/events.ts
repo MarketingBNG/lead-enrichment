@@ -20,6 +20,7 @@ export const EventType = z.enum([
   "crm.updated",
   "enrichment.requested",
   "research.requested",
+  "dialer.notify",
 ]);
 export type EventType = z.infer<typeof EventType>;
 
