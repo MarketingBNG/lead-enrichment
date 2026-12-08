@@ -15,7 +15,7 @@ import { normalizeCountry, normalizeDomain } from "./normalize.js";
 import { parseLeadForm, type LeadForm } from "./lead-form.js";
 
 export type DmClass = "decision_maker" | "influencer" | "not_decision_maker" | "unknown";
-export type DmBasis = "title" | "research" | "both" | "apollo_title" | "pdl_title" | "clay_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "influencer" | "not_decision_maker" | "unverified";
+export type DmBasis = "title" | "research" | "both" | "apollo_title" | "pdl_title" | "clay_title" | "own_domain_email" | "owner_on_site" | "contact_on_site" | "individual" | "referral_partner" | "other_decision_maker" | "influencer" | "not_decision_maker" | "unverified";
 export type GateOutcome = "pass" | "hold";
 export interface GateResult {
   outcome: GateOutcome;
@@ -448,6 +448,64 @@ export function countedRevenue(research: ResearchData | undefined, statedOnly: b
   return statedOnly && research?.details?.revenueBasis !== "stated" ? undefined : v;
 }
 
+/**
+ * A big employer: listed, bigEmployerEmployees+ staff, or bigEmployerRevenueUsd+ revenue (an estimate is enough to tell a
+ * Tech Mahindra from a small firm). A contact there who is not a confirmed decision maker is an employee, not our buyer
+ * (8 Dec 2026: Tech Mahindra, Amazon, RBL Bank staff scored like Tier A on their employer's revenue).
+ */
+export function isBigEmployer(lead: Pick<Lead, "employeeCount">, r: ResearchData | undefined, g: AppConfig["enrichment"]["gate"]): boolean {
+  if (!r) return false;
+  if (r.company.publiclyListed) return true;
+  const staff = lead.employeeCount ?? r.clayCompany?.employees ?? employeeCountFromRange(r.company.employeeRange);
+  if (typeof staff === "number" && staff >= g.bigEmployerEmployees) return true;
+  const rev = r.details?.annualRevenueUsd;
+  return typeof rev === "number" && rev >= g.bigEmployerRevenueUsd;
+}
+
+const hostOf = (u: string | null | undefined): string | undefined => {
+  if (!u) return undefined;
+  try { return new URL(/^https?:\/\//i.test(u) ? u : `https://${u}`).hostname.toLowerCase().replace(/^www\./, ""); } catch { return undefined; }
+};
+const onSite = (url: string | null | undefined, site: string | undefined) => {
+  const h = hostOf(url), s = hostOf(site);
+  return !!h && !!s && (h === s || h.endsWith(`.${s}`));
+};
+
+/**
+ * Another decision maker at the lead's company that a second source places there: Apollo's free search at the company's website
+ * (source apollo / both), or the company's own website. A name only the AI found elsewhere on the web does not count.
+ * twoSources: found by both the web research and Apollo.
+ */
+export function confirmedOtherDm(r: ResearchData | undefined, companyDomain: string | undefined,
+  contact?: Pick<Lead, "firstName" | "lastName">): { name: string; title: string | null; twoSources: boolean } | undefined {
+  // Only at the lead's own domain: Apollo searches research's site when the lead has none, and that can be another company of the same name.
+  if (!companyDomain || isPlatformDomain(companyDomain) || !researchOnLeadDomain(r, companyDomain)) return undefined;
+  const p = (r?.decisionMakers ?? [])
+    .filter((x) => x.decisionMaker === "yes" && (x.source !== "web" || onSite(x.sourceUrl, companyDomain)) && !samePerson(x.name, contact))
+    .sort((x, y) => Number(y.source === "both") - Number(x.source === "both"))[0];
+  return p ? { name: p.name, title: p.title, twoSources: p.source === "both" } : undefined;
+}
+
+/** The decision maker listed is the contact themself (Apollo masks last names: same first name and last initial). */
+function samePerson(name: string, contact: Pick<Lead, "firstName" | "lastName"> | undefined): boolean {
+  if (!contact) return false;
+  // Apollo's masked last names ("M***a") keep their first letter: drop the stars and dots before splitting.
+  const words = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[*.]/g, "").replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
+  const them = words(name), lead = words([contact.firstName, contact.lastName].filter(Boolean).join(" "));
+  if (!them.length || lead.length < 2) return false;
+  return them[0] === lead[0] && (them[them.length - 1]?.[0] ?? "") === (lead[lead.length - 1]?.[0] ?? "");
+}
+
+/** Research that contradicts itself: a person checks it (consistencyCheck). Only a summary that opens by saying the business itself was not identified. */
+const SAYS_NOT_FOUND = /^(?:could not|couldn't|unable to|we could not|research could not)\s+(?:confidently\s+|clearly\s+|reliably\s+)?(?:identify|find|locate|confirm|verify)\s+(?:a|any|the|an operating|a real)\s+(?:business|company|operating company|organi[sz]ation)\b|^no (?:business|company|operating company) (?:could be|was|is) (?:identified|found|located)\b/i;
+export function researchContradiction(r: ResearchData | undefined, cfg: DecisionMakerConfig): string | undefined {
+  if (!r) return undefined;
+  if (r.company.found && SAYS_NOT_FOUND.test((r.company.summary ?? "").trim())) return "company marked found, but the summary says it was not";
+  const confirmed = r.poc?.confirmedTitle;
+  if (r.poc?.decisionMaker === "yes" && confirmed && classifyTitle(confirmed, cfg) === "not_decision_maker") return "contact marked a decision maker, but the confirmed title is junior";
+  return undefined;
+}
+
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   if (a.research) a = { ...a, research: withProvenUsPresence(a.research) };
   const g = a.cfg.enrichment.gate;
@@ -509,11 +567,23 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const ownDomain = combined.dm === "unknown" && ((!roleDoubt && ownDomainContact(a.lead, a.research, a.tier0.companyDomain)) || ownerSite || contactSite);
   const { dm, source } = individual ? { dm: "decision_maker" as const, source: "title" as const }
     : ownDomain ? { dm: "decision_maker" as const, source: "research" as const } : combined;
-  const dmBasis: DmBasis = individual ? "individual" : ownDomain ? (ownerSite ? "owner_on_site" : contactSite ? "contact_on_site" : "own_domain_email") : fromApollo || apolloSenior ? "apollo_title" : fromPdl ? "pdl_title" : fromClay ? "clay_title"
+  // 8 Dec 2026 rules (each behind a switch, see config): a contact at a big employer who is not a confirmed decision maker is an
+  // employee, not our buyer; otherwise another decision maker that a second source places at the company stands in for the contact.
+  // At a big firm only a decision maker backed by more than research's own word counts: a Zoho title, an outside title, their own
+  // domain, or 2 role sources ("likely" from research alone is not enough).
+  const confirmedContactDm = dm === "decision_maker" && (a.tier0.dm === "decision_maker" || ownDomain || fromApollo || apolloSenior || fromPdl || fromClay
+    || new Set(a.research?.verification?.pocRoleSources ?? []).size >= 2);
+  const bigFirm = !individual && !partner && !confirmedContactDm && isBigEmployer(a.lead, a.research, g);
+  const big = g.bigEmployerGuard && bigFirm;
+  const otherDm = g.otherDmRelease && !bigFirm && !individual && !partner && dm !== "decision_maker" && !!a.research && !isJunkCompany(a.lead)
+    && researchConfirmsLeadCompany(a.research, a.lead.company, a.tier0.companyDomain, a.lead) && !realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company)
+    ? confirmedOtherDm(a.research, a.tier0.companyDomain, a.lead) : undefined;
+  // otherDm first: an outside title that made the contact junior must not show as "a decision-maker title".
+  const dmBasis: DmBasis = individual ? "individual" : otherDm ? "other_decision_maker" : ownDomain ? (ownerSite ? "owner_on_site" : contactSite ? "contact_on_site" : "own_domain_email") : fromApollo || apolloSenior ? "apollo_title" : fromPdl ? "pdl_title" : fromClay ? "clay_title"
     : partner ? "referral_partner" : dm === "decision_maker" ? source
     : dm === "influencer" ? "influencer" : dm === "not_decision_maker" ? "not_decision_maker" : "unverified";
-  if (partner) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
-  if (g.requireDecisionMaker && !partner) {
+  if (partner || otherDm) for (const r of ["not_decision_maker", "dm_unknown", "influencer"]) { const i = reasons.indexOf(r); if (i >= 0) reasons.splice(i, 1); }
+  if (g.requireDecisionMaker && !partner && !otherDm) {
     if (dm === "not_decision_maker") reasons.push("not_decision_maker");
     if (dm === "unknown" && g.treatUnknownDmAs === "hold") reasons.push("dm_unknown");
     // Research said "unlikely" without a junior title to show for it: never an automatic pass, never a silent hold either.
@@ -532,7 +602,8 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const referral = form.source === "referral";
   const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
     || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
-  const revenue = countedRevenue(a.research, g.revenueStatedOnly);
+  // A big employer's revenue says nothing about an employee who wrote to us (bigEmployerGuard).
+  const revenue = big ? undefined : countedRevenue(a.research, g.revenueStatedOnly);
   const band = typeof revenue === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => revenue >= b.minUsd) : undefined;
   const revenuePoints = band?.points ?? 0;
   const revenueSignal = band ? (band.minUsd >= 5_000_000 ? "revenue_5m" : band.minUsd >= 1_000_000 ? "revenue_1m" : "revenue_over_min") : undefined;
@@ -577,14 +648,20 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
   // Tier A basic checks: the contact's role backed by 2 independent sources, and the company proven real (registry or live site).
   const roleSources = new Set(a.research?.verification?.pocRoleSources ?? []).size;
-  const roleChecked = roleSources >= 2 || a.tier0.dm === "decision_maker" && roleSources >= 1;
+  // roleOneSolidSource: one solid source is enough (own-domain email, owner on own site, an outside title, Zoho title + research agree).
+  const solidRole = g.roleOneSolidSource && dm === "decision_maker" && !roleDoubt
+    && (["own_domain_email", "owner_on_site", "apollo_title", "pdl_title", "clay_title"].includes(dmBasis) || (dmBasis === "both" && roleSources >= 1));
+  const roleChecked = roleSources >= 2 || a.tier0.dm === "decision_maker" && roleSources >= 1 || solidRole;
+  // Tier A's decision maker: the contact, or (otherDmRelease) another decision maker at the company found by 2 sources.
+  const dmForA = dm === "decision_maker" || !!otherDm?.twoSources;
   const registered = a.research?.verification?.registry?.found === "yes";
   const siteLive = a.research?.siteCheck?.status === "live";
   const companyReal = registered || siteLive;
   const contactWord = a.lead.phone?.replace(/\D/g, "") ? "phone found" : "email found";
-  const dmWord = dm === "decision_maker" ? (roleSources >= 2 ? `decision maker confirmed (${roleSources} sources)` : "decision maker") : "";
+  const dmWord = dm === "decision_maker" ? (roleSources >= 2 ? `decision maker confirmed (${roleSources} sources)` : "decision maker")
+    : otherDm ? `decision maker at the company: ${otherDm.name}${otherDm.title ? ` (${otherDm.title})` : ""}${otherDm.twoSources ? ", 2 sources" : ""}` : "";
   const missingA = [
-    ...(dm !== "decision_maker" ? ["decision maker not confirmed"] : !roleChecked ? ["role not backed by 2 sources"] : []),
+    ...(!dmForA ? ["decision maker not confirmed"] : dm === "decision_maker" && !roleChecked ? ["role not backed by 2 sources"] : []),
     ...(!hasContact ? ["no phone or email"] : []), ...(!strong ? ["no strong signal (good fit only)"] : []),
     ...(!companyReal && !individual ? ["company not proven (no registry match or live site)"] : []),
   ];
@@ -593,7 +670,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (noRealCompany && tier !== "P3") tier = "P3";
   const passed = [dmWord, ...strongNames, ...(hasContact ? [contactWord] : []), ...(registered ? ["registered company"] : siteLive ? ["live website"] : [])].filter(Boolean);
   const missingB = [...(noRealCompany ? ["no real company"] : []), ...(!hasContact ? ["no phone or email"] : []), ...(rawPriority === "P3" && !noRealCompany ? ["low fit score"] : [])];
-  const tierReason = tier === "P1" ? `Tier A: ${passed.join(" · ")}`
+  let tierReason = tier === "P1" ? `Tier A: ${passed.join(" · ")}`
     : tier === "P2" ? `Tier B: ${passed.length ? passed.join(" · ") : "clear service need"} · Not A because: ${(missingA.length ? missingA : ["fit score below Tier A"]).join(", ")}`
     : `Tier C: ${passed.length ? passed.join(" · ") : "still contactable"} · Not B because: ${(missingB.length ? missingB : ["weak fit"]).join(", ")}`;
   const priority = tier;
@@ -603,7 +680,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
       ...(bundled ? ["bundled_ask"] : []), ...(investorResearch || investorForm ? ["investor_driven"] : []),
       ...(soon ? ["timeline_soon"] : []), ...(exploring ? ["timeline_exploring"] : []), ...(referral ? ["referral"] : []), ...(complianceGap ? ["compliance_gap"] : []),
       ...(revenueSignal ? [revenueSignal] : []), ...(sourcePoints > 0 ? ["source_converts"] : sourcePoints < 0 ? ["source_weak"] : []), ...(corporateEmail ? ["corporate_email"] : []), ...(usHiring ? ["us_hiring"] : []), ...(ideaStage ? ["idea_stage_no_site"] : []),
-      ...(individual ? ["individual_track"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(!ownerSite && realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company) ? ["company_mismatch"] : []), ...(ownerSite ? ["owner_named_on_site"] : []), ...(partner ? ["referral_partner"] : [])],
+      ...(individual ? ["individual_track"] : []), ...(otherDm ? ["other_decision_maker"] : []), ...(big ? ["big_employer"] : []), ...(usAsk ? ["incorporation_track"] : []), ...(a.research?.siteCheck?.status === "dead" || a.research?.siteCheck?.status === "parked" ? ["website_not_live"] : []), ...(a.research?.siteCheck?.status === "coming_soon" ? ["website_coming_soon"] : []), ...(!ownerSite && realCompanyMismatch(a.research, a.tier0.companyDomain, a.lead.company) ? ["company_mismatch"] : []), ...(ownerSite ? ["owner_named_on_site"] : []), ...(partner ? ["referral_partner"] : [])],
   };
   if (icp.score < g.minPreScore && !individual && !usAsk) reasons.push("pre_score_below_min");
   // A rule on a missing field is "failed" by scoreIcp; before enrichment missing data is normal, so only real failures hold.
@@ -685,8 +762,25 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && a.lead.company?.trim() && !isJunkCompany(a.lead) && domainMismatch(a.lead.company, a.tier0.companyDomain)) reasons.push("domain_mismatch", "needs_review");
   // Strong company, role still unknown (whether the setting holds it or would pass it): a person decides (seconds)
   // instead of the lead passing on an unverified contact. Needs no dm_unknown reason; skipped when anything else holds it.
-  if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && icp.score >= g.reviewUnknownRoleAtScore
+  // strongCompanyFindDm: unless the lead is Tier A on everything but the role (and nobody else was found): then it passes at the top
+  // of Tier B for the rep to find the decision maker, instead of waiting for a person's check.
+  const dmOnlyMissing = missingA.length > 0 && missingA.every((m) => m === "decision maker not confirmed" || m === "role not backed by 2 sources");
+  const findDm = g.strongCompanyFindDm && dm === "unknown" && !otherDm && !bigFirm && !roleDoubt && !partner && !individual && !noRealCompany
+    && rawPriority === "P1" && dmOnlyMissing && !reasons.some((r) => r !== "dm_unknown");
+  if (findDm) {
+    tierReason = `Tier B: strong company, find the decision maker · ${tierReason.replace(/^Tier B: /, "")}`;
+    icp.matchedSignals.push("find_decision_maker");
+    const i = reasons.indexOf("dm_unknown"); if (i >= 0) reasons.splice(i, 1);
+  }
+  if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && !otherDm && !findDm && icp.score >= g.reviewUnknownRoleAtScore
     && !reasons.some((r) => r !== "dm_unknown")) reasons.push("dm_unknown", "needs_review");
+  // bigEmployerGuard: an employee of a big firm (not a confirmed decision maker there) is checked by a person; asking us for a
+  // US company is still their own ask.
+  if (big && !usAsk) reasons.push("big_company_employee", "needs_review");
+  // consistencyCheck: research that contradicts itself, or a Tier A with nothing behind it.
+  const contradiction = g.consistencyCheck ? researchContradiction(a.research, a.cfg.icp.decisionMaker)
+    ?? (tier === "P1" && !!a.research && !(a.research.sources ?? []).length && !registered && !siteLive && !individual ? "Tier A with no source" : undefined) : undefined;
+  if (contradiction) reasons.push("research_inconsistent", "needs_review");
   // Only when nothing else holds it: a would-be pass on unverified facts goes to a person instead of spending credits.
   // Incorporation track spends no credits automatically, so low confidence does not need a person first.
   // (Not when the person is named as the owner on the website they gave us: research was only unsure about the Zoho name.)

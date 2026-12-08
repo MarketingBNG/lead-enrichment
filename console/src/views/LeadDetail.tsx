@@ -36,6 +36,7 @@ const DM_BASIS: Record<NonNullable<GateResult["dmBasis"]>, string> = {
   contact_on_site: "Their own phone or email is the business's contact on the website they gave us",
   individual: "The person is the buyer (no company)",
   referral_partner: "Referral partner: no decision-maker check needed",
+  other_decision_maker: "Not a decision maker themselves, but a decision maker at the company is confirmed (Apollo or the company's own website): ask for them",
   influencer: "Role is clear: an influencer, not the final buyer",
   not_decision_maker: "Role is clear: not a decision maker",
   unverified: "Not confirmed as a decision maker (title missing or unclear, and research could not confirm it)",

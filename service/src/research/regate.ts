@@ -163,7 +163,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     // only the one left by a fact check that could not run stays for a person. With factCheck asked for, that one is re-decided too
     // (a bare "needs a person" can also be the low-confidence rule): a lead that now passes gets the fact check first and is released
     // only if it passes; a check that cannot run leaves it held.
-    const ruleReview = rec.gate.reasons.some((x) => ["domain_mismatch", "generic_company", "dm_unknown", "company_status_unclear", "company_found_by_name"].includes(x));
+    const ruleReview = rec.gate.reasons.some((x) => ["domain_mismatch", "generic_company", "dm_unknown", "company_status_unclear", "company_found_by_name", "big_company_employee", "research_inconsistent"].includes(x));
     if (!wasPass && (fcHeld || (rec.gate.reasons.includes("needs_review") && !ruleReview && !opts.factCheck))) continue;
     // Already passed: only refresh the score/tier (never re-queue or flip to hold).
     if (wasPass) {

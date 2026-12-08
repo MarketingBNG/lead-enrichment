@@ -231,6 +231,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/enrichment/enrich-ready": { action: "enrichment.enrich_ready", label: "Enriched the ready leads" },
   "POST /api/research/recheck": { action: "research.recheck", label: "Re-checked held leads with today's rules",
     dyn: (b) => (b.dryRun === true ? { label: "Previewed a re-check of held leads" } : { label: "Re-checked held leads with today's rules" }) },
+  "POST /api/research/gate-preview": { action: "research.gate_preview", label: "Previewed gate rule changes (nothing changed)" },
   "POST /api/research/rerun": { action: "research.rerun", label: "Ran research again on a set of leads",
     dyn: (b) => (b.dryRun === true ? { label: "Counted leads for new research" } : b.batch === true ? { label: "Sent a set of leads to batch research" } : { label: "Ran research again on a set of leads" }) },
   "POST /api/research/import": { action: "research.import", label: "Imported facts found outside the app",

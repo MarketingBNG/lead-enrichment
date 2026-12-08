@@ -4,6 +4,7 @@
  *   POST /research/recheck   Free. Applies the current rules to held leads again; no AI call (factCheck: true fact-checks leads before release
  *                            and re-runs checks that failed on an older fact-check prompt: paid AI). ids: only these leads.
  *   GET  /research/revenue-rule-preview  Free. How tiers would change if only a stated revenue figure counted (R03); saves nothing.
+ *   POST /research/gate-preview  Free: what gate switches would change, on every researched lead (background; GET reads it).
  *   POST /research/rerun     Paid AI. Researches a set of leads again: { set, limit?, dryRun?, batch?, ids? }.
  *   POST /research/import    Facts found outside the app: { kind: "research" | "prompts" | "free_facts" | "clay_facts", ... }.
  *   GET  /research/batch     The batch that is running, if any.
@@ -17,6 +18,7 @@ import { evaluateLead } from "../../research/orchestrator.js";
 import { outdatedPassed, outdatedRoleUnknown } from "../../research/gaps.js";
 import { regateHeld } from "../../research/regate.js";
 import { previewRevenueRule } from "../../research/revenue-preview.js";
+import { readGatePreview, startGatePreview, type GateOverrides } from "../../research/gate-preview.js";
 import { researchPromptFor } from "../../research/handler.js";
 import { importResearch } from "../../research/import.js";
 import { batchStatus, collectBatch, offServiceIds, submitHeldBatch } from "../../research/batch.js";
@@ -27,6 +29,7 @@ import { zodToJsonSchema } from "../../adapters/llm/zod-to-json.js";
 import { isSalesperson, user } from "./access.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
+import { EnrichmentConfig } from "../../config/schema.js";
 
 const DAY_MS = 86_400_000;
 type RerunSet = "held" | "passed" | "role_unknown";
@@ -82,6 +85,31 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
     const value = await setResearchPause(deps, req.body.paused, { id: u.id, ...(u.name ? { name: u.name } : {}) }, reason);
     deps.log.warn({ event: req.body.paused ? "research_paused" : "research_resumed", by: u.id }, req.body.paused ? "AI research paused" : "AI research resumed");
     return value;
+  });
+
+  /**
+   * Free preview of gate switches: POST {rules: {otherDmRelease: true, ...}} starts it in the background (every researched lead,
+   * decided with today's settings and with the rules); GET returns the last result. Nothing about any lead is saved.
+   */
+  api.post<{ Body: { rules?: Record<string, unknown> } | undefined }>("/research/gate-preview", async (req) => {
+    managersOnly(req);
+    const gate = deps.config.enrichment.gate as Record<string, unknown>;
+    const rules: GateOverrides = {};
+    for (const [k, v] of Object.entries(req.body?.rules ?? {})) {
+      if (!(k in gate) || (typeof v !== "boolean" && typeof v !== "number") || typeof gate[k] !== typeof v) {
+        throw new HttpError(400, "invalid", { message: `rules.${k}: not a gate switch or number setting` });
+      }
+      (rules as Record<string, boolean | number>)[k] = v;
+    }
+    if (!Object.keys(rules).length) throw new HttpError(400, "invalid", { message: "rules: give at least one gate setting" });
+    // The same limits as the config file (whole numbers, ranges).
+    const check = EnrichmentConfig.safeParse({ ...deps.config.enrichment, gate: { ...deps.config.enrichment.gate, ...rules } });
+    if (!check.success) throw new HttpError(400, "invalid", { message: check.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 300) });
+    return startGatePreview(deps, rules);
+  });
+  api.get("/research/gate-preview", async (req) => {
+    managersOnly(req);
+    return (await readGatePreview(deps)) ?? { status: "none" };
   });
 
   /** Free preview (R03): how tiers would change if only a revenue figure a source states counted. Nothing is saved. */

@@ -64,7 +64,7 @@ export async function previewRevenueRule(deps: Deps): Promise<RevenuePreview> {
 }
 
 /** Leads from the local copy of Zoho in batches; only ids the copy lacks are read from Zoho (50 at a time), never one call per lead. */
-async function leadsByIds(deps: Deps, ids: string[]): Promise<Map<string, ListedLead>> {
+export async function leadsByIds(deps: Deps, ids: string[]): Promise<Map<string, ListedLead>> {
   const out = new Map<string, ListedLead>();
   if (deps.stores.leadMirror) {
     for (let i = 0; i < ids.length; i += 1000) {

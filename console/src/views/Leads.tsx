@@ -219,6 +219,8 @@ export const REASON_LABEL: Record<string, string> = {
   local_india_only: "not a fit: small local business selling only in India, no US link",
   website_not_live: "website does not load or is for sale",
   company_mismatch: "research found a different business than the lead's: check who this is",
+  big_company_employee: "works at a big company and is not a decision maker there: probably an employee, not a buyer: check",
+  research_inconsistent: "the research contradicts itself (e.g. company marked found but the summary says it was not): check",
 };
 export const SIGNAL_LABEL: Record<string, string> = {
   apollo_knows_company: "Company listed in Apollo", clay_knows_company: "Company listed in Clay", apollo_title_overrides: "Senior title in Apollo", pdl_title: "Title from People Data Labs", clay_title: "Title from Clay",
@@ -226,6 +228,7 @@ export const SIGNAL_LABEL: Record<string, string> = {
   timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", website_not_live: "Website down", website_coming_soon: "Site coming soon", company_mismatch: "Company unclear", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
   us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",
   referral_partner: "Referral partner (CA / lawyer)",
+  other_decision_maker: "Decision maker found at the company", find_decision_maker: "Strong company: find the decision maker", big_employer: "Big employer",
 };
 export const SERVICE_LABEL: Record<string, string> = {
   incorporation: "Incorporation", tax_accounting: "Tax & accounting", virtual_office: "Virtual office", compliance: "Compliance",
@@ -246,6 +249,7 @@ const REASON_SHORT: Record<string, string> = {
   needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
   visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
   no_contact: "No contact", generic_company: "Generic company", domain_mismatch: "Wrong website", local_india_only: "Local, India only", website_not_live: "Website down", company_mismatch: "Company unclear",
+  big_company_employee: "Big-company employee", research_inconsistent: "Research unclear",
 };
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");

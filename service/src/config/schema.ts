@@ -193,6 +193,27 @@ export const EnrichmentConfig = z.object({
     strongRevenueUsd: z.number().min(0).default(1_200_000),
     /** Only a revenue figure a source states counts for revenue points and the "big company" Tier A reason (R03). Off: AI estimates count too. */
     revenueStatedOnly: z.boolean().default(false),
+    /**
+     * Decision-maker rules of 8 Dec 2026, each off until measured (POST /research/gate-preview):
+     *   otherDmRelease: the contact is not (or not known to be) a decision maker, but one is confirmed at the company (Apollo's
+     *     free search at the company's website, or the company's own site): no role hold; Tier A when that person has 2 sources.
+     *   strongCompanyFindDm: role unknown, nobody found, but the lead is Tier A on everything else: top of Tier B
+     *     ("Strong company: find the decision maker") instead of a person's check.
+     *   roleOneSolidSource: for Tier A, one solid source for the contact's role (own-domain email, owner on own site,
+     *     Apollo / People Data Labs / Clay title) is enough; otherwise 2.
+     *   bigEmployerGuard: a contact at a big employer (listed, bigEmployerEmployees+ staff or bigEmployerRevenueUsd+ revenue)
+     *     who is not a confirmed decision maker is an employee, not our buyer: the employer's revenue adds nothing, other
+     *     people there release nothing, and a person checks the lead.
+     *   consistencyCheck: research that contradicts itself (company "found" while its summary says it was not; a decision
+     *     maker whose confirmed title is junior; Tier A with no source) goes to a person.
+     */
+    otherDmRelease: z.boolean().default(false),
+    strongCompanyFindDm: z.boolean().default(false),
+    roleOneSolidSource: z.boolean().default(false),
+    bigEmployerGuard: z.boolean().default(false),
+    bigEmployerEmployees: z.number().int().min(1).default(1000),
+    bigEmployerRevenueUsd: z.number().min(0).default(100_000_000),
+    consistencyCheck: z.boolean().default(false),
     /** Points by Zoho Lead_Source (regex, case-insensitive; first match wins). Learned from converted leads since Jan 2024 (base 3.6%). */
     leadSourcePoints: z.array(z.object({ pattern: z.string(), points: z.number().int().min(-50).max(50) })).default([
       { pattern: "^whatsapp$", points: 5 },            // 9% converted
