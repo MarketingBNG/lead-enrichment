@@ -54,7 +54,7 @@ export function RevenueRulePage() {
                 {r.examples.map((x) => (
                   <li key={x.leadId} className="flex flex-wrap items-baseline gap-x-2 break-words">
                     <InternalLink to={`/leads/${encodeURIComponent(x.leadId)}`} className="font-medium underline decoration-dotted underline-offset-4 hover:decoration-solid">{x.company ?? "Lead"}</InternalLink>
-                    <span className="text-muted-foreground">{usd(x.revenueUsd)} {x.basis}</span>
+                    <span className="text-muted-foreground">{usd(x.revenueUsd)} ({x.basis === "estimated" ? "AI estimate" : x.basis === "unknown" ? "marked unknown" : "source not recorded"})</span>
                     <span>Tier {x.from} → <span className="font-medium">{x.to}</span>{x.outcome === "pass→hold" ? ", would be held" : ""}</span>
                   </li>
                 ))}
