@@ -136,13 +136,14 @@ describe("guards from the live preview of 8 Dec (135 releases checked by hand)",
   it("only an owner-level title stands in for the contact", () => {
     for (const t of ["Founder", "Co-Founder & CFO", "CEO (per company About page)", "Chief Executive Officer", "Managing Director", "Owner & Managing Director", "Director",
       "Director (DIN 00392737)", "Founder & Director", "Director & Founder", "Partner", "Managing Partner", "Founder/ Scrum Master", "Business Owner and Director",
-      "Vice-Chairman & Managing Director", "President", "President & CEO", "Chairman"]) {
+      "Vice-Chairman & Managing Director", "President", "President & CEO", "Chairman", "Founder & CEO, Acme India Pvt Ltd", "Director (listed as Chairman on website)"]) {
       expect(ownerLevelTitle(t), t).toBe(true);
     }
     for (const t of ["Assistant Director of Admissions", "Deputy General Manager of Finance", "Chief Human Resources Officer", "Sales Director", "Creative Director",
       "SAP Account Director", "Director of Business Development Western Region", "CTO (Chief Technology Officer)", "Chief Operating Officer", "Vice President",
       "Chief Business Development Officer", "Product Owner", "President: Advisory Board of Directors", "Ex-CEO", "Business Partner", "Director, Sales",
-      "Director - Business Development", "Director (Technology)", "Partner, Sales", "President - Sales", "Chief of Staff to CEO", "Founder Office Executive", "PA to MD", null]) {
+      "Director - Business Development", "Director (Technology)", "Partner, Sales", "President - Sales", "Chief of Staff to CEO", "Founder Office Executive", "PA to MD", "Managing Director, Quantum, EMEA", "Regional Managing Director",
+      "Managing Director - India", "Country Director", null]) {
       expect(ownerLevelTitle(t), String(t)).toBe(false);
     }
     expect(decide(person(), research({ decisionMakers: [{ ...DIRECTOR, title: "Sales Director" }] }), cfg).dmBasis).not.toBe("other_decision_maker");

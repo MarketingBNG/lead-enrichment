@@ -501,14 +501,17 @@ const TOP_ROLE = /\b(co-?founder|founder|owner|proprietor|promoter|ceo|chief exe
 // A bare "Director", "Partner" or "President" is a top role only on its own or next to other top roles: "Director, Sales",
 // "Director (Technology)" and "President - Sales" are functional heads.
 const BARE_ROLE = /^(?:(?:whole[- ]?time|executive|board|company)\s+)?director$|^(?:senior\s+|founding\s+|equity\s+)?partner$|^president$|^md$/i;
-const NOT_TOP = /\b(vice|vp|assistant|asst|associate|deputy|advisory|advisor|former|ex|board member|chief of staff|office|secretary|to|pa|(?:product|process|account|data|service)\s+owner)\b/i;
+const NOT_TOP = /\b(vice|vp|assistant|asst|associate|deputy|advisory|advisor|former|ex|board member|chief of staff|office|secretary|to|pa|regional|zonal|area|country|emea|apac|americas|latam|(?:product|process|account|data|service)\s+owner)\b/i;
+// A region or unit after the role ("Managing Director, Quantum, EMEA"): a big firm's regional head, not the owner.
+const REGION_PART = /^(?:emea|apac|apj|americas|latam|asia|asia pacific|europe|middle east|africa|india|us|usa|uk|north america|south asia|global|international|worldwide|[a-z ]*\b(?:region|zone))$/i;
 // Notes research adds to a title ("Director (DIN 00392737)", "CEO (per company About page)"): not part of the role.
 const TITLE_NOTE = /^(?:din|cin|since)\b|^\d|\bper\b|\blisted\b|\bwebsite\b|\bmca\b/i;
 export function ownerLevelTitle(title: string | null | undefined): boolean {
   if (!title) return false;
   const parts = title.split(/[,;/&|()@·–]|\s-\s|\b(?:and|cum)\b/i).map((p) => p.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim())
     .filter((p) => p && !TITLE_NOTE.test(p));
-  const top = (p: string) => !NOT_TOP.test(p) && TOP_ROLE.test(p);
+  if (parts.some((p) => REGION_PART.test(p))) return false;
+  const top =(p: string) => !NOT_TOP.test(p) && TOP_ROLE.test(p);
   const bare = (p: string) => !NOT_TOP.test(p) && BARE_ROLE.test(p);
   return parts.some(top) || (parts.some(bare) && parts.every((p) => top(p) || bare(p)));
 }
