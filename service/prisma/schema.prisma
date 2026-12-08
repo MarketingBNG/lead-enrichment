@@ -361,3 +361,16 @@ model ai_spend {
 
   @@index([at], map: "ai_spend_at_idx")
 }
+
+/// In-app notifications (the bell). One row per recipient and message per day; kept 90 days.
+model notifications {
+  seq       BigInt   @id @default(autoincrement())
+  id        String   @unique(map: "notifications_id_key")
+  recipient String
+  message   String
+  link      String?
+  at        DateTime @db.Timestamptz(6)
+
+  @@index([recipient, at(sort: Desc)], map: "notifications_recipient_idx")
+  @@index([at], map: "notifications_at_idx")
+}

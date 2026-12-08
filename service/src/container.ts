@@ -18,6 +18,7 @@ import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
 import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitchAlert } from "./adapters/llm/index.js";
 import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
+import { inAppNotifier } from "./services/notifications.js";
 import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
 import { withSpendLog } from "./services/ai-spend.js";
@@ -130,8 +131,10 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
     llm = disabledLlm;
   } else { log.warn("[sales-os] ANTHROPIC_API_KEY missing: using FakeLlm canned drafts."); llm = new FakeLlm(); }
 
+  // Every notification is stored for the bell in the console (services/notifications.ts), then goes to the chat webhook when set, else the log.
   const notifier: Notifier = overrides.notifier
-    ?? (has(env.ALERT_WEBHOOK_URL) ? webhookNotifier({ url: env.ALERT_WEBHOOK_URL!, fetch: f, log }) : logNotifier(log));
+    ?? inAppNotifier(() => ({ stores, clock, log }),
+      has(env.ALERT_WEBHOOK_URL) ? webhookNotifier({ url: env.ALERT_WEBHOOK_URL!, fetch: f, log }) : logNotifier(log));
 
   let stores: Stores;
   if (overrides.stores) stores = overrides.stores;

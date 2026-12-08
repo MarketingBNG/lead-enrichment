@@ -524,3 +524,7 @@ export interface ActivityItem {
 }
 /** Who appears in the Activity log (GET /api/activity/people). */
 export interface ActivityPerson { actorType: ActivityActorType; actorId: string; actorName: string | null; count: number }
+
+/** In-app notification (the bell). `link` is an address in Sales OS when there is one. */
+export interface NotificationItem { id: string; message: string; link: string | null; at: string; unread: boolean }
+export interface NotificationList { items: NotificationItem[]; unread: number; seenAt: string | null }

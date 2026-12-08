@@ -20,6 +20,7 @@ import { LeadsPage, UsageBadges, usageTooltip } from "./views/Leads";
 import { LeadDetailPage } from "./views/LeadDetail";
 import { AllocationPage } from "./views/Allocation";
 import { ActivityPage } from "./views/Activity";
+import { NotificationBell } from "./notifications";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogDescription, DialogTitle, DialogTrigger, SheetContent } from "@/components/ui/dialog";
@@ -330,7 +331,7 @@ export function App() {
               <span aria-hidden="true" className="h-6 w-6 rounded-md bg-gradient-to-br from-indigo-600 to-cyan-500" />Sales OS
             </Link>
             <div className="hidden md:block">{topNav}</div>
-            <div className="ml-auto w-auto max-w-[50%]">{userMenu}</div>
+            <div className="ml-auto flex w-auto max-w-[50%] items-center gap-1"><NotificationBell />{userMenu}</div>
           </div>
         </header>
         <main id="main" tabIndex={-1} className="mx-auto w-full min-w-0 max-w-[1920px] flex-1 px-4 pb-24 pt-6 md:px-6 md:pb-12 xl:px-10">

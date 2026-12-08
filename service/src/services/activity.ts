@@ -240,6 +240,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
     dyn: (b) => (b.paused === false ? { action: "research.resume", label: "Resumed AI research" } : { label: `Paused AI research${s(b.reason, 120) ? `: ${s(b.reason, 120)}` : ""}` }) },
 
   "POST /api/activity/sign-out": { action: "session.end", label: "Signed out" },
+  "POST /api/notifications/seen": { action: "notifications.seen", label: "Marked notifications as read" },
 };
 
 const FALLBACK_ACTION = "http.other";

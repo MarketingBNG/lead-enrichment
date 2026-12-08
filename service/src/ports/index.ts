@@ -427,6 +427,25 @@ export interface Stores {
   activity?: ActivityStore;
   /** AI spend log: the tokens and web searches of every AI call (optional so custom Stores stay valid). */
   aiSpend?: AiSpendStore;
+  /** In-app notifications (the bell); optional so custom Stores stay valid (absent = only the chat webhook / log). */
+  notifications?: NotificationStore;
+}
+
+// ---------------------------------------------------------------- in-app notifications
+/**
+ * One notification for one recipient. The recipient is what the sender named: a person's email (lower case), a Zoho user id,
+ * or a group ("managers", "ops"). Who reads it is worked out when it is read (see services/notifications.ts).
+ */
+export interface NotificationEntry { id: string; recipient: string; message: string; link: string | null; at: string }
+export interface NotificationStore {
+  /** Stores it; the same id twice is stored once (the sender's retries and repeats on one day). */
+  add(n: NotificationEntry): Promise<void>;
+  /** Newest first, for any of these recipients. */
+  list(recipients: string[], limit: number): Promise<NotificationEntry[]>;
+  /** How many for these recipients are newer than `sinceIso` (null = all). */
+  countSince(recipients: string[], sinceIso: string | null): Promise<number>;
+  /** Removes notifications older than this; returns how many. */
+  prune(beforeIso: string): Promise<number>;
 }
 
 // ---------------------------------------------------------------- AI spend log

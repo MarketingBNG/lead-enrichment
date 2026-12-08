@@ -2,7 +2,7 @@
 import type {
   ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, DialerLinkView, RevenueRulePreview, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
-  ReviewDetail, ReviewItem, ReviewKind,
+  ReviewDetail, ReviewItem, ReviewKind, NotificationList,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause } from "./types";
 
 export class ApiError extends Error {
@@ -205,6 +205,12 @@ export const api = {
   rerunHeld: () => rerun({ set: "held", limit: 500 }).then((r) => ({ eligible: r.willRun, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
   refreshRoleUnknown: () => rerun({ set: "role_unknown" }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
   refreshPassed: (limit = 100) => rerun({ set: "passed", limit }).then((r) => ({ outdated: r.eligible, queued: r.queued, skipped: r.skipped, capped: r.capped, paused: !!r.paused })),
+  /** In-app notifications (the bell): any signed-in person, their own. */
+  notifications: {
+    list: (limit = 30) => request<NotificationList>("GET", `/sapi/notifications?limit=${limit}`),
+    unread: () => request<{ unread: number }>("GET", "/sapi/notifications/unread"),
+    seen: (upTo?: string) => request<{ unread: number; seenAt: string }>("POST", "/sapi/notifications/seen", upTo ? { upTo } : {}),
+  },
   /** Activity log (managers / ops admins). signOut is for any signed-in user: it only writes the "Signed out" entry. */
   activity: {
     list: (q: ActivityQuery = {}) => {

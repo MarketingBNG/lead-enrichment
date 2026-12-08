@@ -11,6 +11,7 @@ import { registerApiKeys } from "./routes/api-keys.js";
 import { registerDialerLink } from "./routes/dialer-link.js";
 import { registerHealthAndMetrics } from "./metrics.js";
 import { registerActivity } from "./routes/activity.js";
+import { registerNotifications } from "./routes/notifications.js";
 import { activityHook, webhookActivityHook } from "../services/activity.js";
 import { registerAdmin } from "./routes/admin.js";
 import { registerBriefs } from "./routes/briefs.js";
@@ -121,6 +122,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerAllocation(api, ctx);
     registerSalesReport(api, ctx);
     registerActivity(api, ctx);
+    registerNotifications(api, ctx);
   }, { prefix: "/api" });
 
   // The console UI is served by Next.js (console/); the service only answers API, auth, webhooks and probes.
