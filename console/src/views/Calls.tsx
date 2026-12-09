@@ -105,7 +105,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
     <Card className="mt-3 flex flex-col gap-2 p-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <span className="font-semibold">{x.rep ? `With ${x.repName ?? x.rep}` : "Waiting for a manager"}</span>
+          <span className="font-semibold">{x.rep ? `With ${x.repName ?? x.rep}` : x.firstCallAt ? "Already called, nobody holds it" : "Waiting for a manager"}</span>
           <span className="text-muted-foreground"> · {x.row ?? "no rule"} · since {fmtDate(x.assignedAt)}</span>
           <div className="text-xs text-muted-foreground">
             {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Moves to next rep · {t.text}</span> : null}

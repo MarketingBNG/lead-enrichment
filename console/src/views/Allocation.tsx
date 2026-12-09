@@ -1,6 +1,6 @@
 "use client";
 /** Allocation (managers): live board, reassign with a reason, the rules (rows, reps, limits, timers) and the speed reports. */
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
 import { alloc, OLD_RULE_LABEL, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
@@ -214,6 +214,58 @@ function StatusChangesSection() {
 
 const OFF_EMPTY = "Nothing here, because allocation is off. Leads are not being assigned to people.";
 
+/** Hand out the manager queue: see what would happen first (nothing changes), then one click. Sales OS only; Zoho owners are not touched. */
+function HandOutPanel({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const p = useAsync(() => (open ? alloc.handOutPreview() : Promise.resolve(null)), [open]);
+  const d = p.data;
+  // Closing the panel removes the focused button: put focus back on the one that opened it.
+  const openBtn = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => { if (wasOpen.current && !open) openBtn.current?.focus(); wasOpen.current = open; }, [open]);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const r = await alloc.handOut();
+      toastOk(`Gave out ${r.handedOut} lead${r.handedOut === 1 ? "" : "s"}`, r.stillWaiting > 0 ? `${r.stillWaiting} still waiting${r.capped ? `: the most at one time is ${r.max}, so do it again for the rest` : ""}.` : "The queue is empty.");
+      onDone(); p.reload();
+    } catch (e) { toastError(e, "Could not give out the queue"); } finally { setBusy(false); }
+  };
+  if (!open) return <Button ref={openBtn} size="sm" variant="outline" className="mb-2" onClick={() => setOpen(true)}>Give out the queue…</Button>;
+  return (
+    <Card className="mb-3 flex flex-col gap-3 p-3" role="region" aria-label="Give out the manager queue">
+      <p className="text-sm">This gives the waiting leads to people by the usual rules (their row, fewest leads this month, open limits, daily caps, leave). Earlier misses are ignored. Tier A goes first, newest first. Each lead is due by the end of the working day. It changes who calls the lead in Sales OS only: <strong>Zoho owners are not changed</strong>.</p>
+      <ErrorBox error={p.error} onRetry={p.reload} />
+      {p.loading && !d ? <Loading label="Checking the queue" rows={2} /> : d && (
+        <>
+          <p className="text-sm tabular-nums" role="status">
+            {d.waiting} waiting · <span className={d.alreadyCalled ? "font-medium" : ""}>{d.alreadyCalled} already called in Zoho (they leave the queue)</span> · <span className="font-medium">{d.handedOut} to give out now</span> · {d.stillWaiting} stay waiting
+            {d.capped && <> (the most at one time is {d.max}: do it again for the rest)</>}
+          </p>
+          {d.byRep.length > 0 && (
+            <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3" aria-label="Who gets how many">
+              {d.byRep.map((r) => (
+                <li key={r.rep} className="flex items-baseline justify-between gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                  <span className="min-w-0 break-words font-medium">{r.name}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">{r.total} <span className="text-xs">({(["A", "B", "C"] as const).filter((t) => r[t]).map((t) => `${t} ${r[t]}`).join(", ")})</span></span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!d.callsChecked && <p className="text-sm font-medium text-destructive" role="alert">Calls logged in Zoho could not be read just now, so nothing can be given out (a lead someone already called would be handed out again). Check again in a minute.</p>}
+          {d.callsChecked && d.handedOut === 0 && d.waiting > 0 && <p className="text-sm text-muted-foreground">Nobody can take a lead right now (limits, daily caps or leave), so nothing would be given out.</p>}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy || p.loading || !d || !d.callsChecked || d.handedOut === 0} onClick={() => void go()}>{busy ? "Giving out…" : d ? `Give out ${d.handedOut} lead${d.handedOut === 1 ? "" : "s"}` : "Give out"}</Button>
+        <Button size="sm" variant="outline" disabled={busy || p.loading} onClick={p.reload}><RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />Check again</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Close</Button>
+      </div>
+    </Card>
+  );
+}
+
 function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules: () => void }) {
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -248,7 +300,7 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
               ))}
             </div>
           </section>
-          <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{!off && (b.data?.managerQueue.length ?? 0) > 0 && <HandOutPanel onDone={b.reload} />}{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
           <section><h2 className="mb-2 text-sm font-semibold">Call time running out <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
           <section><h2 className="mb-2 text-sm font-semibold">All open leads <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
         </>

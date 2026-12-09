@@ -6,7 +6,7 @@
  * and its amount the won value (amounts of 1 or less are Zoho placeholders and are not added).
  */
 import type { Deps } from "../deps.js";
-import type { Assignment, Tier } from "../core/allocation.js";
+import { calledBeforeGiven, type Assignment, type Tier } from "../core/allocation.js";
 import { isOffService, tierOfPriority } from "../core/gate.js";
 import { parseLeadForm, type ServiceTag } from "../core/lead-form.js";
 import { needsAction } from "../core/needs-action.js";
@@ -249,7 +249,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   for (const a of Object.values(assignments) as Assignment[]) {
     if (!ids.has(a.leadId)) continue;
     for (const e of a.log) if (e.kind === "miss" && e.rep) rowOf(e.rep).misses++;
-    if (!a.rep) continue;
+    if (!a.rep || calledBeforeGiven(a)) continue;
     const r = rowOf(a.rep);
     r.assigned++;
     if (a.firstCallAt) {

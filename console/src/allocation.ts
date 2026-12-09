@@ -31,6 +31,11 @@ export interface Board {
   atRisk: Assignment[]; managerQueue: Assignment[]; open: Assignment[];
   overrides: Array<{ leadId: string; leadName?: string; overrides: AllocEvent[] }>;
 }
+/** What handing out the manager queue does (GET = preview, POST = done). Sales OS only: no Zoho owner changes. */
+export interface QueueHandOut {
+  applied: boolean; callsChecked: boolean; waiting: number; alreadyCalled: number; handedOut: number; stillWaiting: number; capped: boolean; max: number;
+  byRep: Array<{ rep: string; name: string; A: number; B: number; C: number; total: number }>;
+}
 export interface Mine { rep: string | null; status: RepStatus | null; open: Assignment[]; outcomePending: Assignment[]; callbacks: Assignment[] }
 export interface Report {
   days: number;
@@ -52,6 +57,8 @@ export const alloc = {
   outcome: (id: string, outcome: CallOutcome, callbackAt?: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/outcome`, { outcome, ...(callbackAt ? { callbackAt } : {}) }),
   zohoOwner: (id: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/zoho-owner`),
   report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}`),
+  handOutPreview: () => request<QueueHandOut>("GET", "/sapi/allocation/queue/hand-out"),
+  handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
   oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
 };

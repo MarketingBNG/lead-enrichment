@@ -13,6 +13,8 @@
  *   POST /api/allocation/lead/:id/zoho-owner    write the rep as Zoho Lead Owner (manager-approved)
  *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
  *   POST /api/allocation/run                    run the sweep now                    ops_admin
+ *   GET  /api/allocation/queue/hand-out         what handing out the manager queue would do (changes nothing)   manager, ops_admin
+ *   POST /api/allocation/queue/hand-out         hand it out (Sales OS only, up to 300 at a time)                manager, ops_admin
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -23,7 +25,7 @@ import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
 import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+  allocationSweep, handOutQueue, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { setCallback } from "../../services/allocation.js";
@@ -136,7 +138,8 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
         ...(r.dailyCap ? { dailyCap: r.dailyCap, todayCap: capToday(r.dailyCap, loads.day) } : {}),
         rows: cfg.rows.filter((x) => x.reps.includes(r.key)).map((x) => x.label) })),
       atRisk: list.filter((a) => isOpen(a) && (slaAction(a, now, cfg.workHours) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
-      managerQueue: list.filter((a) => !a.rep && !a.closed),
+      // Nobody holds it, not closed, and not already called (a call logged in Zoho takes a lead off the queue).
+      managerQueue: list.filter((a) => !a.rep && !a.closed && !a.firstCallAt),
       open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
     };
@@ -150,7 +153,8 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const mine = Object.values(all).filter((a) => a.rep === key && !a.closed);
     return {
       rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null,
-      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      // Soonest deadline first; leads with the same deadline (a hand-out gives them all one) Tier A first.
+      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)),
       outcomePending: mine.filter((a) => a.outcomePending),
       callbacks: mine.filter((a) => a.outcome === "callback" && a.callbackAt).sort((a, b) => a.callbackAt!.localeCompare(b.callbackAt!)),
     };
@@ -224,6 +228,29 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
+
+  /**
+   * The manager queue (leads nobody in their row could take). GET = what a hand-out would do, nothing is changed. POST = do it: people get the
+   * leads by the usual rules (earlier misses ignored), up to 300 at a time; leads already called in Zoho leave the queue. Sales OS only: no Zoho owner is written.
+   */
+  api.get("/allocation/queue/hand-out", mgr, async (req) => {
+    const { leads: _leads, ...preview } = await handOutQueue(deps, { apply: false, by: by(req) });
+    return preview;
+  });
+  api.post("/allocation/queue/hand-out", mgr, async (req) => {
+    const { leads, ...done } = await handOutQueue(deps, { apply: true, by: by(req) }).catch((e: unknown) => {
+      const code = (e as Error).message;
+      if (code === "allocation_off") throw new HttpError(409, code, { message: "Allocation is off. Turn it on in Rules first." });
+      if (code === "calls_unchecked") throw new HttpError(409, code, { message: "Calls logged in Zoho could not be read just now, so nothing was given out (a lead someone already called would be handed out again). Try again in a minute." });
+      return fail(e);
+    });
+    const names = new Map((await loadConfig(deps)).reps.map((r) => [r.key, r.name]));
+    req.activity = {
+      details: { handedOut: done.handedOut, alreadyCalled: done.alreadyCalled, stillWaiting: done.stillWaiting, capped: done.capped, byRep: done.byRep.map((r) => `${r.name} ${r.total}`).join(", ") },
+      records: leads.map((l) => ({ id: l.leadId, label: `Gave a lead to ${names.get(l.rep) ?? l.rep} from the manager queue`, ok: true, ...(l.leadName ? { recordName: l.leadName } : {}), outcome: "handed_out" })),
+    };
+    return done;
+  });
 
   /** Old-lead moves: what would move now (nothing is changed or read from Zoho), the receiving people, and the latest moves. */
   api.get("/allocation/old-leads", mgr, async () => oldLeadsPass(deps, false));

@@ -372,6 +372,9 @@ export function normalizeDialNumber(raw: string | null | undefined): string {
 
 /** Open = assigned, not closed, no call yet (what counts toward a rep's limit and the SLA). */
 export const isOpen = (a: Assignment) => !a.closed && !a.firstCallAt && !!a.rep;
+/** Already called in Zoho before anyone was given it (nobody's call: no rep on it, and earlier than the time it was given out). Not in a person's speed or SLA numbers. */
+export const calledBeforeGiven = (a: Pick<Assignment, "firstCallAt" | "assignedAt" | "calls">): boolean =>
+  !!a.firstCallAt && a.firstCallAt < a.assignedAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && !c.rep);
 export function openCounts(all: Assignment[]): Record<string, Record<Tier, number>> {
   const out: Record<string, Record<Tier, number>> = {};
   for (const a of all) if (isOpen(a)) { const c = (out[a.rep!] ??= { A: 0, B: 0, C: 0 }); c[a.tier]++; }
@@ -403,12 +406,13 @@ export function speedReport(all: Assignment[], sinceIso: string) {
         const wk = d.toISOString().slice(0, 10); const w = weekly.get(wk) ?? {}; w[e.rep] = (w[e.rep] ?? 0) + 1; weekly.set(wk, w);
       }
     }
-    if (!a.rep) continue;
+    if (!a.rep || calledBeforeGiven(a)) continue;
     const r = get(a.rep, a.tier);
     r.leads++; r.overrides += a.log.filter((e) => e.kind === "override").length;
     if (a.firstCallAt) {
       r.called++;
-      const start = Date.parse(a.createdAt ?? a.assignedAt);
+      // From when the person was given the lead (not from when it was created: a lead handed out days later would show days to first call).
+      const start = Date.parse(a.assignedAt);
       r.totalMin += Math.max(0, (Date.parse(a.firstCallAt) - start) / 60_000);
       if (a.firstCallAt <= a.slaDueAt) r.withinSla++;
     }

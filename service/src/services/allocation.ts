@@ -81,7 +81,28 @@ const sys = (a: { leadId: string; leadName?: string }, action: string, label: st
 const logActs = (deps: Deps, acts: ActivityInput[]) => { if (acts.length) void logActivity(deps, acts); };
 
 /** Notifications are queued inside the lock and sent after it is released and the state is saved, so a stalled webhook never blocks Call / Outcome. */
-interface Note { repKey: string | null; msg: string; leadId: string }
+export interface Note {
+  repKey: string | null; msg: string; leadId: string;
+  /** Notes of one sweep with the same group and person are sent as one message when there are more than GROUP_OVER (`many` words it). */
+  group?: string; many?: (n: number) => string;
+}
+/** More than this many same-kind notes to one person in one sweep become one message (a hand-out of 300 leads shares one deadline). */
+const GROUP_OVER = 3;
+export function groupNotes(q: Note[]): Note[] {
+  const out: Note[] = [];
+  const groups = new Map<string, Note[]>();
+  for (const n of q) {
+    if (!n.group || !n.many) { out.push(n); continue; }
+    const k = `${n.group}|${n.repKey ?? ""}`;
+    const g = groups.get(k);
+    if (g) g.push(n); else groups.set(k, [n]);
+  }
+  for (const list of groups.values()) {
+    if (list.length <= GROUP_OVER) out.push(...list);
+    else out.push({ repKey: list[0]!.repKey, leadId: list[0]!.leadId, msg: list[0]!.many!(list.length) });
+  }
+  return out;
+}
 const NOTIFY_WAIT_MS = 5_000;
 /** How often the fallback (mirror not ready) may read the open leads live from Zoho. */
 const LIVE_CHECK_EVERY_MS = 15 * 60_000;
@@ -156,6 +177,8 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     const dup = await findResearchedDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone }).catch(() => null);
     if (dup && (before[dup.leadId] || dup.leadId < leadId)) return null;
   }
+  // When the lead came in: Zoho's single-lead read does not carry it, the copy of Zoho does (calls logged before the lead was given out count from it).
+  const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;
@@ -199,7 +222,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     const a: Assignment = {
       leadId, leadName: [lead.firstName, lead.lastName].filter(Boolean).join(" "), ...(lead.company ? { company: lead.company } : {}),
       tier, ...(gate.tierReason ? { tierReason: gate.tierReason } : {}), ...(formOnly ? { formOnly: true } : {}), leadType: type, rowId: row?.id ?? null, rep: pick.rep,
-      ...((lead as { createdAt?: string }).createdAt ? { createdAt: (lead as { createdAt?: string }).createdAt } : {}),
+      ...(createdAt ? { createdAt } : {}),
       assignedAt: now.toISOString(), ...timers(row, now, cfg.workHours), missedBy: [], warned: {}, overrides: 0, calls: [],
       log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped })],
     };
@@ -238,19 +261,57 @@ export async function followOwnerMove(deps: Deps, leadId: string, rep: string, r
   });
 }
 
-/** Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep. */
-async function zohoCallsFor(deps: Deps, ids: string[]): Promise<Map<string, NonNullable<ListedLead["zohoCalls"]>>> {
-  const out = new Map<string, NonNullable<ListedLead["zohoCalls"]>>();
+/** What the copy of Zoho (lead mirror) holds about a lead that allocation needs: when it was created, and its Zoho Calls. */
+interface CopyFacts { createdAt?: string; zohoCalls?: NonNullable<ListedLead["zohoCalls"]> }
+/**
+ * Created time and Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep.
+ * A single live read of a lead (crm.getLead) does not carry its created time, so the copy is the place to get it.
+ */
+async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<string, CopyFacts>; ok: boolean }> {
+  const out = new Map<string, CopyFacts>();
   const store = deps.stores.leadMirror;
-  if (!store || !ids.length) return out;
+  if (!ids.length) return { facts: out, ok: true };
+  if (!store) return { facts: out, ok: false };
+  let ok = true;
   try {
     for (let i = 0; i < ids.length; i += 500) {
-      for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500 })).items) if (l.zohoCalls) out.set(l.id, l.zohoCalls);
+      // The big text fields are not needed here: the manager queue can hold a thousand leads, read every minute.
+      for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500, omit: ["description", "servicesRequired", "clientCategory", "consent"] })).items) {
+        if (l.createdAt || l.zohoCalls) out.set(l.id, { ...(l.createdAt ? { createdAt: l.createdAt } : {}), ...(l.zohoCalls ? { zohoCalls: l.zohoCalls } : {}) });
+      }
     }
   } catch (err) {
-    deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho calls not read from the copy; timers use Sales OS calls only this time");
+    ok = false;
+    deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho created time and calls not read from the copy; timers use Sales OS calls only this time");
   }
-  return out;
+  return { facts: out, ok };
+}
+
+/**
+ * From when a call logged in Zoho counts for an assignment: from when the lead came in (its created time; the time it was given out
+ * when that is not known), but never from before the window leads are auto-assigned in. An old lead brought back by new research is
+ * not "already called" because of a call made months ago.
+ */
+export function zohoCallsSince(a: Pick<Assignment, "createdAt" | "assignedAt" | "log">): number {
+  const created = Date.parse(a.createdAt ?? a.assignedAt);
+  // The window is counted from when the lead last (re-)entered allocation: its first assignment, or the latest time it became Ready again.
+  const entered = [...a.log].reverse().find((e) => e.kind === "reopened") ?? a.log[0];
+  const first = Date.parse(entered?.at ?? a.assignedAt);
+  return Math.max(Number.isFinite(created) ? created : -Infinity, Number.isFinite(first) ? first - AUTO_WINDOW_MS : -Infinity);
+}
+/** The first Zoho call that counts for this assignment (the earliest one since `zohoCallsSince`; the latest when only that is known), or null. */
+function zohoCallFor(a: Pick<Assignment, "createdAt" | "assignedAt" | "log">, zc: CopyFacts["zohoCalls"]): { at: string; last: string } | null {
+  const since = zohoCallsSince(a);
+  if (!zc?.last || !(Date.parse(zc.last) >= since)) return null;
+  return { at: zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last, last: zc.last };
+}
+/** A call logged in Zoho counts as the lead's first call: its timers stop and it is never moved for "no call". */
+function markCalledInZoho(deps: Deps, a: Assignment, call: { at: string; last: string }): void {
+  // The person it is with gets the credit only for a call made after they were given the lead, not for one made before anyone held it.
+  const rep = a.rep && Date.parse(call.at) >= Date.parse(a.assignedAt) ? a.rep : undefined;
+  a.firstCallAt = call.at;
+  a.calls.push({ id: `zoho:${call.last}`, at: call.at, ...(rep ? { rep } : {}), source: "zoho" });
+  a.log.push(ev(deps, { kind: "call", ...(rep ? { rep } : {}), detail: "Call logged in Zoho" }));
 }
 
 /**
@@ -334,22 +395,23 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   const pcfg = await pickable(deps, cfg);
-  // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho): read from the copy of Zoho, never live.
-  const zohoCalls = await zohoCallsFor(deps, Object.values(all0).filter(isOpen).map((a) => a.leadId));
+  // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho) and when each lead came in: read from the copy of Zoho, never live.
+  // Every lead still waiting for a first call is checked, the ones in the manager queue too (nobody holds them, but they may already have been called).
+  const { facts } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt)).map((a) => a.leadId));
+  let calledInQueue = 0;
   await locked(async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
+      const f = facts.get(a.leadId);
+      if (!a.createdAt && f?.createdAt) a.createdAt = f.createdAt;
       // Called (logged in Zoho) since the lead came in: the call counts, timers stop and the lead is never moved for "no call".
-      const zc = isOpen(a) ? zohoCalls.get(a.leadId) : undefined;
-      const since = Date.parse(a.createdAt ?? a.assignedAt);
-      if (zc?.last && Date.parse(zc.last) >= since) {
-        const at = zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last;
-        a.firstCallAt = at;
-        a.calls.push({ id: `zoho:${zc.last}`, at, ...(a.rep ? { rep: a.rep } : {}), source: "zoho" });
-        a.log.push(ev(deps, { kind: "call", ...(a.rep ? { rep: a.rep } : {}), detail: "Call logged in Zoho" }));
+      const call = a.firstCallAt ? null : zohoCallFor(a, f?.zohoCalls);
+      if (call) {
+        if (!a.rep) calledInQueue++;
+        markCalledInZoho(deps, a, call);
       }
       if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); acts.push(sys(a, "allocation.close", `Took lead out of the queue: ${closedInCrmIds.get(a.leadId)}`, { reason: "crm" })); continue; }
       if (!states.has(a.leadId)) continue;
@@ -363,8 +425,8 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
       const act = slaAction(a, now, cfg.workHours);
-      if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
-      else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).` }); out.warned++; }
+      if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
+      else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
       else if (act === "reassign") {
         const missed = a.rep!;
         a.missedBy.push(missed);
@@ -379,15 +441,16 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         acts.push(pick.rep
           ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (${mins ? `not called within ${mins} min` : "not called the same day"})`, { from: missed, to: pick.rep, row: row?.id ?? null, tier: a.tier })
           : sys(a, "allocation.queue", `Lead sent to manager queue: nobody left in the row after ${repName(cfg, missed)} missed it`, { from: missed, row: row?.id ?? null, tier: a.tier, skipped: pick.skipped }));
-        if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.` }); }
-        else q.push({ repKey: null, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.` });
+        if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.`, group: "moved", many: (n) => `${n} leads were reassigned to you. Open your queue and call now.` }); }
+        else q.push({ repKey: null, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.`, group: "queue", many: (n) => `${n} leads have nobody left in their row. Open Allocation and give them out.` });
         out.reassigned++;
       }
     }
     if (JSON.stringify(all) !== before) await saveAll(deps, all); // unchanged: no rewrite of the whole blob. Saved before anything is sent: a crash mid-notify never repeats the reminders
   });
+  if (calledInQueue) deps.log.info({ calledInQueue }, "allocation: leads in the manager queue that were already called in Zoho are off the queue");
   logActs(deps, acts);
-  await flush(deps, cfg, q);
+  await flush(deps, cfg, groupNotes(q));
   return out;
 }
 
@@ -409,6 +472,103 @@ export async function overrideAssignment(deps: Deps, leadId: string, rep: string
     return a;
   });
   if (cfgOut) await flush(deps, cfgOut, [{ repKey: rep, leadId, msg: `Assigned to you by ${by}: ${result.leadName} (Tier ${result.tier}).` }]);
+  return result;
+}
+
+/** At most this many leads are handed out from the manager queue in one go (the dialer and the people get them one by one). */
+export const HAND_OUT_MAX = 300;
+export interface QueueHandOut {
+  applied: boolean;
+  /** The copy of Zoho was read, so calls logged in Zoho are known. false = nothing is given out (a lead a person already called would be handed out again). */
+  callsChecked: boolean;
+  /** In the manager queue and not called. */
+  waiting: number;
+  /** Already called in Zoho: nobody needs to call them, they leave the queue. */
+  alreadyCalled: number;
+  /** Given to people (preview: would be). */
+  handedOut: number;
+  /** Still in the queue afterwards: nobody free in their row (limits, daily caps, leave), or past the per-go maximum. */
+  stillWaiting: number;
+  /** Stopped at the per-go maximum: another go hands out more. */
+  capped: boolean;
+  max: number;
+  byRep: Array<{ rep: string; name: string; A: number; B: number; C: number; total: number }>;
+  /** Which lead went to whom (applied only; for the activity log). */
+  leads: Array<{ leadId: string; leadName?: string; rep: string }>;
+}
+const inQueue = (a: Assignment) => !a.rep && !a.closed && !a.firstCallAt;
+
+/**
+ * Manager hands out the manager queue (Sales OS only: no Zoho owner is written). preview = apply false: the same pick, nothing saved.
+ *  - A lead already called in Zoho (read from the copy of Zoho) is not handed out: it leaves the queue as called.
+ *  - Tier A first, newest first. The usual rules pick the person (the row's people, fewest leads this month, open limits, daily caps,
+ *    leave / meeting), except that earlier misses are ignored: those were mostly calls Sales OS could not see.
+ *  - The call timer is the same-day one (due at the end of the working day), not the 60-minute move that would send an old
+ *    backlog straight back to the queue.
+ *  - One message per person, not one per lead.
+ */
+export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: string }): Promise<QueueHandOut> {
+  const ids = Object.values(await loadAll(deps)).filter(inQueue).map((a) => a.leadId);
+  const { facts, ok } = await copyFactsFor(deps, ids);
+  // Without the copy of Zoho (off, still loading, or the read failed) every lead looks uncalled: that is exactly what must not be handed out.
+  const callsChecked = !ids.length || (ok && await mirrorReady(deps).then((r) => !!r, () => false));
+  const notes: Note[] = [];
+  let cfgOut: AllocConfig | null = null;
+  const result = await locked(async () => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    cfgOut = cfg;
+    if (opts.apply && !cfg.enabled) throw Object.assign(new Error("allocation_off"), { status: 409 });
+    const pcfg = await pickable(deps, cfg);
+    const now = deps.clock.now();
+    const out: QueueHandOut = { applied: opts.apply, callsChecked, waiting: 0, alreadyCalled: 0, handedOut: 0, stillWaiting: 0, capped: false, max: HAND_OUT_MAX, byRep: [], leads: [] };
+    const queue = Object.values(all).filter(inQueue);
+    out.waiting = queue.length;
+    if (!callsChecked && queue.length) {
+      if (opts.apply) throw Object.assign(new Error("calls_unchecked"), { status: 409 });
+      out.stillWaiting = out.waiting;
+      return out;
+    }
+    let changed = false;
+    const todo: Assignment[] = [];
+    for (const a of queue) {
+      const f = facts.get(a.leadId);
+      if (opts.apply && !a.createdAt && f?.createdAt) { a.createdAt = f.createdAt; changed = true; }
+      const call = zohoCallFor({ ...a, createdAt: a.createdAt ?? f?.createdAt }, f?.zohoCalls);
+      if (call) { out.alreadyCalled++; if (opts.apply) { markCalledInZoho(deps, a, call); changed = true; } continue; }
+      todo.push(a);
+    }
+    const TIER_RANK: Record<Tier, number> = { A: 0, B: 1, C: 2 };
+    const came = (a: Assignment) => Date.parse(a.createdAt ?? facts.get(a.leadId)?.createdAt ?? a.assignedAt) || 0;
+    todo.sort((x, y) => TIER_RANK[x.tier] - TIER_RANK[y.tier] || came(y) - came(x));
+    const counts = openCounts(Object.values(all));
+    const loads = repLoads(Object.values(all), now);
+    const per = new Map<string, { A: number; B: number; C: number; total: number; first: string }>();
+    for (const a of todo) {
+      if (out.handedOut >= HAND_OUT_MAX) { out.capped = true; break; }
+      const row = cfg.rows.find((r) => r.id === a.rowId) ?? rowFor(cfg, a.tier, a.leadType);
+      const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, [], loads) : { rep: null, skipped: [] };
+      if (!pick.rep || !row) continue;
+      (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++;
+      addLoad(loads, pick.rep, row.id);
+      out.handedOut++;
+      const p = per.get(pick.rep) ?? { A: 0, B: 0, C: 0, total: 0, first: a.leadId };
+      p[a.tier]++; p.total++; per.set(pick.rep, p);
+      if (!opts.apply) continue;
+      a.log.push(ev(deps, { kind: "assigned", rep: pick.rep, rowId: row.id, by: opts.by, reason: "Handed out from the manager queue", skipped: pick.skipped }));
+      a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); a.warned = {};
+      Object.assign(a, timers({ ...row, firstCallMin: 0, reassignMin: 0 }, now, cfg.workHours));
+      out.leads.push({ leadId: a.leadId, ...(a.leadName ? { leadName: a.leadName } : {}), rep: pick.rep });
+      changed = true;
+    }
+    out.stillWaiting = out.waiting - out.alreadyCalled - out.handedOut;
+    out.byRep = [...per.entries()].map(([rep, p]) => ({ rep, name: repName(cfg, rep), A: p.A, B: p.B, C: p.C, total: p.total })).sort((x, y) => y.total - x.total || x.name.localeCompare(y.name));
+    if (opts.apply) {
+      if (changed) await saveAll(deps, all);
+      for (const r of out.byRep) notes.push({ repKey: r.rep, leadId: per.get(r.rep)!.first, msg: `${r.total} older leads handed to you from the manager queue (${(["A", "B", "C"] as const).filter((t) => r[t]).map((t) => `Tier ${t}: ${r[t]}`).join(", ")}). Open your queue and call Tier A first. Due by the end of the working day.` });
+    }
+    return out;
+  });
+  if (opts.apply && cfgOut && notes.length) await flush(deps, cfgOut, notes);
   return result;
 }
 
