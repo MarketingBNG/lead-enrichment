@@ -1,11 +1,12 @@
 "use client";
 /** Sales report (managers): conversion by tier, rep ranking and a skill matrix for one month (India time). */
-import { useMemo, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
-import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type SourceRow, type ServiceKey, type TierKey } from "../sales-report";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { salesReportApi, SERVICES, SERVICE_LABEL, type Cell, type RepRow, type SourceRow, type SpendKind, type SpendTotal, type ServiceKey, type TierKey } from "../sales-report";
 import { AllocationOff } from "./Allocation";
 import { navigate } from "../router";
-import { Badge, Empty, ErrorBox, Loading, PageHeader, useAsync } from "../ui";
+import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, useAsync } from "../ui";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -43,7 +44,7 @@ function PhoneCards({ items }: { items: Array<{ key: string; title: React.ReactN
         <li key={it.key} className="rounded-md border p-3">
           <div className="mb-2 break-words font-medium">{it.title}</div>
           <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-            {it.cells.map(([k, val]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{val}</dd></div>)}
+            {it.cells.map(([k, val]) => <div key={k} className="has-[form]:col-span-3"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{val}</dd></div>)}
           </dl>
         </li>
       ))}
@@ -51,10 +52,106 @@ function PhoneCards({ items }: { items: Array<{ key: string; title: React.ReactN
   );
 }
 
-/** Leads, deals, conversion and won numbers per campaign or lead source. */
-function SourceTable({ title, label, rows, conv, deals, value }: { title: string; label: string; rows: SourceRow[]; conv: boolean; deals: boolean; value: boolean }) {
+/** Costs need a number to divide by: shown with two decimals under 100 (a cost per lead of 12.5), whole numbers above. */
+const COST = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n < 100 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : MONEY(n));
+const PLAIN_AMOUNT = /^\d+(\.\d+)?$/, WESTERN_AMOUNT = /^\d{1,3}(,\d{3})+(\.\d+)?$/, INDIAN_AMOUNT = /^\d{1,2}(,\d{2})*,\d{3}(\.\d+)?$/;
+/** A typed amount: digits and an optional decimal part, with commas only as thousands separators (1,200 or 1,00,000). Anything else ("12,5", "1e5") is not a number. */
+export function parseAmount(text: string): number | null {
+  const t = text.trim();
+  if (!PLAIN_AMOUNT.test(t) && !WESTERN_AMOUNT.test(t) && !INDIAN_AMOUNT.test(t)) return null;
+  const n = Number(t.replace(/,/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+const AMOUNT_HELP = "Type a number, for example 12000 or 1,20,000";
+const spendKeyOf = (month: string, key: string) => `${month}|${key}`;
+
+/** One row's ad spend: the amount (click to change) or "Add". Typed by a manager; the same currency as the deal amounts. */
+function SpendCell({ row, kind, month, onSaved }: { row: SourceRow; kind: SpendKind; month: string; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  // After Save, Cancel or Escape, the keyboard lands back on the amount instead of falling to the top of the page.
+  useEffect(() => { if (!editing && refocus.current) { refocus.current = false; trigger.current?.focus(); } }, [editing]);
+  if (row.other) return <span className="text-muted-foreground" title="A total of the other rows: type spend on a single row, or use Add spend for another row">—</span>;
+  const has = row.spend !== null && row.spend !== undefined;
+  const close = () => { refocus.current = true; setEditing(false); };
+  const save = async (amount: number | null) => {
+    setBusy(true);
+    try { await salesReportApi.setSpend({ month, kind, key: row.key, amount }); close(); onSaved(); }
+    catch (e) { toastError(e, "Could not save the spend"); }
+    finally { setBusy(false); }
+  };
+  const parsed = parseAmount(text);
+  const bad = text.trim() !== "" && parsed === null;
+  if (!editing) {
+    // On a phone every button is 44px tall (globals.css); tap-auto keeps this one text-sized and a larger invisible area keeps it easy to hit.
+    return (
+      <button ref={trigger} type="button" className="tap-auto relative -ml-1 inline-flex h-5 items-center gap-1 rounded px-1 text-sm after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] sm:after:-inset-y-1.5 hover:bg-muted focus-visible:outline focus-visible:outline-2 sm:ml-0 sm:-mr-1"
+        aria-label={has ? `Change the spend for ${row.key}` : `Add the spend for ${row.key}`} onClick={() => { setText(has ? String(row.spend) : ""); setEditing(true); }}>
+        {has ? <span className="tabular-nums">{MONEY(row.spend!)}</span> : <span className="text-muted-foreground">Add</span>}
+        <Pencil className="h-3 w-3 text-muted-foreground" aria-hidden />
+      </button>
+    );
+  }
+  return (
+    <form className="inline-flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); if (parsed !== null && !busy) void save(parsed); }}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+      <Input autoFocus inputMode="decimal" className="h-8 w-24 text-right aria-[invalid=true]:border-destructive" aria-label={`Spend for ${row.key} in ${month}`} aria-invalid={bad} title={bad ? AMOUNT_HELP : undefined}
+        value={text} onChange={(e) => setText(e.target.value)} />
+      <Button type="submit" size="icon" variant="outline" className="h-8 w-8" aria-label="Save" title="Save" disabled={busy || parsed === null}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}</Button>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label="Cancel" title="Cancel" disabled={busy} onClick={close}><X className="h-4 w-4" /></Button>
+      {has && <Button type="button" size="icon" variant="ghost" className="h-8 w-8 text-destructive" aria-label="Clear the spend" title="Clear the spend" disabled={busy} onClick={() => void save(null)}><Trash2 className="h-4 w-4" /></Button>}
+    </form>
+  );
+}
+
+/** Spend for a row that is not on screen: one folded into "Other" (a long table shows only the top 15), or a campaign with no leads this month. */
+function AddSpendRow({ kind, noun, month, names, onSaved }: { kind: SpendKind; noun: string; month: string; names: string[]; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const listId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => { if (!open && refocus.current) { refocus.current = false; trigger.current?.focus(); } }, [open]);
+  const close = () => { refocus.current = true; setOpen(false); };
+  const parsed = parseAmount(text);
+  const bad = text.trim() !== "" && parsed === null;
+  // A name typed in another letter case lands on the row that already exists instead of making a second one with no leads.
+  const key = names.find((n) => n.toLowerCase() === name.trim().toLowerCase()) ?? name.trim();
+  const save = async () => {
+    if (!key || parsed === null) return;
+    setBusy(true);
+    try { await salesReportApi.setSpend({ month, kind, key, amount: parsed }); setOpen(false); setName(""); setText(""); refocus.current = true; onSaved(); }
+    catch (e) { toastError(e, "Could not save the spend"); }
+    finally { setBusy(false); }
+  };
+  if (!open) {
+    return <Button ref={trigger} type="button" variant="ghost" size="sm" className="mt-1 text-muted-foreground" onClick={() => setOpen(true)}><Plus className="mr-1 h-4 w-4" aria-hidden />Add spend for another {noun}</Button>;
+  }
+  return (
+    <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
+      <Input autoFocus list={listId} className="h-8 w-full sm:w-64" placeholder={`Name of the ${noun}`} aria-label={`Name of the ${noun}`} value={name} onChange={(e) => setName(e.target.value)} />
+      <datalist id={listId}>{names.map((n) => <option key={n} value={n} />)}</datalist>
+      <Input inputMode="decimal" className="h-8 w-28 text-right aria-[invalid=true]:border-destructive" placeholder="Spend" aria-label={`Spend for the ${noun} in ${month}`} aria-invalid={bad} title={bad ? AMOUNT_HELP : undefined} value={text} onChange={(e) => setText(e.target.value)} />
+      <Button type="submit" size="icon" variant="outline" className="h-8 w-8" aria-label="Save" title="Save" disabled={busy || !key || parsed === null}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}</Button>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8" aria-label="Cancel" title="Cancel" disabled={busy} onClick={close}><X className="h-4 w-4" /></Button>
+    </form>
+  );
+}
+
+/** Leads, deals, conversion and won numbers per campaign, lead source or UTM source / medium, with the ad spend a manager types and what it buys. */
+function SourceTable({ title, label, kind, month, rows, more, total, conv, deals, value, onSaved }: {
+  title: string; label: string; kind: SpendKind; month: string; rows: SourceRow[]; more: string[]; total?: SpendTotal; conv: boolean; deals: boolean; value: boolean; onSaved: () => void;
+}) {
+  const costs = rows.some((r) => (r.spend ?? 0) > 0);
   const cells = (r: SourceRow): Array<[string, React.ReactNode]> => [["Leads", r.leads], ["Deals", conv ? r.converted : "—"], ["Conversion", conv ? PCT(r.pct) : "—"],
-    ...(deals ? [["Won", r.won], ["Won %", PCT(r.wonPct)], ...(value ? [["Won value", MONEY(r.wonValue)]] : [])] as Array<[string, React.ReactNode]> : [])];
+    ...(deals ? [["Won", r.won], ["Won %", PCT(r.wonPct)], ...(value ? [["Won value", MONEY(r.wonValue)]] : [])] as Array<[string, React.ReactNode]> : []),
+    ["Spend", <SpendCell key={spendKeyOf(month, r.key)} row={r} kind={kind} month={month} onSaved={onSaved} />],
+    ...(costs ? [["Per lead", COST(r.costPerLead)], ...(conv ? [["Per deal", COST(r.costPerDeal)]] : []), ...(deals ? [["Per won", COST(r.costPerWon)]] : []), ...(value ? [["Return", r.returnX == null ? "—" : `${r.returnX}×`]] : [])] as Array<[string, React.ReactNode]> : [])];
   return (
     <Card className="p-4">
       <h2 className="mb-2 text-base font-semibold">{title}</h2>
@@ -67,6 +164,8 @@ function SourceTable({ title, label, rows, conv, deals, value }: { title: string
             <TableHead scope="col" className="text-right">Deals</TableHead>
             <TableHead scope="col" className="text-right">Conversion</TableHead>
             {deals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right" title="Won deals as a share of leads">Won %</TableHead>{value && <TableHead scope="col" className="text-right">Won value</TableHead>}</>}
+            <TableHead scope="col" className="text-right" title="Ad spend this month, typed by hand, in the same currency as the deal amounts">Spend</TableHead>
+            {costs && <><TableHead scope="col" className="text-right">Per lead</TableHead>{conv && <TableHead scope="col" className="text-right">Per deal</TableHead>}{deals && <TableHead scope="col" className="text-right">Per won</TableHead>}{value && <TableHead scope="col" className="text-right" title="Won value divided by spend">Return</TableHead>}</>}
           </TableRow></TableHeader>
           <TableBody>
             {rows.map((r) => (
@@ -76,11 +175,21 @@ function SourceTable({ title, label, rows, conv, deals, value }: { title: string
                 <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
                 {deals && <><TableCell className="text-right tabular-nums">{r.won}</TableCell><TableCell className="text-right tabular-nums">{PCT(r.wonPct)}</TableCell>{value && <TableCell className="text-right tabular-nums">{MONEY(r.wonValue)}</TableCell>}</>}
+                <TableCell className="text-right"><SpendCell key={spendKeyOf(month, r.key)} row={r} kind={kind} month={month} onSaved={onSaved} /></TableCell>
+                {costs && <><TableCell className="text-right tabular-nums">{COST(r.costPerLead)}</TableCell>{conv && <TableCell className="text-right tabular-nums">{COST(r.costPerDeal)}</TableCell>}{deals && <TableCell className="text-right tabular-nums">{COST(r.costPerWon)}</TableCell>}{value && <TableCell className="text-right tabular-nums">{r.returnX == null ? "—" : `${r.returnX}×`}</TableCell>}</>}
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
+      {total && total.rows > 0 && (
+        <p className="mt-2 text-sm">
+          <span className="font-medium">Spend entered: {MONEY(total.spend)}</span> on {total.rows} {total.rows === 1 ? "row" : "rows"}, which brought {total.leads} leads
+          {conv ? `, ${total.converted} deals` : ""}{deals ? ` and ${total.won} won` : ""}.
+          {total.costPerLead !== null && <> Cost per lead {COST(total.costPerLead)}{conv && total.costPerDeal !== null ? `, per deal ${COST(total.costPerDeal)}` : ""}{deals && total.costPerWon !== null ? `, per won ${COST(total.costPerWon)}` : ""}.</>}
+        </p>
+      )}
+      <AddSpendRow kind={kind} noun={label.toLowerCase()} month={month} names={[...rows.filter((r) => !r.other).map((r) => r.key), ...more]} onSaved={onSaved} />
     </Card>
   );
 }
@@ -145,8 +254,10 @@ function Matrix({ title, cols, label, pick, rows, min, hasConv }: {
 export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {}) {
   const months = useMemo(monthOptions, []);
   const [month, setMonth] = useState(months[0]!.value);
-  const [fresh, setFresh] = useState(false);
-  const q = useAsync(() => salesReportApi.get(month, fresh), [month, fresh]);
+  // Refresh asks the server for a fresh read once; a spend save or a month change reads the (cached) report again without forcing a full rebuild.
+  const freshOnce = useRef(false);
+  const q = useAsync(() => { const f = freshOnce.current; freshOnce.current = false; return salesReportApi.get(month, f); }, [month]);
+  const refreshNow = () => { freshOnce.current = true; q.reload(); };
   const d = q.data;
   // Zoho hides converted leads until the mirror has copied them: with none copied, 0% would be wrong, so say so instead.
   const conv = d?.conversionAvailable !== false;
@@ -165,19 +276,19 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
   return (
     <section aria-labelledby="sales-report-h">
       {embedded ? <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-<Select value={month} onValueChange={(v) => { setFresh(false); setMonth(v); }}>
+<Select value={month} onValueChange={setMonth}>
           <SelectTrigger className="w-44" aria-label="Month"><SelectValue /></SelectTrigger>
           <SelectContent>{months.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
         </Select>
-        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={() => { if (fresh) q.reload(); else setFresh(true); }}>
+        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={refreshNow}>
           <RefreshCw className={cn("h-4 w-4", q.loading && "animate-spin")} />
         </Button>
       </div> : <PageHeader id="sales-report-h" title="Sales report">
-        <Select value={month} onValueChange={(v) => { setFresh(false); setMonth(v); }}>
+        <Select value={month} onValueChange={setMonth}>
           <SelectTrigger className="w-44" aria-label="Month"><SelectValue /></SelectTrigger>
           <SelectContent>{months.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
         </Select>
-        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={() => { if (fresh) q.reload(); else setFresh(true); }}>
+        <Button variant="outline" size="icon" aria-label="Refresh" disabled={q.loading} onClick={refreshNow}>
           <RefreshCw className={cn("h-4 w-4", q.loading && "animate-spin")} />
         </Button>
       </PageHeader>}
@@ -227,8 +338,10 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                 {d.hints.tiers && <Hint>{d.hints.tiers}</Hint>}
               </Card>
 
-              {!!d.campaigns?.length && <SourceTable title="Campaigns" label="Campaign" rows={d.campaigns} conv={conv} deals={hasDeals} value={valueOn} />}
-              {!!d.sources?.length && <SourceTable title="Lead sources" label="Lead source" rows={d.sources} conv={conv} deals={hasDeals} value={valueOn} />}
+              {!!d.campaigns?.length && <SourceTable title="Campaigns" label="Campaign" kind="campaign" month={d.month} rows={d.campaigns} more={d.spend?.more?.campaign ?? []} total={d.spend?.totals.campaign} conv={conv} deals={hasDeals} value={valueOn} onSaved={q.refresh} />}
+              {!!d.sources?.length && <SourceTable title="Lead sources" label="Lead source" kind="source" month={d.month} rows={d.sources} more={d.spend?.more?.source ?? []} total={d.spend?.totals.source} conv={conv} deals={hasDeals} value={valueOn} onSaved={q.refresh} />}
+              {!!d.utm?.length && <SourceTable title="UTM source / medium" label="UTM source / medium" kind="utm" month={d.month} rows={d.utm} more={d.spend?.more?.utm ?? []} total={d.spend?.totals.utm} conv={conv} deals={hasDeals} value={valueOn} onSaved={q.refresh} />}
+              {!!(d.campaigns?.length || d.sources?.length) && <Hint>Ad spend is typed by hand for this month, in the same currency as the deal amounts. Type it on a campaign, a lead source or a UTM row (Add spend for another row reaches the ones not listed); the three tables are separate, so enter each amount in one table only. A spend of 0 means no paid spend and is left out of the totals. Cost per deal counts converted leads; return is won value divided by spend.</Hint>}
               {!!d.reasons?.length && (
                 <Card className="p-4">
                   <h2 className="mb-2 text-base font-semibold">Why leads were lost</h2>

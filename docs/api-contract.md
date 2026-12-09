@@ -146,7 +146,7 @@ Everything a key can call. "Mgr" means manager or ops_admin; "own" means a sales
 | Reviews | `GET /api/reviews`, `GET /api/reviews/count`, `GET /api/reviews/:id`, `POST /api/reviews/:id/approve` 💳, `POST /api/reviews/:id/reject` (own); `POST /api/reviews/dismiss-unlinked` (Mgr) |
 | Outreach and records | `POST /api/outreach/:reviewId/mark-sent`, `POST /api/records/:type/:id/mark-replied`, `GET /api/records/:type/:id`, `GET /api/briefs/:type/:id` 💳 (own) |
 | Allocation | `GET /api/allocation/mine`, `GET /api/allocation/lead/:id`, `POST /api/allocation/lead/:id/call`, `POST /api/allocation/lead/:id/outcome`, `POST /api/allocation/reps/:key/status` (own); `GET\|PUT /api/allocation/config`, `GET /api/allocation/board`, `GET /api/allocation/report`, `POST /api/allocation/lead/:id/assign`, `POST /api/allocation/lead/:id/zoho-owner` 💳 (Mgr); `POST /api/allocation/run` (ops_admin) |
-| Reports (Mgr) | `GET /api/overview`, `GET /api/manager/overview`, `GET /api/sales-report`, `GET /api/owner-workload` |
+| Reports (Mgr) | `GET /api/overview`, `GET /api/manager/overview`, `GET /api/sales-report`, `PUT /api/ad-spend` (`{month, kind: campaign\|source\|utm, key, amount\|null}`: ad spend for one row of the report's Campaigns, Lead sources or UTM table; answers `{ok, month, kind, key, before, amount}`, the report shows cost per lead / deal / won), `GET /api/owner-workload` |
 | Ops | `GET /api/ops/llm-keys` (Mgr); `GET /api/ops/summary`, `GET /api/ops/dead-letters`, `POST /api/ops/dead-letters/:id/replay` 💳 (ops_admin) |
 
 ## Reviews (§11)

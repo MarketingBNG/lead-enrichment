@@ -121,6 +121,18 @@ describe("digest timing", () => {
     expect(await digestTick(t.deps)).toEqual({ sent: true, ok: true });
   });
 
+  it("asks for last month's ad spend in the first days of a month, only once spend has been used and last month has none", async () => {
+    const t = await setup("2026-03-03T04:00:00.000Z"); // 3 March
+    expect((await buildDigest(t.deps)).text).not.toContain("Ad spend");
+    await t.deps.stores.kv.set("adspend:used", "1");
+    expect((await buildDigest(t.deps)).text).toContain("Ad spend for February is not entered yet");
+    await t.deps.stores.kv.set("adspend:2026-02", JSON.stringify({ campaign: { a: 1 }, source: {}, utm: {} }));
+    expect((await buildDigest(t.deps)).text).not.toContain("Ad spend");
+    t.clock.set("2026-03-10T04:00:00.000Z"); // after the 5th
+    await t.deps.stores.kv.set("adspend:2026-02", "");
+    expect((await buildDigest(t.deps)).text).not.toContain("Ad spend");
+  });
+
   it("India day boundaries: 23:59 UTC is the next India day", () => {
     expect(istDay(new Date("2026-03-02T18:29:00Z"))).toBe("2026-03-02");
     expect(istDay(new Date("2026-03-02T18:31:00Z"))).toBe("2026-03-03");

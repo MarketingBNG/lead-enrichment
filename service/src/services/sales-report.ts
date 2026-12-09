@@ -13,6 +13,7 @@ import { needsAction } from "../core/needs-action.js";
 import type { ListedLead, ListLeadsResult } from "../ports/index.js";
 import { effective, loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
+import { applySpend, loadSpend, type AllSourceRows, type SpendKind, type SpendTotal } from "./ad-spend.js";
 
 export const MIN_LEADS = 5;
 const CAP = 20_000;
@@ -35,7 +36,13 @@ export interface RepRow {
 /** Why the month's leads were lost: Zoho lead loss / conversion-failure reasons, and lost Deals' Reason for Loss. */
 export interface ReasonRow { reason: string; kind: "lead_lost" | "conversion_failed" | "deal_lost"; leads: number }
 /** Leads, deals and won value per campaign (ad campaign, else UTM campaign, else Zoho campaign name) or per lead source. */
-export interface SourceRow { key: string; leads: number; converted: number; pct: number | null; won: number; wonPct: number | null; wonValue: number }
+export interface SourceRow {
+  key: string; leads: number; converted: number; pct: number | null; won: number; wonPct: number | null; wonValue: number;
+  /** Ad spend typed for this row this month (G27), and what it buys: null without spend or without a count to divide by. returnX = won value / spend. */
+  spend?: number | null; costPerLead?: number | null; costPerDeal?: number | null; costPerWon?: number | null; returnX?: number | null;
+  /** The row that adds up the rest of a long table (it takes no spend of its own). */
+  other?: true;
+}
 export const NO_DEAL = "Converted without a Deal";
 export const NOT_COPIED = "Deal not copied yet";
 export type DealOutcome = "won" | "lost" | "open";
@@ -61,6 +68,10 @@ export interface SalesReport {
   /** Top campaigns by leads (the rest summed into "Other campaigns"). */
   campaigns: SourceRow[];
   sources: SourceRow[];
+  /** UTM source / medium (the lead's utm_source and utm_medium). */
+  utm?: SourceRow[];
+  /** Ad spend totals per table, added by salesReport() (G27). */
+  spend?: { totals: Record<SpendKind, SpendTotal>; more: Record<SpendKind, string[]>; updatedAt?: string; updatedBy?: string };
   minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
 }
@@ -157,7 +168,8 @@ async function tiersFor(deps: Deps, ids: string[]): Promise<Map<string, Tier>> {
   return out;
 }
 
-export async function buildSalesReport(deps: Deps, month: string): Promise<SalesReport> {
+/** The report plus the full, unrounded campaign / source / UTM tables that salesReport() lays the month's ad spend over (never sent on). */
+export async function buildSalesReport(deps: Deps, month: string): Promise<SalesReport & { _all: AllSourceRows }> {
   const b = monthBounds(month)!;
   const [{ leads, source, capped }, cfg, assignments, users] = await Promise.all([
     monthLeads(deps, b.from, b.to), loadConfig(deps), loadAll(deps), deps.crm.listUsers().catch(() => []),
@@ -193,6 +205,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   };
   const campaigns = new Map<string, SourceRow>();
   const sources = new Map<string, SourceRow>();
+  const utms = new Map<string, SourceRow>();
   const srcRow = (m: Map<string, SourceRow>, key: string) => {
     let r = m.get(key);
     if (!r) m.set(key, r = { key, leads: 0, converted: 0, pct: null, won: 0, wonPct: null, wonValue: 0 });
@@ -209,7 +222,9 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     addReason(l.conversionFailureReason, "conversion_failed");
     const campaign = [l.adCampaign, l.utmCampaign, l.campaignName].map((v) => v?.trim()).find((v) => v && v !== "-None-") ?? "No campaign";
     const leadWon = conv && !!l.deal && dealOutcome(l.deal.stage) === "won";
-    for (const sr of [srcRow(campaigns, campaign), srcRow(sources, l.leadSource?.trim() || "No source")]) {
+    const [utmSource, utmMedium] = [l.utmSource, l.utmMedium].map((v) => (v?.trim() && v.trim() !== "-None-" ? v.trim() : undefined));
+    const utm = utmSource || utmMedium ? `${utmSource ?? "(none)"} / ${utmMedium ?? "(none)"}` : "No UTM";
+    for (const sr of [srcRow(campaigns, campaign), srcRow(sources, l.leadSource?.trim() || "No source"), srcRow(utms, utm)]) {
       sr.leads++; if (conv) sr.converted++;
       if (leadWon) { sr.won++; sr.wonValue += realAmount(l.deal?.amount); }
     }
@@ -271,6 +286,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     reasons: [...reasons.values()].sort((x, y) => y.leads - x.leads).slice(0, 30),
     campaigns: topSources(campaigns, 15, "Other campaigns"),
     sources: topSources(sources, 15, "Other sources"),
+    _all: { campaign: [...campaigns.values()], source: [...sources.values()], utm: [...utms.values()] },
     dealStages: [...stages.values()].map((s) => ({ ...s, value: Math.round(s.value) })).sort((x, y) => y.deals - x.deals),
     hints: {
       deals: !conversionAvailable ? "Conversion data not available yet: converted leads have not been copied from Zoho." : `Deals = Zoho leads marked converted. Won = the Deal reached Project In Progress, Project Completed, Deal Complete or Commercials Accepted; Won % = won deals out of all leads. ${wonValueAvailable ? "Won value adds the Deal amounts; amounts of 1 or less are placeholders and are left out." : "Won value is not available: Zoho does not let Sales OS read the Deal Amount field (a Zoho admin can give the API user's profile read access to Deals > Amount)."}`,
@@ -280,16 +296,19 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   };
 }
 
-const cache = new WeakMap<object, Map<string, { at: number; data: SalesReport }>>();
+const cache = new WeakMap<object, Map<string, { at: number; data: SalesReport & { _all: AllSourceRows } }>>();
+/** The month's report (cached 5 minutes) with the month's ad spend laid over it fresh, so a typed amount shows at once. */
 export async function salesReport(deps: Deps, month: string, fresh = false): Promise<SalesReport> {
   let m = cache.get(deps.stores);
   if (!m) cache.set(deps.stores, m = new Map());
   const now = deps.clock.now().getTime();
-  const hit = m.get(month);
-  if (hit && !fresh && now - hit.at < TTL_MS) return hit.data;
-  const data = await buildSalesReport(deps, month);
-  m.set(month, { at: now, data });
-  return data;
+  let hit = m.get(month);
+  if (!hit || fresh || now - hit.at >= TTL_MS) {
+    hit = { at: now, data: await buildSalesReport(deps, month) };
+    m.set(month, hit);
+  }
+  const { _all, ...report } = hit.data;
+  return applySpend(report, _all, await loadSpend(deps, month));
 }
 
 // ---------------------------------------------------------------- owner workload (lead mirror)

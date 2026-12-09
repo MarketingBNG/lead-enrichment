@@ -191,6 +191,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "PUT /api/dialer-link": { action: "dialerlink.update", label: "Set the Dialer link (from the dialer)" },
   "PUT /api/admin/digest": { action: "digest.update", label: "Changed the manager digest settings" },
   "POST /api/admin/digest/send": { action: "digest.send", label: "Sent the manager digest now" },
+  "PUT /api/ad-spend": { action: "adspend.set", label: "Set ad spend" },
   "PUT /api/admin/alerts": { action: "alerts.update", label: "Changed the alert channel" },
   "POST /api/admin/alerts/test": { action: "alerts.test", label: "Sent a test alert" },
 

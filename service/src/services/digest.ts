@@ -15,6 +15,7 @@ import { monthSpend } from "../research/spend-guard.js";
 import { getResearchPause } from "../research/pause.js";
 import { latestAudit } from "../research/audit.js";
 import { mirrorReady } from "./lead-mirror.js";
+import { SPEND_USED_KEY, spendKey } from "./ad-spend.js";
 import { leadCountRows } from "../http/routes/manager.js";
 import { dialerUrlProblem, fetchErrorText } from "./dialer-link.js";
 
@@ -133,6 +134,13 @@ export async function buildDigest(deps: Deps, now = deps.clock.now()): Promise<{
     }
     const pause = await safe("pause", () => getResearchPause(deps, { fresh: true }));
     if (pause?.paused) lines.push(`Paid research is PAUSED${pause.byName || pause.by ? ` by ${pause.byName ?? pause.by}` : ""}${pause.reason ? `: ${pause.reason}` : ""}`);
+  }
+
+  // Ad spend (G27) is typed by hand and easy to forget: in the first days of a month, remind once spend has been used and last month has none.
+  if (Number(today.slice(8, 10)) <= 5) {
+    const prev = addDays(today.slice(0, 8) + "01", -1).slice(0, 7);
+    const ask = await safe("ad spend", async () => (await deps.stores.kv.get(SPEND_USED_KEY)) && !(await deps.stores.kv.get(spendKey(prev))) ? prev : null);
+    if (ask) lines.push(`Ad spend for ${new Date(`${ask}-15T12:00:00.000Z`).toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" })} is not entered yet: add it in Team report > Sales (the Campaigns, Lead sources or UTM tables).`);
   }
 
   if (weekly) {
