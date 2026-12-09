@@ -123,14 +123,14 @@ function refundToken(deps: Deps, keyId: string, ratePerMin: number): void {
  * nobody). The person is checked first: a call refused for being too busy never uses up the ceiling, so one looping app cannot starve the
  * others; a call the ceiling refuses gives the person's token back.
  */
-function rateWait(deps: Deps, row: ApiKeyRow, person: string | null | undefined): number {
-  if (typeof person !== "string") return takeToken(deps, row.id, row.ratePerMin);
+function rateWait(deps: Deps, row: ApiKeyRow, person: string | null | undefined): { wait: number; limit: "person" | "key" } {
+  if (typeof person !== "string") return { wait: takeToken(deps, row.id, row.ratePerMin), limit: "key" };
   const mine = `${row.id}:${person}`;
   const wait = takeToken(deps, mine, row.ratePerMin);
-  if (wait > 0) return wait;
+  if (wait > 0) return { wait, limit: "person" };
   const ceiling = takeToken(deps, `${row.id}:*`, row.ratePerMin * API_KEY_TEAM_FACTOR);
   if (ceiling > 0) refundToken(deps, mine, row.ratePerMin);
-  return ceiling;
+  return { wait: ceiling, limit: "key" };
 }
 
 const lastTouch = new WeakMap<Deps, Map<string, number>>();
@@ -164,10 +164,14 @@ export async function checkApiKey(deps: Deps, req: FastifyRequest, reply: Fastif
   if (row.revokedAt) return fail(401, { error: "unauthorized", message: "This API key was revoked" });
   if (row.expiresAt && Date.parse(row.expiresAt) <= deps.clock.now().getTime()) return fail(401, { error: "unauthorized", message: "This API key has expired" });
   // A key that acts for anyone (a dialer serving every rep) limits each person apart (see rateWait). Any other key has one limit for the whole key.
-  const wait = opts.rateLimit === false ? 0 : rateWait(deps, row, asked);
+  // Error "rate_limited" (unchanged for older callers); "limit" says which limit refused: "person" (only this person is too busy: a dialer
+  // skips just them) or "key" (the whole key, or a key that names nobody). Retry-After says when to try again, in seconds.
+  const { wait, limit } = opts.rateLimit === false ? { wait: 0, limit: "key" as const } : rateWait(deps, row, asked);
   if (wait > 0) {
     reply.header("retry-after", String(Math.max(1, Math.ceil(wait / 1000))));
-    return fail(429, { error: "rate_limited", message: typeof asked === "string" ? `This key may make ${row.ratePerMin} calls a minute for each person` : `This key may make ${row.ratePerMin} calls a minute` });
+    return fail(429, limit === "person"
+      ? { error: "rate_limited", limit: "person", message: `This key may make ${row.ratePerMin} calls a minute for each person` }
+      : { error: "rate_limited", limit: "key", message: typeof asked === "string" ? `This key may make ${row.ratePerMin * API_KEY_TEAM_FACTOR} calls a minute for everyone together` : `This key may make ${row.ratePerMin} calls a minute` });
   }
   try { await touchKey(deps, row.id); } catch (err) {
     deps.log.warn({ event: "api_key_touch_failed", err: err instanceof Error ? err.message : String(err) }, "could not record API key use");

@@ -89,6 +89,15 @@ describe("dialer events from allocation changes", () => {
       .toEqual([{ event: "moved", leadId: "A" }, { event: "closed", leadId: "B" }, { event: "allocated", leadId: "C" }, { event: "allocated", leadId: "F" }, { event: "closed", leadId: "E" }]);
   });
 
+  it("sends 'callback' when an open lead's callback is set, moved or cleared, and nothing when it is unchanged", () => {
+    const cb = (outcome?: string, callbackAt?: string, rep = "r1") => ({ rep, closed: false, ...(outcome ? { outcome } : {}), ...(callbackAt ? { callbackAt } : {}) }) as never;
+    const T1 = "2026-12-10T05:30:00.000Z", T2 = "2026-12-10T08:30:00.000Z";
+    expect(dialerEventsFor(
+      { A: cb(), B: cb("callback", T1), C: cb("callback", T1), D: cb("callback", T1), E: cb("no_answer"), F: cb("callback", T1) },
+      { A: cb("callback", T1), B: cb("callback", T2), C: cb("callback"), D: cb("callback", T1), E: cb("connected"), F: cb("callback", T2, "r2") },
+    )).toEqual([{ event: "callback", leadId: "A" }, { event: "callback", leadId: "B" }, { event: "callback", leadId: "C" }, { event: "moved", leadId: "F" }]);
+  });
+
   it("retries when the dialer is down or busy, not when it refuses the token", async () => {
     const t = await setup();
     await t.put({ url: URL_, token: "uicl_secret_token_1234", enabled: true });

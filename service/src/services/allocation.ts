@@ -499,16 +499,65 @@ function applyOutcome(deps: Deps, a: Assignment, outcome: CallOutcome, by: strin
   const target = call ?? a.calls[a.calls.length - 1]; if (target) target.outcome = outcome;
   if (outcome === "callback") a.callbackAt = new Date(callbackAt!).toISOString(); else delete a.callbackAt;
   if (outcome === "not_fit" || outcome === "wrong_number") { a.closed = true; a.closedReason = "rep"; }
+  // A rep's own "not fit" / "wrong number" changed to another outcome opens the lead again (other closes stay).
+  else if (a.closed && a.closedReason === "rep") { a.closed = false; delete a.closedReason; }
   a.log.push(ev(deps, { kind: "outcome", by, detail: outcome + (a.callbackAt ? ` ${a.callbackAt}` : "") }));
 }
 
-export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcome, by: string, callbackAt?: string): Promise<Assignment> {
+/** A callback time must be a full date and time with its zone ("Z" or +05:30): a time without one would be read in the server's zone. */
+const CALLBACK_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+export const isCallbackTime = (x: unknown): x is string => typeof x === "string" && CALLBACK_TIME.test(x.trim()) && !Number.isNaN(Date.parse(x.trim()));
+
+/**
+ * Sets a call's outcome. Without `callId`: on the lead and its newest call. With `callId` (the Sales OS call id, or the dialer's own id it
+ * sent with the call log): on that exact call, and on the lead only when that call is the lead's newest; sending it again overwrites.
+ * 409 unknown_call when the lead has no such call yet (the dialer sends the call log first, then tries again).
+ */
+export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcome, by: string, callbackAt?: string, callId?: string): Promise<Assignment> {
   return locked(async () => {
     const all = await loadAll(deps);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
-    if (outcome === "callback" && !(callbackAt && !Number.isNaN(Date.parse(callbackAt)))) throw Object.assign(new Error("callback_time_required"), { status: 400 });
-    applyOutcome(deps, a, outcome, by, callbackAt);
+    if (outcome === "callback" && !isCallbackTime(callbackAt)) throw Object.assign(new Error("callback_time_required"), { status: 400 });
+    const call = callId ? a.calls.find((x) => x.id === callId || x.dialerId === callId) : undefined;
+    if (callId && !call) throw Object.assign(new Error("unknown_call"), { status: 409 });
+    // Without a callId: the newest call by time (a late log of an older call is added at the end of the list).
+    const newest = a.calls.reduce<Assignment["calls"][number] | undefined>((m, x) => (!m || x.at > m.at ? x : m), undefined);
+    if (!call || call === newest || a.calls.every((x) => x === call || x.at <= call.at)) applyOutcome(deps, a, outcome, by, callbackAt, call ?? newest);
+    else {
+      // An earlier call: its own outcome changes, the lead keeps the outcome of its newest call.
+      call.outcome = outcome;
+      // A late log of this older call asked for an outcome: once the newest call has one too, nothing is waiting any more.
+      if (newest?.outcome) a.outcomePending = false;
+      a.log.push(ev(deps, { kind: "outcome", by, detail: `${outcome} (earlier call ${call.at})` }));
+    }
+    await saveAll(deps, all);
+    return a;
+  });
+}
+
+/**
+ * Moves or clears the callback of a lead whose outcome is "callback", without logging a call (the dialer's Done / Snooze).
+ * 404 not_assigned, 409 lead_closed or not_a_callback, 400 invalid_callback_time.
+ */
+export async function setCallback(deps: Deps, leadId: string, callbackAt: string | null, by: string): Promise<Assignment> {
+  return locked(async () => {
+    const all = await loadAll(deps);
+    const a = all[leadId];
+    if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
+    if (a.closed) throw Object.assign(new Error("lead_closed"), { status: 409 });
+    if (a.outcome !== "callback") throw Object.assign(new Error("not_a_callback"), { status: 409 });
+    if (callbackAt === null) {
+      if (a.callbackAt === undefined) return a;
+      delete a.callbackAt;
+      a.log.push(ev(deps, { kind: "outcome", by, detail: "callback cleared" }));
+    } else {
+      if (!isCallbackTime(callbackAt)) throw Object.assign(new Error("invalid_callback_time"), { status: 400 });
+      const at = new Date(callbackAt).toISOString();
+      if (a.callbackAt === at) return a;
+      a.callbackAt = at;
+      a.log.push(ev(deps, { kind: "outcome", by, detail: `callback moved to ${at}` }));
+    }
     await saveAll(deps, all);
     return a;
   });

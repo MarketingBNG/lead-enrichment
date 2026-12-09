@@ -1,6 +1,6 @@
 /**
- * Instant updates to the dialer (UIC Dialer). When Sales OS allocates a lead to a rep, moves it to another rep or closes it,
- * it POSTs {"event": "allocated" | "moved" | "closed", "leadId"} to the dialer's events address with `Authorization: Bearer
+ * Instant updates to the dialer (UIC Dialer). When Sales OS allocates a lead to a rep, moves it to another rep, closes it or changes its
+ * callback, it POSTs {"event": "allocated" | "moved" | "closed" | "callback", "leadId"} to the dialer's events address with `Authorization: Bearer
  * <token>`; the dialer then reads that rep's /api/allocation/mine itself.
  * - Settings (kv `dialer:link`): address, token and an on/off switch, set by an admin. The token is never returned.
  * - Sends run as `dialer.notify` events on the bus: retried with backoff, dead-lettered when they keep failing.
@@ -14,7 +14,8 @@ import { makeEvent } from "../util/envelope.js";
 export const DIALER_LINK_KEY = "dialer:link";
 export const DIALER_LINK_LAST_KEY = "dialer:link:last";
 export const DIALER_NOTIFY_TIMEOUT_MS = 10_000;
-export type DialerEvent = "allocated" | "moved" | "closed";
+/** "callback": an open lead kept by the same rep got a new callback time, or its callback was cleared (or it became / stopped being a callback). */
+export type DialerEvent = "allocated" | "moved" | "closed" | "callback";
 
 export interface DialerLink { url: string | null; token: string | null; enabled: boolean; updatedAt?: string; updatedBy?: string }
 /** The last send (event or test), for the settings screen. */
@@ -114,7 +115,10 @@ function logFailedSend(deps: Pick<Deps, "log">, event: string, r: { status: numb
 
 const isOpen = (a: Assignment | undefined): a is Assignment => !!a && !a.closed && !!a.rep;
 
-/** The dialer events one save makes: a lead given to a rep, given to another rep, or taken out of the queue. */
+/** The callback a lead shows in the rep's list (GET /allocation/mine lists outcome "callback" with a time), or null. */
+const callbackOf = (a: Assignment): string | null => (a.outcome === "callback" && a.callbackAt ? a.callbackAt : null);
+
+/** The dialer events one save makes: a lead given to a rep, given to another rep, taken out of the queue, or its callback changed. */
 export function dialerEventsFor(prev: Record<string, Assignment>, next: Record<string, Assignment>): Array<{ event: DialerEvent; leadId: string }> {
   const out: Array<{ event: DialerEvent; leadId: string }> = [];
   for (const [leadId, n] of Object.entries(next)) {
@@ -122,6 +126,7 @@ export function dialerEventsFor(prev: Record<string, Assignment>, next: Record<s
     if (isOpen(n) && !isOpen(p)) out.push({ event: "allocated", leadId });
     else if (isOpen(n) && isOpen(p) && n.rep !== p.rep) out.push({ event: "moved", leadId });
     else if (!isOpen(n) && isOpen(p)) out.push({ event: "closed", leadId });
+    else if (isOpen(n) && isOpen(p) && callbackOf(n) !== callbackOf(p)) out.push({ event: "callback", leadId });
   }
   for (const [leadId, p] of Object.entries(prev)) if (!(leadId in next) && isOpen(p)) out.push({ event: "closed", leadId });
   return out;

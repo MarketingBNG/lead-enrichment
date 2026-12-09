@@ -66,7 +66,7 @@ curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
   - `POST /api/ops/dead-letters/:id/replay`
 
   The usual daily, monthly and per-user caps still apply.
-- **Rate limit:** each key has its own calls-per-minute limit (default 60, at most 600). Over the limit returns 429 `rate_limited` with a `Retry-After` header in seconds.
+- **Rate limit:** each key has its own calls-per-minute limit (default 60, at most 600). Over the limit returns 429 `rate_limited` with a `Retry-After` header in seconds. Its `limit` field says which limit refused: `person` (a key acting for someone via `x-act-as`: only that person is over their share) or `key` (the whole key: 20 times its limit when it acts for people, or a key that names nobody).
   - A key that can **act for any person** gives **each person** that many calls a minute (one rep's app asking a lot never uses up another's). The whole key also has a ceiling of 20 times the limit, so a made-up `x-act-as` cannot get past it.
   - A refused call is logged for the person it was made for.
 - **Errors:**

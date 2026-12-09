@@ -149,6 +149,129 @@ describe("dialer call log with an outcome", () => {
   });
 });
 
+describe("outcome for one exact call, and moving a callback (dialer API)", () => {
+  const phone = "+91 12345 67890";
+  async function two() {
+    const t = await setup();
+    const k = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true });
+    const post = (url: string, payload: object, person = "rep1@example.com") => t.app.inject({ method: "POST", url, headers: { "x-api-key": k, "x-act-as": person }, payload });
+    t.clock.set("2026-12-09T12:00:00Z");
+    await t.log({ phone, callId: "d1", rep: "r1", startedAt: "2026-12-09T05:00:00Z", outcome: "no_answer" });
+    await t.log({ phone, callId: "d2", rep: "r1", startedAt: "2026-12-09T06:00:00Z", outcome: "no_answer" });
+    return { ...t, post, k };
+  }
+
+  it("callId on an earlier call changes that call only; the lead keeps its newest call's outcome", async () => {
+    const t = await two();
+    const r = await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: "d1" });
+    expect(r.statusCode).toBe(200);
+    const a = (await loadAll(t.deps)).L1!;
+    expect(a.outcome).toBe("no_answer");
+    expect(a.calls.map((c) => [c.id, c.outcome])).toEqual([["d1", "connected"], ["d2", "no_answer"]]);
+    expect(a.log.at(-1)).toMatchObject({ kind: "outcome", detail: "connected (earlier call 2026-12-09T05:00:00.000Z)" });
+  });
+
+  it("callId on the newest call sets the lead too, and sending it again overwrites", async () => {
+    const t = await two();
+    await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: "d2" });
+    await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt: "2026-12-10T06:30:00+05:30", callId: "d2" });
+    const a = (await loadAll(t.deps)).L1!;
+    expect(a).toMatchObject({ outcome: "callback", callbackAt: "2026-12-10T01:00:00.000Z" });
+    expect(a.calls.map((c) => [c.id, c.outcome])).toEqual([["d1", "no_answer"], ["d2", "callback"]]);
+  });
+
+  it("an unknown callId is 409 unknown_call (send the call log first); a bad one is 400; nothing changes", async () => {
+    const t = await two();
+    const r = await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: "nope" });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toMatchObject({ error: "unknown_call" });
+    expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: " " })).statusCode).toBe(400);
+    expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: 5 })).json()).toMatchObject({ error: "unknown_call" });
+    expect((await loadAll(t.deps)).L1!.outcome).toBe("no_answer");
+  });
+
+  it("without callId the newest call by time gets the outcome, even when an older call's log came in last", async () => {
+    const t = await setup();
+    const k = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true });
+    t.clock.set("2026-12-09T12:00:00Z");
+    await t.log({ phone, callId: "new", rep: "r1", startedAt: "2026-12-09T06:00:00Z" });
+    await t.log({ phone, callId: "old", rep: "r1", startedAt: "2026-12-09T05:00:00Z" });
+    await t.app.inject({ method: "POST", url: "/api/allocation/lead/L1/outcome", headers: { "x-api-key": k, "x-act-as": "rep1@example.com" }, payload: { outcome: "connected" } });
+    expect((await loadAll(t.deps)).L1!.calls.map((c) => [c.id, c.outcome])).toEqual([["new", "connected"], ["old", undefined]]);
+  });
+
+  it("a number callId matches the call log that sent the same number", async () => {
+    const t = await setup();
+    const k = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true });
+    t.clock.set("2026-12-09T12:00:00Z");
+    await t.log({ phone, callId: "123", rep: "r1", startedAt: "2026-12-09T05:00:00Z" });
+    const r = await t.app.inject({ method: "POST", url: "/api/allocation/lead/L1/outcome", headers: { "x-api-key": k, "x-act-as": "rep1@example.com" }, payload: { outcome: "connected", callId: 123 } });
+    expect(r.statusCode).toBe(200);
+    expect((await loadAll(t.deps)).L1!.calls[0]!.outcome).toBe("connected");
+  });
+
+  it("an outcome for a late older call frees the rep once the newest call has one too", async () => {
+    const t = await setup();
+    const k = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true });
+    t.clock.set("2026-12-09T12:00:00Z");
+    await t.log({ phone, callId: "new", rep: "r1", startedAt: "2026-12-09T06:00:00Z", outcome: "no_answer" });
+    await t.log({ phone, callId: "old", rep: "r1", startedAt: "2026-12-09T05:00:00Z" });
+    expect((await loadAll(t.deps)).L1!.outcomePending).toBe(true);
+    await t.app.inject({ method: "POST", url: "/api/allocation/lead/L1/outcome", headers: { "x-api-key": k, "x-act-as": "rep1@example.com" }, payload: { outcome: "connected", callId: "old" } });
+    expect((await loadAll(t.deps)).L1!).toMatchObject({ outcome: "no_answer", outcomePending: false });
+  });
+
+  it("changing a rep's own wrong number to another outcome opens the lead again", async () => {
+    const t = await two();
+    await t.post("/api/allocation/lead/L1/outcome", { outcome: "wrong_number", callId: "d2" });
+    expect((await loadAll(t.deps)).L1!).toMatchObject({ closed: true, closedReason: "rep" });
+    expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "connected", callId: "d2" })).statusCode).toBe(200);
+    const a = (await loadAll(t.deps)).L1!;
+    expect(a).toMatchObject({ outcome: "connected", closed: false });
+    expect(a.closedReason).toBeUndefined();
+  });
+
+  it("a callback time must carry its zone: a bare local time, a lone number or a non-text value is 400", async () => {
+    const t = await two();
+    for (const callbackAt of ["2026-12-10T11:00:00", "2", "2026-12-10"]) {
+      expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt })).statusCode).toBe(400);
+    }
+    expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt: 123 })).statusCode).toBe(400);
+    expect((await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt: "2026-12-10T11:00:00Z" })).statusCode).toBe(200);
+    expect((await t.post("/api/allocation/lead/L1/callback", { callbackAt: "2026-12-11T10:00:00" })).statusCode).toBe(400);
+    expect((await t.post("/api/allocation/lead/L1/callback", { callbackAt: "2026-12-11T10:00+0530" })).statusCode).toBe(200);
+    expect((await loadAll(t.deps)).L1!.callbackAt).toBe("2026-12-11T04:30:00.000Z");
+  });
+
+  it("moves and clears a callback without logging a call", async () => {
+    const t = await two();
+    await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt: "2026-12-10T06:30:00+05:30" });
+    const moved = await t.post("/api/allocation/lead/L1/callback", { callbackAt: "2026-12-11T10:00:00+05:30" });
+    expect(moved.statusCode).toBe(200);
+    let a = (await loadAll(t.deps)).L1!;
+    expect(a).toMatchObject({ outcome: "callback", callbackAt: "2026-12-11T04:30:00.000Z" });
+    expect(a.calls).toHaveLength(2);
+    const mine = (await t.as(t.k, "rep1@example.com")).json();
+    expect(mine.callbacks.map((c: { leadId: string }) => c.leadId)).toEqual(["L1"]);
+    expect((await t.post("/api/allocation/lead/L1/callback", { callbackAt: null })).statusCode).toBe(200);
+    a = (await loadAll(t.deps)).L1!;
+    expect(a.callbackAt).toBeUndefined();
+    expect(a.log.slice(-2).map((e) => e.detail)).toEqual(["callback moved to 2026-12-11T04:30:00.000Z", "callback cleared"]);
+  });
+
+  it("refuses a lead that is not a callback (409), a bad time (400), another rep (403) and a missing body (400)", async () => {
+    const t = await two();
+    const notCb = await t.post("/api/allocation/lead/L1/callback", { callbackAt: "2026-12-11T10:00:00+05:30" });
+    expect(notCb.statusCode).toBe(409);
+    expect(notCb.json()).toMatchObject({ error: "not_a_callback" });
+    await t.post("/api/allocation/lead/L1/outcome", { outcome: "callback", callbackAt: "2026-12-10T06:30:00+05:30" });
+    expect((await t.post("/api/allocation/lead/L1/callback", { callbackAt: "soon" })).statusCode).toBe(400);
+    expect((await t.post("/api/allocation/lead/L1/callback", {})).statusCode).toBe(400);
+    expect((await t.post("/api/allocation/lead/L1/callback", { callbackAt: null }, "rep2@example.com")).statusCode).toBe(403);
+    expect((await loadAll(t.deps)).L1!.callbackAt).toBe("2026-12-10T01:00:00.000Z");
+  });
+});
+
 describe("calls a minute for a key that acts for anyone", () => {
   it("each person has their own limit: one busy app is refused alone, and the refusal is logged for that person", async () => {
     const t = await setup();
@@ -157,7 +280,8 @@ describe("calls a minute for a key that acts for anyone", () => {
     expect((await t.as(k, "rep1@example.com")).statusCode).toBe(200);
     const refused = await t.as(k, "rep1@example.com");
     expect(refused.statusCode).toBe(429);
-    expect(refused.json().message).toBe("This key may make 2 calls a minute for each person");
+    expect(refused.json()).toMatchObject({ error: "rate_limited", limit: "person", message: "This key may make 2 calls a minute for each person" });
+    expect(Number(refused.headers["retry-after"])).toBeGreaterThanOrEqual(1);
     expect((await t.as(k, "rep2@example.com")).statusCode).toBe(200);
     expect((await t.as(k, "rep2@example.com")).statusCode).toBe(200);
     const rows = await t.deps.stores.apiKeys!.listLog({ status: 429 });
@@ -186,7 +310,10 @@ describe("calls a minute for a key that acts for anyone", () => {
     const k = await t.key({ name: "Dialer", role: "salesperson", actsForAny: true, ratePerMin: 2 });
     const ceiling = 2 * API_KEY_TEAM_FACTOR;
     for (let i = 0; i < ceiling; i++) expect((await t.as(k, `person${i}@example.com`, "/api/me")).statusCode).toBe(200);
-    expect((await t.as(k, "one-more@example.com", "/api/me")).statusCode).toBe(429);
+    const refused = await t.as(k, "one-more@example.com", "/api/me");
+    expect(refused.statusCode).toBe(429);
+    // The whole key is refused, not this one person: a dialer stops its pass instead of skipping one rep.
+    expect(refused.json()).toMatchObject({ error: "rate_limited", limit: "key", message: `This key may make ${ceiling} calls a minute for everyone together` });
   });
 
   it("any other key keeps one limit for the whole key", async () => {
@@ -194,7 +321,9 @@ describe("calls a minute for a key that acts for anyone", () => {
     const k = await t.key({ name: "Zapier", role: "manager", ratePerMin: 1 });
     const me = () => t.app.inject({ method: "GET", url: "/api/me", headers: { "x-api-key": k } });
     expect((await me()).statusCode).toBe(200);
-    expect((await me()).statusCode).toBe(429);
+    const refused = await me();
+    expect(refused.statusCode).toBe(429);
+    expect(refused.json()).toMatchObject({ error: "rate_limited", limit: "key", message: "This key may make 1 calls a minute" });
   });
 });
 

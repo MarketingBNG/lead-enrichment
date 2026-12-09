@@ -204,6 +204,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/allocation/lead/:id/call": { action: "allocation.call", label: "Started a call on a lead", recordType: "lead", recordParam: "id" },
   "POST /api/allocation/lead/:id/outcome": { action: "allocation.outcome", label: "Set a call outcome", recordType: "lead", recordParam: "id",
     dyn: (b) => ({ label: `Set a call outcome: ${s(b.outcome) || "?"}` }) },
+  "POST /api/allocation/lead/:id/callback": { action: "allocation.callback", label: "Moved a callback", recordType: "lead", recordParam: "id",
+    dyn: (b) => ({ label: b.callbackAt === null ? "Cleared a callback" : "Moved a callback" }) },
   "POST /api/allocation/lead/:id/zoho-owner": { action: "allocation.zoho_owner", label: "Set a lead's owner", recordType: "lead", recordParam: "id" },
   "POST /api/allocation/run": { action: "allocation.run", label: "Ran lead allocation now" },
   "POST /api/allocation/old-leads/run": { action: "oldleads.run", label: "Ran the old-lead moves now" },

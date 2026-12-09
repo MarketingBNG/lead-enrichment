@@ -8,7 +8,8 @@
  *   GET  /api/allocation/lead/:id               assignment + log for the lead card
  *   POST /api/allocation/lead/:id/assign        manager override {rep, reason}
  *   POST /api/allocation/lead/:id/call          click-to-call (logs the call, returns the dial link)
- *   POST /api/allocation/lead/:id/outcome       {outcome, callbackAt?}
+ *   POST /api/allocation/lead/:id/outcome       {outcome, callbackAt?, callId?}
+ *   POST /api/allocation/lead/:id/callback      {callbackAt | null}  move or clear a callback, no call logged
  *   POST /api/allocation/lead/:id/zoho-owner    write the rep as Zoho Lead Owner (manager-approved)
  *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
  *   POST /api/allocation/run                    run the sweep now                    ops_admin
@@ -25,6 +26,7 @@ import {
   allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
+import { setCallback } from "../../services/allocation.js";
 
 const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
 const STATUSES: RepStatus[] = ["active", "leave", "meeting"];
@@ -178,13 +180,29 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return r;
   });
 
-  api.post<{ Params: { id: string }; Body: { outcome: CallOutcome; callbackAt?: string } }>("/allocation/lead/:id/outcome", async (req) => {
+  api.post<{ Params: { id: string }; Body: { outcome: CallOutcome; callbackAt?: string; callId?: string } }>("/allocation/lead/:id/outcome", async (req) => {
     if (!OUTCOMES.includes(req.body?.outcome)) throw new HttpError(400, "invalid_outcome");
+    // The same id the call log sent (a number is read as text, as the call log does).
+    const rawId: unknown = req.body.callId;
+    const callId = typeof rawId === "number" && Number.isFinite(rawId) ? String(rawId) : rawId;
+    if (callId !== undefined && !(typeof callId === "string" && callId.trim())) throw new HttpError(400, "invalid_call_id", { message: "callId must be the id of a call on this lead" });
+    if (req.body.callbackAt !== undefined && typeof req.body.callbackAt !== "string") throw new HttpError(400, "callback_time_required", { message: "callbackAt must be a time with its zone, e.g. 2026-12-10T11:00:00+05:30" });
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     const cfg = await loadConfig(deps);
     const u = user(req);
     await onlyAllocatedRep(req, req.params.id, repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) }));
-    return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt).catch(fail);
+    return setOutcome(deps, req.params.id, req.body.outcome, by(req), req.body.callbackAt, callId as string | undefined).catch(fail);
+  });
+
+  // Move or clear a callback without logging a call (the dialer's Done / Snooze): {callbackAt: "<time with zone>"} or {callbackAt: null}.
+  api.post<{ Params: { id: string }; Body: { callbackAt?: string | null } }>("/allocation/lead/:id/callback", async (req) => {
+    const at = req.body?.callbackAt;
+    if (!(at === null || typeof at === "string")) throw new HttpError(400, "invalid_callback_time", { message: "Send callbackAt: a time with its zone, or null to clear it" });
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const cfg = await loadConfig(deps);
+    const u = user(req);
+    await onlyAllocatedRep(req, req.params.id, repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) }));
+    return setCallback(deps, req.params.id, at, by(req)).catch(fail);
   });
 
   api.post<{ Params: { id: string } }>("/allocation/lead/:id/zoho-owner", mgr, async (req) => {
