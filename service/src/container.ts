@@ -17,8 +17,9 @@ import { createClaySearch } from "./adapters/clay/search.js";
 import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
 import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitchAlert } from "./adapters/llm/index.js";
-import { logNotifier, webhookNotifier } from "./adapters/notify/index.js";
+import { logNotifier } from "./adapters/notify/index.js";
 import { inAppNotifier } from "./services/notifications.js";
+import { channelNotifier } from "./services/alerts.js";
 import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
 import { withSpendLog } from "./services/ai-spend.js";
@@ -134,7 +135,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   // Every notification is stored for the bell in the console (services/notifications.ts), then goes to the chat webhook when set, else the log.
   const notifier: Notifier = overrides.notifier
     ?? inAppNotifier(() => ({ stores, clock, log }),
-      has(env.ALERT_WEBHOOK_URL) ? webhookNotifier({ url: env.ALERT_WEBHOOK_URL!, fetch: f, log }) : logNotifier(log));
+      channelNotifier(() => ({ stores, clock, log }), has(env.ALERT_WEBHOOK_URL) ? env.ALERT_WEBHOOK_URL!.trim() : undefined, logNotifier(log), f));
 
   let stores: Stores;
   if (overrides.stores) stores = overrides.stores;

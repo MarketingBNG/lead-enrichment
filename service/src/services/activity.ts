@@ -191,6 +191,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "PUT /api/dialer-link": { action: "dialerlink.update", label: "Set the Dialer link (from the dialer)" },
   "PUT /api/admin/digest": { action: "digest.update", label: "Changed the manager digest settings" },
   "POST /api/admin/digest/send": { action: "digest.send", label: "Sent the manager digest now" },
+  "PUT /api/admin/alerts": { action: "alerts.update", label: "Changed the alert channel" },
+  "POST /api/admin/alerts/test": { action: "alerts.test", label: "Sent a test alert" },
 
   "PUT /api/allocation/config": { action: "allocation.config", label: "Changed the allocation rules" },
   "POST /api/allocation/reps/:key/status": { action: "allocation.rep_status", label: "Changed a person's availability", recordType: "rep", recordParam: "key",

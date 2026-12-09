@@ -28,6 +28,15 @@ export interface RevenueRulePreview {
   examples: Array<{ leadId: string; company: string | null; revenueUsd: number; basis: string; from: string; to: string; outcome?: string }>;
 }
 
+/** Alert channel (Admin). The address holds the channel's key: only its host and last 4 characters come back. */
+export interface AlertChannelView {
+  url: { set: boolean; host: string | null; hint: string | null }; enabled: boolean;
+  /** Where alerts go now: the channel saved here, the server variable, or nowhere (bell and server log only). */
+  sending: { source: "admin" | "server"; host: string | null } | null;
+  updatedAt: string | null; updatedBy: string | null;
+  lastSend: { at: string; ok: boolean; status: number; test?: boolean; error?: string } | null;
+}
+
 /** Manager digest (Admin). The channel address holds the channel's key: only its host and last 4 characters come back. */
 export interface DigestView {
   url: { set: boolean; host: string | null; hint: string | null }; enabled: boolean; hourIst: number; updatedAt: string | null; updatedBy: string | null;

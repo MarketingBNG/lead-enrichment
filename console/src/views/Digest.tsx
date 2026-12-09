@@ -91,7 +91,7 @@ export function DigestPage() {
             <p className="text-xs text-muted-foreground">
               Last send: {fmtDate(view.lastSend.at)}{view.lastSend.manual ? " (Send now)" : ""} ·{" "}
               <Badge tone={view.lastSend.ok ? "ok" : "warn"}>{view.lastSend.ok ? "delivered" : view.lastSend.status || "no answer"}</Badge>
-              {view.lastSend.error && !view.lastSend.ok ? <span className="break-all"> {view.lastSend.error}</span> : null}
+              {view.lastSend.error && !view.lastSend.ok ? <span className="break-words"> {view.lastSend.error}</span> : null}
             </p>
           )}
         </Card>

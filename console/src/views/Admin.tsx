@@ -8,6 +8,7 @@ import { ApiKeysPage } from "./ApiKeys";
 import { DialerLinkPage } from "./DialerLink";
 import { RevenueRulePage } from "./RevenueRule";
 import { DigestPage } from "./Digest";
+import { AlertChannelPage } from "./AlertChannel";
 
 /** One Admin page: health line first, then people, then system details (replaces the separate Ops and Users pages). */
 export function AdminPage() {
@@ -21,6 +22,7 @@ export function AdminPage() {
       <div className="mb-8"><UsersPage key={`u${n}`} embedded /></div>
       <ApiKeysPage key={`k${n}`} />
       <DialerLinkPage key={`d${n}`} />
+      <AlertChannelPage key={`a${n}`} />
       <DigestPage key={`g${n}`} />
       <RevenueRulePage key={`r${n}`} />
       <OpsPage key={`o${n}`} embedded />
