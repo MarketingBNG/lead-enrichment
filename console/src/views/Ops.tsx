@@ -51,6 +51,13 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const ds = useSort(dl.data, { event: (d) => d.event.event_type, object: (d) => `${d.event.object_type} ${d.event.object_id}`, reason: (d) => d.reason, created: (d) => d.createdAt });
   const [busy, setBusy] = useState<string | null>(null);
   const [replaying, setReplaying] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retryKeys = async () => {
+    setRetrying(true);
+    try { await api.retryLlmKeys(); toastOk("Keys will be tried again", "The next AI task uses them now. A key still out of credit is marked again."); keys.reload(); s.reload(); }
+    catch (e) { toastError(e, "Could not reset the keys"); }
+    finally { setRetrying(false); }
+  };
   const [msg, setMsg] = useState<string>();
   const [err, setErr] = useState<unknown>();
 
@@ -112,6 +119,14 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     </li>
                   ))}
                 </ul>
+                {keys.data.keys.some((k) => k.exhaustedAt && !retryDue(k.nextProbeAt)) && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                    <Button size="sm" variant="outline" disabled={retrying} onClick={retryKeys}>
+                      {retrying ? <Loader2 className="animate-spin" aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} Credit added? Try the keys now
+                    </Button>
+                    <span className="text-xs text-muted-foreground">Otherwise they are tried again only at the time shown above.</span>
+                  </div>
+                )}
               </>
             )
           )}

@@ -250,6 +250,20 @@ describe("role gates", () => {
     expect(r.json()).toMatchObject({ activeResearch: "anthropic-2", keys: [{ label: "anthropic-1" }, { label: "anthropic-2", exhaustedAt: null }] });
     expect(r.body).not.toContain("sk-secret");
   });
+
+  it("retry clears the out-of-credit marks (ops_admin only), so a topped-up key works at once", async () => {
+    const t = setup();
+    (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY = "sk-secret-1";
+    (t.deps.env as Record<string, unknown>).ANTHROPIC_API_KEY_2 = "sk-secret-2";
+    await t.deps.stores.kv.set("llmkeys:month", t.deps.clock.now().toISOString().slice(0, 7));
+    for (const l of ["anthropic-1", "anthropic-2"]) await t.deps.stores.kv.set(`llmkeys:out:${l}`, t.deps.clock.now().toISOString());
+    expect((await t.app.inject({ method: "POST", url: "/api/ops/llm-keys/retry", cookies: await t.login("mgr_1") })).statusCode).toBe(403);
+    const r = await t.app.inject({ method: "POST", url: "/api/ops/llm-keys/retry", cookies: await t.login("ops_1") });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ cleared: ["anthropic-1", "anthropic-2"] });
+    const s = await t.app.inject({ method: "GET", url: "/api/ops/llm-keys", cookies: await t.login("ops_1") });
+    expect(s.json()).toMatchObject({ activeResearch: "anthropic-1", keys: [{ exhaustedAt: null }, { exhaustedAt: null }] });
+  });
 });
 
 describe("clay webhook", () => {

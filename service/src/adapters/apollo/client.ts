@@ -103,7 +103,9 @@ export function createApollo(opts: ApolloOptions): ApolloPort {
     },
     async searchPersonByName(q): Promise<ApolloPersonHit[]> {
       // FREE: People API Search by keywords (no credits, never reveals email/phone). The caller checks name and employer.
-      const keywords = `${q.name} ${q.company}`.replace(/\s+/g, " ").trim().slice(0, 200);
+      // Apollo rejects some characters in keywords with a 422 ("invalid character: [" for "Acme [India]"): keep letters,
+      // digits and name punctuation only.
+      const keywords = `${q.name} ${q.company}`.replace(/[^\p{L}\p{M}\p{N}\s.'&-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200);
       if (!keywords) return [];
       const res = await post("/api/v1/mixed_people/api_search", { q_keywords: keywords, page: 1, per_page: 5 });
       if (!res.ok) throw new Error(`apollo search ${res.status}: ${(await res.text()).slice(0, 300)}`);

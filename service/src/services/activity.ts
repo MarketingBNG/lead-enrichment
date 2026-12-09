@@ -219,6 +219,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "DELETE /api/leads/:id/snooze": { action: "lead.unsnooze", label: "Removed a lead's snooze", recordType: "lead", recordParam: "id" },
 
   "POST /api/ops/dead-letters/:id/replay": { action: "ops.replay", label: "Replayed a failed event", recordType: "dead_letter", recordParam: "id" },
+  "POST /api/ops/llm-keys/retry": { action: "ops.llm_keys_retry", label: "Asked to try the AI keys again (credit added)" },
 
   "POST /api/outreach/:reviewId/mark-sent": { action: "outreach.mark_sent", label: "Marked a message as sent", recordType: "review", recordParam: "reviewId",
     dyn: (b) => ({ label: CHANNEL_SENT[s(b.channel)] ?? "Marked a message as sent" }) },

@@ -55,6 +55,17 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
     };
   });
 
+  /** After a credit top-up: try every key again now instead of waiting up to 24 h for the next probe. A key still out of credit
+   *  is marked again by the next AI call. */
+  api.post("/ops/llm-keys/retry", ops, async (req) => {
+    const defs = llmKeyDefs(deps.env);
+    const state = new KeyState(() => deps.stores.kv, deps.clock, defs.map((d) => d.label));
+    const cleared: string[] = [];
+    for (const d of defs) if (await state.exhaustedAt(d.label)) { await state.clear(d.label); cleared.push(d.label); }
+    deps.log.info({ by: req.user?.id, cleared }, "llm keys: retry asked after a credit top-up");
+    return { cleared };
+  });
+
   api.get("/ops/summary", ops, async () => {
     const byStatus = await eventsByStatus(deps);
     const cutShort = await truncationCount(deps, 7);

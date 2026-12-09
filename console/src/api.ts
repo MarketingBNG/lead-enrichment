@@ -133,6 +133,7 @@ export const api = {
   deadLetters: () => request<DeadLetter[]>("GET", "/sapi/ops/dead-letters"),
   replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
   llmKeys: () => request<LlmKeysStatus>("GET", "/sapi/ops/llm-keys"),
+  retryLlmKeys: () => request<{ cleared: string[] }>("POST", "/sapi/ops/llm-keys/retry"),
   opsSummary: () => request<OpsSummary>("GET", "/sapi/ops/summary"),
 
   /** Today list: leads the rep snoozed until tomorrow (Sales OS only; needs the service restarted on older builds). */
