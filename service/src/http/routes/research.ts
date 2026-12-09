@@ -11,6 +11,7 @@
  *   POST /research/batch     Collect the running batch's results now (the hourly job does this too).
  *   GET  /research/pause     Is paid research paused, by whom and why.
  *   POST /research/pause     Pause or resume paid research: { paused, reason? }. No deploy needed.
+ *   GET  /research/feedback/wrong?days=30  Research parts people marked wrong (thumbs down), with their notes, newest first.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { saveFreeFacts } from "../../services/free-facts.js";
@@ -73,6 +74,35 @@ export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
    * Pause or resume paid AI research (managers and ops). Kept in the database, so no deploy is needed; written to the activity log.
    * While paused no new paid research starts; research already sent to the AI finishes.
    */
+  /** What reps marked wrong (thumbs down), newest first, so a manager reads it. Free; changes nothing. */
+  api.get<{ Querystring: { days?: string } }>("/research/feedback/wrong", async (req) => {
+    managersOnly(req);
+    const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
+    const since = new Date(deps.clock.now().getTime() - days * 86_400_000).toISOString();
+    const rows = await deps.stores.research.wrongFeedback(since, 100);
+    // Lead names, 10 lookups at a time (one by one took too long on a busy month).
+    const leads = new Map<string, { company: string | null; name: string | null } | null>();
+    const ids = [...new Set(rows.map((r) => r.zohoLeadId))];
+    for (let i = 0; i < ids.length; i += 10) {
+      await Promise.all(ids.slice(i, i + 10).map(async (id) => {
+        const l = await deps.crm.getLead(id).catch(() => null);
+        leads.set(id, l ? { company: l.company ?? null, name: [l.firstName, l.lastName].filter(Boolean).join(" ") || null } : null);
+      }));
+    }
+    // Votes saved before names were stored: look the person up, never show a bare id.
+    const unnamed = rows.some((r) => !r.entry.byName);
+    const users = unnamed ? await deps.crm.listUsers().catch(() => []) : [];
+    const userName = new Map(users.map((u) => [u.id, u.name || u.email || ""] as const));
+    const byOf = (e: { by: string; byName?: string }) => e.byName || userName.get(e.by) || "A team member";
+    return {
+      days,
+      items: rows.map((r) => ({
+        leadId: r.zohoLeadId, researchId: r.researchId, part: r.part, note: r.entry.note ?? null, at: r.entry.at,
+        by: byOf(r.entry), company: leads.get(r.zohoLeadId)?.company ?? null, name: leads.get(r.zohoLeadId)?.name ?? null,
+      })),
+    };
+  });
+
   api.get("/research/pause", async (req) => {
     managersOnly(req);
     return getResearchPause(deps, { fresh: true });

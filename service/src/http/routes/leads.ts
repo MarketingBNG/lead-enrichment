@@ -907,7 +907,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const rec = await deps.stores.research.get(req.params.rid);
     if (!rec || rec.zohoLeadId !== req.params.id) throw new HttpError(404, "research not found");
     const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 500) : undefined;
-    const entry = b.verdict === null ? null : { verdict: b.verdict as "correct" | "wrong", by: user(req).id, at: deps.clock.now().toISOString(), ...(note ? { note } : {}) };
+    const entry = b.verdict === null ? null : { verdict: b.verdict as "correct" | "wrong", by: user(req).id, byName: user(req).name, at: deps.clock.now().toISOString(), ...(note ? { note } : {}) };
     const updated = await deps.stores.research.setFeedback(rec.id, part, entry);
     return { feedback: updated?.feedback ?? {} };
   });

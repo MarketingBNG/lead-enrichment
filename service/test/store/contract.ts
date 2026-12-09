@@ -359,6 +359,11 @@ export function storeContract(name: string, make: MakeStores): void {
         const st = await s.research.feedbackStats();
         expect(st.poc).toEqual({ correct: 2, wrong: 0 });
         expect(st.triggers).toEqual({ correct: 0, wrong: 1 });
+        expect(await s.research.wrongFeedback("2025-12-31T00:00:00.000Z", 10)).toEqual([{ researchId: a.id, zohoLeadId: "L1", part: "triggers", entry: { ...e("wrong"), note: "old news" } }]);
+        expect(await s.research.wrongFeedback("2026-01-02T00:00:00.000Z", 10)).toEqual([]); // older than the window
+        await s.research.setFeedback(b.id, "company", { verdict: "wrong", by: "rep_2", byName: "Ravi", at: "2026-01-03T10:00:00.000Z" });
+        expect((await s.research.wrongFeedback("2025-12-31T00:00:00.000Z", 10)).map((x) => [x.zohoLeadId, x.part, x.entry.byName])).toEqual([["L2", "company", "Ravi"], ["L1", "triggers", undefined]]);
+        expect(await s.research.wrongFeedback("2025-12-31T00:00:00.000Z", 1)).toHaveLength(1);
         expect((await s.research.setFeedback(a.id, "triggers", null))?.feedback).toEqual({ poc: e("correct") });
         expect(await s.research.setFeedback("nope", "poc", e("correct"))).toBeNull();
       });

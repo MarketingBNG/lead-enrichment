@@ -3,7 +3,7 @@ import type {
   ActivityItem, ActivityPerson, AdminUser, AlertChannelView, ApiKey, ApiLogRow, DialerLinkView, DigestPreview, DigestView, RevenueRulePreview, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind, NotificationList,
-  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause } from "./types";
+  BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause, WrongFeedbackList } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
@@ -201,6 +201,7 @@ export const api = {
   },
   /** Mark one part of a research result correct / wrong (null clears). */
   saveLinkedin: (id: string, url: string) => request<{ manualLinkedin: { url: string } | null }>("POST", `/sapi/leads/${enc(id)}/linkedin`, { url }),
+  wrongFeedback: (days = 30) => request<WrongFeedbackList>("GET", `/sapi/research/feedback/wrong?days=${days}`),
   researchFeedback: (id: string, rid: string, part: FeedbackPart, verdict: "correct" | "wrong" | null, note?: string) =>
     request<{ feedback: ResearchFeedback }>("POST", `/sapi/leads/${enc(id)}/research/${enc(rid)}/feedback`, { part, verdict, ...(note ? { note } : {}) }),
   enrichmentUsage: () => request<EnrichmentUsage>("GET", "/sapi/enrichment/usage"),

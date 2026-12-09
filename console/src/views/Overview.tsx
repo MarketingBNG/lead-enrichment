@@ -3,7 +3,7 @@ import type React from "react";
 import { ArrowRight, Mail, Pause, Play, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { href, navigate } from "../router";
-import type { Me, Overview, SpendFeature } from "../types";
+import type { FeedbackPart, Me, Overview, SpendFeature } from "../types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge, Bar, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -371,9 +371,49 @@ export function OverviewPage({ me }: { me: Me }) {
                 ) : <Empty>The first weekly check hasn't run yet.</Empty>}
               </CardContent>
             </Card>
+            {me.role !== "salesperson" && <MarkedWrongCard />}
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+const PART_LABEL: Record<FeedbackPart, string> = {
+  company: "Company", poc: "Point of contact", decisionMakers: "Decision makers", financeHead: "Finance head", triggers: "Buying triggers", outreach: "Outreach",
+};
+
+/** What reps marked wrong (thumbs down) in the last 30 days, with their notes: read it to see what the research gets wrong. */
+function MarkedWrongCard() {
+  const w = useAsync(() => api.wrongFeedback(30), []);
+  const items = w.data?.items ?? [];
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle>Research marked wrong by the team</CardTitle>
+        <CardDescription>Thumbs down on a lead's research in the last 30 days, newest first. Nothing changes on the lead by itself: read the note, then fix or re-research the lead.</CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm">
+        <ErrorBox error={w.error} onRetry={w.reload} />
+        {w.loading && !w.data ? <Loading rows={2} /> : !items.length ? <Empty>Nothing marked wrong in the last 30 days.</Empty> : (
+          <ul className="divide-y" aria-label="Research marked wrong">
+            {items.map((x) => (
+              <li key={`${x.researchId}-${x.part}`} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-start sm:gap-3">
+                <div className="min-w-0 sm:w-1/3">
+                  <a className="break-words font-medium text-primary hover:underline" href={href(`/leads/${x.leadId}`, { tab: "research" })}
+                    onClick={(e) => { e.preventDefault(); openResearch(x.leadId); }}>{x.company || x.name || `Lead ${x.leadId}`}</a>
+                  {x.company && x.name && <div className="truncate text-xs text-muted-foreground">{x.name}</div>}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <Badge tone="danger">{PART_LABEL[x.part] ?? x.part}</Badge>{" "}
+                  <span className="break-words">{x.note || <span className="text-muted-foreground">No note given</span>}</span>
+                </div>
+                <div className="shrink-0 text-xs text-muted-foreground sm:text-right">{x.by}<br className="hidden sm:block" /><span className="sm:hidden"> · </span>{fmtDate(x.at)}</div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }

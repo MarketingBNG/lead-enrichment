@@ -1,5 +1,5 @@
 /** In-memory ResearchStore. Every check-and-mutate runs without an await in between (atomic on one event loop). */
-import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type ResearchRecord, type ResearchStatus, type ResearchStore, type WrongFeedback } from "../../ports/index.js";
 import { ID_PREFIX } from "../shared.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -127,6 +127,12 @@ export function createMemoryResearchStore(clock: Clock, ids: IdGen): ResearchSto
       const out = Object.fromEntries(FEEDBACK_PARTS.map((p) => [p, { correct: 0, wrong: 0 }])) as Record<FeedbackPart, { correct: number; wrong: number }>;
       for (const r of rows.values()) for (const [p, e] of Object.entries(r.feedback ?? {})) if (e && out[p as FeedbackPart]) out[p as FeedbackPart][e.verdict]++;
       return out;
+    },
+    async wrongFeedback(sinceIso, limit) {
+      const out: WrongFeedback[] = [];
+      for (const r of rows.values()) for (const [p, e] of Object.entries(r.feedback ?? {}))
+        if (e?.verdict === "wrong" && e.at >= sinceIso) out.push({ researchId: r.id, zohoLeadId: r.zohoLeadId, part: p as FeedbackPart, entry: clone(e) });
+      return out.sort((a, b) => b.entry.at.localeCompare(a.entry.at)).slice(0, limit);
     },
   };
 }

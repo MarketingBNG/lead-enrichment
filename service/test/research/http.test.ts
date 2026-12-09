@@ -90,6 +90,26 @@ describe("research routes", () => {
     const cleared = await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "poc", verdict: null } });
     expect(cleared.json().feedback.poc).toBeUndefined();
   });
+
+  it("managers get the list of research marked wrong, with the note and who said it; reps do not", async () => {
+    const t = setup();
+    const rep = await t.login("rep_1");
+    await t.app.inject({ method: "POST", url: "/api/leads/R1/research", cookies: rep, payload: {} });
+    await t.drain();
+    const rid = (await t.deps.stores.research.forLead("R1"))[0]!.id;
+    const url = `/api/leads/R1/research/${rid}/feedback`;
+    await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "triggers", verdict: "wrong", note: "funding news is from 2023" } });
+    await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "poc", verdict: "correct" } });
+    expect((await t.app.inject({ method: "GET", url: "/api/research/feedback/wrong", cookies: rep })).statusCode).toBe(403);
+    const r = await t.app.inject({ method: "GET", url: "/api/research/feedback/wrong?days=7", cookies: await t.login("mgr_1") });
+    expect(r.statusCode).toBe(200);
+    const lead = await t.deps.crm.getLead("R1");
+    expect(r.json()).toEqual({ days: 7, items: [expect.objectContaining({ leadId: "R1", researchId: rid, part: "triggers", note: "funding news is from 2023", by: expect.any(String), company: lead?.company ?? null })] });
+    expect(r.json().items[0].by).not.toBe(""); // the name given at sign-in, kept with the vote
+    // Taken back: gone from the list.
+    await t.app.inject({ method: "POST", url, cookies: rep, payload: { part: "triggers", verdict: null } });
+    expect((await t.app.inject({ method: "GET", url: "/api/research/feedback/wrong", cookies: await t.login("mgr_1") })).json().items).toEqual([]);
+  });
 });
 
 describe("GET /api/overview", () => {

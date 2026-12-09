@@ -698,7 +698,9 @@ export interface ResearchRecord {
 }
 export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" | "triggers" | "outreach";
 export const FEEDBACK_PARTS: FeedbackPart[] = ["company", "poc", "decisionMakers", "financeHead", "triggers", "outreach"];
-export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
+export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string; /** Name shown with the verdict (entries from before 9 Dec 2026 have none). */ byName?: string }
+/** One research part a person marked wrong (the manager list). */
+export interface WrongFeedback { researchId: string; zohoLeadId: string; part: FeedbackPart; entry: FeedbackEntry }
 export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
 export interface ResearchStore {
   /** Idempotent on requestKey: created=false returns the existing row. */
@@ -732,6 +734,8 @@ export interface ResearchStore {
   setFeedback(id: string, part: FeedbackPart, entry: FeedbackEntry | null): Promise<ResearchRecord | null>;
   /** Correct / wrong counts per part across all research (latest verdict per row and part). */
   feedbackStats(): Promise<Record<FeedbackPart, { correct: number; wrong: number }>>;
+  /** Parts marked wrong since the given time, newest first. */
+  wrongFeedback(sinceIso: string, limit: number): Promise<WrongFeedback[]>;
 }
 
 // ---------------------------------------------------------------- bus

@@ -1,5 +1,5 @@
 /** Postgres ResearchStore on Prisma. Semantics match store/memory/research.ts. DISTINCT ON and jsonb queries stay in SQL. */
-import { FEEDBACK_PARTS, type Clock, type FeedbackPart, type IdGen, type LlmUsage, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
+import { FEEDBACK_PARTS, type Clock, type FeedbackEntry, type FeedbackPart, type IdGen, type LlmUsage, type ResearchRecord, type ResearchStatus, type ResearchStore } from "../../ports/index.js";
 import { ID_PREFIX, iso } from "../shared.js";
 import { j, raw, type Db, type Row } from "./pool.js";
 
@@ -157,6 +157,10 @@ export function createPgResearchStore(db: Db, clock: Clock, ids: IdGen): Researc
         if (o && (x.verdict === "correct" || x.verdict === "wrong")) o[x.verdict as "correct" | "wrong"] = Number(x.n);
       }
       return out;
+    },
+    async wrongFeedback(sinceIso, limit) {
+      const r = await q("SELECT id, zoho_lead_id, k AS part, v AS entry FROM lead_research, jsonb_each(feedback) AS f(k, v) WHERE feedback IS NOT NULL AND v->>'verdict' = 'wrong' AND v->>'at' >= $1 ORDER BY v->>'at' DESC, id, k LIMIT $2", [sinceIso, limit]);
+      return (r.rows as Row[]).map((x) => ({ researchId: String(x.id), zohoLeadId: String(x.zoho_lead_id), part: x.part as FeedbackPart, entry: x.entry as FeedbackEntry }));
     },
   };
 }

@@ -343,9 +343,11 @@ function OutreachCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
   );
 }
 
-/** Thumbs up / down on one part of the research (accuracy tracking). Wrong asks for an optional note. */
+/** Thumbs up / down on one part of the research (accuracy tracking). Wrong asks for an optional note, and then shows to everyone
+ *  who opens the lead ("Marked wrong by Ravi: the funding is from 2023"), and to managers on the Overview. */
 function Thumbs({ leadId, rec, part }: { leadId: string; rec: ResearchRecord; part: FeedbackPart }) {
-  const [cur, setCur] = useState(rec.feedback?.[part]?.verdict ?? null);
+  const [entry, setEntry] = useState(rec.feedback?.[part] ?? null);
+  const cur = entry?.verdict ?? null;
   const [busy, setBusy] = useState(false);
   const send = async (v: "correct" | "wrong") => {
     const next = cur === v ? null : v;
@@ -353,15 +355,28 @@ function Thumbs({ leadId, rec, part }: { leadId: string; rec: ResearchRecord; pa
     if (asked === null) return; // Cancel: no "wrong" verdict is saved
     const note = asked || undefined;
     setBusy(true);
-    try { await api.researchFeedback(leadId, rec.id, part, next, note); setCur(next); } catch (e) { toastError(e); } finally { setBusy(false); }
+    try {
+      const r = await api.researchFeedback(leadId, rec.id, part, next, note);
+      setEntry(r.feedback?.[part] ?? null);
+    } catch (e) { toastError(e); } finally { setBusy(false); }
   };
+  const wrongText = entry?.verdict === "wrong" ? `Marked wrong by ${entry.byName || "a team member"}${entry.note ? `: ${entry.note}` : ""}` : null;
   const btn = (v: "correct" | "wrong", Icon: typeof ThumbsUp, label: string) => (
     <Button type="button" size="sm" variant="ghost" disabled={busy} aria-pressed={cur === v} aria-label={label} title={label}
       className={cur === v ? (v === "correct" ? "text-emerald-600" : "text-red-600") : "text-muted-foreground"} onClick={() => send(v)}>
       <Icon className="h-3.5 w-3.5" fill={cur === v ? "currentColor" : "none"} />
     </Button>
   );
-  return <span className="ml-auto inline-flex">{btn("correct", ThumbsUp, "Correct")}{btn("wrong", ThumbsDown, "Wrong")}</span>;
+  return (
+    <span className="ml-auto inline-flex min-w-0 flex-wrap items-center justify-end gap-1">
+      {wrongText && (
+        <span title={wrongText} className="min-w-0 max-w-[18rem]">
+          <Badge tone="danger" className="whitespace-normal break-words text-left font-normal leading-snug">{wrongText.length > 120 ? `${wrongText.slice(0, 117)}…` : wrongText}</Badge>
+        </span>
+      )}
+      <span className="inline-flex">{btn("correct", ThumbsUp, "Correct")}{btn("wrong", ThumbsDown, "Wrong")}</span>
+    </span>
+  );
 }
 
 const SOURCE_LABEL: Record<DecisionMakerContact["source"], string> = { web: "Web", apollo: "Apollo", both: "Web + Apollo" };

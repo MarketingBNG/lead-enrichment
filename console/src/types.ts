@@ -460,7 +460,12 @@ export interface ResearchRecord {
   error?: string; requestedAt: string; completedAt?: string; feedback?: ResearchFeedback;
 }
 export type FeedbackPart = "company" | "poc" | "decisionMakers" | "financeHead" | "triggers" | "outreach";
-export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string }
+export interface FeedbackEntry { verdict: "correct" | "wrong"; by: string; at: string; note?: string; byName?: string }
+/** Research parts people marked wrong (Overview, managers). */
+export interface WrongFeedbackList {
+  days: number;
+  items: Array<{ leadId: string; researchId: string; part: FeedbackPart; note: string | null; at: string; by: string; company: string | null; name: string | null }>;
+}
 export type ResearchFeedback = Partial<Record<FeedbackPart, FeedbackEntry>>;
 export type EvaluateStatus = "queued" | "held" | "passed" | "research_capped" | "skipped_recent" | "already_requested" | "excluded" | "not_found";
 export interface EvaluateResult { status: EvaluateStatus; researchId?: string; gate?: GateResult; enrichment?: EnqueueResult;
