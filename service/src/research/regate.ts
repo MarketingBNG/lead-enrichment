@@ -12,6 +12,7 @@ import { applyPdlFacts, heldOnlyForRole } from "./pdl.js";
 import { applyJobCheck } from "./job-check.js";
 import { leadContactOnSite, readCompanySite, readCompanySiteWithContacts, siteWorthOpening } from "./website.js";
 import { FACTCHECK_PROMPT_VERSION, factCheck } from "./factcheck.js";
+import { factCheckLlm } from "./llm-choice.js";
 import { checkSite } from "./site-check.js";
 import { researchPaused } from "./pause.js";
 
@@ -119,7 +120,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     if (fcOn && rec.data.factCheck?.failed && (rec.data.factCheck.promptVersion ?? "") < FACTCHECK_PROMPT_VERSION) {
       try {
         const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
-        const fc = await factCheck(deps.llm, deps.config, rec.data, { company: lead.company ?? "", ...(t0.companyDomain ? { domain: t0.companyDomain } : {}), pocName },
+        const fc = await factCheck(factCheckLlm(deps, deps.config), deps.config, rec.data, { company: lead.company ?? "", ...(t0.companyDomain ? { domain: t0.companyDomain } : {}), pocName },
           deps.clock.now(), rec.gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck");
         rec.data = { ...fc.data, factCheck: fc.result };
         await deps.stores.research.setData(rec.id, rec.data);
@@ -174,7 +175,7 @@ export async function regateHeld(deps: Deps, opts: { force?: boolean; noEnrich?:
     if (fcOn && !rec.data.factCheck) {
       try {
         const pocName = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
-        const fc = await factCheck(deps.llm, deps.config, rec.data, { company: lead.company ?? "", ...(t0.companyDomain ? { domain: t0.companyDomain } : {}), pocName },
+        const fc = await factCheck(factCheckLlm(deps, deps.config), deps.config, rec.data, { company: lead.company ?? "", ...(t0.companyDomain ? { domain: t0.companyDomain } : {}), pocName },
           deps.clock.now(), gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck");
         rec.data = { ...fc.data, factCheck: fc.result };
         await deps.stores.research.setData(rec.id, rec.data);

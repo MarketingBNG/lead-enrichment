@@ -116,6 +116,12 @@ export async function assertPublicUrl(raw: string, lookup: HostLookup = defaultL
   return u;
 }
 
+/** A Response for any status a server sends: new Response() throws on codes outside 200-599 (LinkedIn answers 999 to bots), so those become 502. */
+export function safeResponse(body: Buffer, statusCode: number | undefined, headers: Headers): Response {
+  const status = statusCode !== undefined && statusCode >= 200 && statusCode <= 599 ? statusCode : 502;
+  return new Response(status === 204 || status === 205 || status === 304 ? null : new Uint8Array(body), { status, headers });
+}
+
 /**
  * fetch that connects to the address it validated: the socket's DNS lookup runs here, rejects private answers and hands the
  * chosen IP to the connection, so a second (rebinding) DNS answer can never reach the socket. Redirects are not followed (the caller does).
@@ -140,10 +146,12 @@ export function pinnedFetch(lookup: HostLookup = defaultLookup): typeof fetch {
       let size = 0;
       res.on("data", (c: Buffer) => { size += c.length; if (size <= MAX_BYTES) chunks.push(c); else res.destroy(); });
       const done = (): void => {
-        const h = new Headers();
-        for (const [k, val] of Object.entries(res.headers)) if (val !== undefined) h.set(k, Array.isArray(val) ? val.join(", ") : val);
-        const status = res.statusCode ?? 502;
-        resolve(new Response(status === 204 || status === 205 || status === 304 ? null : Buffer.concat(chunks), { status, headers: h }));
+        // Runs in a socket event, not a promise: a throw here would be an uncaught exception that restarts the server.
+        try {
+          const h = new Headers();
+          for (const [k, val] of Object.entries(res.headers)) if (val !== undefined) h.set(k, Array.isArray(val) ? val.join(", ") : val);
+          resolve(safeResponse(Buffer.concat(chunks), res.statusCode, h));
+        } catch (e) { reject(e); }
       };
       res.on("end", done); res.on("close", done); res.on("error", reject);
     });

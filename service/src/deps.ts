@@ -12,6 +12,8 @@ export interface Deps {
   apollo: ApolloPort;
   fireflies: MeetingIntelPort;
   llm: LlmPort;
+  /** Gemini, when GEMINI_API_KEY is set (fact check; see research/llm-choice.ts). */
+  gemini?: LlmPort;
   notifier: Notifier;
   stores: Stores;
   bus: EventBus;

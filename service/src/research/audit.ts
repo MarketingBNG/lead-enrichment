@@ -6,6 +6,7 @@
 import type { Deps } from "../deps.js";
 import { triage } from "../core/gate.js";
 import { factCheck, type ClaimKind } from "./factcheck.js";
+import { factCheckLlm } from "./llm-choice.js";
 import { researchPaused } from "./pause.js";
 
 const LAST = "research:audit:latest";
@@ -51,7 +52,7 @@ export async function researchAudit(deps: Deps, opts: { force?: boolean } = {}):
     if (!lead || !rec.data) continue;
     const domain = triage(lead, deps.config).companyDomain;
     try {
-      const { result } = await factCheck(deps.llm, deps.config, rec.data, {
+      const { result } = await factCheck(factCheckLlm(deps, deps.config), deps.config, rec.data, {
         company: lead.company ?? "", ...(domain ? { domain } : {}), pocName: [lead.firstName, lead.lastName].filter(Boolean).join(" "),
       }, now);
       report.sampled++;

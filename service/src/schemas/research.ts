@@ -135,7 +135,7 @@ export interface VerificationCheck {
 }
 import type { FactCheckResult } from "../research/factcheck.js";
 type Optional = "contacts" | "triggers" | "financeTeam" | "outreach" | "verification";
-export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { siteCheck?: import("../research/site-check.js").SiteCheck; decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult;
+export type ResearchData = Omit<ResearchLlmData, Optional> & Partial<Pick<ResearchLlmData, Optional>> & { siteCheck?: import("../research/site-check.js").SiteCheck; decisionMakers?: DecisionMakerContact[]; check?: VerificationCheck; factCheck?: FactCheckResult; freshNews?: import("../research/fresh-news.js").FreshNewsResult;
   /** The contact as found by Apollo's FREE people search (no credit): an independent title source, and whether Apollo has a work email. */
   apolloPoc?: { apolloId: string; title: string | null; hasEmail?: boolean; hasDirectPhone?: boolean } | null;
   /** The lead's own phone/mobile or email appears on the lead's own website (free check when the site is read). */

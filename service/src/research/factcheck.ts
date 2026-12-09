@@ -171,7 +171,7 @@ export async function factCheck(
   const byId = new Map(out.results.map((x) => [x.id, x]));
   const checked = claims.map((c) => {
     const v = byId.get(c.id);
-    return { ...c, verdict: v?.verdict ?? "unverified" as const, note: (v?.note ?? "not checked").slice(0, 200), sourceUrl: v?.sourceUrl?.slice(0, 300) ?? null };
+    return { ...c, verdict: v?.verdict ?? "unverified" as const, note: (v?.note ?? "not checked").slice(0, 200), sourceUrl: v?.sourceUrl && v.sourceUrl.length <= 300 ? v.sourceUrl : null };
   });
   const count = (k: string) => checked.filter((c) => c.verdict === k).length;
   const partial = { ...base, claims: checked, confirmed: count("confirmed"), contradicted: count("contradicted"), unverified: count("unverified"), ...(usage ? { usage } : {}) };

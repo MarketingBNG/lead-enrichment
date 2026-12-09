@@ -288,9 +288,16 @@ export const EnrichmentConfig = z.object({
     /** Second AI pass that re-verifies a would-pass lead's key claims before any Apollo credit (~$0.02-0.04). */
     factCheck: z.object({
       enabled: z.boolean().default(true),
+      /** Which AI does the fact check: claude (default) or gemini (needs GEMINI_API_KEY; falls back to claude without it). */
+      provider: z.enum(["claude", "gemini"]).default("claude"),
       maxWebSearches: z.number().int().min(1).max(6).default(3),
       /** Weekly audit: fact check this many random researched leads from the last 7 days (0 = off). */
       weeklyAuditSample: z.number().int().min(0).max(100).default(20),
+    }).prefault({}),
+    /** Recent news from Gemini (needs GEMINI_API_KEY and the fact check on): events from the last 12 months, each kept only if its page checks out. */
+    freshNews: z.object({
+      enabled: z.boolean().default(false),
+      maxWebSearches: z.number().int().min(1).max(8).default(5),
     }).prefault({}),
     /** Find other decision makers at the company: Claude (web) + Apollo People Search (FREE, no credits). */
     findDecisionMakers: z.object({
@@ -427,6 +434,9 @@ export const EnvConfig = z.object({
   /** Fallback Anthropic key (used when the primary runs out of credit) and its workspace id. */
   ANTHROPIC_API_KEY_2: z.string().optional(),
   ANTHROPIC_WORKSPACE_ID_2: z.string().optional(),
+  /** Gemini (Google): the fact check, when enrichment.research.factCheck.provider is gemini. */
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().default("gemini-4-hydrogen"),
   LLM_MODEL: z.string().default("claude-sonnet-5-5"),
   /** Model for the per-lead research task (web search). Defaults to LLM_MODEL. */
   RESEARCH_LLM_MODEL: z.string().optional(),

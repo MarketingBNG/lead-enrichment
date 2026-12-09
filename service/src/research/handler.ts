@@ -24,6 +24,8 @@ import { applyClayFacts, clayWorthAsking } from "./clay.js";
 import { applyJobCheck } from "./job-check.js";
 import { applyTwoSourceRule } from "./verify.js";
 import { factCheck, sumUsage } from "./factcheck.js";
+import { factCheckLlm } from "./llm-choice.js";
+import { maybeFreshNews } from "./fresh-news.js";
 import { buildPreCallBrief } from "../services/brief.js";
 import { AllKeysExhaustedError } from "../adapters/llm/failover.js";
 import { isTruncated } from "../adapters/llm/truncated.js";
@@ -223,8 +225,12 @@ async function finish(
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).
   if (gate.outcome === "pass" && r.factCheck.enabled && !importedModel) {
+    // Recent news from Gemini first (off by default): the events it adds are fact-checked just below with everything else.
+    const news = await maybeFreshNews(deps, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}) });
+    data = news.data;
+    if (news.usage && usage) usage = sumUsage(usage, news.usage);
     try {
-      const fc = await factCheck(deps.llm, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now(),
+      const fc = await factCheck(factCheckLlm(deps, cfg), cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}), pocName }, deps.clock.now(),
         gate.priority === "P1" ? "lead_factcheck_strong" : "lead_factcheck"); // Tier A: checked by a stronger model
       data = { ...fc.data, factCheck: fc.result };
       if (fc.result.usage && usage) usage = sumUsage(usage, fc.result.usage);

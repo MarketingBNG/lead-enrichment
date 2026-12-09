@@ -63,8 +63,13 @@ research:
   # triggers with fresh searches before any Apollo credit. Wrong claims are removed; a wrong company/registry holds the lead.
   factCheck:
     enabled: true
+    provider: claude           # claude | gemini. gemini needs GEMINI_API_KEY on the server; without it the check stays on claude
     maxWebSearches: 3
     weeklyAuditSample: 20      # weekly random audit of researched leads -> accuracy score on the dashboard
+  # Recent news from Gemini (needs GEMINI_API_KEY and factCheck on). Off until measured on live leads.
+  freshNews:
+    enabled: false
+    maxWebSearches: 5
   # Other decision makers at the company: Claude (web) + Apollo People Search (free; reveals nothing).
   # "Reveal" on a contact uses 1 Apollo credit (on-demand cap).
   findDecisionMakers:

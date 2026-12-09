@@ -16,6 +16,7 @@ import { monthRange, researchUsedThisMonth } from "./orchestrator.js";
 /** List prices, $ per million tokens (cache write 1.25x input, cache read 0.1x input) + $10 per 1,000 web searches. */
 const PRICES: Array<[RegExp, { in: number; out: number }]> = [
   [/haiku-5-5/, { in: 0.1, out: 0.5 }],
+  [/gemini-4-hydrogen/, { in: 1.5, out: 7.5 }],
   [/sonnet-5/, { in: 2, out: 10 }],
   [/opus-5-5/, { in: 4, out: 20 }],
   [/opus/, { in: 5, out: 25 }],
