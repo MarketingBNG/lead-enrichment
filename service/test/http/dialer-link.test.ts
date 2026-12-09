@@ -116,6 +116,7 @@ describe("dialer link address checks", () => {
     expect(dialerUrlProblem("https://10.0.0.5/x", true)).toMatch(/public/);
     expect(dialerUrlProblem("https://localhost/x", true)).toMatch(/public/);
     expect(dialerUrlProblem("https://192.168.1.4/x", true)).toMatch(/public/);
+    for (const h of ["[::ffff:127.0.0.1]", "[::ffff:10.0.0.1]", "[::ffff:169.254.169.254]", "foo.localhost", "localhost."]) expect(dialerUrlProblem(`https://${h}/x`, true), h).toMatch(/public/);
     expect(dialerUrlProblem("https://calls.example.com/v1/sales-os/events", true)).toBeNull();
     expect(dialerUrlProblem("http://localhost:8000/x", false)).toBeNull();
     const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 302, headers: { location: "http://10.0.0.1/" } }));

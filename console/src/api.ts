@@ -1,6 +1,6 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
-  ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, DialerLinkView, RevenueRulePreview, NewApiKeyInput, Role,
+  ActivityItem, ActivityPerson, AdminUser, ApiKey, ApiLogRow, DialerLinkView, DigestPreview, DigestView, RevenueRulePreview, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind, NotificationList,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause } from "./types";
@@ -87,6 +87,10 @@ export const api = {
   /** The returned `key` is shown once and cannot be fetched again. */
   createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),
   dialerLink: () => request<DialerLinkView>("GET", "/sapi/admin/dialer-link"),
+  digest: () => request<DigestView>("GET", "/sapi/admin/digest"),
+  saveDigest: (b: { url?: string | null; enabled?: boolean }) => request<DigestView>("PUT", "/sapi/admin/digest", b),
+  digestPreview: () => request<DigestPreview>("GET", "/sapi/admin/digest/preview"),
+  sendDigest: () => request<{ ok: boolean; status: number; error?: string; text: string }>("POST", "/sapi/admin/digest/send"),
   revenueRulePreview: () => request<RevenueRulePreview>("GET", "/sapi/research/revenue-rule-preview"),
   saveDialerLink: (b: { url?: string | null; token?: string | null; enabled?: boolean }) => request<DialerLinkView>("PUT", "/sapi/admin/dialer-link", b),
   testDialerLink: () => request<{ status: number; ok: boolean; body: string }>("POST", "/sapi/admin/dialer-link/test"),

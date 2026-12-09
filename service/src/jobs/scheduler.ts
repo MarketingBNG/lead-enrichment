@@ -15,8 +15,9 @@ import { leadMirrorSync } from "../services/lead-mirror.js";
 import { syncLocalStatuses } from "../services/lead-status.js";
 import { purgeApiLog } from "../http/api-key-auth.js";
 import { spendGuardCheck } from "../research/spend-guard.js";
+import { digestTick } from "../services/digest.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -37,6 +38,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   creditRetry: (d) => retryCreditFailures(d),
   apiLogPurge: (d) => purgeApiLog(d),
   spendGuard: (d) => spendGuardCheck(d),
+  managerDigest: (d) => digestTick(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -62,6 +64,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apiLogPurge: 24 * 60 * 60_000,
   // Hourly: warn once when this month's AI research reaches 70% and 90% of its budget or call limit.
   spendGuard: 60 * 60_000,
+  // Every 5 minutes: sends the manager digest once a day from 9:00 India time (off until a channel is saved in Admin).
+  managerDigest: 5 * 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */

@@ -53,7 +53,7 @@ export function dialerUrlProblem(url: string, production: boolean): string | nul
   try { u = new URL(url); } catch { return "Not a web address"; }
   if (u.username || u.password) return "Leave the user name and password out of the address";
   const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  const local = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  const local = host === "localhost" || host === "localhost." || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1";
   // On the live server the address must be a public host: never this machine or a private network.
   if (production && (local || isPrivateIp(host))) return "Use the dialer's public address";
   if (u.protocol === "https:") return null;
@@ -62,6 +62,13 @@ export function dialerUrlProblem(url: string, production: boolean): string | nul
 }
 
 function isPrivateIp(host: string): boolean {
+  // An IPv4 address written in IPv6 form (::ffff:10.0.0.1, which a URL parser turns into ::ffff:a00:1): judge the IPv4 address.
+  const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(host);
+  if (mapped) {
+    if (mapped[1]) return isPrivateIp(mapped[1]);
+    const [hi, lo] = [parseInt(mapped[2]!, 16), parseInt(mapped[3]!, 16)];
+    return isPrivateIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
   const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
   if (m) {
     const [a, b] = [Number(m[1]), Number(m[2])];

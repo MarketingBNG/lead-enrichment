@@ -28,6 +28,13 @@ export interface RevenueRulePreview {
   examples: Array<{ leadId: string; company: string | null; revenueUsd: number; basis: string; from: string; to: string; outcome?: string }>;
 }
 
+/** Manager digest (Admin). The channel address holds the channel's key: only its host and last 4 characters come back. */
+export interface DigestView {
+  url: { set: boolean; host: string | null; hint: string | null }; enabled: boolean; hourIst: number; updatedAt: string | null; updatedBy: string | null;
+  lastSend: { day: string; at: string; ok: boolean; status: number; tries: number; manual?: boolean; error?: string } | null;
+}
+export interface DigestPreview { text: string; day: string; weekly: boolean }
+
 /** Instant updates to the dialer (Admin). The token itself is never sent back, only its last 4 characters. */
 export interface DialerLinkView {
   url: string | null; enabled: boolean; token: { set: boolean; hint: string | null }; updatedAt: string | null; updatedBy: string | null;
