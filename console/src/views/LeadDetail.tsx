@@ -296,7 +296,7 @@ function TriggersCard({ data, fb }: { data: ResearchData; fb: (p: FeedbackPart) 
         {f && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">Finance head:</span>
-            {f.hasFinanceHead === "no" ? <Badge tone="ok">None found: opportunity</Badge>
+            {f.hasFinanceHead === "no" ? <Badge tone="ok">None found: they may need a CFO</Badge>
               : f.hasFinanceHead === "yes" ? <Badge tone="neutral">{f.financeHeadName ?? "Yes"}</Badge>
               : <Badge tone="neutral">Unknown</Badge>}
             {f.note && <span className="text-muted-foreground">{f.note}</span>}

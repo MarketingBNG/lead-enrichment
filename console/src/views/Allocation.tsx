@@ -126,7 +126,7 @@ function WorkloadSection() {
               <SortHead k="open" label="Open leads" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="untouched" label="Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
               <SortHead k="old" label="Untouched 7+ days" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
-              <SortHead k="called" label="Called, still Untouched" sort={s.sort} onSort={s.toggle} align="right" className="text-right" title="Zoho still says Untouched Lead although the lead was called: the status needs updating" />
+              <SortHead k="called" label="Called, Zoho status not updated" sort={s.sort} onSort={s.toggle} align="right" className="text-right" title="Zoho still says Untouched Lead although the lead was called: the status needs updating" />
               <SortHead k="due" label="Follow-ups due" sort={s.sort} onSort={s.toggle} align="right" className="text-right" />
             </TableRow></TableHeader>
             <TableBody>
@@ -136,7 +136,7 @@ function WorkloadSection() {
                   <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={r.open} link={{}} owner={r.owner} /></TableCell>
                   <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouched} link={{ status: "untouched" }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                   <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={r.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} owner={r.owner} tone="font-semibold text-destructive" /></TableCell>
-                  <TableCell data-label="Called, still Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={r.calledUntouched ?? 0} link={{ status: "untouched", called: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
+                  <TableCell data-label="Called, Zoho status not updated" className={cn(R, mdCell, "max-md:text-left")}><N n={r.calledUntouched ?? 0} link={{ status: "untouched", called: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                   <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={r.followUpsDue} link={{ status: "followup", followupDue: true }} owner={r.owner} tone="font-semibold text-warning" /></TableCell>
                 </TableRow>
               ))}
@@ -145,12 +145,12 @@ function WorkloadSection() {
                 <TableCell data-label="Open leads" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.open} link={{}} /></TableCell>
                 <TableCell data-label="Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouched} link={{ status: "untouched" }} tone="font-semibold text-warning" /></TableCell>
                 <TableCell data-label="Untouched 7+ days" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.untouchedOver7d} link={{ status: "untouched", olderThan7d: true }} tone="font-semibold text-destructive" /></TableCell>
-                <TableCell data-label="Called, still Untouched" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.calledUntouched ?? 0} link={{ status: "untouched", called: true }} tone="font-semibold text-warning" /></TableCell>
+                <TableCell data-label="Called, Zoho status not updated" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.calledUntouched ?? 0} link={{ status: "untouched", called: true }} tone="font-semibold text-warning" /></TableCell>
                 <TableCell data-label="Follow-ups due" className={cn(R, mdCell, "max-md:text-left")}><N n={d.totals.followUpsDue} link={{ status: "followup", followupDue: true }} tone="font-semibold text-warning" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
-          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Called, still Untouched = a call is logged (Zoho or Sales OS) but the Zoho status was never changed. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Called, Zoho status not updated = a call is logged (Zoho or Sales OS) but the lead is still "Untouched Lead" in Zoho: the rep should set its status. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
         </>
       )}
     </section>

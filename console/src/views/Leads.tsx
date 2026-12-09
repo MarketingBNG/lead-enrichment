@@ -156,7 +156,7 @@ export function UsageBadges({ usage }: { usage: EnrichmentUsage }) {
 }
 
 export function EnrichmentBadge({ status, lastEnrichedAt }: { status?: string; lastEnrichedAt?: string | null }) {
-  if (status === "requested") return <Badge tone="info">Pending</Badge>;
+  if (status === "requested") return <Badge tone="info">Finding contact…</Badge>;
   if (lastEnrichedAt) return <Badge tone="ok">Enriched {fmtDate(lastEnrichedAt)}</Badge>;
   if (status === "done") return <Badge tone="warn">{NO_CONTACT_LABEL}</Badge>;
   if (status === "not_found") return <Badge>No contact found</Badge>;
@@ -225,7 +225,7 @@ export const REASON_LABEL: Record<string, string> = {
 export const SIGNAL_LABEL: Record<string, string> = {
   apollo_knows_company: "Company listed in Apollo", clay_knows_company: "Company listed in Clay", apollo_title_overrides: "Senior title in Apollo", pdl_title: "Title from People Data Labs", clay_title: "Title from Clay",
   bundled_ask: "Bundled / multi-service ask", investor_driven: "Investor or funding requirement", timeline_soon: "Wants to start now / 30 days",
-  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", website_not_live: "Website down", website_coming_soon: "Site coming soon", company_mismatch: "Company unclear", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
+  timeline_exploring: "Only exploring", referral: "Referral", compliance_gap: "Compliance filing gap", incorporation_track: "Wants US company", website_not_live: "Website down", website_coming_soon: "Site coming soon", company_mismatch: "Different company found", source_converts: "Source converts well", source_weak: "Weak source", corporate_email: "Company email", revenue_1m: "Revenue $1M+", revenue_5m: "Revenue $5M+", revenue_over_min: "Revenue over $150k",
   us_hiring: "Hiring in the US", idea_stage_no_site: "Idea stage, no website", individual_track: "Individual (own company / own tax)",
   referral_partner: "Referral partner (CA / lawyer)",
   other_decision_maker: "Decision maker found at the company", find_decision_maker: "Strong company: find the decision maker", big_employer: "Big employer",
@@ -240,16 +240,16 @@ export const SOURCE_LABEL: Record<string, string> = {
 };
 /** 1–3 word tag for table cells; the full REASON_LABEL shows on hover. */
 const REASON_SHORT: Record<string, string> = {
-  not_decision_maker: "Not decision maker", dm_unknown: "Role unknown", influencer: "Not the buyer",
+  not_decision_maker: "Not decision maker", dm_unknown: "Role unknown", influencer: "Influencer, not buyer",
   insufficient_data: "Missing company", off_service: "Not our service", job_seeker: "Job seeker", "gate:not_job_seeker": "Job seeker",
-  pre_score_below_min: "Low fit", company_not_found: "Company not found", research_failed: "Research failed",
-  apollo_title_conflict: "Check role", apollo_says_senior: "Check role (Apollo: senior)", apollo_knows_company: "Check company (in Apollo)", too_large: "Too large", public_company: "Public company",
+  pre_score_below_min: "Low fit score", company_not_found: "Company not found", research_failed: "Research failed",
+  apollo_title_conflict: "Check role (Apollo: junior)", apollo_says_senior: "Check role (Apollo: senior)", apollo_knows_company: "Check company (in Apollo)", too_large: "Too large", public_company: "Public company",
   no_us_presence: "No US presence", no_real_company: "No real company", no_us_link: "No US link",
-  junk_lead: "Junk lead", company_inactive: "Company closed", company_status_unclear: "Check company status", company_found_by_name: "Check company", fact_check_failed: "Company disproved",
-  needs_review: "Needs check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
+  junk_lead: "Junk lead", company_inactive: "Company closed", company_status_unclear: "Check company status", company_found_by_name: "Check company (found by name)", fact_check_failed: "Failed fact check",
+  needs_review: "Needs a person to check", name_unreadable: "Name unreadable", bank_account_only: "Bank account only",
   visa_only: "Visa only", wealth_management_only: "Wealth mgmt only", non_profit_or_course: "NGO / course",
-  no_contact: "No contact", generic_company: "Generic company", domain_mismatch: "Wrong website", local_india_only: "Local, India only", website_not_live: "Website down", company_mismatch: "Company unclear",
-  big_company_employee: "Big-company employee", research_inconsistent: "Research unclear",
+  no_contact: "No contact", generic_company: "Generic company name", domain_mismatch: "Website ≠ company", local_india_only: "Local, India only", website_not_live: "Website down", company_mismatch: "Different company found",
+  big_company_employee: "Big-company employee", research_inconsistent: "Research contradicts itself",
 };
 export const reasonShort = (r: string) => REASON_SHORT[r] ?? reasonTitle(r);
 export const reasonLabel = (r: string) => REASON_LABEL[r] ?? r.replace(/_/g, " ");
@@ -275,9 +275,9 @@ export function SignalChips({ research }: { research?: ResearchSummary }) {
   const t = research.triggers ?? [];
   return (
     <span className="ml-1 inline-flex flex-wrap gap-1.5 align-middle">
-      {t.length > 0 && <WithTip tip={t.map((x) => `• ${TRIGGER_LABEL[x] ?? x}`).join("\n")}><Badge tone="info">{t.length} trigger{t.length > 1 ? "s" : ""}</Badge></WithTip>}
-      {research.noFinanceHead && <Badge tone="info">No CFO</Badge>}
-      {(research.decisionMakers ?? 0) > 0 && <Badge tone="neutral">{research.decisionMakers} DM{research.decisionMakers! > 1 ? "s" : ""} found</Badge>}
+      {t.length > 0 && <WithTip tip={t.map((x) => `• ${TRIGGER_LABEL[x] ?? x}`).join("\n")}><Badge tone="info">{t.length} buying signal{t.length > 1 ? "s" : ""}</Badge></WithTip>}
+      {research.noFinanceHead && <Badge tone="info">No CFO in house</Badge>}
+      {(research.decisionMakers ?? 0) > 0 && <Badge tone="neutral">{research.decisionMakers} decision maker{research.decisionMakers! > 1 ? "s" : ""} found</Badge>}
     </span>
   );
 }
@@ -433,7 +433,7 @@ export function Verdict({ research, offService = false }: { research?: ResearchS
   }
   if (research.gate === "pass") {
     const t = tierOf(research.priority);
-    const b = <Badge tone="ok" className="whitespace-nowrap">Ready{t ? ` · Tier ${t}` : ""}</Badge>;
+    const b = <Badge tone="ok" className="whitespace-nowrap">Ready to call{t ? ` · Tier ${t}` : ""}</Badge>;
     return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
   }
   if (research.gate === "hold" && offService && research.status !== "failed") return <TapTip tip="Came from a trademark or hiring campaign (a service we do not sell)"><Badge tone="neutral" className="whitespace-nowrap">Not our service</Badge></TapTip>;
@@ -454,7 +454,7 @@ export function whyFactors(r: ResearchSummary, role?: TitleRole): Factors {
   const t = tierOf(r.priority);
   const skip = researchSkip(r);
   const headline = passed && skip ? SKIP_TITLE : passed
-    ? `Ready${t ? ` · Tier ${t}` : ""}${t === "A" ? ": call first" : ""}`
+    ? `Ready to call${t ? ` · Tier ${t}` : ""}${t === "A" ? ": call first" : ""}`
     : r.reviewed === "reject" ? "Held: rejected by a person" : "Held: not worth calling yet";
   if (r.reviewed === "approve") good.push(`Approved by ${r.reviewedBy ?? "a person"}`);
   if (r.reviewed === "reject") bad.push(`Rejected by ${r.reviewedBy ?? "a person"}`);
@@ -495,9 +495,9 @@ export function Why({ research, role, offService = false }: { research?: Researc
   return (
     <TapTip tip={factorTip(f)}>
       <span className="inline-flex flex-wrap items-center gap-x-1.5">
-        {lead ? <span><span className={lead.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"} aria-hidden>{lead.ok ? "✓" : "✗"}</span> {lead.text}</span> : <span className="text-muted-foreground">Good fit</span>}
-        {moreGood > 0 && <span className="text-xs text-emerald-600 dark:text-emerald-400">+{moreGood} ✓</span>}
-        {moreBad > 0 && <span className="text-xs text-red-600 dark:text-red-400">{moreBad} ✗</span>}
+        {lead ? <span><span className={lead.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"} aria-hidden>{lead.ok ? "✓" : "✗"}</span> {lead.text}</span> : <span className="text-muted-foreground">No strong reason found</span>}
+        {moreGood > 0 && <span className="text-xs text-emerald-600 dark:text-emerald-400">+{moreGood} more {moreGood > 1 ? "reasons" : "reason"}</span>}
+        {moreBad > 0 && <span className="text-xs text-red-600 dark:text-red-400">{moreBad} {moreBad > 1 ? "concerns" : "concern"}</span>}
       </span>
     </TapTip>
   );
@@ -574,7 +574,7 @@ function LeadStatusMain({ l }: { l: LeadRow }) {
   if (l.action?.kind === "update_status") return <ActionBadge a={l.action} />;
   if (l.followUp?.due) return <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>;
   if (l.action) return <ActionBadge a={l.action} />;
-  if (r?.lastRunFailed) return <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-run failed</Badge></TapTip>;
+  if (r?.lastRunFailed) return <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-research failed</Badge></TapTip>;
   if (r && r.status !== "none") return <Verdict research={r} offService={!!l.offService} />;
   return <ZohoStatus lead={l} />;
 }
@@ -745,7 +745,7 @@ function ActionBadge({ a }: { a?: LeadRow["action"] }) {
   if (!a) return null;
   const d = a.days === null ? "" : a.days === 0 ? "today" : a.days === 1 ? "1 day" : `${a.days} days`;
   if (a.kind === "update_status") {
-    return <span title="Still Untouched Lead, but the lead was called. Open the lead and set its status."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called, still Untouched</Badge></span>;
+    return <span title="A call is logged, but Zoho still says Untouched Lead. Set the status in Zoho (for example Not Reachable or Follow-up)."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called · update status in Zoho</Badge></span>;
   }
   const text = a.kind === "untouched" ? (d ? (d === "today" ? "Untouched today" : `Untouched ${d}`) : "Untouched") : d ? (d === "today" ? "No call today" : `No call for ${d}`) : "No call yet";
   return <span title={a.kind === "untouched" ? "Added to Zoho and not contacted yet" : "Days since the last call or contact"}><Badge tone={a.urgent ? "danger" : "warn"} className="whitespace-nowrap max-sm:whitespace-normal">{text}</Badge></span>;
@@ -1048,7 +1048,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.owner ? [{ key: "owner", label: owners.loading && !owners.data ? "Owner…" : ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
     ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
-    ...(applied.called ? [{ key: "called", label: "Called, still Untouched", clear: () => set(without("called")) }] : []),
+    ...(applied.called ? [{ key: "called", label: "Called, Zoho status not updated", clear: () => set(without("called")) }] : []),
     ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, short: applied.zsource === "-" ? "No source" : applied.zsource, clear: () => set(without("zsource")) }] : []),
     ...(applied.status ? [{ key: "status", label: `Status: ${applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status}`, short: applied.status === "-" ? "No status" : ZOHO_STATUS[applied.status]?.label ?? applied.status, clear: () => set(without("status")) }] : []),
     ...(applied.open ? [{ key: "open", label: "Open leads only", clear: () => set(without("open")) }] : []),
@@ -1221,7 +1221,7 @@ export function LeadsPage({ me }: { me: Me }) {
           const toggles = [
             { key: "enriched" as const, on: applied.enriched === "yes", label: "Has phone or email", set: (on: boolean) => set({ ...applied, enriched: on ? "yes" : undefined }) },
             { key: "followup" as const, on: applied.followup === "due", label: "Follow-up due", set: (on: boolean) => set({ ...applied, followup: on ? "due" : undefined }) },
-            { key: "called" as const, on: applied.called === "1", label: "Called, still Untouched", set: (on: boolean) => set({ ...applied, called: on ? "1" : undefined }) },
+            { key: "called" as const, on: applied.called === "1", label: "Called, Zoho status not updated", set: (on: boolean) => set({ ...applied, called: on ? "1" : undefined }) },
           ];
           return (
             <>
