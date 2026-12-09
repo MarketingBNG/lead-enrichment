@@ -327,11 +327,11 @@ describe("audit 4 Dec 2026: rules that held good leads", () => {
     expect(registryState("Strike Off")).toBe("closed");
     expect(registryState("Dissolved")).toBe("closed");
     expect(registryState("Active")).toBe("active");
-    expect(registryState("Listed as a proprietorship incorporated 13-Dec-2021; explicit active/struck-off status not stated")).toBe("unclear");
-    expect(registryState("Active per thecompanycheck and Instafinancials; Vakilsearch lists inactive for e-filing")).toBe("unclear");
+    expect(registryState("Listed as a proprietorship incorporated 13-Dec-2021; explicit active/struck-off status not stated")).toBe("active"); // 9 Dec 2026: not a closure
+    expect(registryState("Active per thecompanycheck and Instafinancials; Vakilsearch lists inactive for e-filing")).toBe("active");
     expect(registryState("Conflicting: MCA shows struck off; Crunchbase and Tracxn show active")).toBe("unclear");
     const l = lead({ title: "Founder", company: "Utech Enc", email: "a@utechenc.com", country: "India", industry: "Engineering" });
-    const unclear = gate(l, research(reg("Utech Enc", "explicit active/struck-off status not stated") as never, "utechenc.com"));
+    const unclear = gate(l, research(reg("Utech Enc", "Conflicting: MCA shows struck off; Tracxn shows active") as never, "utechenc.com"));
     expect(unclear.reasons).not.toContain("company_inactive");
     expect(unclear.reasons).toEqual(expect.arrayContaining(["company_status_unclear", "needs_review"]));
     expect(gate(l, research(reg("Utech Enc", "Strike Off") as never, "utechenc.com")).reasons).toContain("company_inactive");

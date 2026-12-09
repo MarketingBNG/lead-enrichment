@@ -321,7 +321,14 @@ export const INACTIVE_COMPANY = /\b(struck|strike|dissolv|inactive|liquidat|woun
  * inactive for e-filing" or "conflicting: struck off / active" is not proof of a closed company: a person checks.
  */
 export function registryState(status: string | null | undefined): "active" | "closed" | "unclear" {
-  const s = (status ?? "").trim();
+  // Wording that is not a closure (hand check of the 14 leads held for this on 9 Dec 2026): "inactive for e-filing" (a filing flag),
+  // an LLP "converted (and dissolved)" into a company (Erobern), "struck-off status not stated", and a bracketed note about another entity.
+  const s = (status ?? "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\binactive for e-?filing\b|\be-?filing (is |listed |shown )?(as )?inactive\b/gi, " ")
+    .replace(/\bconverted(\s+and\s+dissolved)?\b/gi, " ")
+    .replace(/[\w/'-]*(struck[- ]off|active)[\w/'-]*\s+status\s+(is\s+)?not\s+(explicitly\s+)?(stated|shown|listed)/gi, " ")
+    .trim();
   if (!s || !INACTIVE_COMPANY.test(s)) return "active";
   if (/not (stated|shown|listed|found|available|clear)|unknown|unclear|conflict|e-?filing|\bactive\b/i.test(s.replace(/\binactive\b/gi, ""))) return "unclear";
   return "closed";
