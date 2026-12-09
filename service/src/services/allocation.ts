@@ -445,13 +445,25 @@ export async function startCall(deps: Deps, leadId: string, rep: string | null):
   });
 }
 
-/** Call log from the dialer webhook (duration / recording). The first call stops the SLA timer. */
-export async function recordDialerCall(deps: Deps, c: { leadId: string; callId: string; startedAt?: string; durationSec?: number; recordingUrl?: string; rep?: string }): Promise<boolean> {
+/**
+ * Call log from the dialer webhook (duration / recording). The first call stops the SLA timer.
+ * With `outcome` (and `callbackAt` for a callback), the call log also sets the outcome in one step: on the call, and on the lead when this is
+ * its newest call (a late log of an older call never overwrites a newer outcome). A call's outcome is set once: the same log sent again, or
+ * with another outcome, changes nothing (an outcome is changed from Sales OS or the dialer's /outcome call, never by a retried call log).
+ */
+export async function recordDialerCall(deps: Deps, c: DialerCallLog): Promise<boolean> {
+  return (await recordDialerCallDetailed(deps, c)).ok;
+}
+export interface DialerCallLog { leadId: string; callId: string; startedAt?: string; durationSec?: number; recordingUrl?: string; rep?: string; outcome?: CallOutcome; callbackAt?: string }
+/** What happened to the call and, when the log carried an outcome, the outcome the call now has (kept: it already had a different one). */
+export async function recordDialerCallDetailed(deps: Deps, c: DialerCallLog): Promise<{ ok: boolean; outcome?: CallOutcome; kept?: boolean }> {
   return locked(async () => {
     const all = await loadAll(deps);
     const a = all[c.leadId];
-    if (!a) return false;
-    const at = c.startedAt ?? nowIso(deps);
+    if (!a) return { ok: false };
+    // A start time in the future (a dialer sending its local time without a zone) counts as now: it must never make this look like the newest call.
+    const now = nowIso(deps);
+    const at = c.startedAt && Date.parse(c.startedAt) <= Date.parse(now) ? c.startedAt : now;
     let existing = a.calls.find((x) => x.id === c.callId || x.dialerId === c.callId);
     // The dialer's own call id is not the console id: match it to the console call just placed on this lead (same rep, within 10 min) instead of counting two calls.
     if (!existing) {
@@ -460,14 +472,34 @@ export async function recordDialerCall(deps: Deps, c: { leadId: string; callId: 
       if (cand) { cand.dialerId = c.callId; existing = cand; }
     }
     const isNew = !existing;
+    // A callback without a usable time is not applied (the caller says so); the call itself is still kept.
+    const wanted = c.outcome === "callback" && !(c.callbackAt && !Number.isNaN(Date.parse(c.callbackAt))) ? undefined : c.outcome;
+    // A call that already has an outcome keeps it: a retried log must not undo a newer change made in Sales OS.
+    const outcome = existing?.outcome ? undefined : wanted;
     if (existing) Object.assign(existing, { ...(c.durationSec !== undefined ? { durationSec: c.durationSec } : {}), ...(c.recordingUrl ? { recordingUrl: c.recordingUrl } : {}) });
     else a.calls.push({ id: c.callId, at, ...(c.rep ?? a.rep ? { rep: (c.rep ?? a.rep)! } : {}), ...(c.durationSec !== undefined ? { durationSec: c.durationSec } : {}), ...(c.recordingUrl ? { recordingUrl: c.recordingUrl } : {}), source: "dialer" });
+    const call = existing ?? a.calls[a.calls.length - 1]!;
     if (!a.firstCallAt || at < a.firstCallAt) a.firstCallAt = at;
-    if (isNew && !a.closed) a.outcomePending = true; // an update to a known call, or a call on a closed lead, never re-arms the prompt
+    // An update to a known call, a call on a closed lead, or a call that arrives with its outcome never re-arms the prompt.
+    if (isNew && !a.closed && !outcome) a.outcomePending = true;
     if (isNew) a.log.push(ev(deps, { kind: "call", ...(a.rep ? { rep: a.rep } : {}), detail: `dialer${c.durationSec !== undefined ? `, ${c.durationSec}s` : ""}` }));
+    if (outcome) {
+      call.outcome = outcome;
+      const newest = a.calls.every((x) => x === call || x.at <= call.at);
+      if (newest) applyOutcome(deps, a, outcome, c.rep ?? a.rep ?? "dialer", c.callbackAt, call);
+    }
     await saveAll(deps, all);
-    return true;
+    return { ok: true, ...(wanted && call.outcome ? { outcome: call.outcome, kept: call.outcome !== wanted } : {}) };
   });
+}
+
+/** Sets the lead's outcome (on `call`, default its newest call) and closes it for "not fit" / "wrong number". The caller saves; a callback needs a valid callbackAt. */
+function applyOutcome(deps: Deps, a: Assignment, outcome: CallOutcome, by: string, callbackAt?: string, call?: Assignment["calls"][number]): void {
+  a.outcome = outcome; a.outcomePending = false;
+  const target = call ?? a.calls[a.calls.length - 1]; if (target) target.outcome = outcome;
+  if (outcome === "callback") a.callbackAt = new Date(callbackAt!).toISOString(); else delete a.callbackAt;
+  if (outcome === "not_fit" || outcome === "wrong_number") { a.closed = true; a.closedReason = "rep"; }
+  a.log.push(ev(deps, { kind: "outcome", by, detail: outcome + (a.callbackAt ? ` ${a.callbackAt}` : "") }));
 }
 
 export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcome, by: string, callbackAt?: string): Promise<Assignment> {
@@ -476,11 +508,7 @@ export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcom
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
     if (outcome === "callback" && !(callbackAt && !Number.isNaN(Date.parse(callbackAt)))) throw Object.assign(new Error("callback_time_required"), { status: 400 });
-    a.outcome = outcome; a.outcomePending = false;
-    const last = a.calls[a.calls.length - 1]; if (last) last.outcome = outcome;
-    if (outcome === "callback") a.callbackAt = new Date(callbackAt!).toISOString(); else delete a.callbackAt;
-    if (outcome === "not_fit" || outcome === "wrong_number") { a.closed = true; a.closedReason = "rep"; }
-    a.log.push(ev(deps, { kind: "outcome", by, detail: outcome + (a.callbackAt ? ` ${a.callbackAt}` : "") }));
+    applyOutcome(deps, a, outcome, by, callbackAt);
     await saveAll(deps, all);
     return a;
   });

@@ -3,7 +3,7 @@
  * A key acts with its own role (and, optionally, as one person); the route's usual role and ownership checks then apply.
  * A key with "acts for any" names the person per call in the x-act-as header (a dialer serving every rep after its own
  * Google sign-in): the call sees what that person may see, never more than the key's own role.
- * Keys never reach /api/admin/*, are rate limited per minute, and need "can spend" for endpoints that spend credits or act
+ * Keys never reach /api/admin/*, are rate limited per minute (a key that acts for anyone gives each person their own limit), and need "can spend" for endpoints that spend credits or act
  * outside the app. Every call made with a key, and every call with a wrong key, is written to the API log (no bodies, no query strings).
  */
 import { createHash, randomBytes } from "node:crypto";
@@ -17,6 +17,8 @@ export const API_KEY_PREFIX = "sos_live_";
 /** Characters of a key kept in the clear (shown in the console and the log): "sos_live_" + 7. */
 export const API_KEY_SHOWN_CHARS = API_KEY_PREFIX.length + 7;
 export const API_KEY_DEFAULT_RATE_PER_MIN = 60;
+/** A key that acts for anyone: the whole key may make this many times its per-person calls a minute. */
+export const API_KEY_TEAM_FACTOR = 20;
 /** last_used_at is written at most this often per key. */
 export const API_KEY_TOUCH_MS = 60_000;
 export const API_LOG_RETENTION_DAYS = 90;
@@ -91,19 +93,44 @@ export function needsSpend(req: FastifyRequest): boolean {
 }
 
 /** Token bucket per key (one service instance): ratePerMin calls a minute, refilled continuously. Per Deps so tests stay apart. */
-const buckets = new WeakMap<Deps, Map<string, { tokens: number; at: number }>>();
+const buckets = new WeakMap<Deps, { m: Map<string, { tokens: number; at: number }>; sweptAt: number }>();
 /** 0 when the call may go ahead; otherwise ms until the next call is allowed. */
 export function takeToken(deps: Deps, keyId: string, ratePerMin: number): number {
-  let m = buckets.get(deps);
-  if (!m) { m = new Map(); buckets.set(deps, m); }
+  let s = buckets.get(deps);
+  if (!s) { s = { m: new Map(), sweptAt: 0 }; buckets.set(deps, s); }
+  const m = s.m;
   const now = deps.clock.now().getTime();
   const perMs = ratePerMin / 60_000;
+  // Each person a key acts for has a bucket of their own. One idle for a minute is full again, so dropping it changes nothing: this keeps the
+  // map small (swept at most every 10 s, so a flood of made-up names costs one pass, not one per call).
+  if (m.size > 2000 && now - s.sweptAt >= 10_000) { s.sweptAt = now; for (const [k, v] of m) if (now - v.at >= 60_000) m.delete(k); }
   const b = m.get(keyId) ?? { tokens: ratePerMin, at: now };
   b.tokens = Math.min(ratePerMin, b.tokens + (now - b.at) * perMs);
   b.at = now;
   m.set(keyId, b);
   if (b.tokens >= 1) { b.tokens -= 1; return 0; }
   return Math.ceil((1 - b.tokens) / perMs);
+}
+/** Gives back the token a call took (the call was refused by a second limit after this one let it through). */
+function refundToken(deps: Deps, keyId: string, ratePerMin: number): void {
+  const b = buckets.get(deps)?.m.get(keyId);
+  if (b) b.tokens = Math.min(ratePerMin, b.tokens + 1);
+}
+
+/**
+ * The calls-a-minute limit for one call; 0 when it may go ahead, otherwise ms until it may. A key that acts for anyone and names the
+ * person gives that person a bucket of their own, and the whole key has a ceiling (its own bucket, never the one used by calls that name
+ * nobody). The person is checked first: a call refused for being too busy never uses up the ceiling, so one looping app cannot starve the
+ * others; a call the ceiling refuses gives the person's token back.
+ */
+function rateWait(deps: Deps, row: ApiKeyRow, person: string | null | undefined): number {
+  if (typeof person !== "string") return takeToken(deps, row.id, row.ratePerMin);
+  const mine = `${row.id}:${person}`;
+  const wait = takeToken(deps, mine, row.ratePerMin);
+  if (wait > 0) return wait;
+  const ceiling = takeToken(deps, `${row.id}:*`, row.ratePerMin * API_KEY_TEAM_FACTOR);
+  if (ceiling > 0) refundToken(deps, mine, row.ratePerMin);
+  return ceiling;
 }
 
 const lastTouch = new WeakMap<Deps, Map<string, number>>();
@@ -131,13 +158,16 @@ export async function checkApiKey(deps: Deps, req: FastifyRequest, reply: Fastif
   if (!store) return fail(401, { error: "unauthorized", message: "API keys are not enabled" });
   const row = await store.byHash(hashKey(key));
   if (!row) return fail(401, { error: "unauthorized", message: "Invalid API key" });
-  req.apiKey = { id: row.id, prefix: row.prefix };
+  // Who the call is for, when the key names a person per call: so a refused call (rate limit) is logged for that person too.
+  const asked = row.actsForAny ? actAsFrom(req) : undefined;
+  req.apiKey = { id: row.id, prefix: row.prefix, ...(typeof asked === "string" ? { actedAs: asked } : {}) };
   if (row.revokedAt) return fail(401, { error: "unauthorized", message: "This API key was revoked" });
   if (row.expiresAt && Date.parse(row.expiresAt) <= deps.clock.now().getTime()) return fail(401, { error: "unauthorized", message: "This API key has expired" });
-  const wait = opts.rateLimit === false ? 0 : takeToken(deps, row.id, row.ratePerMin);
+  // A key that acts for anyone (a dialer serving every rep) limits each person apart (see rateWait). Any other key has one limit for the whole key.
+  const wait = opts.rateLimit === false ? 0 : rateWait(deps, row, asked);
   if (wait > 0) {
     reply.header("retry-after", String(Math.max(1, Math.ceil(wait / 1000))));
-    return fail(429, { error: "rate_limited", message: `This key may make ${row.ratePerMin} calls a minute` });
+    return fail(429, { error: "rate_limited", message: typeof asked === "string" ? `This key may make ${row.ratePerMin} calls a minute for each person` : `This key may make ${row.ratePerMin} calls a minute` });
   }
   try { await touchKey(deps, row.id); } catch (err) {
     deps.log.warn({ event: "api_key_touch_failed", err: err instanceof Error ? err.message : String(err) }, "could not record API key use");

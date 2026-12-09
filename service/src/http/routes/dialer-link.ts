@@ -3,12 +3,14 @@
  *   GET  /api/admin/dialer-link        {url, enabled, token: {set, hint}, updatedAt, updatedBy, lastSend}
  *   PUT  /api/admin/dialer-link        {url?, token?, enabled?}  token: a new one replaces the old; null removes it (and switches off)
  *   POST /api/admin/dialer-link/test   posts {"event":"test"} to the dialer now -> {status, ok, body}
+ *   GET  /api/admin/dialer-link/health is the connection working? what the dialer's key did in the last 24 hours, warnings (see services/dialer-health.ts)
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { RecordRef } from "../../schemas/canonical.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
+import { dialerHealth } from "../../services/dialer-health.js";
 import { dialerLinkView, dialerUrlProblem, lastDialerSend, loadDialerLink, saveDialerLink, sendDialerTest } from "../../services/dialer-link.js";
 
 export function registerDialerLink(api: FastifyInstance, ctx: RouteCtx): void {
@@ -17,6 +19,7 @@ export function registerDialerLink(api: FastifyInstance, ctx: RouteCtx): void {
   const view = async () => dialerLinkView(await loadDialerLink(deps), await lastDialerSend(deps));
 
   api.get("/admin/dialer-link", admin, view);
+  api.get("/admin/dialer-link/health", admin, async () => dialerHealth(deps));
 
   api.put<{ Body: { url?: unknown; token?: unknown; enabled?: unknown } | undefined }>("/admin/dialer-link", admin, async (req) => {
     const b = req.body ?? {};

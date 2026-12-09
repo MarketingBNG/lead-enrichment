@@ -71,6 +71,15 @@ export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeySto
       });
       return rows.map(toLog);
     },
+    async logGroups(f) {
+      if (!f.keyIds.length) return [];
+      const rows = await db.api_request_log.groupBy({
+        by: ["method", "route", "status", "acted_as"],
+        where: { key_id: { in: f.keyIds }, at: { gte: new Date(f.since) } },
+        _count: { _all: true }, _max: { at: true },
+      });
+      return rows.map((r) => ({ method: r.method, route: r.route ?? null, status: r.status, actedAs: r.acted_as ?? null, calls: r._count._all, lastAt: iso(r._max.at as Date) }));
+    },
     async purgeLog(before) {
       return (await db.api_request_log.deleteMany({ where: { at: { lt: new Date(before) } } })).count;
     },

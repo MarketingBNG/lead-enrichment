@@ -20,9 +20,9 @@ import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
-import { capToday, isOpen, openCounts, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCall, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+  allocationSweep, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 
@@ -236,8 +236,12 @@ export async function allocatedLeadForPhone(deps: RouteCtx["deps"], phone: strin
 /**
  * Dialer call-log webhook (any provider): header x-dialer-secret, or an API key (x-api-key / Bearer) that acts for any
  * person or has a manager / admin role (logged in the API log like any key call);
- * body {leadId | phone, callId, startedAt?, durationSec?, recordingUrl?, rep?}. With only a phone number, the call goes to the
+ * body {leadId | phone, callId, startedAt?, durationSec?, recordingUrl?, rep?, outcome?, callbackAt?}. With only a phone number, the call goes to the
  * allocated lead with that number (see allocatedLeadForPhone); 404 {ok:false, error:"no_allocated_lead"} when there is none.
+ * `outcome` (connected / no_answer / callback / not_fit / wrong_number, or "Interested", "Call back", "Not interested", "No answer") sets the
+ * outcome in the same step; a callback needs callbackAt (a time with its zone, e.g. 2026-12-10T11:00:00+05:30). A bad outcome never loses the
+ * call: it is logged and the answer says {outcomeError: "unknown_outcome" | "callback_time_required"}. A call's outcome is set once: a log
+ * that comes again with another outcome keeps the first and answers {outcome: <the one kept>, outcomeError: "outcome_already_set"}.
  */
 export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps"]): void {
   app.post<{ Body: Record<string, unknown> }>("/dialer", async (req, reply) => {
@@ -263,13 +267,23 @@ export function registerDialerWebhook(app: FastifyInstance, deps: RouteCtx["deps
       if (!leadId) return reply.code(404).send({ ok: false, error: "no_allocated_lead", message: "No lead allocated in Sales OS has this phone number" });
     }
     const dur = Number(b.durationSec ?? b.duration ?? b.DialCallDuration);
-    const ok = await recordDialerCall(deps, {
+    // The outcome is optional and never costs the call log: a word we don't know, or a callback without a time, is reported back and left out.
+    const word = b.outcome;
+    const outcome = word === undefined || word === null || word === "" ? undefined : parseOutcome(word);
+    const callbackAt = typeof (b.callbackAt ?? b.callback_at) === "string" ? String(b.callbackAt ?? b.callback_at) : undefined;
+    const callbackOk = !!callbackAt && !Number.isNaN(Date.parse(callbackAt));
+    const outcomeError = outcome === null ? "unknown_outcome" : outcome === "callback" && !callbackOk ? "callback_time_required" : undefined;
+    const applied = outcome && !outcomeError ? outcome : undefined;
+    const done = await recordDialerCallDetailed(deps, {
       leadId, callId,
+      ...(applied ? { outcome: applied, ...(applied === "callback" ? { callbackAt: callbackAt! } : {}) } : {}),
       ...(typeof b.startedAt === "string" && !Number.isNaN(Date.parse(b.startedAt)) ? { startedAt: new Date(b.startedAt).toISOString() } : {}),
       ...(Number.isFinite(dur) ? { durationSec: dur } : {}),
       ...(typeof (b.recordingUrl ?? b.RecordingUrl) === "string" ? { recordingUrl: String(b.recordingUrl ?? b.RecordingUrl) } : {}),
       ...(typeof b.rep === "string" ? { rep: b.rep } : {}),
     });
-    return reply.code(ok ? 200 : 404).send({ ok, leadId });
+    const problem = outcomeError ?? (done.kept ? "outcome_already_set" : undefined);
+    if (problem) deps.log.warn({ event: "dialer_outcome_ignored", leadId, callId, problem }, "the dialer's call log came with an outcome Sales OS could not use");
+    return reply.code(done.ok ? 200 : 404).send({ ok: done.ok, leadId, ...(done.ok && done.outcome ? { outcome: done.outcome } : {}), ...(done.ok && problem ? { outcomeError: problem } : {}) });
   });
 }

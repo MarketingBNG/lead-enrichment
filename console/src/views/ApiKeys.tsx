@@ -80,7 +80,7 @@ export function ApiKeysPage() {
                             {k.actsAsEmail && <span className="text-muted-foreground"> · as <span className="break-all">{k.actsAsEmail}</span></span>}
                             {k.actsForAny && <span className="text-muted-foreground"> · for any person (x-act-as)</span>}
                           </div>
-                          <div className="text-xs text-muted-foreground">{k.canSpend ? "Can spend credits" : "No paid calls"} · {k.ratePerMin} calls/min{k.expiresAt ? ` · expires ${fmtDate(k.expiresAt)}` : ""}</div>
+                          <div className="text-xs text-muted-foreground">{k.canSpend ? "Can spend credits" : "No paid calls"} · {k.ratePerMin} calls/min{k.actsForAny ? " per person" : ""}{k.expiresAt ? ` · expires ${fmtDate(k.expiresAt)}` : ""}</div>
                         </TableCell>
                         <TableCell className="hidden whitespace-nowrap md:table-cell">{k.lastUsedAt ? fmtDate(k.lastUsedAt) : <span className="text-muted-foreground">Never</span>}</TableCell>
                         <TableCell className="max-sm:p-0 max-sm:pt-1">
@@ -188,6 +188,7 @@ function CreateKeyDialog({ open, onOpenChange, onCreated }: { open: boolean; onO
               <div>
                 <Label htmlFor="k-rate">Calls a minute</Label>
                 <Input id="k-rate" type="number" inputMode="numeric" min={1} max={600} value={rate} onChange={(e) => setRate(e.target.value)} />
+                {forAny && <p className="mt-1 text-xs text-muted-foreground">For each person the key acts for, not for the whole team.</p>}
               </div>
               <div>
                 <Label htmlFor="k-exp">Expires (optional)</Label>

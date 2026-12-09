@@ -62,6 +62,9 @@ export interface ApiLogFilter {
   limit?: number;
 }
 
+/** Calls of some keys counted by route, status and person: a handful of rows however many calls were made. */
+export interface ApiLogGroup { method: string; route: string | null; status: number; actedAs: string | null; calls: number; lastAt: string }
+
 export interface ApiKeyStore {
   create(k: NewApiKey): Promise<ApiKeyRow>;
   byHash(hash: string): Promise<ApiKeyRow | null>;
@@ -74,6 +77,8 @@ export interface ApiKeyStore {
   log(e: NewApiLog): Promise<void>;
   /** Newest first, at most 500. */
   listLog(f: ApiLogFilter): Promise<ApiLogRow[]>;
+  /** Calls made with these keys at or after `since` (ISO), counted by method, route, status and person. */
+  logGroups(f: { keyIds: string[]; since: string }): Promise<ApiLogGroup[]>;
   /** Deletes log rows older than `before` (ISO); returns how many. */
   purgeLog(before: string): Promise<number>;
 }
@@ -118,6 +123,16 @@ export function createMemoryApiKeyStore(clock: Clock, ids: IdGen): ApiKeyStore {
     async touch(id) { const k = keys.get(id); if (k) k.lastUsedAt = now(); },
     async log(e) { logs.push({ ...e, seq: ++seq, at: now() }); },
     async listLog(f) { return logs.filter((r) => apiLogMatches(r, f)).reverse().slice(0, apiLogLimit(f.limit)).map((r) => ({ ...r })); },
+    async logGroups(f) {
+      const out = new Map<string, ApiLogGroup>();
+      for (const r of logs) {
+        if (!r.keyId || !f.keyIds.includes(r.keyId) || r.at < f.since) continue;
+        const k = JSON.stringify([r.method, r.route, r.status, r.actedAs]);
+        const g = out.get(k);
+        if (g) { g.calls++; if (r.at > g.lastAt) g.lastAt = r.at; } else out.set(k, { method: r.method, route: r.route, status: r.status, actedAs: r.actedAs, calls: 1, lastAt: r.at });
+      }
+      return [...out.values()];
+    },
     async purgeLog(before) { const n = logs.length; logs = logs.filter((r) => r.at >= before); return n - logs.length; },
   };
 }

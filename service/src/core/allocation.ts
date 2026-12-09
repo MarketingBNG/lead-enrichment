@@ -8,6 +8,21 @@ export type Tier = "A" | "B" | "C";
 export type LeadType = "direct" | "form" | "canada" | "us_tax" | "meta" | "linkedin" | "google" | "website" | "other";
 export type RepStatus = "active" | "leave" | "meeting";
 export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
+export const CALL_OUTCOMES: readonly CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
+/** The outcome words a dialer is likely to send, besides ours. Matched in lower case with spaces, dashes and underscores ignored. */
+const OUTCOME_WORDS: Record<string, CallOutcome> = {
+  connected: "connected", interested: "connected",
+  noanswer: "no_answer", notanswered: "no_answer",
+  callback: "callback",
+  notfit: "not_fit", notinterested: "not_fit",
+  wrongnumber: "wrong_number",
+};
+/** A call outcome from our word or a dialer's ("Interested", "Call back", "Not interested", "No answer"); null when it is neither. */
+export function parseOutcome(word: unknown): CallOutcome | null {
+  if (typeof word !== "string") return null;
+  const k = word.toLowerCase().replace(/[\s_-]+/g, "");
+  return Object.hasOwn(OUTCOME_WORDS, k) ? OUTCOME_WORDS[k]! : null; // not "constructor", "toString" ... from the prototype
+}
 
 export interface Rep {
   key: string;

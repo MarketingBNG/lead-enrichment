@@ -55,5 +55,30 @@ export function apiKeysContract(name: string, make: (clock: FixedClock) => Promi
       expect(await s.purgeLog("2026-12-07T10:00:02.000Z")).toBe(2);
       expect(await s.listLog({})).toHaveLength(2);
     });
+    it("counts a key's calls by route, status and person since a time, for the dialer health panel", async () => {
+      const clock = fixedClock("2026-12-07T10:00:00Z");
+      const s = await make(clock);
+      const k = await s.create(key());
+      const other = await s.create(key({ hash: "h-other" }));
+      await s.log({ ...call, keyId: k.id, status: 200, actedAs: "rep1@example.com", route: "/api/allocation/mine" });
+      clock.advance(1000);
+      await s.log({ ...call, keyId: k.id, status: 200, actedAs: "rep1@example.com", route: "/api/allocation/mine" });
+      await s.log({ ...call, keyId: k.id, status: 200, actedAs: "rep2@example.com", route: "/api/allocation/mine" });
+      await s.log({ ...call, keyId: k.id, status: 429, actedAs: null, route: "/api/allocation/mine", errorCode: "rate_limited" });
+      await s.log({ ...call, keyId: other.id, status: 200, actedAs: "rep1@example.com", route: "/api/allocation/mine" });
+      await s.log({ ...call, keyId: null, keyPrefix: null, status: 401, actedAs: null });
+      const sort = (g: Array<{ status: number; actedAs: string | null }>) => [...g].sort((a, b) => a.status - b.status || String(a.actedAs).localeCompare(String(b.actedAs)));
+      const g = sort(await s.logGroups({ keyIds: [k.id], since: "2026-12-07T09:00:00Z" }));
+      expect(g.map((x) => x as never)).toMatchObject([
+        { method: "GET", route: "/api/allocation/mine", status: 200, actedAs: "rep1@example.com", calls: 2, lastAt: "2026-12-07T10:00:01.000Z" },
+        { status: 200, actedAs: "rep2@example.com", calls: 1 },
+        { status: 429, actedAs: null, calls: 1 },
+      ]);
+      expect(g).toHaveLength(3);
+      expect((await s.logGroups({ keyIds: [k.id, other.id], since: "2026-12-07T09:00:00Z" })).reduce((n, x) => n + x.calls, 0)).toBe(5);
+      // Only calls at or after `since`; no keys, no rows.
+      expect(await s.logGroups({ keyIds: [k.id], since: "2026-12-07T10:00:02.000Z" })).toEqual([]);
+      expect(await s.logGroups({ keyIds: [], since: "2026-12-07T09:00:00Z" })).toEqual([]);
+    });
   });
 }

@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DialerHealthCard } from "./DialerHealth";
 
 /** Admin: instant updates to the dialer (UIC Dialer) when a lead is given to a rep, moved to another rep, or closed. */
 export function DialerLinkPage() {
@@ -35,6 +36,7 @@ export function DialerLinkPage() {
   };
 
   return (
+    <>
     <section aria-labelledby="dialerlink-h" className="mb-8">
       <h2 id="dialerlink-h" className="mb-1 text-lg font-semibold tracking-tight">Dialer link</h2>
       <p className="mb-4 text-sm text-muted-foreground">
@@ -98,5 +100,7 @@ export function DialerLinkPage() {
         </Card>
       )}
     </section>
+    {view && <DialerHealthCard reloadKey={`${view.enabled}|${view.url}|${view.token.set}|${view.lastSend?.at ?? ""}`} />}
+    </>
   );
 }
