@@ -20,7 +20,7 @@ const data = (dms: ResearchData["decisionMakers"]): ResearchData => ({
 });
 
 // The preview measures switches against the rules before they were turned on (all five off).
-const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false };
+const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false, freshTriggersOnly: false };
 
 async function setup() {
   const t = setupEnrichment({ config: { enrichment: { gate: OFF } } });
