@@ -59,10 +59,19 @@ describe("freshTriggersOnly", () => {
     expect(decide(research([trig("us_expansion", "2026-06")]), true).tierReason).toContain("US expansion");
     expect(decide(research([trig("funding", "2025-12", "Raised a seed round")]), true).tierReason).toContain("new funding");
   });
-  it("an undated trigger keeps its points but is no Tier A reason", () => {
-    const r = research([trig("us_expansion", null)]);
-    expect(decide(r, true).tierReason).not.toContain("US expansion");
+  it("an undated trigger still counts: it cannot be shown to be old (older research left website facts undated)", () => {
+    const r = research([trig("us_expansion", null, "Contact page lists a New York office with a US phone number")]);
+    expect(decide(r, true).tierReason).toContain("US expansion");
     expect(decide(r, true).matchedSignals).toContain("trigger:us_expansion");
+  });
+  it("a US trigger that says there is no US link counts for nothing", () => {
+    for (const detail of ["Hiring a Senior ServiceNow Developer in Bengaluru (role is India-based, not US)", "Aims to serve the U.S., but no US entity found"]) {
+      const r = research([trig("us_hiring", "2026-11", detail), trig("us_expansion", null, detail)]);
+      expect(decide(r, false).tierReason, detail).toContain("US");
+      expect(decide(r, true).tierReason, detail).not.toMatch(/US expansion|hiring in the US/);
+    }
+    // "US" inside other words, or a real US fact, is not a denial.
+    expect(decide(research([trig("us_expansion", null, "Opened a US office; no USD pricing yet")]), true).tierReason).toContain("US expansion");
   });
   it("a finance leadership change needs a finance role: a new board director is not one", () => {
     expect(decide(research([trig("leadership_change", "2026-10", "Additional director Ashok Kumar appointed to the board")]), true).tierReason).not.toContain("finance leadership change");

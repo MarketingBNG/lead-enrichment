@@ -216,9 +216,10 @@ export const EnrichmentConfig = z.object({
     consistencyCheck: z.boolean().default(false),
     /**
      * Old news is not a buying reason (9 Dec 2026: 20 of 26 Ready leads whose tier rested on news had no event from the last
-     * 12 months). On: a trigger dated more than 12 months before the decision adds no points, a Tier A reason needs one dated in
-     * the last 12 months, "finance leadership change" needs a finance role in it, and a trigger whose own text denies it
-     * ("Not a US expansion") is ignored. A compliance gap stands until fixed, so its date does not matter.
+     * 12 months). On: a trigger dated more than 12 months before the decision adds no points and is no Tier A reason,
+     * "finance leadership change" needs a finance role in it, and a trigger whose own text denies it ("Not a US expansion",
+     * "role is India-based, not US") is ignored. Undated ones still count (research since 9 Dec dates every event).
+     * A compliance gap stands until fixed, so its date does not matter.
      */
     freshTriggersOnly: z.boolean().default(false),
     /** Points by Zoho Lead_Source (regex, case-insensitive; first match wins). Learned from converted leads since Jan 2024 (base 3.6%). */

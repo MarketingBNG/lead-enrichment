@@ -543,6 +543,9 @@ type Trigger = NonNullable<ResearchData["triggers"]>[number];
 const STANDING_TRIGGER = new Set<string>(["compliance_gap", "compliance_issue"]);
 // Research sometimes files a trigger and says in the same breath that it is not one ("Not a US expansion; ...").
 const DENIED_TRIGGER = /^\s*(?:not\s+(?:a|an|really|actually|related)\b|no\s+(?:evidence|sign|indication)\b)/i;
+// A US trigger that says there is no US link ("role is India-based, not US", "aims at the U.S., but no US entity").
+const DENIED_US = /\b(?:not|no)\s+(?:a\s+)?(?:us|u\.s\.)\b/i;
+const deniedTrigger = (t: Trigger) => DENIED_TRIGGER.test(t.detail) || ((t.type === "us_expansion" || t.type === "us_hiring") && DENIED_US.test(t.detail));
 // "Finance leadership change": a new CFO or finance head, not any new board director.
 const FINANCE_ROLE = /\b(cfo|chief financial officer|finance (?:head|director|manager|controller|lead|officer)|head of finance|director of finance|vp,? finance|financial controller|controller|accounts (?:head|manager)|accountant|treasurer)\b/i;
 /** Months from a trigger's date ("2025-08", or a year alone, read as its December) to now; undefined when it has no date. */
@@ -641,12 +644,12 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   }
   const base = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
   // Buying triggers and a missing finance head raise the pre-score (and so the tier).
-  // freshTriggersOnly: a trigger whose own text denies it counts for nothing, nor does old news (dated over 12 months ago);
-  // a Tier A reason needs an event dated in the last 12 months. A compliance gap stands until fixed, whatever its date.
+  // freshTriggersOnly: a trigger whose own text denies it counts for nothing, nor does old news (dated over 12 months ago).
+  // An undated one still counts: research before 9 Dec 2026 left current website facts ("lists a New York office") undated,
+  // and research since then dates every event. A compliance gap stands until fixed, whatever its date.
   const fresh = g.freshTriggersOnly;
-  const named = (a.research?.triggers ?? []).filter((t) => !fresh || !DENIED_TRIGGER.test(t.detail));
+  const named = (a.research?.triggers ?? []).filter((t) => !fresh || !deniedTrigger(t));
   const triggers = fresh ? named.filter((t) => STANDING_TRIGGER.has(t.type) || !((triggerAgeMonths(t.date, a.now) ?? 0) > 12)) : named;
-  const strongTriggers = fresh ? triggers.filter((t) => STANDING_TRIGGER.has(t.type) || (triggerAgeMonths(t.date, a.now) ?? Infinity) <= 12) : triggers;
   const financeChange = (t: Trigger) => t.type === "finance_hiring" || (t.type === "leadership_change" && (!fresh || FINANCE_ROLE.test(t.detail)));
   const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
   const knownSize = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
@@ -704,9 +707,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Strong signals (tier rules doc), named so the reason line says which one. Investor interest alone is not on the list.
   const strongNames = [
     ...(direct ? ["direct enquiry"] : []), ...(referral ? ["referral"] : []), ...(soon ? ["wants to start now"] : []),
-    ...(strongTriggers.some((t) => t.type === "us_expansion") ? ["US expansion"] : []), ...(strongTriggers.some((t) => t.type === "us_hiring") ? ["hiring in the US"] : []),
-    ...(complianceGap ? ["compliance gap"] : []), ...(strongTriggers.some(financeChange) ? ["finance leadership change"] : []),
-    ...(bigRevenue ? ["big company (revenue)"] : []), ...(strongTriggers.some((t) => t.type === "funding") ? ["new funding"] : []),
+    ...(triggers.some((t) => t.type === "us_expansion") ? ["US expansion"] : []), ...(triggers.some((t) => t.type === "us_hiring") ? ["hiring in the US"] : []),
+    ...(complianceGap ? ["compliance gap"] : []), ...(triggers.some(financeChange) ? ["finance leadership change"] : []),
+    ...(bigRevenue ? ["big company (revenue)"] : []), ...(triggers.some((t) => t.type === "funding") ? ["new funding"] : []),
   ];
   const strong = strongNames.length > 0;
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
