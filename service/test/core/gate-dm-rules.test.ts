@@ -6,11 +6,14 @@ import { describe, expect, it } from "vitest";
 import { loadAppConfig } from "../../src/config/load.js";
 import { confirmedOtherDm, contactTiedToCompany, decideGate, isBigEmployer, ownerLevelTitle, researchContradiction, triage } from "../../src/core/gate.js";
 import type { DecisionMakerContact, ResearchData } from "../../src/schemas/research.js";
-import type { AppConfig } from "../../src/config/schema.js";
+import { EnrichmentConfig, type AppConfig } from "../../src/config/schema.js";
 import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
 
-const shipped = loadAppConfig(CONFIG_DIR);
+const loaded = loadAppConfig(CONFIG_DIR);
+// Baseline: the rules before the five switches were turned on (9 Dec 2026); each test switches on what it checks.
+const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false };
+const shipped: AppConfig = { ...loaded, enrichment: { ...loaded.enrichment, gate: { ...loaded.enrichment.gate, ...OFF } } };
 const now = new Date("2026-12-08T10:00:00Z");
 const withGate = (over: Partial<AppConfig["enrichment"]["gate"]>): AppConfig => ({ ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, ...over } } });
 const ALL_ON = { otherDmRelease: true, strongCompanyFindDm: true, roleOneSolidSource: true, bigEmployerGuard: true, consistencyCheck: true };
@@ -304,9 +307,11 @@ describe("consistencyCheck: Tier A with nothing behind it", () => {
   });
 });
 
-describe("all switches off: nothing changes", () => {
-  it("defaults are off", () => {
-    const g = shipped.enrichment.gate;
-    expect([g.otherDmRelease, g.strongCompanyFindDm, g.roleOneSolidSource, g.bigEmployerGuard, g.consistencyCheck]).toEqual([false, false, false, false, false]);
+describe("switches", () => {
+  it("off by default in the schema, on in the shipped config since 9 Dec 2026", () => {
+    const d = EnrichmentConfig.parse({}).gate;
+    expect([d.otherDmRelease, d.strongCompanyFindDm, d.roleOneSolidSource, d.bigEmployerGuard, d.consistencyCheck]).toEqual([false, false, false, false, false]);
+    const g = loaded.enrichment.gate;
+    expect([g.otherDmRelease, g.strongCompanyFindDm, g.roleOneSolidSource, g.bigEmployerGuard, g.consistencyCheck]).toEqual([true, true, true, true, true]);
   });
 });

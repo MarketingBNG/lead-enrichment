@@ -19,8 +19,11 @@ const data = (dms: ResearchData["decisionMakers"]): ResearchData => ({
   decisionMakers: dms,
 });
 
+// The preview measures switches against the rules before they were turned on (all five off).
+const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false };
+
 async function setup() {
-  const t = setupEnrichment({});
+  const t = setupEnrichment({ config: { enrichment: { gate: OFF } } });
   const add = async (id: string, dms: ResearchData["decisionMakers"]) => {
     t.crm.addLead({ id, lastName: id, title: "", company: "Acme", email: "info@acme.com", phone: "+14155550100", country: "US", employeeCount: 50, industry: "Software", ownerId: "rep_1" } as never);
     const { record } = await t.deps.stores.research.create({ zohoLeadId: id, requestKey: `k:${id}`, reason: "backfill", day: "2026-11-20", status: "requested" });

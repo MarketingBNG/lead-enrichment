@@ -37,6 +37,12 @@ gate:
   requireUsPresence: false     # off: US incorporation for India-only businesses is our main service; true = hold when research finds NO US presence
   twoSourceRule: true          # a fact needs 2+ independent sites (or an official registry record); one source = "likely"
   reviewLowConfidence: true    # would pass but research is low-confidence -> held as "needs human check"
+  # Decision-maker rules of 8 Dec 2026, on since 9 Dec (measured with Admin > gate preview: 90 held leads released, 12 to Tier A).
+  otherDmRelease: true         # contact not a decision maker, but an owner-level one is confirmed at their company: Tier B (A with their work email there)
+  strongCompanyFindDm: true    # role unknown, nobody found, Tier A on everything else: top of Tier B for the rep to find the decision maker
+  roleOneSolidSource: true     # Tier A on one solid source for the role (own-domain email, owner on own site, an owner-level outside title)
+  bigEmployerGuard: true       # contact at a 1,000+ staff / $100M+ / listed firm who is not a confirmed decision maker: a person checks
+  consistencyCheck: true       # research that contradicts itself, or a Tier A with no source: a person checks
 
 # Claude + web search, one call per lead before enrichment. Caps are per UTC day per reason, plus a monthly ceiling.
 # Measured cost per lead (11 Nov 2026, with caching): Haiku 5.5 ~$0.043 (+~$0.03 fact check on the ~1/3 that pass),
