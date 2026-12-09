@@ -543,8 +543,10 @@ type Trigger = NonNullable<ResearchData["triggers"]>[number];
 const STANDING_TRIGGER = new Set<string>(["compliance_gap", "compliance_issue"]);
 // Research sometimes files a trigger and says in the same breath that it is not one ("Not a US expansion; ...").
 const DENIED_TRIGGER = /^\s*(?:not\s+(?:a|an|really|actually|related)\b|no\s+(?:evidence|sign|indication)\b)/i;
-// A US trigger that says there is no US link ("role is India-based, not US", "aims at the U.S., but no US entity").
-const DENIED_US = /\b(?:not|no)\s+(?:a\s+)?(?:us|u\.s\.)\b/i;
+// A US trigger that says there is no US link ("role is India-based, not US", "No US-based roles found", "no US expansion
+// found"). "No US entity record found" is only a caveat: it comes with real US facts too (a New York office on the
+// careers page, an Ohio LLC "officially coming"), so it does not deny the trigger.
+const DENIED_US = /\bnot\s+(?:in\s+(?:the\s+)?)?(?:us|u\.s\.|usa)(?:-based)?(?=\s*(?:[.;,)]|$))|\bno\s+(?:us|u\.s\.|usa)[\s-]*(?:based|expansion|roles?|links?|presence|hiring|jobs?|connection)\b/i;
 const deniedTrigger = (t: Trigger) => DENIED_TRIGGER.test(t.detail) || ((t.type === "us_expansion" || t.type === "us_hiring") && DENIED_US.test(t.detail));
 // "Finance leadership change": a new CFO or finance head, not any new board director.
 const FINANCE_ROLE = /\b(cfo|chief financial officer|finance (?:head|director|manager|controller|lead|officer)|head of finance|director of finance|vp,? finance|financial controller|controller|accounts (?:head|manager)|accountant|treasurer)\b/i;

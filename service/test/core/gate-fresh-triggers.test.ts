@@ -65,13 +65,25 @@ describe("freshTriggersOnly", () => {
     expect(decide(r, true).matchedSignals).toContain("trigger:us_expansion");
   });
   it("a US trigger that says there is no US link counts for nothing", () => {
-    for (const detail of ["Hiring a Senior ServiceNow Developer in Bengaluru (role is India-based, not US)", "Aims to serve the U.S., but no US entity found"]) {
+    for (const detail of [
+      "Hiring a Senior ServiceNow Developer in Bengaluru (role is India-based, not US; listed as a 5-month-old post).",
+      "No US-based roles found. Recent hiring posts are for India-based roles only",
+      "No US-based role or US expansion found; only an HR Executive post in Valsad",
+      "Not applicable: no US expansion found.",
+      "Hiring for a delivery team, not in the U.S.",
+    ]) {
       const r = research([trig("us_hiring", "2026-11", detail), trig("us_expansion", null, detail)]);
       expect(decide(r, false).tierReason, detail).toContain("US");
       expect(decide(r, true).tierReason, detail).not.toMatch(/US expansion|hiring in the US/);
     }
     // "US" inside other words, or a real US fact, is not a denial.
-    expect(decide(research([trig("us_expansion", null, "Opened a US office; no USD pricing yet")]), true).tierReason).toContain("US expansion");
+    for (const detail of [
+      "Opened a US office; no USD pricing yet",
+      "Careers page lists a New York office alongside Singapore, Dubai and London offices; no US entity record found",
+      "MD's LinkedIn post says GWRK Energy LLC, Ohio, USA is 'officially coming'; no US entity record found yet",
+      "Delaware parent; the Indian arm is not a US entity",
+    ])
+      expect(decide(research([trig("us_expansion", null, detail)]), true).tierReason, detail).toContain("US expansion");
   });
   it("a finance leadership change needs a finance role: a new board director is not one", () => {
     expect(decide(research([trig("leadership_change", "2026-10", "Additional director Ashok Kumar appointed to the board")]), true).tierReason).not.toContain("finance leadership change");
