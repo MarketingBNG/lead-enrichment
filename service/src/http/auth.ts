@@ -146,6 +146,10 @@ export function requireAuth(deps: Deps): preHandlerHookHandler {
       }
       const zohoUserId = await resolveZohoUserId(deps, id);
       const { role } = await resolveRole(deps, id);
+      if (deps.env.ADMIN_ONLY_ACCESS && role !== "ops_admin" && !csv(deps.env.ADMIN_ONLY_ALLOW_EMAILS).includes(id)) {
+        deps.log.warn({ event: "login_denied_admin_only" }, "sign-in limited to admins");
+        return reply.code(403).send({ error: "forbidden", message: "Sales OS is open to admins only for now." });
+      }
       await touchSeen(deps, id, name || id);
       req.user = { id, email: id, name: name || id, role, ...(zohoUserId ? { zohoUserId } : {}) };
       return;

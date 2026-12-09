@@ -66,7 +66,7 @@ export function makeTestDeps(opts: MakeTestDepsOptions = {}): TestDeps {
   const legacy = { routing: { defaultPoolUserIds: ["rep_1", "rep_2"] }, enrichment: { gate: { enabled: false }, providerStrategy: "all" as const } };
   const config = merge(merge(base, legacy), opts.config);
   const env = EnvConfig.parse({
-    NODE_ENV: "test", STORE: "memory", WORKFLOW_VERSION: "test-1",
+    NODE_ENV: "test", STORE: "memory", WORKFLOW_VERSION: "test-1", ADMIN_ONLY_ACCESS: "false",
     ...(opts.env?.NODE_ENV === "production" ? { SESSION_SECRET: "test-production-session-secret" } : { ENABLE_DEV_LOGIN: "true" }),
     ...opts.env,
   });
