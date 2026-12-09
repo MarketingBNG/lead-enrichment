@@ -56,12 +56,12 @@ describe("apollo decision-maker search", () => {
 });
 
 describe("apollo name search", () => {
-  it("drops characters Apollo rejects (\"invalid character: [\")", async () => {
+  it("drops characters Apollo rejects (\"invalid character: [\", \"Unclosed quotation mark\")", async () => {
     const bodies: string[] = [];
     const fetch = (async (_u: string, init: { body: string }) => { bodies.push(init.body); return new Response(JSON.stringify({ people: [] }), { status: 200 }); }) as never;
     const apollo = createApollo({ apiKey: "k", baseUrl: "https://api.apollo.test", fetch, clock: { now: () => new Date() }, query: {} } as never);
     await apollo.searchPersonByName!({ name: "Ravi O'Neil", company: "Acme [India] (Pvt) Ltd: \"R&D\" Wing*" });
-    expect(JSON.parse(bodies[0]!).q_keywords).toBe("Ravi O'Neil Acme India Pvt Ltd R&D Wing");
+    expect(JSON.parse(bodies[0]!).q_keywords).toBe("Ravi O Neil Acme India Pvt Ltd R&D Wing");
     await apollo.searchPersonByName!({ name: "प्रिया कुमार", company: "சென்னை [Tech]" }); // vowel signs are kept
     expect(JSON.parse(bodies[1]!).q_keywords).toBe("प्रिया कुमार சென்னை Tech");
   });
