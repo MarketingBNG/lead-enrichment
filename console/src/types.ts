@@ -233,7 +233,8 @@ export interface DeadLetter { id: string; eventId: string; event: EventEnvelope;
 export interface LlmKeysStatus {
   activeResearch: string | null;
   activeOther: string | null;
-  keys: Array<{ label: string; exhaustedAt: string | null; nextProbeAt: string | null }>;
+  /** stop: why a key stopped (no credit, or a spending limit with the date it comes back); null when not known or not stopped. */
+  keys: Array<{ label: string; exhaustedAt: string | null; nextProbeAt: string | null; stop?: { kind: "credit" | "limit"; until?: string } | null }>;
 }
 export interface OpsSummary {
   eventsByStatus: Record<string, number>;

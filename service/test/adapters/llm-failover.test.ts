@@ -8,6 +8,7 @@ import { triage, decideGate } from "../../src/core/gate.js";
 
 const log = { info: () => {}, warn: () => {}, error: () => {} };
 const credit400 = Object.assign(new Error('400 {"error":{"message":"Your credit balance is too low to access the Anthropic API."}}'), { status: 400 });
+const limit400 = Object.assign(new Error('400 {"error":{"message":"You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."}}'), { status: 400 });
 const bad400 = Object.assign(new Error("400 invalid_request_error: bad field"), { status: 400 });
 
 function kvStore(): KvStore & { m: Map<string, string> } {
@@ -95,11 +96,34 @@ describe("LLM key failover", () => {
 
   it("fails with a clear error when every key is exhausted", async () => {
     const t = setup({ "anthropic-1": () => credit400, "anthropic-2": () => credit400 });
-    await expect(t.run()).rejects.toThrow(/All LLM API keys are out of credit/);
+    await expect(t.run()).rejects.toThrow(/All LLM API keys are out of credit or at their spending limit/);
     await expect(t.run()).rejects.toBeInstanceOf(AllKeysExhaustedError); // all skipped now: no calls
     expect(t.calls).toHaveLength(2);
   });
 
+  it("tells a spending limit (with the date it comes back) from no credit, and keeps that up to date on a re-probe", async () => {
+    const t = setup({ "anthropic-1": () => credit400, "anthropic-2": () => limit400 });
+    await expect(t.run()).rejects.toBeInstanceOf(AllKeysExhaustedError);
+    expect(t.switches.map((e) => e.stop)).toEqual([{ kind: "credit" }, { kind: "limit", until: "2027-01-01T00:00:00.000Z" }]);
+    const state = new KeyState(() => t.kv, t.clock, ["anthropic-1", "anthropic-2"]);
+    expect((await state.status()).map((k) => k.stop)).toEqual([{ kind: "credit" }, { kind: "limit", until: "2027-01-01T00:00:00.000Z" }]);
+    // A day later key 1 has a limit instead (someone set one): the probe records that.
+    const u = setup({ "anthropic-1": () => limit400, "anthropic-2": () => limit400 });
+    for (const [k, v] of t.kv.m) u.kv.m.set(k, v);
+    u.clock.t = new Date("2026-11-11T10:00:01Z");
+    await expect(u.run()).rejects.toBeInstanceOf(AllKeysExhaustedError);
+    expect((await new KeyState(() => u.kv, u.clock, ["anthropic-1"]).status())[0]!.stop).toEqual({ kind: "limit", until: "2027-01-01T00:00:00.000Z" });
+    // Cleared (credit added, or the retry button): no reason left behind.
+    await state.clear("anthropic-2");
+    expect((await state.status())[1]).toMatchObject({ exhaustedAt: null, stop: null });
+  });
+
+  it("words the alert by the reason", async () => {
+    const { stopWords } = await import("../../src/adapters/llm/index.js");
+    expect(stopWords({ kind: "credit" })).toBe("is out of credit");
+    expect(stopWords({ kind: "limit", until: "2027-01-01T00:00:00.000Z" })).toBe("reached its spending limit (back on 2027-01-01)");
+    expect(stopWords(undefined)).toBe("is out of credit");
+  });
 });
 
 describe("batch submit failover", () => {

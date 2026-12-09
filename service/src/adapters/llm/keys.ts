@@ -2,7 +2,8 @@
  * LLM key failover: the ordered key list (from env), shared "exhausted" marks (kv store, so every instance sees them),
  * credit-error detection and the switch alert.
  *
- * Marks: kv `llmkeys:out:<label>` = ISO time the key ran out of credit ("" = fine). A marked key is skipped for 24 h; after
+ * Marks: kv `llmkeys:out:<label>` = ISO time the key ran out of credit ("" = fine), and `llmkeys:why:<label>` = why it stopped
+ * (JSON KeyStop: no credit left, or a spending limit set on the account, with the date Anthropic gives it back). A marked key is skipped for 24 h; after
  * that the next call re-probes it (the mark is refreshed first, so it is probed at most once a day). `llmkeys:month` holds
  * the UTC month the marks belong to; on the first read in a new month every mark is cleared.
  */
@@ -28,6 +29,16 @@ export function isCreditError(err: unknown): boolean {
   if (e?.status === 402) return true;
   if (e?.status === 400) return /credit balance (is )?too low|billing|usage limits?/i.test(msg);
   return false;
+}
+
+/** Why a key stopped: no credit left, or a spending limit someone set on the account ("You have reached your specified API
+ *  usage limits. You will regain access on 2027-01-01 at 00:00 UTC."), which comes back by itself on that date. */
+export interface KeyStop { kind: "credit" | "limit"; until?: string }
+export function keyStop(err: unknown): KeyStop {
+  const msg = String((err as Error | null)?.message ?? err ?? "");
+  if (!/usage limits?/i.test(msg)) return { kind: "credit" };
+  const m = /regain access on (\d{4}-\d{2}-\d{2})(?: at (\d{2}:\d{2}))?/i.exec(msg);
+  return { kind: "limit", ...(m ? { until: `${m[1]}T${m[2] ?? "00:00"}:00.000Z` } : {}) };
 }
 
 type KeyEnv = Pick<EnvConfig, "ANTHROPIC_API_KEY" | "ANTHROPIC_WORKSPACE_ID" | "ANTHROPIC_API_KEY_2" | "ANTHROPIC_WORKSPACE_ID_2">;
@@ -57,7 +68,7 @@ export class KeyState {
     const kv = this.kv(), m = this.month();
     const stored = await kv.get("llmkeys:month");
     if (stored === m) return;
-    if (stored) for (const l of this.labels) await kv.set(`llmkeys:out:${l}`, "");
+    if (stored) for (const l of this.labels) { await kv.set(`llmkeys:out:${l}`, ""); await kv.set(`llmkeys:why:${l}`, ""); }
     await kv.set("llmkeys:month", m);
   }
   async exhaustedAt(label: string): Promise<string | null> {
@@ -69,25 +80,42 @@ export class KeyState {
     if (!at) return "ok";
     return this.clock.now().getTime() - new Date(at).getTime() >= PROBE_AFTER_MS ? "probe" : "skip";
   }
-  /** Sets the mark to now (also done before a re-probe so other instances skip the key meanwhile). */
-  async mark(label: string): Promise<void> { await this.kv().set(`llmkeys:out:${label}`, this.clock.now().toISOString()); }
-  async clear(label: string): Promise<void> { if (await this.exhaustedAt(label)) await this.kv().set(`llmkeys:out:${label}`, ""); }
-  async status(): Promise<Array<{ label: string; exhaustedAt: string | null; nextProbeAt: string | null }>> {
+  /** Sets the mark to now (also done before a re-probe so other instances skip the key meanwhile), and why, when known. */
+  async mark(label: string, stop?: KeyStop): Promise<void> {
+    await this.kv().set(`llmkeys:out:${label}`, this.clock.now().toISOString());
+    if (stop) await this.note(label, stop);
+  }
+  /** Records why a marked key stopped (a re-probe can find a spending limit where there was no credit before). */
+  async note(label: string, stop: KeyStop): Promise<void> { await this.kv().set(`llmkeys:why:${label}`, JSON.stringify(stop)); }
+  async clear(label: string): Promise<void> {
+    if (await this.exhaustedAt(label)) await this.kv().set(`llmkeys:out:${label}`, "");
+    if (await this.kv().get(`llmkeys:why:${label}`)) await this.kv().set(`llmkeys:why:${label}`, "");
+  }
+  async stop(label: string): Promise<KeyStop | null> {
+    if (!(await this.exhaustedAt(label))) return null;
+    try { return JSON.parse((await this.kv().get(`llmkeys:why:${label}`)) || "null") as KeyStop | null; } catch { return null; }
+  }
+  async status(): Promise<Array<{ label: string; exhaustedAt: string | null; nextProbeAt: string | null; stop: KeyStop | null }>> {
     const out = [];
     for (const label of this.labels) {
       const at = await this.exhaustedAt(label);
-      out.push({ label, exhaustedAt: at, nextProbeAt: at ? new Date(new Date(at).getTime() + PROBE_AFTER_MS).toISOString() : null });
+      out.push({ label, exhaustedAt: at, nextProbeAt: at ? new Date(new Date(at).getTime() + PROBE_AFTER_MS).toISOString() : null, stop: await this.stop(label) });
     }
     return out;
   }
 }
 
-export interface SwitchEvent { from: string; to: string | null; reason: string }
+export interface SwitchEvent { from: string; to: string | null; reason: string; stop?: KeyStop }
 
-/** Warn log + audit entry + notification to every active ops_admin when a key runs out of credit. Never throws. */
+/** "is out of credit" / "reached its spending limit (back on 2027-01-01)". */
+export function stopWords(stop?: KeyStop | null): string {
+  return stop?.kind === "limit" ? `reached its spending limit${stop.until ? ` (back on ${stop.until.slice(0, 10)})` : ""}` : "is out of credit";
+}
+
+/** Warn log + audit entry + notification to every active ops_admin when a key runs out of credit or reaches its spending limit. Never throws. */
 export function makeSwitchAlert(d: { crm: () => CrmPort; notifier: () => Notifier; stores: () => Stores; log: Logger; env: Pick<EnvConfig, "PUBLIC_BASE_URL" | "WORKFLOW_VERSION"> }): (e: SwitchEvent) => Promise<void> {
   return async (e) => {
-    const msg = e.to ? `LLM key "${e.from}" is out of credit; switched to "${e.to}".` : `LLM key "${e.from}" is out of credit and no other key is available.`;
+    const msg = e.to ? `LLM key "${e.from}" ${stopWords(e.stop)}; switched to "${e.to}".` : `LLM key "${e.from}" ${stopWords(e.stop)} and no other key is available.`;
     d.log.warn({ from: e.from, to: e.to, reason: e.reason.slice(0, 200) }, `llm key failover: ${msg}`);
     try {
       await d.stores().audit.append({
