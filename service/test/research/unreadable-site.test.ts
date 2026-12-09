@@ -112,7 +112,7 @@ describe("research prompt for an unreadable site", () => {
   });
 
   it("a readable site gets no note and no image call", () => {
-    const p = buildResearchPrompt({ company: { name: "Acme" }, poc: { name: "A B" }, industryOptions: ["Other"], maxSearches: 3, website: [{ url: "https://acme.in", title: "Acme", text: "Acme makes things" }] });
+    const p = buildResearchPrompt({ company: { name: "Acme" }, poc: { name: "A B" }, industryOptions: ["Other"], maxSearches: 3, today: "2026-12-09", website: [{ url: "https://acme.in", title: "Acme", text: "Acme makes things" }] });
     expect(p.prompt).not.toContain("company_website_note");
   });
 });

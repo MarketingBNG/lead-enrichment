@@ -167,6 +167,7 @@ export async function researchPromptFor(deps: Parameters<Handler>[0], rawLead: N
     ...(site.length ? { website: site } : {}),
     ...(websiteNote ? { websiteNote } : {}),
     form: (({ services, reason, timeline }) => ({ services, ...(reason ? { reason } : {}), ...(timeline ? { timeline } : {}) }))(parseLeadForm(lead)),
+    today: deps.clock.now().toISOString().slice(0, 10),
   });
   // Free: is the lead's own phone or email on their own website? (Read from the pages above; only when the site loaded.)
   // Details written in the site's images (a contact card) count like ones in its pages.

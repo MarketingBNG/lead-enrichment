@@ -69,7 +69,9 @@ export function claimsOf(data: ResearchData, pocName: string): Claim[] {
   return out;
 }
 
-export function buildFactCheckPrompt(company: string, domain: string | undefined, claims: Claim[], maxSearches: number) {
+export function buildFactCheckPrompt(company: string, domain: string | undefined, claims: Claim[], maxSearches: number, today?: string) {
+  // Dates added 9 Dec 2026 without a version bump: the identity and registry rules (what holds a lead) are unchanged.
+  const yearAgo = today ? `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}` : "";
   const system = [
     "You are a strict fact checker for B2B sales research. Each claim below was written by another AI and may be wrong.",
     `Use web_search (at most ${maxSearches} searches; combine claims into one search where you can) to verify each claim independently. ` +
@@ -77,6 +79,9 @@ export function buildFactCheckPrompt(company: string, domain: string | undefined
     "confirmed = a search result clearly supports it (give that URL). contradicted = a result clearly shows it is false or out of date " +
       "(e.g. the person left, the company is struck off when the claim says active, the event did not happen or is a different company). " +
       "unverified = you could not find evidence either way. Never guess: unverified beats a wrong verdict.",
+    ...(today ? [`Today is ${today}; what you remember is out of date, so judge by what your searches show today. A trigger whose event is from before ${yearAgo} ` +
+      "is old news: contradicted, with the note \"older than 12 months\" (a filing gap that is still open today is not old news). A role is checked as of today: " +
+      "a page showing the person left, or a newer page with a different title, contradicts it."] : []),
     "The company claims are judged differently:",
     "- identity: contradicted ONLY when a result clearly shows the business does not exist, has closed (struck off, dissolved, shut down), " +
       "or that the website or the business described belongs to a different company. If the core business checks out, it is confirmed, even when details in claim \"company\" are wrong.",
@@ -154,7 +159,7 @@ export async function factCheck(
     return { data, result: { ...base, claims: [], confirmed: 0, contradicted: 0, unverified: 0, corrections: [], failed: false } };
   }
   const f = cfg.enrichment.research.factCheck;
-  const p = buildFactCheckPrompt(ctx.company, ctx.domain, claims, f.maxWebSearches);
+  const p = buildFactCheckPrompt(ctx.company, ctx.domain, claims, f.maxWebSearches, now.toISOString().slice(0, 10));
   let usage: LlmUsage | undefined;
   const call = () => llm.structured({
     task, system: p.system, prompt: p.prompt, schema: FactCheckLlmOutput, maxTokens: 4000,

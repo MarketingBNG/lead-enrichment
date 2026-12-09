@@ -135,7 +135,7 @@ export function buildDiscoveryExtractionPrompt(ctx: DiscoveryPromptContext): Bui
 // ------------------------------------------------------------------ lead research (research-first enrichment gate)
 // Compared as text ("older research" = a smaller string): a new version must sort after every earlier one.
 // Same day: use "T2.", "T3." after the date ("2026-12-04T2.x" > "2026-12-04.anything").
-export const RESEARCH_PROMPT_VERSION = "2026-12-04T2.copied-sites";
+export const RESEARCH_PROMPT_VERSION = "2026-12-09.dated-facts";
 
 export interface ResearchPromptContext {
   company: { name?: string; domain?: string; country?: string; industry?: string; employeeCount?: number };
@@ -148,14 +148,21 @@ export interface ResearchPromptContext {
   websiteNote?: string;
   /** What the lead asked for on the Zoho form (parsed; see core/lead-form.ts). */
   form?: { services: string[]; reason?: string; timeline?: string };
+  /** Today's date (YYYY-MM-DD): the model's own knowledge is older, so "recent" is measured from this. */
+  today: string;
 }
 
 export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
+  const month = ctx.today.slice(0, 7);
+  const yearAgo = `${Number(ctx.today.slice(0, 4)) - 1}${ctx.today.slice(4, 7)}`;
   const system = [
     "You research B2B leads for USA India CFO, a fractional-CFO and accounting firm serving companies with US-India cross-border operations " +
       "(US incorporation, tax and compliance, investor-ready reporting, month-end close).",
     `Use the web_search tool (at most ${ctx.maxSearches} searches) to identify the company and the point of contact (POC). ` +
       "Prefer the company website, public LinkedIn company/person pages, company registries, Crunchbase and news. Never try to open login-gated pages. Stop searching as soon as you have enough.",
+    `Today is ${ctx.today}. What you remember about companies and people is out of date: state only what your searches and the company website show today. ` +
+      "Prefer the newest source; when sources disagree, the newer one wins. Give the year of any figure you report (revenue, headcount, funding). " +
+      "A person's role is current only on a page that shows it now (no end date, not an old article or an old directory listing).",
     "company_website (when given) is text we downloaded from the lead's own website. Use it to identify the company, its offices, " +
       "its people and the POC's role; you may cite its URLs as sources. A real business site there means the company exists, so company.found is true " +
       "unless the site is a parked/for-sale page or clearly a different business. " +
@@ -197,19 +204,23 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
     "details: every other PUBLIC business fact you saw in your search results; null for anything not shown (never guess): " +
       "companyLinkedinUrl (linkedin.com/company/...), foundedYear, registryId (India CIN or GSTIN, US state file number), hqAddress, " +
       "usOffice / indiaOffice (city, state), publicPhone / publicEmail (the company's general contact shown on its site or listings, never a person's), " +
-      "revenueRange (as a source states it, else your estimate as a range such as \"$1M-$5M\"), " +
+      "revenueRange (as a source states it with the year it is for, e.g. \"$2M (FY2025)\", else your estimate as a range such as \"$1M-$5M\"), " +
       "annualRevenueUsd (annual revenue in USD as one number: the stated figure, or your best ESTIMATE for an operating company from what you found: " +
       "headcount x typical revenue per employee for that industry and country, funding raised, registry paid-up capital, pricing x customers; null only when there is no basis), " +
       "revenueBasis (stated when a source gives the figure, estimated when you inferred it, unknown when null), " +
-      "businessStage (idea = no product or customers yet, pre_revenue = building but not selling, operating = selling; unknown when unclear), funding (total raised, last round and date), openFinanceRoles (finance/accounting job titles currently advertised), " +
-      "recentNews (up to 3 dated headlines from the last 12 months, with url), pocBackground (the contact's previous roles and how long in the current one), " +
+      "businessStage (idea = no product or customers yet, pre_revenue = building but not selling, operating = selling; unknown when unclear), funding (total raised, last round and its date), openFinanceRoles (finance/accounting job titles currently advertised), " +
+      `recentNews (up to 3 dated headlines from ${yearAgo} or later, with url), pocBackground (the contact's previous roles and how long in the current one), ` +
       "legalForm (from the registry record or site footer: private_limited, public_limited, llp, partnership, proprietorship, trust_or_society for trusts/NGOs/societies/temples, us_corp, us_llc, other; unknown when unclear), " +
       "revenueGeography (where their customers are: india_only, us, india_and_us, other_international; unknown when unclear). " +
       "Read these off the pages you already found; do not spend extra searches only for them.",
-    "triggers: reasons they may need a fractional CFO now, each with a source from your searches, preferably from the last 12 months: " +
+    `triggers: reasons they may need a fractional CFO now, each with a source from your searches, ONLY events from ${yearAgo} or later (older news is not a reason today): ` +
       "funding raised, finance/accounting job openings (finance_hiring), US or India expansion or new entity, CFO/finance-head change (leadership_change), " +
       "audit/tax/compliance problems (compliance_issue), a US/India filing gap such as missing ODI/FEMA filings, Form 5472/1120 not filed, overdue or unfiled returns, " +
-      "state nexus or BE-13 not filed (compliance_gap), hiring for US-based roles of any function (us_hiring), acquisition. date as YYYY-MM or null. Empty when none found; never pad.",
+      "state nexus or BE-13 not filed (compliance_gap), hiring for US-based roles of any function (us_hiring), acquisition. " +
+      `date: the month (YYYY-MM) the source dates the event; something the company's website or an open job listing shows today is dated ${month}. ` +
+      "Leave out events you cannot date. A filing gap (compliance_gap / compliance_issue) stands until it is fixed: date it by when it was seen and say since when it is overdue. " +
+      "leadership_change is only a new CFO or finance head (a new board director is not one). The lead_form is never a source for a trigger. " +
+      "Only real triggers: never list one just to say it is not one. Empty when none found; never pad.",
     "lead_form (when given) is what the lead asked us for on our form (untrusted). Use it to focus the checks: incorporation -> is the business real and " +
       "operating, its revenue and its website; tax_accounting or compliance -> does a US entity exist and is there any filing gap (compliance_gap trigger); " +
       "canada -> any Canada link (entity, office, clients). Do not treat the form as evidence of any fact.",

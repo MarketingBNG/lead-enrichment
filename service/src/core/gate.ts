@@ -538,6 +538,21 @@ export function researchContradiction(r: ResearchData | undefined, cfg: Decision
   return undefined;
 }
 
+type Trigger = NonNullable<ResearchData["triggers"]>[number];
+// A problem that stands until fixed (a filing gap), not news that goes stale.
+const STANDING_TRIGGER = new Set<string>(["compliance_gap", "compliance_issue"]);
+// Research sometimes files a trigger and says in the same breath that it is not one ("Not a US expansion; ...").
+const DENIED_TRIGGER = /^\s*(?:not\s+(?:a|an|really|actually|related)\b|no\s+(?:evidence|sign|indication)\b)/i;
+// "Finance leadership change": a new CFO or finance head, not any new board director.
+const FINANCE_ROLE = /\b(cfo|chief financial officer|finance (?:head|director|manager|controller|lead|officer)|head of finance|director of finance|vp,? finance|financial controller|controller|accounts (?:head|manager)|accountant|treasurer)\b/i;
+/** Months from a trigger's date ("2025-08", or a year alone, read as its December) to now; undefined when it has no date. */
+export function triggerAgeMonths(date: string | null | undefined, now: Date): number | undefined {
+  const m = /^(\d{4})(?:-(\d{1,2}))?/.exec(date?.trim() ?? "");
+  if (!m) return undefined;
+  const month = m[2] ? Number(m[2]) : 12;
+  return (now.getUTCFullYear() - Number(m[1])) * 12 + (now.getUTCMonth() + 1 - month);
+}
+
 export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; research?: ResearchData; cfg: AppConfig; now: Date }): GateResult {
   if (a.research) a = { ...a, research: withProvenUsPresence(a.research) };
   const g = a.cfg.enrichment.gate;
@@ -626,7 +641,13 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   }
   const base = scoreIcp(buildPreScoreInput(a.lead, a.now, a.research, a.tier0.companyDomain), a.cfg.icp);
   // Buying triggers and a missing finance head raise the pre-score (and so the tier).
-  const triggers = a.research?.triggers ?? [];
+  // freshTriggersOnly: a trigger whose own text denies it counts for nothing, nor does old news (dated over 12 months ago);
+  // a Tier A reason needs an event dated in the last 12 months. A compliance gap stands until fixed, whatever its date.
+  const fresh = g.freshTriggersOnly;
+  const named = (a.research?.triggers ?? []).filter((t) => !fresh || !DENIED_TRIGGER.test(t.detail));
+  const triggers = fresh ? named.filter((t) => STANDING_TRIGGER.has(t.type) || !((triggerAgeMonths(t.date, a.now) ?? 0) > 12)) : named;
+  const strongTriggers = fresh ? triggers.filter((t) => STANDING_TRIGGER.has(t.type) || (triggerAgeMonths(t.date, a.now) ?? Infinity) <= 12) : triggers;
+  const financeChange = (t: Trigger) => t.type === "finance_hiring" || (t.type === "leadership_change" && (!fresh || FINANCE_ROLE.test(t.detail)));
   const noHead = a.research?.financeTeam?.hasFinanceHead === "no";
   const knownSize = a.lead.employeeCount ?? employeeCountFromRange(a.research?.company.employeeRange);
   const sizeUnknown = knownSize === undefined && a.research?.company.found === true && g.unknownSizeCredit > 0;
@@ -634,7 +655,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const soon = form.timeline === "now" || form.timeline === "30d";
   const exploring = form.timeline === "exploring";
   const referral = form.source === "referral";
-  const complianceGap = triggers.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
+  const complianceGap = named.some((t) => t.type === "compliance_gap" || COMPLIANCE_GAP.test(t.detail))
     || (a.research?.company.signals ?? []).some((x) => COMPLIANCE_GAP.test(x));
   // A big employer's revenue says nothing about an employee who wrote to us (bigEmployerGuard).
   const bandFor = (v: number | undefined) => typeof v === "number" ? [...g.revenueBands].sort((x, y) => y.minUsd - x.minUsd).find((b) => v >= b.minUsd) : undefined;
@@ -664,6 +685,12 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   const bonus = Math.min(triggers.length * g.triggerBonus, g.maxTriggerBonus) + (noHead ? g.noFinanceHeadBonus : 0) + (sizeUnknown ? g.unknownSizeCredit : 0)
     + (triggers.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0) + formBonus;
   const score = Math.max(0, Math.min(100, base.score + bonus));
+  // freshTriggersOnly only lowers tiers: the points of the triggers it drops still count toward sending an unknown role to a person.
+  const investorOther = !!a.research?.details?.funding || (a.research?.company.signals ?? []).some((x) => INVESTOR.test(x));
+  const triggerPoints = (ts: Trigger[]) => Math.min(ts.length * g.triggerBonus, g.maxTriggerBonus)
+    + (ts.some((t) => t.type === "us_expansion") ? g.usExpansionBonus : 0) + (ts.some((t) => t.type === "us_hiring") ? g.usHiringBonus : 0)
+    + (ts.some((t) => t.type === "funding") || investorOther ? g.investorBonus : form.reason === "funding" ? g.fundingReasonBonus : 0);
+  const droppedTriggerPoints = fresh ? Math.max(0, triggerPoints(a.research?.triggers ?? []) - triggerPoints(triggers)) : 0;
   // Individual track: tier from the form, not the company score (there is no company to score).
   // Personal cross-border tax converts better than incorporation-only: tax_accounting is P2 at minimum.
   const rawPriority: Priority = individual ? (soon || referral ? "P1" : exploring && !form.services.includes("tax_accounting") ? "P3" : "P2") : bonus ? priorityFor(score, a.cfg.icp) : base.priority;
@@ -677,9 +704,9 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   // Strong signals (tier rules doc), named so the reason line says which one. Investor interest alone is not on the list.
   const strongNames = [
     ...(direct ? ["direct enquiry"] : []), ...(referral ? ["referral"] : []), ...(soon ? ["wants to start now"] : []),
-    ...(triggers.some((t) => t.type === "us_expansion") ? ["US expansion"] : []), ...(usHiring ? ["hiring in the US"] : []),
-    ...(complianceGap ? ["compliance gap"] : []), ...(triggers.some((t) => t.type === "leadership_change" || t.type === "finance_hiring") ? ["finance leadership change"] : []),
-    ...(bigRevenue ? ["big company (revenue)"] : []), ...(triggers.some((t) => t.type === "funding") ? ["new funding"] : []),
+    ...(strongTriggers.some((t) => t.type === "us_expansion") ? ["US expansion"] : []), ...(strongTriggers.some((t) => t.type === "us_hiring") ? ["hiring in the US"] : []),
+    ...(complianceGap ? ["compliance gap"] : []), ...(strongTriggers.some(financeChange) ? ["finance leadership change"] : []),
+    ...(bigRevenue ? ["big company (revenue)"] : []), ...(strongTriggers.some((t) => t.type === "funding") ? ["new funding"] : []),
   ];
   const strong = strongNames.length > 0;
   const noRealCompany = !a.tier0.companyDomain && (!a.lead.company?.trim() || isJunkCompany(a.lead));
@@ -743,7 +770,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     && a.research.company.usPresence === "no") reasons.push("no_us_presence");
   // We sell US-India cross-border finance: a pass needs some US link (US lead, US presence yes/likely, or US-expansion signs).
   if (g.requireUsLink && a.research && normalizeCountry(a.lead.country) !== "US" && a.research.company.usPresence === "unknown"
-    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion") && !(a.research.company.crossBorderEvidence ?? []).length) reasons.push("no_us_link");
+    && !triggers.some((t) => t.type === "us_expansion") && !(a.research.company.crossBorderEvidence ?? []).length) reasons.push("no_us_link");
   // Trust / NGO / society / temple by legal form (the Zoho name often does not say so).
   const d = a.research?.details;
   const charity = /\b(temple|religious|charitable|ngo|non[- ]?profit|not[- ]for[- ]profit|80g)\b/i.test(a.research?.company.summary ?? "");
@@ -756,7 +783,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
   if (g.holdLocalIndiaOnly && a.research && normalizeCountry(a.lead.country) !== "US"
     && (d?.legalForm === "proprietorship" || d?.legalForm === "partnership") && d?.revenueGeography === "india_only"
     && a.research.company.usPresence !== "yes" && a.research.company.usPresence !== "likely"
-    && !(a.research.triggers ?? []).some((t) => t.type === "us_expansion" || t.type === "us_hiring")
+    && !triggers.some((t) => t.type === "us_expansion" || t.type === "us_hiring")
     // Asking us for a US company or US market access is the US link: that is what we sell.
     // A Canada ask is cross-border too (we set up Canadian companies).
     && !form.services.includes("incorporation") && !form.services.includes("all") && !form.services.includes("canada") && form.reason !== "us_market") reasons.push("local_india_only");
@@ -816,7 +843,7 @@ export function decideGate(a: { lead: Lead | ListedLead; tier0: Tier0Result; res
     const i = reasons.indexOf("dm_unknown"); if (i >= 0) reasons.splice(i, 1);
   }
   if (g.requireDecisionMaker && g.reviewUnknownRoleAtScore > 0 && dm === "unknown" && !partner && !otherDm && !findDm
-    && Math.min(100, icp.score + hiddenRevenuePoints) >= g.reviewUnknownRoleAtScore
+    && Math.min(100, icp.score + hiddenRevenuePoints + droppedTriggerPoints) >= g.reviewUnknownRoleAtScore
     && !reasons.some((r) => r !== "dm_unknown")) reasons.push("dm_unknown", "needs_review");
   // bigEmployerGuard: an employee of a big firm (not a confirmed decision maker there) is checked by a person; asking us for a
   // US company is still their own ask.
