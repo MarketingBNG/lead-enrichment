@@ -115,7 +115,7 @@ export function stopWords(stop?: KeyStop | null): string {
 /** Warn log + audit entry + notification to every active ops_admin when a key runs out of credit or reaches its spending limit. Never throws. */
 export function makeSwitchAlert(d: { crm: () => CrmPort; notifier: () => Notifier; stores: () => Stores; log: Logger; env: Pick<EnvConfig, "PUBLIC_BASE_URL" | "WORKFLOW_VERSION"> }): (e: SwitchEvent) => Promise<void> {
   return async (e) => {
-    const msg = e.to ? `AI key "${e.from}" ${stopWords(e.stop)}; now using "${e.to}".` : `AI key "${e.from}" ${stopWords(e.stop)} and no other AI key works, so AI research has stopped. Fix a key (for example add credit), then press "Try the keys now" on the Admin page.`;
+    const msg = e.to ? `AI key "${e.from}" ${stopWords(e.stop)}; now using "${e.to}".` : `AI key "${e.from}" ${stopWords(e.stop)} and no other AI key works, so all AI features (research, fact checks, briefs) have stopped. Fix a key (for example add credit), then press "Try the keys now" on the Admin page.`;
     d.log.warn({ from: e.from, to: e.to, reason: e.reason.slice(0, 200) }, `llm key failover: ${msg}`);
     try {
       await d.stores().audit.append({

@@ -58,7 +58,7 @@ export const alloc = {
 
 export const OUTCOME_LABEL: Record<CallOutcome, string> = { connected: "Connected", no_answer: "No answer", callback: "Call back", not_fit: "Not a fit", wrong_number: "Wrong number" };
 export const STATUS_LABEL: Record<RepStatus, string> = { active: "Available", meeting: "In a meeting", leave: "On leave" };
-export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", missed: "did not call in time" };
+export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", missed: "did not call in time" };
 
 /** "4:12 left" / "overdue 3 min", from now to an ISO time. */
 export function timeLeft(iso: string, now: number): { text: string; late: boolean; urgent: boolean } {

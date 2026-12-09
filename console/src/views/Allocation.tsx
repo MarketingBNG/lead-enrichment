@@ -68,7 +68,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
   const h = (k: string, label: string, className?: string) => <SortHead k={k} label={label} sort={s.sort} onSort={s.toggle} className={className} />;
   return (
     <Table className={lgTable}>
-      <TableHeader><TableRow>{h("lead", "Lead", "lg:w-[28%]")}{h("tier", "Tier", "lg:w-24")}{h("with", "Assigned to", "lg:w-[22%]")}{h("moves", "Time to call", "lg:w-28")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow>{h("lead", "Lead", "lg:w-[28%]")}{h("tier", "Tier", "lg:w-24")}{h("with", "Assigned to", "lg:w-[22%]")}{h("moves", "Moves to next rep", "lg:w-28")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
       <TableBody>{s.sorted.map((a) => {
         const t = timeLeft(a.reassignAt, now);
         const last = [...a.log].reverse().find((e) => e.skipped?.length);
@@ -79,7 +79,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge></TableCell>
             <TableCell data-label="Assigned to" className={cn(lgCell, "text-sm")}>{a.rep ? name(a.rep) : <Badge tone="warn">Waiting for a manager</Badge>}
               {last && <div className="text-xs text-muted-foreground">Skipped: {last.skipped!.map((x) => `${name(x.rep)} (${SKIP_LABEL[x.why] ?? x.why})`).join(", ")}</div>}</TableCell>
-            <TableCell data-label="Time to call" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep ? t.text : "—"}</TableCell>
+            <TableCell data-label="Moves to next rep" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep ? t.text : "—"}</TableCell>
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Reassign a={a} reps={reps} onDone={onDone} section={section} /></TableCell>
           </TableRow>
         );

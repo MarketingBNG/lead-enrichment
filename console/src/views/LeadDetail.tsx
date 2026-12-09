@@ -843,7 +843,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
         {canForce && (
-          <WithTip tip={`Run again now\n${gateOn ? "Researches this lead again now, then enriches it if it is ready to call. Still once per lead per day, and counts toward the daily limits." : "Enriches now even if it was enriched recently or its status is normally skipped. Still once per day per provider, and counts toward the daily limit."}`}>
+          <WithTip tip={`Run again now\n${gateOn ? "Researches this lead again now, then enriches it if it is ready to call. Still once per lead per day, and counts toward the daily limits." : "Enriches now even if it was enriched recently or its status is normally skipped. Still at most once every 3 days per lead, and counts toward the daily limit."}`}>
             <Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label={busy === "force" ? "Run again now: starting" : "Run again now"} disabled={busy !== null} onClick={() => act("force")}>
               {icon("force", RotateCw)}
             </Button>

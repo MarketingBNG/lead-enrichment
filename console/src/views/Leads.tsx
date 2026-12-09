@@ -171,7 +171,7 @@ export function enqueueMessage(r: EnqueueResult): string {
     }
     case "capped": return "Today's enrichment cap is reached. Try again tomorrow.";
     case "user_capped": return "You've reached your own enrichment limit for today. Try again tomorrow.";
-    case "too_soon": return "This lead was enriched a moment ago. Try again later.";
+    case "too_soon": return "This lead was enriched in the last 3 days. Try again after that.";
     case "skipped_recent": return "Enriched recently; skipped to save credits.";
     case "already_requested": return "Already requested today.";
     case "excluded": return "Leads with this Zoho status (for example Dead Lead) are not enriched.";
@@ -821,7 +821,7 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
   );
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Ready, not called 30+ days" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
+  { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Ready, added 30+ days ago" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
   { key: "review", label: "Needs review" }, { key: "cold", label: "Cold: quiet 90+ days" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 /** The tabs in 4 groups: the group row stays short, the open group's views show as small chips under it. */
@@ -835,7 +835,7 @@ const VIEW_HINT: Record<string, string> = {
   action: "Untouched, not reachable or follow-up due: call these. Ready leads first, then not researched, then held. One entry per phone number; junk and leads with no phone are left out.",
   pass: "Researched and worth a call, best first.",
   formonly: "Worth a call; research was skipped (not enough info).",
-  stale: "Ready leads nobody has called for 30+ days.",
+  stale: "Ready leads that were added to Zoho 30+ days ago.",
   hold: "Not worth calling yet; the Why column says why.",
   review: "Unclear leads waiting for a person to decide.",
   cold: "Not Reachable or Follow-up leads with nothing on them for 90 days: no call, contact or follow-up task. Kept out of Needs action and Today. One entry per phone number.",

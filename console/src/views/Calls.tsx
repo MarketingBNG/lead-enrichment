@@ -108,7 +108,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
           <span className="font-semibold">{x.rep ? `With ${x.repName ?? x.rep}` : "Waiting for a manager"}</span>
           <span className="text-muted-foreground"> · {x.row ?? "no rule"} · since {fmtDate(x.assignedAt)}</span>
           <div className="text-xs text-muted-foreground">
-            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Call due · {t.text}</span> : null}
+            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Moves to next rep · {t.text}</span> : null}
             {x.outcome && ` · Last outcome: ${OUTCOME_LABEL[x.outcome]}`}{x.callbackAt && ` (call back ${fmtDate(x.callbackAt)})`}
           </div>
         </div>
