@@ -29,6 +29,7 @@ import { assignedLeadIds, auditSource, isSalesperson, loadOwnedRecord, ownerKey,
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
+import type { CallLogEntry } from "../../ports/index.js";
 import { revealContact, revealedContacts } from "../../research/contacts.js";
 import { classifyTitle, companyDomainOf, decideGate, isOffService, isReferralPartner, tierOfPriority, triage } from "../../core/gate.js";
 import type { AppConfig } from "../../config/schema.js";
@@ -803,6 +804,30 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const picked = (await deps.stores.audit.forRecord({ type: "lead", id }, 200).catch(() => [])).filter((a) => a.action === "lead.status" && a.fields.leadStatus)
       .map((a) => ({ at: a.at, from: (a.fields.leadStatus!.before as string | null) ?? null, to: (a.fields.leadStatus!.after as string | null) ?? null, by: (a.fields.leadStatus as { by?: string }).by ?? a.actorId, source: "sales_os" }));
     return { zoho, zohoError, local: local.map((c) => ({ at: c.changedAt, from: c.from, to: c.to, detectedAt: c.detectedAt })), salesOs: picked };
+  });
+
+  /**
+   * The calls logged on a lead in the CRM, newest first (up to 100): in / out / missed, who, how long, result, the dialer's written summary
+   * and its recording link. Read live, kept 2 minutes. `calls` is null with `error` when the CRM could not be read.
+   */
+  const callLogCache = new Map<string, { at: number; data: CallLogEntry[] }>();
+  api.get<{ Params: { id: string } }>("/leads/:id/calls", async (req) => {
+    await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
+    const id = req.params.id;
+    if (!deps.crm.callLog) return { calls: [], error: null };
+    const hit = callLogCache.get(id);
+    if (hit && Date.now() - hit.at < 120_000) return { calls: hit.data, error: null };
+    try {
+      const calls = await deps.crm.callLog({ type: "lead", id }, 100);
+      const now = Date.now();
+      callLogCache.delete(id); // re-insert at the end: the Map's order is oldest first
+      callLogCache.set(id, { at: now, data: calls });
+      // Drop expired entries (oldest first), and keep at most 300 leads' calls in memory.
+      for (const [k, v] of callLogCache) { if (callLogCache.size > 300 || now - v.at >= 120_000) callLogCache.delete(k); else break; }
+      return { calls, error: null };
+    } catch (err) {
+      return { calls: null, error: err instanceof Error ? err.message : String(err) };
+    }
   });
 
   /**

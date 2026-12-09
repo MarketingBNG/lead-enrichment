@@ -24,9 +24,13 @@ export const ZOHO_STANDARD_FIELDS = {
     callType: "Call_Type",
     startTime: "Call_Start_Time",
     duration: "Call_Duration",
+    durationSec: "Call_Duration_in_seconds",
+    recording: "Voice_Recording__s",
     owner: "Owner",
     description: "Description",
     result: "Call_Result",
+    /** Call_Type value of a call the lead made that nobody answered: not a call made to the lead. */
+    missedType: "Missed",
     whatId: "What_Id",
     whoId: "Who_Id",
     seModule: "$se_module",

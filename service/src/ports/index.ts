@@ -11,6 +11,17 @@ import type { EventEnvelope, EventStatus, EventType } from "../schemas/events.js
 import type { ReviewItem, ReviewKind, ReviewStatus } from "../schemas/review.js";
 
 // ---------------------------------------------------------------- utilities
+/** Calls logged in the CRM on one record. `missed`: calls from the lead that nobody answered (not counted in count / first / last). */
+/** One call logged in the CRM on a record (the lead page's call list). direction: "missed" = a call from the lead nobody answered. */
+export interface CallLogEntry {
+  id: string; at: string; direction: "inbound" | "outbound" | "missed" | null; durationSec?: number;
+  /** Who made or took the call (CRM user name). */ by?: string;
+  /** The call's result (e.g. Interested). */ result?: string;
+  /** The call's notes: the outcome, the rep's note and the dialer's written summary, as logged. */ notes?: string;
+  recordingUrl?: string; subject?: string;
+}
+export interface CallSummary { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string } }
+
 export interface Clock { now(): Date }
 export interface IdGen { next(prefix: string): string }
 export interface Logger {
@@ -140,15 +151,20 @@ export interface CrmPort {
   statusHistory?(leadId: string): Promise<Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }>>;
   /** Read-only: ids of the records (What_Id) whose Calls changed strictly after `afterIso`, oldest change first, one page. */
   callsChangedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: { recordId: string; modifiedAt?: string }[]; nextCursor: string | null }>;
-  /** Read-only: per linked record, the calls logged in Zoho that already happened (start time <= now); every call when ids are omitted (at most 50 ids). */
-  callSummary?(recordIds?: string[]): Promise<Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }>>;
+  /**
+   * Read-only: per linked record, the calls logged in the CRM that already happened (start time <= now); every call when ids are omitted (at most 50 ids).
+   * count / first / last are calls that reached or tried to reach the lead; a call from the lead that nobody answered is only in `missed`.
+   */
+  callSummary?(recordIds?: string[]): Promise<Record<string, CallSummary>>;
+  /** Read-only: the calls logged on one record that already happened, newest first (at most `limit`, up to 100). */
+  callLog?(linked: RecordRef, limit: number): Promise<CallLogEntry[]>;
   /** Read-only: every value of the Zoho Lead Status and Lead Source picklists, in Zoho's order (without "-None-"). */
   leadPicklists?(): Promise<{ statuses: string[]; sources: string[] }>;
   /** Read-only: Deal snapshots by id (at most 50 ids per call). */
   dealsByIds?(ids: string[]): Promise<DealSnapshot[]>;
   /** Read-only: Deals modified strictly after `afterIso`, oldest change first, one page (offset cursor). */
   dealsModifiedAfter?(afterIso: string, cursor: string | null, limit: number): Promise<{ items: DealSnapshot[]; nextCursor: string | null }>;
-  /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). */
+  /** Read-only: start times of the Calls logged on each lead (one batched query; leads with none are absent). A missed call from the lead is not one. */
   callTimesForLeads?(leadIds: string[]): Promise<Record<string, string[]>>;
   upsertConversation(c: { opportunityId?: string; leadId?: string; providerRef: string; meetingTime: string; summary: string; confidence: string }): Promise<{ id: string }>;
   /** true when this CRM never writes upstream (OverlayCrm in ZOHO_READ_ONLY mode): email cannot be system-sent. */

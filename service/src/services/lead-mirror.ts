@@ -310,7 +310,8 @@ async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: Lis
 }
 
 const CALL_PAGES = 10;
-const sameCalls = (a: CallSummary | undefined, b: CallSummary) => !!a && a.count === b.count && a.first === b.first && a.last === b.last && a.lastBy === b.lastBy;
+const sameCalls = (a: CallSummary | undefined, b: CallSummary) => !!a && a.count === b.count && a.first === b.first && a.last === b.last && a.lastBy === b.lastBy
+  && a.missed?.count === b.missed?.count && a.missed?.last === b.missed?.last;
 
 /**
  * Calls logged in Zoho per lead (zohoCalls: count, first and last call that already happened, who made the last), kept on the copied lead.

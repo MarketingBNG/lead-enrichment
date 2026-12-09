@@ -10,7 +10,7 @@
 import type { EnvConfig, PolicyConfig, SlaConfig, ZohoMapping } from "../../config/schema.js";
 import { endOfLocalDay, localDateIn } from "../../core/businessTime.js";
 import type {
-  Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
+  CallLogEntry, CallSummary, Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
   OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead,
 } from "../../ports/index.js";
 import { OutcomeUnknownError, ReadOnlyError } from "../../ports/index.js";
@@ -557,13 +557,15 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     async recentActivities(linked: RecordRef, limit: number): Promise<Activity[]> {
       // Related lists Calls + Tasks. VERIFY: v8 also offers an Activities related list per module.
       const parent = `/${parentModule(linked)}/${encodeURIComponent(linked.id)}`;
-      const calls = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.call}`, query: { fields: [F.call.subject, F.call.startTime, F.call.owner, F.call.description].join(","), per_page: 50 } });
+      const calls = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.call}`, query: { fields: [F.call.subject, F.call.startTime, F.call.owner, F.call.description, F.call.callType].join(","), per_page: 50 } });
       const tasks = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.task}`, query: { fields: [F.task.subject, F.task.dueDate, F.task.owner, F.task.status, F.task.closedTime, F.task.description].join(","), per_page: 50 } });
       const ownerOf = (r: ZohoRecord) => (r[F.call.owner] as { id?: string } | undefined)?.id;
       const acts: Activity[] = [];
       for (const r of calls?.data ?? []) {
         const o = ownerOf(r);
-        acts.push({ id: String(r.id), type: "call", channel: "call", timestamp: String(r[F.call.startTime]), linked, ...(r[F.call.subject] ? { subject: String(r[F.call.subject]) } : {}), ...(o ? { ownerId: o } : {}) });
+        // A missed call from the lead says so: it is not a conversation (brief and outreach read these).
+        const missed = r[F.call.callType] === F.call.missedType;
+        acts.push({ id: String(r.id), type: "call", channel: "call", timestamp: String(r[F.call.startTime]), linked, ...(r[F.call.subject] ? { subject: String(r[F.call.subject]) } : {}), ...(o ? { ownerId: o } : {}), ...(missed ? { outcome: "missed" } : {}) });
       }
       for (const r of tasks?.data ?? []) {
         if (r[F.task.status] !== F.task.doneStatus) continue;
@@ -630,19 +632,54 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (ids && !ids.length) return {};
       const where = ids ? `${F.call.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.call.whatId} is not null`;
       const max = ids ? 5000 : 300_000;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner} from ${M.call} where ${where} order by id asc`, max);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType} from ${M.call} where ${where} order by id asc`, max);
       if (rows.length >= max) log.warn({ max }, "zoho: more calls than one read takes; some call counts may be low");
       const now = clock.now().getTime();
-      const out: Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }> = {};
+      const out: Record<string, CallSummary> = {};
       for (const r of rows) {
         const id = lookupId(r[F.call.whatId]);
         const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
         if (!id || !Number.isFinite(t) || t > now) continue;
         const iso = new Date(t).toISOString();
         const s = (out[id] ??= { count: 0, first: null, last: null });
+        // A call from the lead that nobody answered: nobody spoke to the lead, so it is not a call made (timers keep running).
+        if (r[F.call.callType] === F.call.missedType) {
+          if (!s.missed) s.missed = { count: 1, last: iso };
+          else { s.missed.count++; if (iso > s.missed.last) s.missed.last = iso; }
+          continue;
+        }
         s.count++;
         if (!s.first || iso < s.first) s.first = iso;
         if (!s.last || iso > s.last) { s.last = iso; const by = lookupId(r[F.call.owner]); if (by) s.lastBy = by; }
+      }
+      return out;
+    },
+
+    async callLog(linked: RecordRef, limit: number): Promise<CallLogEntry[]> {
+      // The calls on one record that already happened, newest first: one COQL read (fields checked live on 9 Dec 2026).
+      if (!/^\d+$/.test(linked.id)) return [];
+      const n = Math.min(Math.max(Math.floor(limit) || 1, 1), 100);
+      const cols = [F.call.subject, F.call.callType, F.call.startTime, F.call.durationSec, F.call.owner, F.call.result, F.call.description, F.call.recording];
+      const res = await coqlRequest<DataResponse>((q) => `${q} limit 0, ${n}`,
+        `select ${cols.join(", ")} from ${M.call} where ${F.call.whatId} = ${coqlStr(linked.id)} and ${F.call.startTime} <= ${coqlStr(toZohoDateTime(clock.now().toISOString()))} order by ${F.call.startTime} desc`);
+      const users = await (usersCache ? Promise.resolve(usersCache) : listUsers()).catch(() => [] as CrmUser[]);
+      const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+      const out: CallLogEntry[] = [];
+      for (const r of res?.data ?? []) {
+        const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
+        if (!Number.isFinite(t)) continue;
+        const type = r[F.call.callType];
+        const owner = r[F.call.owner] as { id?: string; name?: string } | undefined;
+        const by = (owner?.id ? users.find((u) => u.id === owner.id)?.name : undefined) ?? text(owner?.name, 100);
+        const sec = Number(r[F.call.durationSec]);
+        const result = text(r[F.call.result], 100), notes = text(r[F.call.description], 4000), recordingUrl = text(r[F.call.recording], 1000), subject = text(r[F.call.subject], 300);
+        out.push({
+          id: String(r.id), at: new Date(t).toISOString(),
+          direction: type === F.call.missedType ? "missed" : type === "Inbound" ? "inbound" : type === "Outbound" ? "outbound" : null,
+          ...(Number.isFinite(sec) && r[F.call.durationSec] !== null ? { durationSec: sec } : {}),
+          ...(by ? { by } : {}), ...(result ? { result } : {}), ...(notes ? { notes } : {}),
+          ...(recordingUrl && /^https?:\/\//i.test(recordingUrl) ? { recordingUrl } : {}), ...(subject ? { subject } : {}),
+        });
       }
       return out;
     },
@@ -699,8 +736,9 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const out: Record<string, string[]> = {};
       const ids = leadIds.filter((x) => /^\d+$/.test(x)).slice(0, 50);
       if (!ids.length) return out;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")})`, 1000);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.callType} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")})`, 1000);
       for (const r of rows) {
+        if (r[F.call.callType] === F.call.missedType) continue; // a call from the lead nobody answered is not contact made
         const w = r[F.call.whatId] as { id?: string } | string | undefined;
         const id = typeof w === "object" ? w?.id : w;
         const t = r[F.call.startTime];
@@ -819,7 +857,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     crm.listActiveOpportunities = async () => [];
     crm.listManagedRecords = async () => ({ leads: [], opportunities: [] });
     // Every read first drops mapped fields that do not exist in this org (see ensureFields).
-    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter", "tasksModifiedAfter", "openTaskDueDates", "callsChangedAfter", "callSummary"] as const) {
+    for (const name of ["findMatches", "getLead", "getOpportunity", "openOpportunitiesForAccount", "findByEmails", "openTasks", "recentActivities", "listLeads", "callTimesForLeads", "dealsByIds", "dealsModifiedAfter", "tasksModifiedAfter", "openTaskDueDates", "callsChangedAfter", "callSummary", "callLog"] as const) {
       const orig = crm[name] as (...a: unknown[]) => Promise<unknown>;
       (crm as unknown as Record<string, unknown>)[name] = async (...a: unknown[]) => { await ensureFields(); return orig.apply(crm, a); };
     }

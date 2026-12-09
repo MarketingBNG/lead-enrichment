@@ -16,7 +16,7 @@ import {
   ReadOnlyError,
   type Clock, type ConvertLeadResult, type CrmMatches, type CrmPort, type IdGen, type LeadCreate, type LeadMatchQuery,
   type LeadPatch, type ListLeadsOptions, type ListLeadsResult, type ListedLead, type OpportunityPatch, type OverlayRecord, type OverlayRecordType, type OverlayStore,
-  type SendEmailRequest, type SendEmailResult, type TaskCreate,
+  type CallLogEntry, type CallSummary, type SendEmailRequest, type SendEmailResult, type TaskCreate,
 } from "../../ports/index.js";
 import { ZohoValidationError } from "../zoho/http.js";
 import { missingStageEvidence } from "../zoho/crm.js";
@@ -175,7 +175,11 @@ export class OverlayCrm implements CrmPort {
     return this.inner.callsChangedAfter ? this.inner.callsChangedAfter(afterIso, cursor, limit) : { items: [], nextCursor: null };
   }
 
-  async callSummary(recordIds?: string[]): Promise<Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }>> {
+  async callLog(linked: RecordRef, limit: number): Promise<CallLogEntry[]> {
+    return this.inner.callLog && !isLocalId(linked.id) ? this.inner.callLog(linked, limit) : [];
+  }
+
+  async callSummary(recordIds?: string[]): Promise<Record<string, CallSummary>> {
     return this.inner.callSummary ? this.inner.callSummary(recordIds) : {};
   }
 

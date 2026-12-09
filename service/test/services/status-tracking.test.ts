@@ -9,7 +9,7 @@ import { defaultAllocConfig, migrateAllocConfig, type Assignment } from "../../s
 import { allocationSweep, loadAll, saveConfig } from "../../src/services/allocation.js";
 
 const BASE = Date.parse("2026-03-01T00:00:00Z");
-type Calls = Record<string, { count: number; first: string | null; last: string | null; lastBy?: string }>;
+type Calls = Record<string, { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string } }>;
 
 function setup() {
   const t = setupEnrichment({});
@@ -60,6 +60,20 @@ describe("lead status tracking", () => {
     t.clock.advance(60_000);
     await leadMirrorSync(t.deps);
     expect((await t.copy("C"))).toMatchObject({ company: "Renamed", zohoCalls: { count: 2 } });
+  });
+
+  it("a new missed call alone updates the copy (nothing else about the calls changed)", async () => {
+    const t = setup();
+    t.lead("M", { rawStatus: "Untouched Lead" });
+    await leadMirrorSync(t.deps);
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    expect((await t.copy("M"))?.zohoCalls).toEqual({ count: 0, first: null, last: null });
+    t.calls.M = { count: 0, first: null, last: null, missed: { count: 1, last: "2026-03-01T06:00:00.000Z" } };
+    t.changed.push({ recordId: "M", modifiedAt: t.clock.now().toISOString() });
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    expect((await t.copy("M"))?.zohoCalls).toMatchObject({ count: 0, missed: { count: 1, last: "2026-03-01T06:00:00.000Z" } });
   });
 
   it("a called lead still marked Untouched needs a status update, not a first call", () => {

@@ -321,7 +321,8 @@ export interface LeadRow {
   /** Needs action tab only: how many other leads share this lead's phone number (one person is listed once). */
   sameNumber?: number;
   /** Calls logged in Zoho on this lead (copy of Zoho): count, first and last call, who made the last. */
-  zohoCalls?: { count: number; first: string | null; last: string | null; lastBy?: string };
+  /** missed: calls from the lead that nobody answered (not counted in count / first / last). */
+  zohoCalls?: { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string } };
   followUp?: { calls: number; lastCallAt: string | null; due: boolean };
   /** Last contact: newest of Zoho activity time, calls (Zoho + dialer) and last contacted. Absent when nothing is logged. */
   lastActivityAt?: string;

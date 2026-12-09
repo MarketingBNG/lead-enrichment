@@ -5,6 +5,12 @@ import type {
   ReviewDetail, ReviewItem, ReviewKind, NotificationList,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause, WrongFeedbackList } from "./types";
 
+/** One call logged in the CRM on a lead (GET /api/leads/:id/calls). */
+export interface LeadCall {
+  id: string; at: string; direction: "inbound" | "outbound" | "missed" | null; durationSec?: number;
+  by?: string; result?: string; notes?: string; recordingUrl?: string; subject?: string;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public body: unknown) {
     super(message);
@@ -150,6 +156,7 @@ export const api = {
   /** Every Zoho Lead Status and Lead Source (for the Leads filters). */
   /** A lead's status history: Zoho timeline (who, when, how) and the changes Sales OS saw. */
   statusHistory: (id: string) => request<{ zoho: Array<{ at: string; from: string | null; to: string | null; by?: string; source?: string }> | null; zohoError: string | null; local: Array<{ at: string; from: string | null; to: string | null; detectedAt: string }>; salesOs?: Array<{ at: string; from: string | null; to: string | null; by: string; source: string }> }>("GET", `/sapi/leads/${enc(id)}/status-history`),
+  leadCalls: (id: string) => request<{ calls: LeadCall[] | null; error: string | null }>("GET", `/sapi/leads/${enc(id)}/calls`),
   /** Sets the lead's status (a Zoho Lead Status value). While Zoho is read-only it is saved in Sales OS and sent to Zoho later. */
   setLeadStatus: (id: string, status: string) => request<{ from: string | null; to: string; changed: boolean; waitingForZoho: boolean }>("POST", `/sapi/leads/${enc(id)}/status`, { status }),
   leadOptions: () => request<{ statuses: string[]; sources: string[]; sourceCounts?: Record<string, number> }>("GET", "/sapi/leads/options"),

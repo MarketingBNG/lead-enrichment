@@ -1,5 +1,6 @@
 import { BeforeYouCall } from "./BeforeYouCall";
 import { SeenBefore } from "./SeenBefore";
+import { LeadCallsCard } from "./LeadCalls";
 import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
 import { ArrowRight, ChevronRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
@@ -151,7 +152,11 @@ function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
     if (lead.deal.lossReason) out.push(["Deal lost because", lead.deal.lossReason]);
   } else if (lead.converted) out.push(["Deal", "Converted without a Deal in Zoho"]);
   if (lead.lostReason) out.push([raw === "Lead Lost" || raw === "Lost Lead" || raw === "Dead Lead" ? "Lead lost because" : "Lost reason (from earlier)", lead.lostReason]);
-  if (lead.zohoCalls && lead.zohoCalls.count > 0) out.push(["Calls in Zoho", `${lead.zohoCalls.count} · last ${lead.zohoCalls.last ? new Date(lead.zohoCalls.last).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—"}`]);
+  const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  if (lead.zohoCalls && lead.zohoCalls.count > 0) out.push(["Calls in Zoho", `${lead.zohoCalls.count} · last ${lead.zohoCalls.last ? when(lead.zohoCalls.last) : "—"}`]);
+  // Calls from the lead that nobody answered: worth a call back, and not counted as calls made.
+  const missed = lead.zohoCalls?.missed;
+  if (missed && missed.count > 0) out.push(["Missed calls from the lead", `${missed.count} · last ${when(missed.last)}${!lead.zohoCalls?.last ? " (no call made to them yet)" : missed.last > lead.zohoCalls.last ? " (after the last call made)" : ""}`]);
   if (lead.conversionFailureReason) out.push(["Did not convert because", lead.conversionFailureReason]);
   if (lead.qualificationTags) out.push(["Qualification tags", lead.qualificationTags]);
   if (lead.leadSegment) out.push(["Segment", lead.leadSegment]);
@@ -896,6 +901,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               </CardContent>
             </Card>
             <StatusHistoryCard id={id} version={`${lead.rawStatus ?? ""}|${lead.statusWaiting?.at ?? ""}`} />
+            <LeadCallsCard id={id} />
             {!isRep && <ActivityCard id={id} />}
             {gateOn ? <GateCard gate={gate} minPreScore={usage.data?.gate?.minPreScore} /> : (
               <Card><CardHeader><CardTitle>Research first</CardTitle><CardDescription>Off: leads are enriched without being researched first.</CardDescription></CardHeader></Card>
