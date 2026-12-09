@@ -353,8 +353,11 @@ export function ownDomainContact(lead: Lead | ListedLead, research: ResearchData
   return size !== undefined && size <= 200;
 }
 
-/** Bump when gate rules change: held leads are then re-checked once against the stored research (free). */
-export const GATE_RULES_VERSION = "2026-12-05.associations-name-mismatch";
+/**
+ * Bump when gate rules change: held leads are then re-checked once against the stored research (free), by the daily backfill.
+ * test/core/gate-version.test.ts fails when this file changes without a bump, so a rule change always reaches old held leads.
+ */
+export const GATE_RULES_VERSION = "2026-12-09.registry-wording";
 
 /** A US presence claim with no source URL behind it counts as unknown (also for research stored before this rule). */
 export function withProvenUsPresence(r: ResearchData): ResearchData {
