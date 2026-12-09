@@ -8,7 +8,9 @@ import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
 import { mapping } from "../adapters/zoho/helpers.js";
 
-const cfg = loadAppConfig(CONFIG_DIR);
+// Baseline with R03 (revenueStatedOnly) off, so these tests keep checking how an estimated revenue scores; the R03 test switches it on itself.
+const loadedCfg = loadAppConfig(CONFIG_DIR);
+const cfg = { ...loadedCfg, enrichment: { ...loadedCfg.enrichment, gate: { ...loadedCfg.enrichment.gate, revenueStatedOnly: false } } };
 const now = new Date("2026-11-20T10:00:00Z");
 
 function research(over: Partial<ResearchData> = {}, website: string | null = "acme.com"): ResearchData {

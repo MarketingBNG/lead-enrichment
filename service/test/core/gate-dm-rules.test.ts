@@ -11,8 +11,8 @@ import { CONFIG_DIR } from "../helpers/deps.js";
 import { lead } from "./fixtures.js";
 
 const loaded = loadAppConfig(CONFIG_DIR);
-// Baseline: the rules before the five switches were turned on (9 Dec 2026); each test switches on what it checks.
-const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false, freshTriggersOnly: false };
+// Baseline: the rules before the switches were turned on (9 Dec 2026, R03 included); each test switches on what it checks.
+const OFF = { otherDmRelease: false, strongCompanyFindDm: false, roleOneSolidSource: false, bigEmployerGuard: false, consistencyCheck: false, freshTriggersOnly: false, revenueStatedOnly: false };
 const shipped: AppConfig = { ...loaded, enrichment: { ...loaded.enrichment, gate: { ...loaded.enrichment.gate, ...OFF } } };
 const now = new Date("2026-12-08T10:00:00Z");
 const withGate = (over: Partial<AppConfig["enrichment"]["gate"]>): AppConfig => ({ ...shipped, enrichment: { ...shipped.enrichment, gate: { ...shipped.enrichment.gate, ...over } } });

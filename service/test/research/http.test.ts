@@ -152,7 +152,7 @@ describe("GET /api/overview", () => {
     const url = "/api/research/revenue-rule-preview";
     expect((await t.app.inject({ method: "GET", url, cookies: rep })).statusCode).toBe(403);
     const r = (await t.app.inject({ method: "GET", url, cookies: mgr })).json();
-    expect(r).toMatchObject({ ruleOn: false, checked: 1, byBasis: { estimated: 1, unknown: 0, notRecorded: 0 } });
+    expect(r).toMatchObject({ ruleOn: t.deps.config.enrichment.gate.revenueStatedOnly, checked: 1, byBasis: { estimated: 1, unknown: 0, notRecorded: 0 } });
     expect(typeof r.tierChanges).toBe("object");
     // A stated figure is not affected, so it is not counted.
     await t.deps.stores.research.setData(rec!.id, { ...data, details: { ...data.details, revenueBasis: "stated" } });
