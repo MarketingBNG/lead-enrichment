@@ -68,7 +68,7 @@ research:
     weeklyAuditSample: 20      # weekly random audit of researched leads -> accuracy score on the dashboard
   # Recent news from Gemini (needs GEMINI_API_KEY and factCheck on). Off until measured on live leads.
   freshNews:
-    enabled: false
+    enabled: true              # on 9 Dec 2026: Gemini adds recent news after our research; Claude's fact check verifies it
     maxWebSearches: 5
   # Other decision makers at the company: Claude (web) + Apollo People Search (free; reveals nothing).
   # "Reveal" on a contact uses 1 Apollo credit (on-demand cap).

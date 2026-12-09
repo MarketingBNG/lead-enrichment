@@ -170,7 +170,8 @@ describe("fresh news: switches and failures", () => {
   it("does nothing when off, without Gemini, or with the fact check off", async () => {
     const d = baseData();
     const g = gemini([ev({})], ["https://news.test/a"]);
-    expect((await maybeFreshNews(deps(g), makeTestDeps().deps.config, d, { company: "Acme" })).data).toBe(d); // shipped config: off
+    const off = cfgOn(); off.enrichment.research.freshNews.enabled = false;
+    expect((await maybeFreshNews(deps(g), off, d, { company: "Acme" })).data).toBe(d);
     expect((await maybeFreshNews(deps(), cfgOn(), d, { company: "Acme" })).data).toBe(d);                       // no Gemini key
     const noFc = cfgOn(); noFc.enrichment.research.factCheck.enabled = false;
     expect((await maybeFreshNews(deps(g), noFc, d, { company: "Acme" })).data).toBe(d);
