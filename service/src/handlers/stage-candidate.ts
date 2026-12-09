@@ -40,7 +40,7 @@ export const handle: Handler = async (deps, event) => {
       linked: { type: "opportunity", id: oppId }, source: "system", rationale: evidence || "Stage candidate detected",
     }, systemCtx("handler:opportunity.stage_candidate", `stage suggestion ${item.id}`));
   }
-  await notifySafe(deps, assignee, `Stage suggestion for "${opp.name}": ${opp.stage ?? opp.legacyStage ?? "?"} to ${to}`, reviewUrl(deps, item.id));
+  await notifySafe(deps, assignee, `Please confirm: move "${opp.name}" from ${opp.stage ?? opp.legacyStage ?? "no stage"} to ${to}?`, reviewUrl(deps, item.id));
   if (closing) {
     const mgr = await firstManagerId(deps);
     if (mgr && mgr !== assignee) await notifySafe(deps, mgr, `Manager approval needed: move "${opp.name}" to ${to}`, reviewUrl(deps, item.id));

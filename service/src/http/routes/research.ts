@@ -44,7 +44,7 @@ interface ImportBody { kind?: string; zohoLeadId?: string; output?: unknown; mod
 
 export function registerResearch(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
-  const managersOnly = (req: FastifyRequest) => { if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" }); };
+  const managersOnly = (req: FastifyRequest) => { if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Only managers and admins can do this." }); };
   const since = (days: number) => new Date(deps.clock.now().getTime() - days * DAY_MS).toISOString();
 
   /** Held leads whose latest research is a hold on an older prompt (past year); off-service leads are left out. */

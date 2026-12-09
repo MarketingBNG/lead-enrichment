@@ -13,8 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const WHAT: Array<[string, string]> = [
-  ["all", "Everything"], ["user", "Changes by people"], ["system", "Automatic"], ["api_key", "API keys"],
-  ["webhook", "Webhooks"], ["session", "Opened / signed out"], ["failed", "Failed only"],
+  ["all", "Everything"], ["user", "Changes by people"], ["system", "Done by Sales OS itself"], ["api_key", "API keys"],
+  ["webhook", "Webhooks"], ["session", "Opened Sales OS / signed out"], ["failed", "Failed only"],
 ];
 const PERIODS: Array<[string, string]> = [["1", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
 const ANY = "all";
@@ -89,7 +89,7 @@ export function failReason(i: Pick<ActivityItem, "details">): string {
 }
 /** The red badge: "Failed (409)". */
 export function FailedBadge({ i }: { i: Pick<ActivityItem, "status" | "details"> }) {
-  return <Badge tone="danger">{i.status ? `Failed (${i.status})` : "Failed"}</Badge>;
+  return <span title={i.status ? `Error code ${i.status}` : undefined}><Badge tone="danger">Failed</Badge></span>;
 }
 
 /** The details as plain "key: value" pairs. */
@@ -205,7 +205,7 @@ export function ActivityPage() {
           </SelectContent>
         </Select>
         <Select value={what} onValueChange={setWhat}>
-          <SelectTrigger aria-label="What"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label="Type of activity"><SelectValue /></SelectTrigger>
           <SelectContent>{WHAT.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
         </Select>
         <Select value={period} onValueChange={setPeriod}>

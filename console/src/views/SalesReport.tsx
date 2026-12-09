@@ -90,7 +90,7 @@ function SpendCell({ row, kind, month, onSaved }: { row: SourceRow; kind: SpendK
     return (
       <button ref={trigger} type="button" className="tap-auto relative -ml-1 inline-flex h-5 items-center gap-1 rounded px-1 text-sm after:absolute after:inset-x-0 after:-inset-y-3 after:content-[''] sm:after:-inset-y-1.5 hover:bg-muted focus-visible:outline focus-visible:outline-2 sm:ml-0 sm:-mr-1"
         aria-label={has ? `Change the spend for ${row.key}` : `Add the spend for ${row.key}`} onClick={() => { setText(has ? String(row.spend) : ""); setEditing(true); }}>
-        {has ? <span className="tabular-nums">{MONEY(row.spend!)}</span> : <span className="text-muted-foreground">Add</span>}
+        {has ? <span className="tabular-nums">{MONEY(row.spend!)}</span> : <span className="text-muted-foreground">Add spend</span>}
         <Pencil className="h-3 w-3 text-muted-foreground" aria-hidden />
       </button>
     );
@@ -151,7 +151,7 @@ function SourceTable({ title, label, kind, month, rows, more, total, conv, deals
   const cells = (r: SourceRow): Array<[string, React.ReactNode]> => [["Leads", r.leads], ["Deals", conv ? r.converted : "—"], ["Conversion", conv ? PCT(r.pct) : "—"],
     ...(deals ? [["Won", r.won], ["Won %", PCT(r.wonPct)], ...(value ? [["Won value", MONEY(r.wonValue)]] : [])] as Array<[string, React.ReactNode]> : []),
     ["Spend", <SpendCell key={spendKeyOf(month, r.key)} row={r} kind={kind} month={month} onSaved={onSaved} />],
-    ...(costs ? [["Per lead", COST(r.costPerLead)], ...(conv ? [["Per deal", COST(r.costPerDeal)]] : []), ...(deals ? [["Per won", COST(r.costPerWon)]] : []), ...(value ? [["Return", r.returnX == null ? "—" : `${r.returnX}×`]] : [])] as Array<[string, React.ReactNode]> : [])];
+    ...(costs ? [["Cost per lead", COST(r.costPerLead)], ...(conv ? [["Cost per deal", COST(r.costPerDeal)]] : []), ...(deals ? [["Cost per won deal", COST(r.costPerWon)]] : []), ...(value ? [["Return", r.returnX == null ? "—" : `${r.returnX}×`]] : [])] as Array<[string, React.ReactNode]> : [])];
   return (
     <Card className="p-4">
       <h2 className="mb-2 text-base font-semibold">{title}</h2>
@@ -165,7 +165,7 @@ function SourceTable({ title, label, kind, month, rows, more, total, conv, deals
             <TableHead scope="col" className="text-right">Conversion</TableHead>
             {deals && <><TableHead scope="col" className="text-right">Won</TableHead><TableHead scope="col" className="text-right" title="Won deals as a share of leads">Won %</TableHead>{value && <TableHead scope="col" className="text-right">Won value</TableHead>}</>}
             <TableHead scope="col" className="text-right" title="Ad spend this month, typed by hand, in the same currency as the deal amounts">Spend</TableHead>
-            {costs && <><TableHead scope="col" className="text-right">Per lead</TableHead>{conv && <TableHead scope="col" className="text-right">Per deal</TableHead>}{deals && <TableHead scope="col" className="text-right">Per won</TableHead>}{value && <TableHead scope="col" className="text-right" title="Won value divided by spend">Return</TableHead>}</>}
+            {costs && <><TableHead scope="col" className="text-right">Cost per lead</TableHead>{conv && <TableHead scope="col" className="text-right">Cost per deal</TableHead>}{deals && <TableHead scope="col" className="text-right">Cost per won deal</TableHead>}{value && <TableHead scope="col" className="text-right" title="Won value divided by spend">Return</TableHead>}</>}
           </TableRow></TableHeader>
           <TableBody>
             {rows.map((r) => (
@@ -297,7 +297,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
       {q.loading && !d && <Loading label="Loading report" variant="cards" />}
       {d && (
         <div className={cn("space-y-4", q.loading && "opacity-60")}>
-          {d.capped && <p className="text-sm text-warning">Very large month: only the first leads were counted.</p>}
+          {d.capped && <p className="text-sm text-warning">Too many leads this month: these numbers cover only the first ones.</p>}
           {!conv && (
             <p className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
               <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />Conversion data not available yet. Converted leads have not been copied from Zoho.
@@ -345,11 +345,11 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               {!!d.reasons?.length && (
                 <Card className="p-4">
                   <h2 className="mb-2 text-base font-semibold">Why leads were lost</h2>
-                  <PhoneCards items={d.reasons.map((r) => ({ key: `${r.kind}|${r.reason}`, title: r.reason, cells: [["Where", <Badge key="k" tone={r.kind === "deal_lost" ? "danger" : "neutral"}>{REASON_KIND[r.kind]}</Badge>], ["Leads", r.leads]] }))} />
+                  <PhoneCards items={d.reasons.map((r) => ({ key: `${r.kind}|${r.reason}`, title: r.reason, cells: [["What happened", <Badge key="k" tone={r.kind === "deal_lost" ? "danger" : "neutral"}>{REASON_KIND[r.kind]}</Badge>], ["Leads", r.leads]] }))} />
                   <div className="hidden overflow-x-auto sm:block">
                     <Table>
                       <TableHeader><TableRow>
-                        <TableHead scope="col">Reason in Zoho</TableHead><TableHead scope="col">Where</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
+                        <TableHead scope="col">Reason in Zoho</TableHead><TableHead scope="col">What happened</TableHead><TableHead scope="col" className="text-right">Leads</TableHead>
                       </TableRow></TableHeader>
                       <TableBody>
                         {d.reasons.map((r) => (
@@ -401,7 +401,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     <li key={r.rep} className="rounded-md border p-3">
                       <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
-                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ...(valueOn ? [["Won value", MONEY(r.wonValue ?? 0)]] as const : [])] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["In time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
+                        {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ...(valueOn ? [["Won value", MONEY(r.wonValue ?? 0)]] as const : [])] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["Called in time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
                         ))}
                       </dl>
@@ -420,7 +420,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                       {hasDeals && <SortHead label="Won %" k="wonPct" sort={reps.sort} onSort={reps.toggle} align="right" className="whitespace-nowrap text-right" title="Won deals as a share of leads" />}
                       {valueOn && <SortHead label="Won value" k="value" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Sum of won Deal amounts (placeholders of 1 or less left out)" />}
                       <SortHead label="To first call" k="speed" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Average time from assigned to first call" />
-                      <SortHead label="In time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
+                      <SortHead label="Called in time" k="sla" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Called within the tier timer" />
                       <SortHead label="Missed" k="misses" sort={reps.sort} onSort={reps.toggle} align="right" className="text-right" title="Timer ran out and the lead moved on" />
                     </TableRow></TableHeader>
                     <TableBody>
@@ -448,7 +448,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
 
               <Card className="p-4">
                 <h2 className="mb-1 text-base font-semibold">Skill matrix</h2>
-                <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show only the count.</p>
+                <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show converted / total (for example 3/10) instead of a percentage.</p>
                 <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={people} min={d.minLeads} hasConv={conv} />
                 <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={people} min={d.minLeads} hasConv={conv} />
               </Card>

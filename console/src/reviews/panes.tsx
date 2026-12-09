@@ -76,15 +76,15 @@ function OutreachPane({ item, children }: PaneProps) {
       {risks.length > 0 && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>Review carefully — risk flags raised</AlertTitle>
+          <AlertTitle>Check this draft before approving: it has risk warnings</AlertTitle>
           <AlertDescription>
             <ul className="mt-1 flex flex-wrap gap-1.5">{risks.map((r) => <li key={r}><Badge tone="danger">{RISK_LABELS[r] ?? r}</Badge></li>)}</ul>
           </AlertDescription>
         </Alert>
       )}
       <p className="flex flex-wrap items-center gap-2 text-sm">
-        <Badge tone="info">{pl.channel}</Badge> Step {pl.sequenceStep + 1} ·
-        <span className="text-muted-foreground">AI-generated draft. Sales OS never sends it: approve, copy it into your own mailbox or app, then mark it sent.</span>
+        <Badge tone="info">{pl.channel}</Badge> Outreach step {pl.sequenceStep + 1} ·
+        <span className="text-muted-foreground">AI-written draft. Read and edit it, then approve. After approving you will see whether it was sent for you or you need to send it yourself.</span>
       </p>
       {isEmail && (
         <Field id="o-to" label="To">
@@ -125,7 +125,7 @@ function OutreachPane({ item, children }: PaneProps) {
             return <Alert variant="warning" role="status"><AlertTriangle className="h-4 w-4" /><AlertDescription>Not sent{r.error ? `: ${r.error}` : ""}. A new resend draft is in the queue; approve it to try again.</AlertDescription></Alert>;
           }
           if (r.status === "pending_confirmation") {
-            return <Alert variant="warning" role="status"><AlertTriangle className="h-4 w-4" /><AlertDescription>We could not confirm whether this email was sent. Check your mailbox, then settle the "send unknown" item in the queue. Do not send it again until then.</AlertDescription></Alert>;
+            return <Alert variant="warning" role="status"><AlertTriangle className="h-4 w-4" /><AlertDescription>We could not confirm whether this email was sent. Check your mailbox, then answer the "Email send unconfirmed" item in Reviews. Do not send it again until then.</AlertDescription></Alert>;
           }
           return (
             <MarkSent item={approved} channel={pl.channel}
@@ -218,7 +218,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
       )}
       <div className="space-y-1">
         <H3>Extracted facts</H3>
-        <p className="text-xs text-muted-foreground">Highlighted rows need a human check before they are written to the CRM.</p>
+        <p className="text-xs text-muted-foreground">Rows marked "Check this" need you to confirm them before they are saved to the CRM.</p>
       </div>
       <div className="rounded-md border">
         <Table className="max-md:block max-md:[&_tbody]:block max-md:[&_thead]:hidden">
@@ -243,7 +243,7 @@ function DiscoveryPane({ item, children }: PaneProps) {
                   </TableCell>
                   <TableHead scope="row" className="min-w-[8rem] text-sm font-medium normal-case tracking-normal text-foreground max-md:h-auto max-md:min-w-0 max-md:p-0">
                     <Label htmlFor={id}>{label}</Label>
-                    {f.requiresValidation && <div className="mt-1"><Badge tone="warn">Validate</Badge></div>}
+                    {f.requiresValidation && <div className="mt-1"><Badge tone="warn">Check this</Badge></div>}
                   </TableHead>
                   <TableCell className="min-w-[10rem] max-md:col-span-2 max-md:min-w-0 max-md:p-0">
                     <Textarea
@@ -321,9 +321,9 @@ function StagePane({ item, record, children }: PaneProps) {
 
 /* ---------------- lead_quality ---------------- */
 const REASON_LABELS: Record<LeadQualityPayload["reason"], string> = {
-  ambiguous_match: "Ambiguous match with existing records",
-  invalid_record: "Invalid record",
-  adopt_legacy: "Legacy record could be adopted",
+  ambiguous_match: "May be a duplicate of an existing record",
+  invalid_record: "Details are missing or wrong",
+  adopt_legacy: "Old record that can be brought into Sales OS",
   existing_customer_contact: "Contact at an existing customer",
 };
 type QualityAction = "create_new" | "merge_into" | "adopt" | "discard";
@@ -339,8 +339,8 @@ function LeadQualityPane({ item, children }: PaneProps) {
   const actions: { v: QualityAction; label: string }[] = [
     { v: "create_new", label: "Create a new lead" },
     { v: "merge_into", label: "Merge into an existing record" },
-    { v: "adopt", label: "Adopt the legacy record into Sales OS" },
-    { v: "discard", label: "Discard" },
+    { v: "adopt", label: "Bring the old record into Sales OS" },
+    { v: "discard", label: "Discard (do not create a lead)" },
   ];
   return (
     <div className="space-y-4">
@@ -364,7 +364,7 @@ function LeadQualityPane({ item, children }: PaneProps) {
       {needsTarget && (
         <fieldset className="space-y-2 rounded-md border p-3" disabled={locked}>
           <legend className="px-1 text-sm font-semibold">Target record</legend>
-          {candidates.length === 0 && <p className="text-xs text-muted-foreground">No candidates were found.</p>}
+          {candidates.length === 0 && <p className="text-xs text-muted-foreground">No matching records were found.</p>}
           {candidates.length > 0 && (
             <RadioGroup value={candidates.some((c) => c.id === targetId) ? targetId : ""} onValueChange={setTargetId} disabled={locked} aria-label="Candidate records">
               {candidates.map((c) => (
@@ -397,7 +397,7 @@ function ConversionPane({ item, children }: PaneProps) {
   return (
     <div className="space-y-4">
       <p>Convert lead <strong>{pl.leadId}</strong> into an Account, Contact and Deal named <strong>{pl.dealName}</strong> at the Discovery stage.</p>
-      {pl.meetingId && <p className="text-xs text-muted-foreground">Triggered by meeting {pl.meetingId}.</p>}
+      {pl.meetingId && <p className="text-xs text-muted-foreground">Created from a meeting.</p>}
       {children({ approveLabel: "Confirm conversion" })}
     </div>
   );
@@ -473,7 +473,7 @@ function StalePane({ item, children }: PaneProps) {
   return (
     <div className="space-y-4">
       <p>No activity for <strong>{pl.daysSinceActivity} days</strong>. Escalated to the {pl.level}.</p>
-      {children({ approveLabel: "Acknowledge", canReject: false })}
+      {children({ approveLabel: "Got it, I will follow up", canReject: false })}
     </div>
   );
 }

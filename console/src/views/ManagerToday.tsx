@@ -75,7 +75,7 @@ export function ManagerTodayPage() {
   const busy = board.loading || old.loading;
 
   const tiles: TileData[] = [
-    { label: "At risk", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
+    { label: "Call time running out", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
     { label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
     { label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
   ];
@@ -108,7 +108,7 @@ export function ManagerTodayPage() {
                     {a.company && <div className="break-words text-xs text-muted-foreground">{a.company}</div>}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                       <span className={cn("font-medium", late ? "text-destructive" : "text-warning")}>{why}</span>
-                      <span className="text-muted-foreground">With {a.rep ? name(a.rep) : "nobody"}</span>
+                      <span className="text-muted-foreground">{a.rep ? `Assigned to ${name(a.rep)}` : "Not assigned to anyone"}</span>
                       {ago(since, now) && <span className="text-muted-foreground">Added {ago(since, now)} ago</span>}
                     </div>
                   </div>

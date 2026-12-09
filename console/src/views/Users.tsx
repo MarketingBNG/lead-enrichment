@@ -91,7 +91,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
                             <Badge tone="neutral" className="whitespace-nowrap"><Lock className="mr-1 h-3 w-3" aria-hidden="true" />Admin (locked)</Badge>
                           </span>
                         </TooltipTrigger>
-                        <TooltipContent>Set by OPS_ADMIN_EMAILS</TooltipContent>
+                        <TooltipContent>Fixed in the server settings, so it cannot be changed here.</TooltipContent>
                       </Tooltip>
                     ) : (
                       <div className="flex items-center justify-between gap-2">

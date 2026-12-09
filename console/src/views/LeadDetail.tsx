@@ -10,7 +10,7 @@ import type { Confidence, DecisionMakerContact, FactCheckClaim, LeadDetail, Lead
 import { Badge, Bar, ConfidenceBadge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import {
   DM_LABEL, EnrichmentBadge, TRIGGER_LABEL, usePollWhile, enqueueMessage, evaluateMessage, GateBadge, leadName, onDemandCapped, PROVIDER_LABEL,
-  LeadStatusPicker, reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, usageTooltip, WhyCard, WithTip,
+  LeadStatusPicker, plainTierReason, reasonLabel, reasonTitle, SIGNAL_LABEL, tierOf, toastEnqueue, uniqReasons, toastEvaluate, usageTooltip, WhyCard, WithTip,
 } from "./Leads";
 import { NO_CONTACT_LABEL } from "../researchState";
 import { agoText } from "../lastContact";
@@ -158,7 +158,7 @@ function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
   const campaign = [lead.adCampaign, lead.adSet, lead.utmCampaign, lead.campaignName, lead.formName].filter((v, i, a) => !!v && a.indexOf(v) === i).join(" · ");
   if (campaign) out.push(["Campaign / form", campaign]);
   const utm = [lead.utmSource, lead.utmMedium].filter(Boolean).join(" / ");
-  if (utm) out.push(["UTM source / medium", utm]);
+  if (utm) out.push(["Ad source / medium (UTM)", utm]);
   return out;
 }
 
@@ -209,13 +209,13 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
                   <div className="flex-1"><Bar value={gate.preScore ?? 0} max={100} label={`Fit score ${gate.preScore ?? 0} of 100`} /></div>
                   {tierOf(gate.priority) && <Badge tone="info">Tier {tierOf(gate.priority)}</Badge>}
                 </div>
-                {gate.tierReason && <div className="mt-1 text-xs text-muted-foreground">{gate.tierReason}</div>}
-                {minPreScore !== undefined && !gate.matchedSignals.includes("individual_track") && !gate.matchedSignals.includes("incorporation_track") && <div className="mt-1 text-xs text-muted-foreground">Needs {minPreScore} to pass.</div>}
+                {gate.tierReason && <div className="mt-1 text-xs text-muted-foreground">{plainTierReason(gate.tierReason)}</div>}
+                {minPreScore !== undefined && !gate.matchedSignals.includes("individual_track") && !gate.matchedSignals.includes("incorporation_track") && <div className="mt-1 text-xs text-muted-foreground">A lead needs {minPreScore} or more.</div>}
               </TableCell>
             </TableRow>
             {gate.matchedSignals.length > 0 && (
               <TableRow>
-                <TableHead scope="row" className={rowHead}>Matched signals</TableHead>
+                <TableHead scope="row" className={rowHead}>What the score is based on</TableHead>
                 <TableCell><div className="flex flex-wrap gap-1.5">{gate.matchedSignals.map((m) => <Badge key={m}>{SIGNAL_LABEL[m] ?? m.replace(/_/g, " ")}</Badge>)}</div></TableCell>
               </TableRow>
             )}
@@ -233,7 +233,7 @@ function GateCard({ gate, minPreScore }: { gate?: GateResult; minPreScore?: numb
               </TableRow>
             )}
             <TableRow>
-              <TableHead scope="row" className={rowHead}>Evaluated</TableHead>
+              <TableHead scope="row" className={rowHead}>Checked on</TableHead>
               <TableCell className="text-xs text-muted-foreground">{fmtDate(gate.evaluatedAt)} · {gate.basis === "research" ? "with AI research" : gate.matchedSignals.includes("individual_track") ? "from the form answers (no company to research)" : "from the Zoho record and form only"}</TableCell>
             </TableRow>
           </TableBody></Table>
@@ -435,7 +435,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { lead
                       <div>{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
                     ) : canReveal ? (
                       <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
-                        {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
+                        {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal contact
                       </Button>
                     ) : <span className="text-xs text-muted-foreground">{canSpend ? "No Apollo or LinkedIn match" : "No contact details"}</span>}
                   </div>
@@ -467,7 +467,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { lead
                         <div className="text-sm">{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
                       ) : canReveal ? (
                         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
-                          {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal
+                          {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal contact
                         </Button>
                       ) : <span className="text-xs text-muted-foreground">{canSpend ? "No Apollo or LinkedIn match" : "No contact details"}</span>}
                     </TableCell>
@@ -482,6 +482,8 @@ function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { lead
   );
 }
 
+/** Why a research or enrichment run was started (history tables). */
+const REQUEST_REASON: Record<string, string> = { on_demand: "Started by a person", new: "New lead", backfill: "Older lead" };
 const FACT_LABEL: Record<VerifiedFact, string> = { company: "Company", usPresence: "US presence", indiaPresence: "India presence", pocRole: "Contact's role" };
 /**
  * Confidence in the COMPANY facts only. The overall research confidence also needs the contact's role confirmed twice,
@@ -516,9 +518,9 @@ function Verification({ data }: { data: ResearchData }) {
         {regUrl && <a href={regUrl} target="_blank" rel="noreferrer noopener" className="shrink-0 whitespace-nowrap text-xs underline">record</a>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-medium">2-source check:</span>
+        <span className="font-medium">Confirmed by 2 sources:</span>
         {ck.verified.map((f) => <Badge key={f} tone="ok">✓ {FACT_LABEL[f]}</Badge>)}
-        {ck.downgraded.map((f) => <Badge key={f} tone="warn">1 source: {FACT_LABEL[f]}</Badge>)}
+        {ck.downgraded.map((f) => <Badge key={f} tone="warn">Only 1 source: {FACT_LABEL[f]}</Badge>)}
         {!ck.verified.length && !ck.downgraded.length && <span className="text-muted-foreground">nothing verified</span>}
       </div>
       {ck.aiConfidence !== data.confidence && (
@@ -716,8 +718,8 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
           {!c.found && <Alert variant="warning"><AlertDescription>The company could not be identified with confidence.</AlertDescription></Alert>}
           <p>{c.summary || "—"}</p>
           <div className="flex flex-wrap gap-1.5">
-            <Badge tone={presenceTone(c.usPresence)}>US: {c.usPresence}</Badge>
-            <Badge tone={presenceTone(c.indiaPresence)}>India: {c.indiaPresence}</Badge>
+            <Badge tone={presenceTone(c.usPresence)}>US presence: {c.usPresence}</Badge>
+            <Badge tone={presenceTone(c.indiaPresence)}>India presence: {c.indiaPresence}</Badge>
             {c.publiclyListed && <Badge tone="warn">Publicly listed</Badge>}
           </div>
           <Verification data={rec.data} />
@@ -728,7 +730,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
             <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="[overflow-wrap:anywhere]">{show(c.website)}</TableCell></TableRow>
           </TableBody></Table>
           {c.crossBorderEvidence.length > 0 && (<div><div className="font-medium">US-India evidence</div><ul className="list-disc pl-4">{c.crossBorderEvidence.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
-          {c.signals.length > 0 && (<div><div className="font-medium">Signals</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
+          {c.signals.length > 0 && (<div><div className="font-medium">Other signals about the company</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
         </CardContent>
       </Card>
       <>
@@ -773,7 +775,7 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
 }
 
 function GateChip({ g }: { g: { outcome: string; reasons: string[] } }) {
-  return <Badge tone={g.outcome === "pass" ? "ok" : "warn"} className="max-w-full whitespace-normal text-left">{g.outcome === "pass" ? "passed" : `held: ${uniqReasons(g.reasons).map(reasonLabel).join(", ")}`}</Badge>;
+  return <Badge tone={g.outcome === "pass" ? "ok" : "warn"} className="max-w-full whitespace-normal text-left">{g.outcome === "pass" ? "Ready to call" : `Held: ${uniqReasons(g.reasons).map(reasonLabel).join(", ")}`}</Badge>;
 }
 
 export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
@@ -834,15 +836,15 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
           </WithTip>
         )}
         {canForce && gateOn && gate?.outcome === "hold" && (
-          <WithTip tip="Spends Apollo/Clay credits even though the gate held this lead. The override is logged with your name.">
+          <WithTip tip="Spends Apollo/Clay credits even though research held this lead. Recorded with your name.">
             <Button size="sm" variant="secondary" disabled={busy !== null || capped || enriching} onClick={() => act("override")}>
               {icon("override", Sparkles)}Enrich anyway
             </Button>
           </WithTip>
         )}
         {canForce && (
-          <WithTip tip={`Force refresh\n${gateOn ? "Re-runs research now, then enrichment if the lead passes. Still one request per lead per day, and still counts against the caps." : "Ignores the refresh window and excluded statuses. Still one lookup per provider per day, and still counts against the cap."}`}>
-            <Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label={busy === "force" ? "Force refresh: queuing" : "Force refresh"} disabled={busy !== null} onClick={() => act("force")}>
+          <WithTip tip={`Run again now\n${gateOn ? "Researches this lead again now, then enriches it if it is ready to call. Still once per lead per day, and counts toward the daily limits." : "Enriches now even if it was enriched recently or its status is normally skipped. Still once per day per provider, and counts toward the daily limit."}`}>
+            <Button size="sm" variant="outline" className="h-11 w-11 p-0 sm:h-8 sm:w-8" aria-label={busy === "force" ? "Run again now: starting" : "Run again now"} disabled={busy !== null} onClick={() => act("force")}>
               {icon("force", RotateCw)}
             </Button>
           </WithTip>
@@ -896,7 +898,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
             <StatusHistoryCard id={id} version={`${lead.rawStatus ?? ""}|${lead.statusWaiting?.at ?? ""}`} />
             {!isRep && <ActivityCard id={id} />}
             {gateOn ? <GateCard gate={gate} minPreScore={usage.data?.gate?.minPreScore} /> : (
-              <Card><CardHeader><CardTitle>Research gate</CardTitle><CardDescription>Off: every enrichment request goes straight to the providers.</CardDescription></CardHeader></Card>
+              <Card><CardHeader><CardTitle>Research first</CardTitle><CardDescription>Off: leads are enriched without being researched first.</CardDescription></CardHeader></Card>
             )}
           </div>
           {latest?.status === "failed" && latest.error && (
@@ -939,16 +941,16 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               {!research?.history.length ? <Empty>No research yet.</Empty> : (
                 <Table>
                   <TableHeader>
-                    <TableRow>{([["req", "Requested"], ["reason", "Reason"], ["status", "Status"], ["gate", "Gate"], ["searches", "Searches"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={rh.sort} onSort={rh.toggle} className={k === "reason" || k === "gate" || k === "searches" || k === "by" ? "max-sm:hidden" : undefined} />)}</TableRow>
+                    <TableRow>{([["req", "Requested"], ["reason", "Reason"], ["status", "Status"], ["gate", "Result"], ["searches", "Searches"], ["by", "By"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={rh.sort} onSort={rh.toggle} className={k === "reason" || k === "gate" || k === "searches" || k === "by" ? "max-sm:hidden" : undefined} />)}</TableRow>
                   </TableHeader>
                   <TableBody>
                     {rh.sorted.map((h) => (
                       <TableRow key={h.id}>
-                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{h.reason.replace("_", "-")}</div></TableCell>
-                        <TableCell className="max-sm:hidden">{h.reason.replace("_", "-")}</TableCell>
+                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{REQUEST_REASON[h.reason] ?? h.reason.replace(/_/g, " ")}</div></TableCell>
+                        <TableCell className="max-sm:hidden">{REQUEST_REASON[h.reason] ?? h.reason.replace(/_/g, " ")}</TableCell>
                         <TableCell>
                           <Badge tone={h.status === "done" ? "ok" : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
-                            {h.status === "skipped" ? "research skipped" : h.status}
+                            {h.status === "skipped" ? "Research skipped" : h.status === "requested" ? "Running" : h.status === "done" ? "Finished" : h.status === "failed" ? "Failed" : h.status}
                           </Badge>
                           {h.error && <div className="text-xs text-muted-foreground">{h.error}</div>}
                           {h.gate && <div className="mt-1 sm:hidden"><GateChip g={h.gate} /></div>}
@@ -976,9 +978,9 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                   <TableBody>
                     {eh.sorted.map((h) => (
                       <TableRow key={h.id}>
-                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{h.reason.replace("_", "-")}</div></TableCell>
+                        <TableCell className="sm:whitespace-nowrap">{fmtDate(h.requestedAt)}<div className="text-xs text-muted-foreground sm:hidden">{REQUEST_REASON[h.reason] ?? h.reason.replace(/_/g, " ")}</div></TableCell>
                         <TableCell>{PROVIDER_LABEL[h.provider] ?? h.provider}</TableCell>
-                        <TableCell className="max-sm:hidden">{h.reason.replace("_", "-")}</TableCell>
+                        <TableCell className="max-sm:hidden">{REQUEST_REASON[h.reason] ?? h.reason.replace(/_/g, " ")}</TableCell>
                         <TableCell>
                           <Badge className="max-w-full whitespace-normal text-left" tone={h.status === "done" ? (h.hasContact === false ? "warn" : "ok") : h.status === "failed" ? "danger" : h.status === "requested" ? "info" : "neutral"}>
                             {h.status === "done" && h.hasContact === false ? NO_CONTACT_LABEL : h.status.replace("_", " ")}

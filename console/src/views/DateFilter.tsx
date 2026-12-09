@@ -20,7 +20,7 @@ export function DateFilter({ from, to, presets, onChange, inline }: {
   const [open, setOpen] = useState(false);
   const on = !!(from || to);
   const preset = presets.find((p) => p.from === from && p.to === to);
-  const label = !on ? "Date" : preset ? preset.label : from && to && from !== to ? `${short(from)} – ${short(to)}` : !from ? `Up to ${short(to!)}` : !to ? `From ${short(from)}` : short(from);
+  const label = !on ? "Date added" : preset ? preset.label : from && to && from !== to ? `${short(from)} – ${short(to)}` : !from ? `Up to ${short(to!)}` : !to ? `From ${short(from)}` : short(from);
   const range: DateRange | undefined = on ? { from: toDate(from), to: toDate(to) } : undefined;
   const panel = (afterPreset: () => void) => (
     <>

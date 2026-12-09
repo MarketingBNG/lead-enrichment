@@ -35,7 +35,7 @@ export function registerOps(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Params: { id: string } }>("/ops/dead-letters/:id/replay", ops, async (req) => {
     const dl = await deps.stores.deadLetters.get(req.params.id);
     if (!dl) throw new HttpError(404, "not_found");
-    if (dl.replayedAt) throw new HttpError(409, "already replayed");
+    if (dl.replayedAt) throw new HttpError(409, "This failed event was already sent again.");
     deps.log.info({ deadLetterId: dl.id, eventId: dl.eventId, by: req.user?.id }, "dead letter replay requested");
     const outcome = await dispatcher.replay(dl.id);
     return { outcome };

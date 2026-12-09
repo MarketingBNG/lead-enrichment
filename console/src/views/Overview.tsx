@@ -50,11 +50,11 @@ function RefreshPassed({ count, onDone }: { count: number; onDone: () => void })
       const r = await api.refreshPassed(100);
       toastOk(`Refreshing ${r.queued} lead${r.queued === 1 ? "" : "s"}`, r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Results appear within a few minutes. No Apollo credits are used.");
       onDone();
-    } catch (e) { toastError(e, "Refresh failed"); } finally { setBusy(false); }
+    } catch (e) { toastError(e, "Could not re-research the ready leads"); } finally { setBusy(false); }
   };
   return (
     <Button size="sm" onClick={() => void run()} disabled={busy} title="About $0.05 per lead. Apollo credits are not used again.">
-      <RefreshCw className={busy ? "animate-spin" : undefined} /> Refresh {count} ready lead{count === 1 ? "" : "s"} with the new checks
+      <RefreshCw className={busy ? "animate-spin" : undefined} /> Re-research {count} ready lead{count === 1 ? "" : "s"} with the latest checks
     </Button>
   );
 }
@@ -125,7 +125,7 @@ function EnrichReady({ count, onDone }: { count: number; onDone: () => void }) {
       toastOk(`Getting emails for ${r.queued} lead${r.queued === 1 ? "" : "s"}`,
         r.capped ? "Today's Apollo limit was reached. Click again tomorrow for the rest." : "Personal and work emails appear on each lead within a few minutes.");
       onDone();
-    } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
+    } catch (e) { toastError(e, "Could not start getting contacts"); } finally { setBusy(false); }
   };
   return (
     <Button size="sm" onClick={() => void run()} disabled={busy} title="1 Apollo credit per person found; free if not found.">
@@ -143,7 +143,7 @@ function RefreshRoleUnknown({ count, onDone }: { count: number; onDone: () => vo
       toastOk(`Re-researching ${r.queued} held lead${r.queued === 1 ? "" : "s"}`,
         r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "Today's research limit was reached. Click again tomorrow for the rest." : "Leads that now pass move to Ready to call within a few minutes.");
       onDone();
-    } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
+    } catch (e) { toastError(e, "Could not start the role re-check"); } finally { setBusy(false); }
   };
   return (
     <Button size="sm" variant="outline" onClick={() => void run()} disabled={busy} title="About $0.05 per lead (AI research). Reads the company website and Apollo's job title.">
@@ -165,7 +165,7 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
       toastOk(`Re-researching ${r.queued} held lead${r.queued === 1 ? "" : "s"}`,
         r.paused ? "Research is paused. Resume it in Spend this month first." : r.capped ? "This month's research limit was reached." : "Results appear on the dashboard over the next 30-60 minutes.");
       onDone();
-    } catch (e) { toastError(e, "Could not start"); } finally { setBusy(false); }
+    } catch (e) { toastError(e, "Could not start re-research of held leads"); } finally { setBusy(false); }
   };
   const cost = plan && plan !== "err"
     ? `${plan.willRun.toLocaleString()} held lead${plan.willRun === 1 ? "" : "s"} (${plan.eligible.toLocaleString()} eligible, up to 500 per click), about $${(plan.willRun * 0.05).toFixed(2)} in total.`
@@ -253,7 +253,7 @@ export function OverviewPage({ me }: { me: Me }) {
                         <TableCell>{r.tier ? <Badge tone={r.tier === "A" ? "ok" : r.tier === "B" ? "info" : "neutral"}>Tier {r.tier}</Badge> : "—"}</TableCell>
                         <TableCell className="font-medium">
                           <a className="text-primary hover:underline" href={href(`/leads/${r.leadId}`, { tab: "research" })}
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); openResearch(r.leadId); }}>{r.company ?? "(company)"}</a>
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); openResearch(r.leadId); }}>{r.company ?? "Company name missing"}</a>
                         </TableCell>
                         <TableCell>{r.name ?? "—"}{r.title && <div className="text-xs text-muted-foreground">{r.title}</div>}</TableCell>
                         <TableCell className="hidden md:table-cell">{r.decisionMaker ? <>{r.decisionMaker.name}{r.decisionMaker.title && <div className="text-xs text-muted-foreground">{r.decisionMaker.title}</div>}</> : "—"}</TableCell>
@@ -288,7 +288,7 @@ export function OverviewPage({ me }: { me: Me }) {
             <Card>
               <CardHeader>
                 <CardTitle>Why leads were held</CardTitle>
-                <CardDescription>Held leads cost no Apollo credits. Open any lead and click "Enrich anyway" to override.</CardDescription>
+                <CardDescription>Held leads cost no Apollo credits. A manager can open any held lead and click "Enrich anyway" to get its contacts.</CardDescription>
               </CardHeader>
               <CardContent>
                 {reasons.length === 0 ? <Empty>Nothing held this month.</Empty> : (
@@ -316,7 +316,7 @@ export function OverviewPage({ me }: { me: Me }) {
                   <Bar value={d.spend.aiUsd} max={Math.max(d.spend.budgetUsd, d.spend.aiUsd, 0.01)} label={`AI spend ${Math.round(spendPct * 100)}% of budget`} />
                 </div>
                 <div>
-                  <div className="mb-1 flex justify-between"><span className="font-medium">Leads researched</span><span className="tabular-nums">{n(d.spend.researchCalls)} of {n(d.spend.researchCap)} limit</span></div>
+                  <div className="mb-1 flex justify-between"><span className="font-medium">Leads researched</span><span className="tabular-nums">{n(d.spend.researchCalls)} of {n(d.spend.researchCap)} monthly limit</span></div>
                   <Bar value={d.spend.researchCalls} max={Math.max(1, d.spend.researchCap)} label="research calls vs monthly limit" />
                 </div>
                 <SpendOutlook spend={d.spend} />

@@ -42,15 +42,15 @@ export function AlertChannelPage() {
       {q.error ? null : !view ? <Loading label="Loading the alert channel" rows={2} /> : (
         <Card className="grid gap-4 p-4 sm:p-6">
           <p className="flex flex-wrap items-center gap-2 text-sm" role="status">
-            <Badge tone={view.sending ? "ok" : "warn"}>{view.sending ? "Going to a channel" : "Not going to a channel"}</Badge>
+            <Badge tone={view.sending ? "ok" : "warn"}>{view.sending ? "Posting to Cliq" : "Not posting to Cliq"}</Badge>
             <span>
               {view.sending
                 ? `Alerts are posted to ${view.sending.host ?? "the channel"}${view.sending.source === "server" ? " (set on the server)" : ""}.`
-                : "Alerts only show in the bell and the server log."}
+                : "Alerts only show in the bell at the top of the page."}
             </span>
           </p>
           <div className="min-w-0 md:max-w-2xl">
-            <Label htmlFor="al-url">Channel webhook address</Label>
+            <Label htmlFor="al-url">Cliq channel address (webhook)</Label>
             <div className="mt-1.5 flex gap-2">
               <Input id="al-url" type="password" autoComplete="off" className="min-w-0" value={url} onChange={(e) => setUrl(e.target.value)}
                 placeholder={view.url.set ? `Saved (${view.url.host} …${view.url.hint})` : "https://cliq.zoho.in/company/…/message?zapikey=…"} />
@@ -78,7 +78,7 @@ export function AlertChannelPage() {
           </div>
           {test && (
             <p role="status" className={test.ok ? "text-sm text-success" : "text-sm text-destructive"}>
-              {test.ok ? "The channel took the test alert." : test.status ? `The channel answered ${test.status}.` : "No answer from the channel."}
+              {test.ok ? "The channel took the test alert." : test.status ? `The channel refused the test (code ${test.status}). Check the address.` : "No answer from the channel. Check the address."}
               {test.error && !test.ok ? <span className="block break-all font-mono text-xs text-muted-foreground">{test.error}</span> : null}
             </p>
           )}

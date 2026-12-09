@@ -68,7 +68,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
   const h = (k: string, label: string, className?: string) => <SortHead k={k} label={label} sort={s.sort} onSort={s.toggle} className={className} />;
   return (
     <Table className={lgTable}>
-      <TableHeader><TableRow>{h("lead", "Lead", "lg:w-[28%]")}{h("tier", "Tier", "lg:w-24")}{h("with", "With", "lg:w-[22%]")}{h("moves", "Moves in", "lg:w-28")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow>{h("lead", "Lead", "lg:w-[28%]")}{h("tier", "Tier", "lg:w-24")}{h("with", "Assigned to", "lg:w-[22%]")}{h("moves", "Time to call", "lg:w-28")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
       <TableBody>{s.sorted.map((a) => {
         const t = timeLeft(a.reassignAt, now);
         const last = [...a.log].reverse().find((e) => e.skipped?.length);
@@ -77,9 +77,9 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
             <TableCell className={cn(lgCell, "break-words max-lg:col-span-2")}><a className="font-medium hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
               {a.company && <div className="text-xs text-muted-foreground">{a.company}</div>}</TableCell>
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge></TableCell>
-            <TableCell data-label="With" className={cn(lgCell, "text-sm")}>{a.rep ? name(a.rep) : <Badge tone="warn">Manager queue</Badge>}
+            <TableCell data-label="Assigned to" className={cn(lgCell, "text-sm")}>{a.rep ? name(a.rep) : <Badge tone="warn">Waiting for a manager</Badge>}
               {last && <div className="text-xs text-muted-foreground">Skipped: {last.skipped!.map((x) => `${name(x.rep)} (${SKIP_LABEL[x.why] ?? x.why})`).join(", ")}</div>}</TableCell>
-            <TableCell data-label="Moves in" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep ? t.text : "—"}</TableCell>
+            <TableCell data-label="Time to call" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep ? t.text : "—"}</TableCell>
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Reassign a={a} reps={reps} onDone={onDone} section={section} /></TableCell>
           </TableRow>
         );
@@ -150,7 +150,7 @@ function WorkloadSection() {
               </TableRow>
             </TableBody>
           </Table>
-          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Called, Zoho status not updated = a call is logged (Zoho or Sales OS) but the lead is still "Untouched Lead" in Zoho: the rep should set its status. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Very large list: only the first leads were counted." : ""}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Open = not converted and not Dead or Lost. Called, Zoho status not updated = a call is logged (Zoho or Sales OS) but the lead is still "Untouched Lead" in Zoho: the rep should set its status. Follow-ups due = leads in Follow-up status whose next open Zoho task is due today or earlier; with no open task, those not contacted for 7 days.{d.capped ? " Too many leads: these numbers cover only the first ones." : ""}</p>
         </>
       )}
     </section>
@@ -175,7 +175,7 @@ function StatusChangesSection() {
         </Select>
       </div>
       <ErrorBox error={q.error} onRetry={q.reload} />
-      {q.loading && !d ? <Loading variant="cards" /> : !d ? null : !d.available ? <Empty>Status changes are not tracked on this server.</Empty> : d.total === 0 ? (
+      {q.loading && !d ? <Loading variant="cards" /> : !d ? null : !d.available ? <Empty>Status changes are not being recorded yet.</Empty> : d.total === 0 ? (
         <Empty>No status changes {days === 1 ? "since yesterday" : `in the last ${days} days`}{d.trackedSince ? "" : ". Tracking starts with the next sync"}.</Empty>
       ) : (
         <>
@@ -205,7 +205,7 @@ function StatusChangesSection() {
               ))}
             </ul>
           </details>
-          <p className="mt-1 text-xs text-muted-foreground">From Zoho Lead Status, seen by the sync every 20 seconds{d.trackedSince ? `; tracked since ${fmt(d.trackedSince)}` : ""}. The owner is the Zoho owner at the time of the change.</p>
+          <p className="mt-1 text-xs text-muted-foreground">From Zoho Lead Status, checked in Zoho every 20 seconds{d.trackedSince ? `; tracked since ${fmt(d.trackedSince)}` : ""}. The owner is the Zoho owner at the time of the change.</p>
         </>
       )}
     </section>
@@ -235,13 +235,13 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
                 <Card key={r.key} className="flex h-full items-start justify-between gap-2 p-3">
                   <div className="min-w-0">
                     <div className="font-medium">{r.name}</div>
-                    <div className="text-xs text-muted-foreground tabular-nums">Open: {TIERS.map((t) => `${t} ${r.open[t]}${r.limits[t] ? `/${r.limits[t]}` : ""}`).join(" · ")}</div>
-                    {r.today !== undefined && <div className="text-xs text-muted-foreground tabular-nums">New today: {r.today}{r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} · This month: {r.month ?? 0}</div>}
+                    <div className="text-xs text-muted-foreground tabular-nums">Open leads: {TIERS.map((t) => `Tier ${t} ${r.open[t]}${r.limits[t] ? ` of ${r.limits[t]}` : ""}`).join(" · ")}</div>
+                    {r.today !== undefined && <div className="text-xs text-muted-foreground tabular-nums">New leads today: {r.today}{r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} · Given this month: {r.month ?? 0}</div>}
                     {r.rows && r.rows.length === 0 && <div className="text-xs text-muted-foreground">In no row: gets no new leads</div>}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <Badge tone={r.status === "active" ? "ok" : r.status === "meeting" ? "info" : "neutral"}>{STATUS_LABEL[r.status]}</Badge>
-                    {r.atLimit.length > 0 && <Badge tone="warn">At limit: {r.atLimit.join(", ")}</Badge>}
+                    {r.atLimit.length > 0 && <Badge tone="warn">Open-lead limit reached: Tier {r.atLimit.join(", ")}</Badge>}
                     {r.todayCap !== undefined && (r.today ?? 0) >= r.todayCap && <Badge tone="warn">Done for today</Badge>}
                   </div>
                 </Card>
@@ -249,8 +249,8 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
             </div>
           </section>
           <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">At risk <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">All open <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">Call time running out <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
+          <section><h2 className="mb-2 text-sm font-semibold">All open leads <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
         </>
       )}
     </div>
@@ -287,15 +287,15 @@ function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: Allo
       <ErrorBox error={p.error} onRetry={p.reload} />
       {d && (
         <div className="mt-2 space-y-1 text-sm">
-          {!d.readOnly && <p className="text-destructive" role="alert">Zoho is writable on this server, so old leads are not moved (moves must stay inside Sales OS).</p>}
+          {!d.readOnly && <p className="text-destructive" role="alert">Old leads are not moved because this server is allowed to change Zoho (moves must change Sales OS only).</p>}
           {unlinked.length > 0 && <p className="text-warning" role="status">{unlinked.map((t) => t.name).join(" and ")} {unlinked.length === 1 ? "is" : "are"} not linked to a Zoho user, so nothing moves to them. Add their email (the one in Zoho) under People.</p>}
           <p className="text-muted-foreground">
             {d.enabled ? "On." : "Off: nothing moves."} Ready to move: {(["untouched", "dead", "lost"] as const).map((r) => `${OLD_RULE_LABEL[r]} ${d.counts[r].due}`).join(" · ")} · {OLD_RULE_LABEL.followup} {d.counts.followup.due} ({d.followUpPerDay ?? 5} a day).
             {(["untouched", "dead", "lost", "followup"] as const).some((r) => d.counts[r].blocked) ? ` Cannot move (nobody left in the row, or the person has no Zoho user): ${(["untouched", "dead", "lost", "followup"] as const).reduce((n, r) => n + d.counts[r].blocked, 0)}.` : ""}
             {d.counts.dead.checking + d.counts.lost.checking > 0 ? ` Still checking when ${d.counts.dead.checking + d.counts.lost.checking} Dead / Lost leads were marked (Zoho history, a few each run).` : ""}
-            {d.movedToday ? ` Moved today: ${d.movedToday}.` : ""}{d.lastRunAt ? ` Last run ${fmt(d.lastRunAt)}.` : ""}
+            {d.movedToday ? ` Moved today: ${d.movedToday}.` : ""}{d.lastRunAt ? ` Last checked ${fmt(d.lastRunAt)}.` : ""}
           </p>
-          {d.lastError && <p className="text-destructive">Last run failed: {d.lastError}</p>}
+          {d.lastError && <p className="text-destructive">The last automatic check failed: {d.lastError}</p>}
           {d.recent.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Latest moves ({d.recent.length < (d.movedTotal ?? 0) ? `latest ${d.recent.length} of ${d.movedTotal}` : d.recent.length})</summary>
@@ -303,7 +303,7 @@ function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: Allo
                 {d.recent.map((m, i) => (
                   <li key={`${m.leadId}-${m.at}-${i}`} className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2">
                     <span className="min-w-0 break-words"><InternalLink to={`/leads/${encodeURIComponent(m.leadId)}`} className="font-medium underline decoration-dotted underline-offset-4 hover:decoration-solid">{m.leadName ?? "Lead"}</InternalLink> → {name(m.toRep)}</span>
-                    <span className="text-xs text-muted-foreground">{OLD_RULE_LABEL[m.rule]}{m.round > 1 ? ` (round ${m.round})` : ""} · {fmt(m.at)}</span>
+                    <span className="text-xs text-muted-foreground">{OLD_RULE_LABEL[m.rule]}{m.round > 1 ? ` (move ${m.round})` : ""} · {fmt(m.at)}</span>
                   </li>
                 ))}
               </ul>
@@ -348,13 +348,13 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
   const nameError = (r: AllocConfig["rows"][number]): string | null => {
     const parts = nameText(r).split(",").map((s) => s.trim()).filter(Boolean);
     const unknown = parts.filter((p) => !lookup(p));
-    if (unknown.length) return `Not a person: ${unknown.join(", ")}`;
+    if (unknown.length) return `Not in the People list: ${unknown.join(", ")}`;
     // A name listed twice is allowed: it is a double share (the plan lists Sadhana twice in Tier C LinkedIn).
     return null;
   };
   const orderError = (r: AllocConfig["rows"][number]): string | null =>
     WHOLE.test(numText(`${r.id}.first`, r.firstCallMin).trim()) && WHOLE.test(numText(`${r.id}.move`, r.reassignMin).trim()) && r.reassignMin < r.firstCallMin
-      ? "Must be at least the first-call minutes" : null;
+      ? "Must be at least the \"First call within\" minutes" : null;
   const numText = (key: string, v: number) => nums[key] ?? String(v);
   const numError = (key: string, v: number) => (WHOLE.test(numText(key, v).trim()) ? null : "Enter a whole number, 0 or more");
   const setNum = (key: string, v: string, apply: (d: AllocConfig, n: number) => void) => {
@@ -368,7 +368,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-2">
         <Checkbox id="alloc-auto" checked={draft.enabled} onCheckedChange={(v) => upd((d) => { d.enabled = v === true; })} />
-        <Label htmlFor="alloc-auto" className="text-sm font-normal">Assign new Ready leads automatically</Label>
+        <Label htmlFor="alloc-auto" className="text-sm font-normal">Assign new leads that are ready to call automatically</Label>
       </div>
       <section>
         <h2 className="mb-1 text-sm font-semibold">Rows</h2>
@@ -379,7 +379,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
             const ne = nameError(r), fe = numError(`${r.id}.first`, r.firstCallMin), me = numError(`${r.id}.move`, r.reassignMin), oe = orderError(r);
             return (
               <TableRow key={r.id} className={cn(mdRow, "max-md:grid-cols-2")}>
-                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · equal turns" : ""}{r.fewestThisMonth ? " · fewest this month first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
+                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · everyone takes turns" : ""}{r.fewestThisMonth ? " · fewest leads this month goes first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
                 <TableCell data-label="People" className={cn(mdCell, "max-md:col-span-2")}>
                   <textarea rows={1} className="flex min-h-8 w-full resize-none rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive md:min-w-[18rem]"
                     aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
@@ -405,12 +405,12 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
         <h2 className="mb-1 text-sm font-semibold">People</h2>
         <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
         <Table className={mdTable}>
-          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead><TableHead>Limits (A / B / C)</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead><TableHead>Open-lead limits (Tier A / B / C)</TableHead></TableRow></TableHeader>
           <TableBody>{draft.reps.map((r, i) => {
             const ee = emailError(r.email);
             return (
               <TableRow key={r.key} className={cn(mdRow, "max-md:grid-cols-3")}>
-                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only: {inRows[0]!.label}</div> : null; })()}</TableCell>
+                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only in row: {inRows[0]!.label}</div> : null; })()}</TableCell>
                 <TableCell data-label="Email" className={cn(mdCell, "max-md:col-span-3")}>
                   <Input className="h-8 md:min-w-[17rem] lg:min-w-[20rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
                   {ee && <Err>{ee}</Err>}
@@ -419,7 +419,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
                   <SelectTrigger className="h-8 w-full md:w-32" aria-label={`${r.name} status`}><SelectValue /></SelectTrigger>
                   <SelectContent>{(Object.keys(STATUS_LABEL) as RepStatus[]).map((s) => <SelectItem key={s} value={s}>{STATUS_LABEL[s]}</SelectItem>)}</SelectContent>
                 </Select></TableCell>
-                <TableCell data-label="Limits (A / B / C)" className={cn(mdCell, "max-md:col-span-3")}>
+                <TableCell data-label="Open-lead limits (Tier A / B / C)" className={cn(mdCell, "max-md:col-span-3")}>
                   <div className="flex gap-1.5">
                     {TIERS.map((t) => (
                       <Input key={t} className="h-8 w-16" inputMode="numeric" aria-label={`${r.name} limit tier ${t}`} aria-invalid={!!numError(`${r.key}.${t}`, r.limits[t])} value={numText(`${r.key}.${t}`, r.limits[t])} onChange={(e) => setNum(`${r.key}.${t}`, e.target.value, (d, n) => { d.reps[i]!.limits[t] = n; })} />
@@ -487,26 +487,26 @@ export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void
           <section>
             <h2 className="mb-2 text-sm font-semibold">Speed to lead</h2>
             <Table className={mdTable}>
-              <TableHeader><TableRow>{H(sp, "rep", "Person")}{H(sp, "tier", "Tier")}{H(sp, "leads", "Leads", true)}{H(sp, "called", "Called", true)}{H(sp, "avg", "Avg min to call", true)}{H(sp, "sla", "On time", true)}{H(sp, "misses", "Missed", true)}{H(sp, "overrides", "Overrides", true)}</TableRow></TableHeader>
+              <TableHeader><TableRow>{H(sp, "rep", "Person")}{H(sp, "tier", "Tier")}{H(sp, "leads", "Leads", true)}{H(sp, "called", "Called", true)}{H(sp, "avg", "Avg minutes to first call", true)}{H(sp, "sla", "On time", true)}{H(sp, "misses", "Missed call time", true)}{H(sp, "overrides", "Moved by manager", true)}</TableRow></TableHeader>
               <TableBody>{sp.sorted.map((x) => (
                 <TableRow key={`${x.rep}${x.tier}`} className={cn(mdRow, "max-md:grid-cols-3")}>
                   <TableCell className="max-md:col-span-3 max-md:p-0 max-md:font-medium">{name(x.rep)}</TableCell>
-                  <TableCell data-label="Tier" className={mdCell}>{x.tier}</TableCell>
+                  <TableCell data-label="Tier" className={mdCell}>Tier {x.tier}</TableCell>
                   <TableCell data-label="Leads" className={cn(R, mdCell, "max-md:text-left")}>{x.leads}</TableCell>
                   <TableCell data-label="Called" className={cn(R, mdCell, "max-md:text-left")}>{x.called}</TableCell>
-                  <TableCell data-label="Avg min to call" className={cn(R, mdCell, "max-md:text-left")}>{x.avgMinToFirstCall ?? "—"}</TableCell>
+                  <TableCell data-label="Avg minutes to first call" className={cn(R, mdCell, "max-md:text-left")}>{x.avgMinToFirstCall ?? "—"}</TableCell>
                   <TableCell data-label="On time" className={cn(R, mdCell, "max-md:text-left", (x.pctWithinSla ?? 100) < 80 && "text-destructive")}>{x.pctWithinSla === null ? "—" : `${x.pctWithinSla}%`}</TableCell>
-                  <TableCell data-label="Missed" className={cn(R, mdCell, "max-md:text-left")}>{x.misses}</TableCell>
-                  <TableCell data-label="Overrides" className={cn(R, mdCell, "max-md:text-left")}>{x.overrides}</TableCell>
+                  <TableCell data-label="Missed call time" className={cn(R, mdCell, "max-md:text-left")}>{x.misses}</TableCell>
+                  <TableCell data-label="Moved by manager" className={cn(R, mdCell, "max-md:text-left")}>{x.overrides}</TableCell>
                 </TableRow>
               ))}</TableBody>
             </Table>
           </section>
           <section>
             <h2 className="mb-2 text-sm font-semibold">Missed and moved, by week</h2>
-            {d.missesByWeek.length === 0 ? <Empty>No misses.</Empty> : (
+            {d.missesByWeek.length === 0 ? <Empty>No missed call times.</Empty> : (
               <ul className="flex flex-col gap-1 text-sm">{d.missesByWeek.map((w) => (
-                <li key={w.week}><span className="tabular-nums text-muted-foreground">Week of {fmtWeek(w.week)}:</span> {Object.entries(w.byRep).map(([k, n]) => `${name(k)} ${n}`).join(", ")}</li>
+                <li key={w.week}><span className="tabular-nums text-muted-foreground">Week of {fmtWeek(w.week)}:</span> {Object.entries(w.byRep).map(([k, n]) => `${name(k)}: ${n} missed`).join(", ")}</li>
               ))}</ul>
             )}
           </section>
@@ -517,7 +517,7 @@ export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void
               <TableBody>{oc.sorted.map((o) => (
                 <TableRow key={`${o.rep}${o.tier}`} className={cn(mdRow, "max-md:grid-cols-3")}>
                   <TableCell className="max-md:col-span-3 max-md:p-0 max-md:font-medium">{name(o.rep)}</TableCell>
-                  <TableCell data-label="Tier" className={mdCell}>{o.tier}</TableCell>
+                  <TableCell data-label="Tier" className={mdCell}>Tier {o.tier}</TableCell>
                   {([["connected", "Connected"], ["no_answer", "No answer"], ["callback", "Call back"], ["not_fit", "Not a fit"], ["wrong_number", "Wrong number"]] as const).map(([k, l]) => <TableCell key={k} data-label={l} className={cn(R, mdCell, "max-md:text-left")}>{o[k] ?? 0}</TableCell>)}</TableRow>
               ))}</TableBody>
             </Table>

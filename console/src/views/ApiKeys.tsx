@@ -91,7 +91,7 @@ export function ApiKeysPage() {
                             {k.actsAsEmail && <span className="text-muted-foreground"> · as <span className="break-all">{k.actsAsEmail}</span></span>}
                             {k.actsForAny && <span className="text-muted-foreground"> · for any person (x-act-as)</span>}
                           </div>
-                          <div className="text-xs text-muted-foreground">{k.canSpend ? "Can spend credits" : "No paid calls"} · {k.ratePerMin} calls/min{k.actsForAny ? " per person" : ""}{k.expiresAt ? ` · expires ${fmtDate(k.expiresAt)}` : ""}</div>
+                          <div className="text-xs text-muted-foreground">{k.canSpend ? "Can spend credits" : "Cannot spend credits"} · {k.ratePerMin} calls/min{k.actsForAny ? " per person" : ""}{k.expiresAt ? ` · expires ${fmtDate(k.expiresAt)}` : ""}</div>
                         </TableCell>
                         <TableCell className="hidden whitespace-nowrap md:table-cell">{k.lastUsedAt ? fmtDate(k.lastUsedAt) : <span className="text-muted-foreground">Never</span>}</TableCell>
                         <TableCell className="max-sm:p-0 max-sm:pt-1">
@@ -123,11 +123,11 @@ export function ApiKeysPage() {
       <CreateKeyDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={(k) => { setCreateOpen(false); setCreated(k); keys.reload(); }} />
       <ShowKeyDialog created={created} onClose={() => setCreated(null)} />
       <ConfirmDialog open={revoking !== null} onOpenChange={(o) => { if (!o) setRevoking(null); }} destructive title="Revoke key?" confirmLabel="Revoke"
-        description={revoking ? `"${revoking.name}" stops working at once. Apps using it will get "unauthorized". This cannot be undone.` : ""}
+        description={revoking ? `"${revoking.name}" stops working at once. Apps using it will be refused. This cannot be undone.` : ""}
         onConfirm={() => { if (revoking) void revoke(revoking); }} />
       <ConfirmDialog open={deleting !== null} onOpenChange={(o) => { if (!o) setDeleting(null); }} destructive title="Delete key?" confirmLabel="Delete"
         description={deleting ? (keyState(deleting).label === "Active"
-          ? `"${deleting.name}" is still active: it stops working at once and apps using it will get "unauthorized". It is removed from the list; its calls stay in the call log. This cannot be undone.`
+          ? `"${deleting.name}" is still active: it stops working at once and apps using it will be refused. It is removed from the list; its calls stay in the call log. This cannot be undone.`
           : `"${deleting.name}" is removed from the list. Its calls stay in the call log. This cannot be undone.`) : ""}
         onConfirm={() => { if (deleting) void remove(deleting); }} />
     </section>
@@ -203,7 +203,7 @@ function CreateKeyDialog({ open, onOpenChange, onCreated }: { open: boolean; onO
               <Checkbox id="k-spend" className="mt-0.5" checked={canSpend} onCheckedChange={(v) => setCanSpend(v === true)} />
               <div>
                 <Label htmlFor="k-spend">Can spend credits</Label>
-                <p className="text-xs text-muted-foreground">Research, enrich, reveal contacts, AI briefs, approve drafts (may send email) and write the Zoho owner. The usual daily and monthly limits still apply.</p>
+                <p className="text-xs text-muted-foreground">Research, enrich, reveal contacts, AI briefs, approve drafts (may send email) and set the lead owner in Zoho. The usual daily and monthly limits still apply.</p>
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -315,7 +315,7 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
           <RefreshCw className={loading ? "animate-spin" : undefined} /> Refresh
         </Button>
       </div>
-      <p className="mb-3 text-xs text-muted-foreground">Calls are kept for 90 days. Request bodies and query strings are never stored. A call with an unknown key shows as "Wrong key".</p>
+      <p className="mb-3 text-xs text-muted-foreground">Calls are kept for 90 days. Request bodies and query strings are never stored. A call with a key that is not in the list shows as "Unknown key".</p>
       <ErrorBox error={err} onRetry={() => setTick((t) => t + 1)} />
       {err ? null : loading && !rows.length ? <Loading label="Loading the call log" /> : !rows.length ? <Empty>No calls yet.</Empty> : (
         <Card className="overflow-hidden">
@@ -331,7 +331,7 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
                   <TableCell className="min-w-0 max-sm:p-0">
                     {r.keyId ? (r.keyName ? <span className="text-sm">{r.keyName}</span>
                       : <span className="text-sm text-muted-foreground">Deleted key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>)
-                      : <span className="text-sm text-destructive">Wrong key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>}
+                      : <span className="text-sm text-destructive">Unknown key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>}
                     {r.actedAs && <div className="text-xs text-muted-foreground break-all">for {r.actedAs}</div>}
                   </TableCell>
                   <TableCell className="min-w-0 max-sm:w-full max-sm:p-0">

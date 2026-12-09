@@ -49,7 +49,7 @@ export function DigestPage() {
       {q.error ? null : !view ? <Loading label="Loading the digest settings" rows={2} /> : (
         <Card className="grid gap-4 p-4 sm:p-6">
           <div className="min-w-0 md:max-w-2xl">
-            <Label htmlFor="dg-url">Channel webhook address</Label>
+            <Label htmlFor="dg-url">Cliq channel address (webhook)</Label>
             <div className="mt-1.5 flex gap-2">
               <Input id="dg-url" type="password" autoComplete="off" className="min-w-0" value={url} onChange={(e) => setUrl(e.target.value)}
                 placeholder={view.url.set ? `Saved (${view.url.host} …${view.url.hint})` : "https://cliq.zoho.in/company/…/message?zapikey=…"} />
@@ -80,7 +80,7 @@ export function DigestPage() {
           </div>
           {sent && (
             <p role="status" className={sent.ok ? "text-sm text-success" : "text-sm text-destructive"}>
-              {sent.ok ? "Posted to the channel." : sent.status ? `The channel answered ${sent.status}.` : "No answer from the channel."}
+              {sent.ok ? "Posted to the channel." : sent.status ? `Not posted: the channel refused it (code ${sent.status}). Check the address.` : "Not posted: no answer from the channel. Check the address."}
               {sent.error && !sent.ok ? <span className="block break-all font-mono text-xs text-muted-foreground">{sent.error}</span> : null}
             </p>
           )}
@@ -90,7 +90,7 @@ export function DigestPage() {
           {view.lastSend && (
             <p className="text-xs text-muted-foreground">
               Last send: {fmtDate(view.lastSend.at)}{view.lastSend.manual ? " (Send now)" : ""} ·{" "}
-              <Badge tone={view.lastSend.ok ? "ok" : "warn"}>{view.lastSend.ok ? "delivered" : view.lastSend.status || "no answer"}</Badge>
+              <Badge tone={view.lastSend.ok ? "ok" : "warn"}>{view.lastSend.ok ? "delivered" : view.lastSend.status ? `failed (code ${view.lastSend.status})` : "no answer"}</Badge>
               {view.lastSend.error && !view.lastSend.ok ? <span className="break-words"> {view.lastSend.error}</span> : null}
             </p>
           )}

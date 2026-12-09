@@ -58,12 +58,12 @@ export const alloc = {
 
 export const OUTCOME_LABEL: Record<CallOutcome, string> = { connected: "Connected", no_answer: "No answer", callback: "Call back", not_fit: "Not a fit", wrong_number: "Wrong number" };
 export const STATUS_LABEL: Record<RepStatus, string> = { active: "Available", meeting: "In a meeting", leave: "On leave" };
-export const SKIP_LABEL: Record<string, string> = { inactive: "inactive", leave: "on leave", meeting: "in a meeting", at_limit: "at limit", unknown_rep: "not set up", missed: "missed it" };
+export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", missed: "did not call in time" };
 
 /** "4:12 left" / "overdue 3 min", from now to an ISO time. */
 export function timeLeft(iso: string, now: number): { text: string; late: boolean; urgent: boolean } {
   const ms = Date.parse(iso) - now;
   const m = Math.floor(Math.abs(ms) / 60_000), s = Math.floor((Math.abs(ms) % 60_000) / 1000);
   const t = m >= 90 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s).padStart(2, "0")}`;
-  return ms < 0 ? { text: `${t} over`, late: true, urgent: true } : { text: `${t} left`, late: false, urgent: ms < 5 * 60_000 };
+  return ms < 0 ? { text: `${t} overdue`, late: true, urgent: true } : { text: `${t} left`, late: false, urgent: ms < 5 * 60_000 };
 }

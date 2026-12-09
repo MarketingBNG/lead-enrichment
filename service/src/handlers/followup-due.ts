@@ -26,7 +26,7 @@ export const handle: Handler = async (deps, event) => {
   if (!rec) { deps.log.warn({ ref }, "followup.due: record not found"); return; }
   const owner = rec.ownerId ?? (await managerId(deps));
   if (owner) {
-    await deps.notifier.notify(owner, `Follow-up due: ${task?.subject ?? "next action"} (${ref.type} ${ref.id})`, briefLink(deps, ref));
+    await deps.notifier.notify(owner, `Follow-up due on a ${ref.type === "opportunity" ? "deal" : ref.type}: ${task?.subject ?? "next action"}`, briefLink(deps, ref));
   }
 
   const step = typeof d.step === "number" ? d.step : task ? sequenceStepOf(task) : null;

@@ -56,7 +56,7 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
     let actsAsEmail: string | null = null;
     if (b.actsAsEmail !== undefined && b.actsAsEmail !== null && b.actsAsEmail !== "") {
       const email = typeof b.actsAsEmail === "string" ? b.actsAsEmail.trim().toLowerCase() : "";
-      if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid", { message: "Acts as must be an email address" });
+      if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid", { message: "\"Acts as\" must be the person's email address." });
       if (!allowedDomains(deps).includes(email.split("@")[1]!)) throw new HttpError(400, "invalid", { message: "That email's domain isn't in ALLOWED_EMAIL_DOMAINS" });
       if ((await removedUsers(deps)).has(email)) throw new HttpError(400, "invalid", { message: "That person was removed from Sales OS" });
       actsAsEmail = email;

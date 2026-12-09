@@ -19,8 +19,8 @@ const DEV_USERS = [
 const IS_DEV = process.env.NODE_ENV !== "production";
 
 const AUTH_ERRORS: Record<string, string> = {
-  AccessDenied: "Your Google account's domain isn't allowed.",
-  Configuration: "Google sign-in is not configured on the server.",
+  AccessDenied: "This Google account is not allowed. Sign in with your company account, or ask an admin to add you.",
+  Configuration: "Google sign-in is not set up yet. Ask an admin to fix it.",
 };
 
 function GoogleIcon() {

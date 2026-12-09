@@ -38,15 +38,15 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.put<{ Params: { email: string }; Body: { role?: unknown } }>("/admin/users/:email", admin, async (req) => {
     const email = decodeURIComponent(req.params.email).trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid email");
-    if (!allowedDomains(deps).includes(email.split("@")[1]!)) throw new HttpError(400, "That email's domain isn't in ALLOWED_EMAIL_DOMAINS, so this person could never sign in");
+    if (!EMAIL_RE.test(email)) throw new HttpError(400, "That is not a valid email address.");
+    if (!allowedDomains(deps).includes(email.split("@")[1]!)) throw new HttpError(400, "This email's company domain is not allowed to sign in, so this person could never sign in. Ask whoever runs the server to allow it (ALLOWED_EMAIL_DOMAINS).");
     const role = req.body?.role;
     if (typeof role !== "string" || !ROLES.includes(role as AppRole)) throw new HttpError(400, `role must be one of ${ROLES.join(", ")}`);
-    if (isEnvAdmin(deps, email)) throw new HttpError(409, "this admin is set by OPS_ADMIN_EMAILS and cannot be changed here");
+    if (isEnvAdmin(deps, email)) throw new HttpError(409, "This admin is fixed in the server settings (OPS_ADMIN_EMAILS), so it cannot be changed here.");
     const before = await resolveRole(deps, email);
     if (before.role === "ops_admin" && role !== "ops_admin") {
       const admins = (await listUsers()).filter((u) => u.role === "ops_admin");
-      if (admins.length <= 1) throw new HttpError(409, "cannot demote the last admin");
+      if (admins.length <= 1) throw new HttpError(409, "This is the last admin. Make someone else an admin first, then change this role.");
     }
     const by = user(req).id;
     const row = await store().setRole(email, role as AppRole, by);
@@ -68,12 +68,12 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   /** Removes a user from the app: gone from the Users list and the Owner filter, and blocked from signing in until given a role again. */
   api.delete<{ Params: { email: string } }>("/admin/users/:email", admin, async (req) => {
     const email = decodeURIComponent(req.params.email).trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) throw new HttpError(400, "invalid email");
-    if (isEnvAdmin(deps, email)) throw new HttpError(409, "this admin is set by OPS_ADMIN_EMAILS and cannot be removed here");
+    if (!EMAIL_RE.test(email)) throw new HttpError(400, "That is not a valid email address.");
+    if (isEnvAdmin(deps, email)) throw new HttpError(409, "This admin is fixed in the server settings (OPS_ADMIN_EMAILS), so it cannot be removed here.");
     const by = user(req).id;
-    if (email === by) throw new HttpError(409, "you cannot remove yourself");
+    if (email === by) throw new HttpError(409, "You cannot remove yourself. Ask another admin to do it.");
     const before = await resolveRole(deps, email);
-    if (before.role === "ops_admin" && (await listUsers()).filter((u) => u.role === "ops_admin").length <= 1) throw new HttpError(409, "cannot remove the last admin");
+    if (before.role === "ops_admin" && (await listUsers()).filter((u) => u.role === "ops_admin").length <= 1) throw new HttpError(409, "This is the last admin. Make someone else an admin first, then remove this person.");
     await setRemoved(deps, email, true);
     await store().removeUser(email);
     // Take the person out of the lead rotation too (alloc:config is a separate store): on leave, so no new lead waits on someone who cannot sign in.

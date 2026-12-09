@@ -23,7 +23,7 @@ export const handle: Handler = async (deps, event) => {
   const label = "company" in rec ? `${[rec.firstName, rec.lastName].filter(Boolean).join(" ")} (${rec.company})` : rec.name;
   const mgr = await managerId(deps);
   const owner = rec.ownerId ?? mgr;
-  if (owner) await deps.notifier.notify(owner, `Stale ${ref.type}: ${label}, ${days ?? "no recorded"} days since activity`, briefLink(deps, ref));
+  if (owner) await deps.notifier.notify(owner, `${ref.type === "opportunity" ? "Deal" : ref.type === "lead" ? "Lead" : "Record"} with no recent activity: ${label} (${days ? `${days} days` : "no activity recorded"}). Please follow up.`, briefLink(deps, ref));
 
   if (level === "manager") {
     if (mgr) {

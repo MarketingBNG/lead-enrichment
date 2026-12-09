@@ -21,7 +21,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
 
   api.post<{ Body: { limit?: number } | undefined }>("/enrichment/enrich-ready", async (req) => {
-    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "managers and ops only" });
+    if (isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Only managers and admins can see this." });
     return enrichReady(deps, user(req).id, Math.max(1, Math.min(200, Number(req.body?.limit ?? 200))));
   });
   // Company-wide numbers, spend and other owners' leads: managers and ops only (reps get their own scoped Leads tabs).

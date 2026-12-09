@@ -22,7 +22,7 @@ export function HealthLine() {
   const keys = useAsync(() => api.llmKeys(), []);
   if (!s.data) return null;
   const problems: string[] = [];
-  if (s.data.leadMirrorConverted && !s.data.leadMirrorConverted.ok) problems.push("Lead sync check failed");
+  if (s.data.leadMirrorConverted && !s.data.leadMirrorConverted.ok) problems.push("Zoho lead copy check failed (details below)");
   if (s.data.deadLetterCount > 0) problems.push(`${s.data.deadLetterCount} failed ${s.data.deadLetterCount === 1 ? "event" : "events"}`);
   if (s.data.creditFailedResearch) problems.push("AI account out of credit or at its spending limit");
   else if (keys.data && keys.data.keys.length > 0 && keys.data.activeResearch === null) problems.push("All AI keys stopped (out of credit or at a spending limit)");
@@ -67,16 +67,16 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
 
   const replay = async (id: string) => {
     setBusy(id); setErr(undefined); setMsg(undefined);
-    try { await api.replay(id); const m = "The failed event was sent again."; setMsg(m); toastOk("Replayed", m); dl.reload(); s.reload(); }
-    catch (e) { setErr(e); toastError(e, "Replay failed"); }
+    try { await api.replay(id); const m = "The failed event was sent again."; setMsg(m); toastOk("Sent again", m); dl.reload(); s.reload(); }
+    catch (e) { setErr(e); toastError(e, "Could not send it again"); }
     finally { setBusy(null); }
   };
 
   const stats = s.data && [
-    { l: "Backlog", v: s.data.backlog },
+    { l: "Events waiting to run", v: s.data.backlog },
     { l: "Failed events", v: s.data.deadLetterCount },
-    { l: "Error rate", v: pct(s.data.errorRate) },
-    { l: "Duplicate rate", v: pct(s.data.duplicateRate) },
+    { l: "Share of events that failed", v: pct(s.data.errorRate) },
+    { l: "Share of events received twice", v: pct(s.data.duplicateRate) },
   ];
 
   return (
@@ -204,7 +204,7 @@ export function OpsPage({ embedded = false }: { embedded?: boolean } = {}) {
             <Table className="max-md:hidden">
               <TableCaption className="sr-only">Failed events</TableCaption>
               <TableHeader>
-                <TableRow><SortHead k="event" label="Event" sort={ds.sort} onSort={ds.toggle} /><SortHead k="object" label="Object" sort={ds.sort} onSort={ds.toggle} /><SortHead k="reason" label="Reason" sort={ds.sort} onSort={ds.toggle} /><SortHead k="created" label="Created" sort={ds.sort} onSort={ds.toggle} /><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
+                <TableRow><SortHead k="event" label="What happened" sort={ds.sort} onSort={ds.toggle} /><SortHead k="object" label="Record" sort={ds.sort} onSort={ds.toggle} /><SortHead k="reason" label="Reason" sort={ds.sort} onSort={ds.toggle} /><SortHead k="created" label="Created" sort={ds.sort} onSort={ds.toggle} /><TableHead scope="col"><span className="sr-only">Actions</span></TableHead></TableRow>
               </TableHeader>
               <TableBody>
                 {ds.sorted.map((d) => (

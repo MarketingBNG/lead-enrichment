@@ -34,7 +34,12 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]): Async<T> {
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 403) return "You do not have permission to do this.";
+    // A sentence from the server says what went wrong; a bare code ("forbidden", "not_found") does not, so say it plainly.
+    const sentence = /\s/.test(e.message.trim());
+    if (e.status === 401) return "Your sign-in has ended. Sign in again.";
+    if (e.status === 403) return sentence ? e.message : "You do not have permission to do this. Ask a manager or an admin.";
+    if (!sentence && e.status === 404) return "Not found: it may have been removed. Refresh the page.";
+    if (!sentence && e.status >= 500) return "Something went wrong on the server. Try again in a minute, and tell an admin if it keeps happening.";
     return e.message;
   }
   return e instanceof Error ? e.message : String(e);

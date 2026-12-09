@@ -48,7 +48,7 @@ export function DialerLinkPage() {
         <Card className="grid gap-4 p-4 sm:p-6">
           <div className="grid gap-4 md:grid-cols-2">
             <div className="min-w-0">
-              <Label htmlFor="dl-url">Dialer events address</Label>
+              <Label htmlFor="dl-url">Dialer update address (URL)</Label>
               <div className="mt-1.5 flex gap-2">
                 <Input id="dl-url" type="url" className="min-w-0" placeholder="https://calls.example.com/v1/sales-os/events" value={url} onChange={(e) => setUrl(e.target.value)} />
                 <Button variant="outline" className="shrink-0" disabled={busy !== null || url.trim() === (view.url ?? "")} onClick={() => void save("url", { url: url.trim() || null })}>
@@ -86,14 +86,14 @@ export function DialerLinkPage() {
           </div>
           {test && (
             <p role="status" className={test.ok ? "text-sm text-success" : "text-sm text-destructive"}>
-              {test.ok ? `The dialer took the test event (${test.status}).` : test.status ? `The dialer answered ${test.status}.` : "No answer from the dialer."}
+              {test.ok ? `The dialer took the test event (${test.status}).` : test.status ? `The dialer refused the test (code ${test.status}). Check the address and token.` : "No answer from the dialer. Check the address and that the dialer is running."}
               {test.body ? <span className="block break-all font-mono text-xs text-muted-foreground">{test.body}</span> : null}
             </p>
           )}
           {view.lastSend && (
             <p className="text-xs text-muted-foreground">
               Last send: {fmtDate(view.lastSend.at)} · {view.lastSend.event}{view.lastSend.leadId ? ` · lead ${view.lastSend.leadId}` : ""} ·{" "}
-              <Badge tone={view.lastSend.ok ? "ok" : "warn"}>{view.lastSend.status || "no answer"}</Badge>
+              <Badge tone={view.lastSend.ok ? "ok" : "warn"}>{view.lastSend.ok ? "accepted" : view.lastSend.status ? `refused (code ${view.lastSend.status})` : "no answer"}</Badge>
               {view.lastSend.error && !view.lastSend.ok ? <span className="break-all"> {view.lastSend.error}</span> : null}
             </p>
           )}

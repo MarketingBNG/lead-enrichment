@@ -87,7 +87,7 @@ async function unmatched(deps: Deps, providerRef: string, detail: string, input:
     payload: { reason, input, candidates, detail },
     idempotencyKey: `lq:call:${providerRef}`,
   });
-  await notifySafe(deps, mgr, `A completed call could not be linked to a CRM record: ${detail}`, reviewUrl(deps, item.id));
+  await notifySafe(deps, mgr, `A finished call could not be matched to a lead or deal: ${detail}. Open it and pick the right one.`, reviewUrl(deps, item.id));
 }
 
 /** How long to wait for Fireflies to finish a transcript (long calls can take over an hour), and how often to ask. */

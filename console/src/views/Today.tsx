@@ -12,7 +12,7 @@ import type { LeadRow } from "../types";
 import { Badge, Empty, ErrorBox, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
 import { CallButton, OutcomePicker, useNewLeadAlerts, useNow } from "./Calls";
 import { startCalling } from "./TodayDialer";
-import { leadName } from "./Leads";
+import { leadName, plainTierReason } from "./Leads";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -59,17 +59,17 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
     const taskDue = a.kind === "followup" && !!l.followUpAt && l.followUpAt !== "0000-00-00";
     const why = a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
-      : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}: set the lead's status`
+      : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}: update its status in Zoho`
       : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}`
       : taskDue ? (a.days ? `Follow-up task was due ${dayWord(a.days)} ago` : "Follow-up task due today") : `Follow-up, no contact for ${dayWord(a.days)}`;
     return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
   }
-  if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due (one call, none since)", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };
+  if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due: called once, not since", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };
   if (cb) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: Number.isNaN(cbT) ? now : cbT, cb: true };
   const raw = l.rawStatus ?? l.legacyStatus ?? "";
   if (raw === "Follow-up" || raw === "Not Reachable") {
     const last = l.lastActivityAt ? Date.parse(l.lastActivityAt) : NaN;
-    return { lead: l, bucket: "waiting", why: raw === "Follow-up" ? "Follow-up, not due yet" : "Not reachable, trying again later", sortKey: Number.isNaN(last) ? now : last };
+    return { lead: l, bucket: "waiting", why: raw === "Follow-up" ? "Follow-up, not due yet" : "Not reachable, call again later", sortKey: Number.isNaN(last) ? now : last };
   }
   return null;
 }
@@ -115,7 +115,7 @@ function NewRow({ a, now, onCalled }: { a: Assignment; now: number; onCalled: ()
           <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
           <InternalLink to={href(`/leads/${encodeURIComponent(a.leadId)}`)} className="break-words rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{a.leadName ?? a.leadId}</InternalLink>
         </div>
-        <div className="break-words text-sm text-muted-foreground">{[a.company, a.tierReason].filter(Boolean).join(" · ") || "No company"}</div>
+        <div className="break-words text-sm text-muted-foreground">{[a.company, plainTierReason(a.tierReason)].filter(Boolean).join(" · ") || "No company"}</div>
       </div>
       <div className="flex items-center gap-3 sm:justify-end">
         <span className={cn("text-sm tabular-nums", first.late ? "font-semibold text-destructive" : "text-muted-foreground")} title="Time left to make the first call">{first.text}</span>
@@ -171,7 +171,7 @@ function SemiQualified() {
     <section aria-label="Semi-qualified leads" className="mb-6">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-semibold">Semi-qualified: connect today</h2>
-        <span className="text-sm text-muted-foreground">Longest since contact first</span>
+        <span className="text-sm text-muted-foreground">Not contacted for the longest first</span>
         <InternalLink to={href("/leads", { gate: "all", range: "all", status: "Semi-Qualified Lead" })} className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">See all</InternalLink>
       </div>
       <ul className="divide-y rounded-lg border">
@@ -303,7 +303,7 @@ export function TodayPage() {
               <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
                 <h2 className="text-lg font-semibold">New leads</h2>
                 <Badge tone="info">{fresh.length}</Badge>
-                <span className="text-sm text-muted-foreground">Newest first. Call within the timer</span>
+                <span className="text-sm text-muted-foreground">Newest first. Call before the timer runs out</span>
               </div>
               <ul className="flex flex-col gap-2">{(moreFresh ? fresh : fresh.slice(0, 10)).map((a) => <li key={a.leadId}><NewRow a={a} now={now} onCalled={q.reload} /></li>)}</ul>
               {fresh.length > 10 && <Button size="sm" variant="outline" className="mt-2" onClick={() => setMoreFresh((m) => !m)}>{moreFresh ? "Show fewer" : `Show all ${fresh.length}`}</Button>}

@@ -94,11 +94,11 @@ export const KIND_LABELS: Record<ReviewKind, string> = {
   outreach_draft: "Outreach drafts",
   discovery_facts: "Discovery facts",
   stage_suggestion: "Stage suggestions",
-  lead_quality: "Lead quality",
-  lead_conversion: "Conversions",
+  lead_quality: "Check lead details",
+  lead_conversion: "Lead to deal",
   handover: "Handovers",
-  send_unknown: "Send unknown",
-  stale_escalation: "Stale",
+  send_unknown: "Email send unconfirmed",
+  stale_escalation: "No recent activity",
 };
 
 export type ReviewStatus = "pending" | "approved" | "rejected" | "superseded";

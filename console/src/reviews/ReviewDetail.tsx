@@ -88,7 +88,7 @@ export function ReviewDetailView({ id, onDecided, onClose }: { id: string; onDec
             <ul className="mt-2 list-disc space-y-1 pl-5">
               {audit.map((a) => (
                 <li key={a.id}>
-                  <time dateTime={a.at}>{fmtDate(a.at)}</time> — {a.action} by {a.actorType} {a.actorId}
+                  <time dateTime={a.at}>{fmtDate(a.at)}</time> — {a.action.replace(/[_.]/g, " ")} by {a.actorType === "system" ? "Sales OS" : a.actorId}
                   {Object.keys(a.fields).length > 0 && <> ({Object.keys(a.fields).join(", ")})</>}
                   {a.reason && <> · {a.reason}</>}
                 </li>
@@ -111,7 +111,7 @@ function recordName(item: ReviewItem, record: Record<string, unknown> | null): s
 
 function StatusBadge({ status }: { status: ReviewItem["status"] }) {
   const tone = status === "approved" ? "ok" : status === "rejected" ? "danger" : status === "pending" ? "warn" : "neutral";
-  return <Badge tone={tone}>{status}</Badge>;
+  return <Badge tone={tone}>{({ pending: "Waiting for review", approved: "Approved", rejected: "Rejected", superseded: "Replaced by a newer item" } as Record<string, string>)[status] ?? status}</Badge>;
 }
 
 /** The retry edits a failed approval left on a reopened item (payload.retryEdits), if any. */
@@ -187,7 +187,7 @@ function DecisionBar({ item, cfg, onDecided }: { item: ReviewItem; cfg: Decision
         onDecided();
       } else if (status >= 500 || body.error === "evidence_missing") {
         // The server saves the decision before applying it; a failed apply leaves a fresh copy in the queue.
-        setError(status >= 500 ? new Error("The decision may have been saved but applying it failed. A fresh copy should be in the queue to retry.") : e);
+        setError(status >= 500 ? new Error("Your decision was probably saved, but it could not be applied. Look for a new copy of this item in Reviews and approve it again. If there is none, tell an admin.") : e);
         onDecided();
       } else setError(e);
       toastError(e, kind === "approve" ? "Approval failed" : "Rejection failed");

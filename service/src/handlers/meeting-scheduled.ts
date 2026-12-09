@@ -43,7 +43,7 @@ export const handle: Handler = async (deps, event) => {
       },
       idempotencyKey: `lq:mtg:${eventId}`,
     });
-    await notifySafe(deps, mgr, "A scheduled meeting could not be linked to a CRM record", reviewUrl(deps, item.id));
+    await notifySafe(deps, mgr, "A scheduled meeting could not be matched to a lead or deal. Open it and pick the right one.", reviewUrl(deps, item.id));
     return;
   }
 

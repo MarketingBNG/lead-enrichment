@@ -891,7 +891,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Params: { id: string }; Body: { force?: boolean; includeExcluded?: boolean } | undefined }>("/leads/:id/research", async (req, reply) => {
     const force = req.body?.force === true;
     const includeExcluded = force && req.body?.includeExcluded === true;
-    if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "force is manager or ops only" });
+    if ((force || req.body?.includeExcluded === true) && isSalesperson(req)) throw new HttpError(403, "forbidden", { message: "Only managers and admins can run this again now or for a skipped status." });
     const lead = await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id });
     const res = await evaluateLead(deps, req.params.id, { reason: "on_demand", requestedBy: user(req).id, force, includeExcluded, lead: lead as never });
     const code = res.status === "queued" ? 202 : res.status === "research_capped" ? 429 : 200;

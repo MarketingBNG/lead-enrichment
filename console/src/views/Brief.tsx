@@ -30,7 +30,7 @@ export function BriefPage({ type, id }: { type: string; id: string }) {
         title="Pre-call brief"
         before={<Button variant="link" asChild className="mb-2 h-auto px-0"><a href={href("/today")}><ArrowLeft /> Today</a></Button>}
       >
-        {b.data && <span className="text-xs text-muted-foreground">Generated {fmtDate(b.data.generatedAt)} · {type} {id}</span>}
+        {b.data && <span className="text-xs text-muted-foreground">Generated {fmtDate(b.data.generatedAt)} · {type === "opportunity" ? "Deal" : "Lead"} {id}</span>}
         <Button size="sm" variant="outline" onClick={() => { pendingRefresh.current = true; setRefresh((r) => r + 1); }} disabled={b.loading}>
           <RefreshCw className={b.loading ? "animate-spin" : undefined} />
           {b.loading ? "Refreshing…" : "Refresh brief"}
@@ -68,9 +68,9 @@ function BriefBody({ brief }: { brief: PreCallBrief }) {
         {who.accountOwner && <p className="mt-1 text-xs text-muted-foreground">Account owner: {who.accountOwner}</p>}
       </Section>
       <Section n={2} title="Why now">
-        {brief.whyNow.length ? <ul className={list}>{brief.whyNow.map((w, i) => <li key={i}>{w}</li>)}</ul> : <Empty>No timely signals.</Empty>}
+        {brief.whyNow.length ? <ul className={list}>{brief.whyNow.map((w, i) => <li key={i}>{w}</li>)}</ul> : <Empty>Nothing recent found that makes now a good time to call.</Empty>}
       </Section>
-      <Section n={3} title="Hypothesis" label={<Badge tone="warn">AI-generated</Badge>}>
+      <Section n={3} title="Likely need (AI guess)" label={<Badge tone="warn">AI-generated</Badge>}>
         <p className={aiText}>{brief.hypothesis}</p>
       </Section>
       <Section n={4} title="History">
@@ -80,7 +80,7 @@ function BriefBody({ brief }: { brief: PreCallBrief }) {
               <li key={i}><time dateTime={h.at}>{fmtDate(h.at)}</time> · {h.type}{h.outcome && <> — {h.outcome}</>}</li>
             ))}
           </ul>
-        ) : <Empty>No prior touches.</Empty>}
+        ) : <Empty>No earlier calls or messages.</Empty>}
         {brief.openTasks.length > 0 && (
           <>
             <h3 className="mb-1 mt-3 text-sm font-semibold">Open tasks</h3>
@@ -88,14 +88,14 @@ function BriefBody({ brief }: { brief: PreCallBrief }) {
           </>
         )}
       </Section>
-      <Section n={5} title="Opener" label={<Badge tone="warn">Suggested draft — not a script</Badge>}>
+      <Section n={5} title="Opening line" label={<Badge tone="warn">Suggested draft — not a script</Badge>}>
         <p className={aiText}>{brief.opener}</p>
       </Section>
-      <Section n={6} title="Questions" label={brief.provenance.questions === "generated" ? <Badge tone="info">AI-generated</Badge> : <Badge>Playbook</Badge>}>
+      <Section n={6} title="Questions" label={brief.provenance.questions === "generated" ? <Badge tone="info">AI-generated</Badge> : <Badge>Standard questions</Badge>}>
         <ol className="list-decimal space-y-1 pl-5">{brief.questions.map((q, i) => <li key={i}>{q}</li>)}</ol>
       </Section>
-      <Section n={7} title="Watch-outs">
-        {brief.watchOuts.length ? <ul className={list}>{brief.watchOuts.map((w, i) => <li key={i}>{w}</li>)}</ul> : <Empty>None flagged.</Empty>}
+      <Section n={7} title="Be careful about">
+        {brief.watchOuts.length ? <ul className={list}>{brief.watchOuts.map((w, i) => <li key={i}>{w}</li>)}</ul> : <Empty>Nothing to watch out for.</Empty>}
       </Section>
       <Section n={8} title="Goal for this call">
         <p className="whitespace-pre-wrap"><strong>{brief.goal}</strong></p>

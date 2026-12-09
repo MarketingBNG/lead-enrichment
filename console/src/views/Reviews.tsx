@@ -76,7 +76,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
     <section aria-labelledby="reviews-h">
       <PageHeader id="reviews-h" title="Reviews">
         {canDismiss && (kind === "lead_quality" || kind === "all") && (counts.lead_quality > 0 || items.some((i) => i.title.startsWith("Unlinked call"))) && (
-          <Button size="sm" variant="outline" onClick={() => setConfirmDismiss(true)} disabled={dismissing}>Dismiss all unlinked</Button>
+          <Button size="sm" variant="outline" onClick={() => setConfirmDismiss(true)} disabled={dismissing}>Dismiss all unlinked calls</Button>
         )}
         <Button size="sm" variant="outline" onClick={() => { list.reload(); exact.reload(); }} disabled={list.loading}>
           <RefreshCw className={list.loading ? "animate-spin" : undefined} /> Refresh
@@ -123,7 +123,7 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                             <div className="whitespace-nowrap text-xs text-muted-foreground">{fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
-                            <Badge tone="danger" className="shrink-0 whitespace-nowrap"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risk</Badge>
+                            <Badge tone="danger" className="shrink-0 whitespace-nowrap"><AlertTriangle className="mr-1 h-3 w-3" aria-hidden="true" />Risky draft</Badge>
                           )}
                         </Card>
                       </li>

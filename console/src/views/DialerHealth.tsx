@@ -67,15 +67,15 @@ export function DialerHealthCard({ reloadKey = "" }: { /** Changes when the sett
           {h.keys.length > 0 && (
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <Stat label="Asked for leads" value={h.asked.calls.toLocaleString()} note={`${h.asked.people} ${h.asked.people === 1 ? "person" : "people"}, ${last(h.asked.lastAt)}`} />
+                <Stat label="Lead requests from the dialer" value={h.asked.calls.toLocaleString()} note={`${h.asked.people} ${h.asked.people === 1 ? "person" : "people"}, ${last(h.asked.lastAt)}`} />
                 <Stat label="Call logs received" value={h.callLogs.calls.toLocaleString()} note={last(h.callLogs.lastAt)} />
                 <Stat label="Outcomes received" value={h.outcomes.calls.toLocaleString()} note={last(h.outcomes.lastAt)} />
-                <Stat label="Refused or failed" value={h.refused.total.toLocaleString()}
-                  note={h.refused.rateLimited ? `${h.refused.rateLimited} over the limit` : "none over the limit"} />
+                <Stat label="Requests refused or failed" value={h.refused.total.toLocaleString()}
+                  note={h.refused.rateLimited ? `${h.refused.rateLimited} blocked for too many requests a minute` : "none blocked for too many requests"} />
               </div>
               <p className="text-xs text-muted-foreground">
                 Key{h.keys.length === 1 ? "" : "s"}: {h.keys.join(", ")}.{" "}
-                {h.refused.other.length > 0 ? `Other refusals: ${h.refused.other.map((o) => `${o.calls} × ${o.status} on ${o.method} ${o.route}`).join("; ")}. ` : ""}
+                {h.refused.other.length > 0 ? `Other refusals: ${h.refused.other.map((o) => `${o.calls} refused with code ${o.status} on ${o.method} ${o.route}`).join("; ")}. ` : ""}
                 {h.pendingOutcomes > 0 ? `${h.pendingOutcomes} ${h.pendingOutcomes === 1 ? "lead has" : "leads have"} a dialer call and no outcome yet. ` : ""}
                 {h.link.lastSend ? `Last update sent to the dialer: ${ago(h.link.lastSend.at, now)} (${h.link.lastSend.event}, ${h.link.lastSend.ok ? "accepted" : h.link.lastSend.status || "no answer"}).` : "No update has been sent to the dialer yet."}
               </p>

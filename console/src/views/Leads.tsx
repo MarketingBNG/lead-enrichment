@@ -86,12 +86,12 @@ export function accuracyOf(u?: EnrichmentUsage): { pct: number; n: number; parts
 
 export function usageTooltip(u?: EnrichmentUsage): string {
   if (!u) return "";
-  if (u.providers.length === 0) return "No enrichment provider is configured (set APOLLO_API_KEY or CLAY_TABLE_WEBHOOK_URL).";
+  if (u.providers.length === 0) return "Apollo and Clay are not connected. Ask an admin to set them up.";
   return u.providers
-    .map((p) => `${PROVIDER_LABEL[p] ?? p}: on-demand ${usedFor(u, p, "on_demand")}/${u.caps.on_demand}, new ${usedFor(u, p, "new")}/${u.caps.new}, backfill ${usedFor(u, p, "backfill")}/${u.caps.backfill}`)
-    .join("\n") + `\nCaps reset at 00:00 UTC (today is ${u.day}).`
+    .map((p) => `${PROVIDER_LABEL[p] ?? p}: by hand ${usedFor(u, p, "on_demand")}/${u.caps.on_demand}, new leads ${usedFor(u, p, "new")}/${u.caps.new}, old leads ${usedFor(u, p, "backfill")}/${u.caps.backfill}`)
+    .join("\n") + `\nDaily limits reset at 5:30 AM India time (today is ${u.day}).`
     + (u.research?.enabled
-      ? `\nResearch (${u.research.model}): ${u.research.usedThisMonth}/${u.research.caps.monthly} this month; today on-demand ${usedFor(u, "research", "on_demand")}/${u.research.caps.on_demand}, new ${usedFor(u, "research", "new")}/${u.research.caps.new}, backfill ${usedFor(u, "research", "backfill")}/${u.research.caps.backfill}.`
+      ? `\nResearch (${u.research.model}): ${u.research.usedThisMonth}/${u.research.caps.monthly} this month; today by hand ${usedFor(u, "research", "on_demand")}/${u.research.caps.on_demand}, new leads ${usedFor(u, "research", "new")}/${u.research.caps.new}, old leads ${usedFor(u, "research", "backfill")}/${u.research.caps.backfill}.`
       : "")
     + (u.strategy === "waterfall" ? "\nApollo runs first; Clay only when Apollo finds nothing or key fields are missing." : "")
     + ((a) => (a ? `\nAI accuracy from reps' 👍/👎:\n${a.parts.map((p) => `• ${p}`).join("\n")}` : ""))(accuracyOf(u));
@@ -147,10 +147,10 @@ export function UsageBadges({ usage }: { usage: EnrichmentUsage }) {
       )}
       {au && au.pct !== null && (
         <span title={`Weekly AI fact check (${new Date(au.at).toLocaleDateString()}): ${au.sampled} leads, ${au.confirmed} claims confirmed, ${au.contradicted} wrong, ${au.unverified} could not be checked.${au.wrong.length ? "\nWrong:\n" + au.wrong.slice(0, 5).map((w) => `• ${w.claim} (${w.note})`).join("\n") : ""}`}>
-          <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Weekly AI check (all leads) {au.pct}%</Badge>
+          <Badge tone={au.pct >= 90 ? "ok" : au.pct >= 75 ? "warn" : "danger"}>Weekly fact check: {au.pct}% correct</Badge>
         </span>
       )}
-      {a && <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} checks)</Badge>}
+      {a && <Badge tone={a.pct >= 85 ? "ok" : a.pct >= 70 ? "warn" : "danger"}>AI accuracy {a.pct}% ({a.n} rep ratings)</Badge>}
     </div>
   );
 }
@@ -171,15 +171,15 @@ export function enqueueMessage(r: EnqueueResult): string {
     }
     case "capped": return "Today's enrichment cap is reached. Try again tomorrow.";
     case "user_capped": return "You've reached your own enrichment limit for today. Try again tomorrow.";
-    case "too_soon": return "This lead was enriched too recently to force again.";
+    case "too_soon": return "This lead was enriched a moment ago. Try again later.";
     case "skipped_recent": return "Enriched recently; skipped to save credits.";
     case "already_requested": return "Already requested today.";
-    case "excluded": return "This lead's status is excluded from enrichment.";
+    case "excluded": return "Leads with this Zoho status (for example Dead Lead) are not enriched.";
     case "no_providers": return "No enrichment provider is configured.";
     case "not_found": return "Lead not found in Zoho.";
     case "research_required": return "Research this lead first. Credits are only spent on leads that pass.";
-    case "gate_hold": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ") || "did not pass the gate"}. Use "Enrich anyway" to override.`;
-    default: return String(r.status);
+    case "gate_hold": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ") || "not worth calling yet"}. A manager can still use "Enrich anyway".`;
+    default: return `Could not start (${String(r.status).replace(/_/g, " ")}). Try again.`;
   }
 }
 
@@ -263,6 +263,18 @@ export const DM_LABEL: Record<DmClass, string> = {
 };
 /** P1/P2/P3 from the pre-score shown to sales as tier A/B/C. */
 export const tierOf = (p?: string | null) => (p === "P1" ? "A" : p === "P2" ? "B" : p === "P3" ? "C" : undefined);
+/** The server's short tier-reason words, said plainly on screen (old research rows keep the old words, so this maps both). */
+const TIER_WORDS: Array<[string, string]> = [
+  ["no strong signal (good fit only)", "no strong buying signal (fit alone is not enough)"],
+  ["company not proven (no registry match or live site)", "company not verified (not in a company registry and no working website)"],
+  ["role not backed by 2 sources", "job title confirmed by only 1 source (2 needed)"],
+  ["still contactable", "nothing strong in its favour yet"],
+  ["clear service need", "good fit"],
+  ["fit score below Tier A", "fit score too low for Tier A"],
+  ["weak fit", "poor fit for our services"],
+  ["low fit score", "fit score too low"],
+];
+export const plainTierReason = (s?: string | null): string | undefined => (s ? TIER_WORDS.reduce((t, [a, b]) => t.split(a).join(b), s) : undefined);
 
 export const TRIGGER_LABEL: Record<string, string> = {
   funding: "Raised funding", finance_hiring: "Hiring in finance", us_expansion: "US expansion", india_expansion: "India expansion",
@@ -292,13 +304,13 @@ export function GateBadge({ research }: { research?: ResearchSummary }) {
   }
   if (research.gate === "pass") {
     const tier = tierOf(research.priority);
-    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · DM" : ""}</Badge>;
+    return <Badge tone="ok">{tier ? `Tier ${tier} · ` : ""}Fit {research.preScore ?? "?"}{research.dm === "decision_maker" ? " · Decision maker" : ""}</Badge>;
   }
   if (research.gate === "hold") {
     const first = research.reasons[0];
     return (
       <WithTip tip={`${skip ? "No AI research was run (held on the form answers).\n" : ""}Held before spending credits:\n${uniqReasons(research.reasons).map((r) => `• ${reasonLabel(r)}`).join("\n")}`}>
-        <Badge tone={research.status === "failed" ? "danger" : "warn"} className="max-w-full whitespace-normal text-left">Held: {first ? reasonLabel(first) : "gate"}</Badge>
+        <Badge tone={research.status === "failed" ? "danger" : "warn"} className="max-w-full whitespace-normal text-left">Held: {first ? reasonLabel(first) : "not worth calling yet"}</Badge>
       </WithTip>
     );
   }
@@ -327,7 +339,7 @@ export function GateRules({ usage }: { usage?: EnrichmentUsage }) {
     <details className="mb-4 rounded-md border bg-card p-3 text-sm">
       <summary className="cursor-pointer font-medium">When is a lead held before spending Apollo or Clay credits?</summary>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">{rules.map((r) => <li key={r}>{r}</li>)}</ul>
-      <p className="mt-2 text-xs text-muted-foreground">Held leads can still be enriched with "Enrich anyway". The override is logged.</p>
+      <p className="mt-2 text-xs text-muted-foreground">A manager can still enrich a held lead with "Enrich anyway". It is recorded with their name.</p>
     </details>
   );
 }
@@ -336,13 +348,13 @@ export function evaluateMessage(r: EvaluateResult): string {
   switch (r.status) {
     case "queued": return "Researching the company and contact. Credits are spent only if the lead passes.";
     case "held": return `Held: ${uniqReasons(r.gate?.reasons).map(reasonLabel).join(", ")}. No credits spent.`;
-    case "passed": return r.enrichment ? `Passed the gate. ${enqueueMessage(r.enrichment)}` : "Passed the gate.";
+    case "passed": return r.enrichment ? `Ready to call. ${enqueueMessage(r.enrichment)}` : "Ready to call.";
     case "research_capped": return r.paused ? "Research is paused by a manager. It starts again when they resume it." : "Research limit reached for now (daily or monthly). Try again later.";
     case "skipped_recent": return "Researched recently; skipped to save cost.";
     case "already_requested": return "Already researched today.";
-    case "excluded": return "This lead's status is excluded.";
+    case "excluded": return "Leads with this Zoho status (for example Dead Lead) are not researched.";
     case "not_found": return "Lead not found in Zoho.";
-    default: return String(r.status);
+    default: return `Could not start (${String(r.status).replace(/_/g, " ")}). Try again.`;
   }
 }
 
@@ -388,7 +400,7 @@ export function LeadActions({ lead, usage, onDone, compact = true, canOverride =
     </Button>
   );
   const enrichBtn = (label: string, override: boolean) => (
-    <WithTip tip={capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : override ? "Spends Apollo/Clay credits even though the gate held this lead. Logged." : usageTooltip(usage)}>
+    <WithTip tip={capped ? `Daily on-demand cap reached.\n${usageTooltip(usage)}` : override ? "Spends Apollo/Clay credits even though research held this lead. Recorded with your name." : usageTooltip(usage)}>
       <Button size="sm" variant={override ? "secondary" : "outline"} aria-label={`${label} ${leadName(lead)}`}
         disabled={busy !== null || capped || off || enriching} onClick={() => run("enrich", override)}>
         {spin("enrich") ? <Loader2 className="animate-spin" /> : <Sparkles />}{enriching ? "Enriching…" : label}
@@ -434,7 +446,7 @@ export function Verdict({ research, offService = false }: { research?: ResearchS
   if (research.gate === "pass") {
     const t = tierOf(research.priority);
     const b = <Badge tone="ok" className="whitespace-nowrap">Ready to call{t ? ` · Tier ${t}` : ""}</Badge>;
-    return research.tierReason ? <TapTip tip={research.tierReason}>{b}</TapTip> : b;
+    return research.tierReason ? <TapTip tip={plainTierReason(research.tierReason)!}>{b}</TapTip> : b;
   }
   if (research.gate === "hold" && offService && research.status !== "failed") return <TapTip tip="Came from a trademark or hiring campaign (a service we do not sell)"><Badge tone="neutral" className="whitespace-nowrap">Not our service</Badge></TapTip>;
   if (research.gate === "hold") return <Badge tone={research.status === "failed" ? "danger" : "warn"} className="whitespace-nowrap">{research.reviewed === "reject" ? "Held · rejected" : "Held"}</Badge>;
@@ -474,7 +486,7 @@ export function whyFactors(r: ResearchSummary, role?: TitleRole): Factors {
   if (r.reviewed === "approve") for (const x of r.heldFor ?? []) unknown.push(`Was held for: ${reasonLabel(x)}`);
   if (passed && !(r.triggers ?? []).length && !r.noFinanceHead) unknown.push("No buying signal found");
   const uniq = (a: string[]) => [...new Set(a)];
-  const rule = skip ? [`No AI research was run: ${skip.reason}.`, passed && t ? `Tier ${t} is judged from the form answers only.` : "", r.tierReason ?? ""].filter(Boolean).join(" ") : r.tierReason ?? undefined;
+  const rule = skip ? [`No AI research was run: ${skip.reason}.`, passed && t ? `Tier ${t} is judged from the form answers only.` : "", plainTierReason(r.tierReason) ?? ""].filter(Boolean).join(" ") : plainTierReason(r.tierReason);
   return { headline, rule, good: uniq(good), bad: uniq(bad.filter((b) => !good.includes(b))), unknown: uniq(unknown) };
 }
 
@@ -580,7 +592,7 @@ function LeadStatusMain({ l }: { l: LeadRow }) {
 }
 
 function ContactCell({ lead }: { lead: LeadRow }) {
-  if (lead.enrichment?.status === "requested") return <span className="text-xs text-muted-foreground">Looking…</span>;
+  if (lead.enrichment?.status === "requested") return <span className="text-xs text-muted-foreground">Finding contact…</span>;
   const found = enrichmentState(lead.enrichment) === "contact";
   const noContact = enrichmentState(lead.enrichment) === "no_contact";
   return (
@@ -708,7 +720,7 @@ type GateFilter = "action" | "cold" | "pass" | "formonly" | "stale" | "hold" | "
 type Filters = { search?: string; enriched?: "yes" | "no"; gate?: GateFilter; tier?: "A" | "B" | "C"; from?: string; to?: string; owner?: string; service?: string; source?: string; zsource?: string; followup?: "due"; called?: "1"; status?: string; open?: "1"; sort?: SortKey };
 type SortKey = "newest" | "oldest" | "tier" | "score" | "timer" | "longwait";
 const ACTION_SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["longwait", "Longest wait first"]];
-const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call timer (least time left)"]];
+const SORTS: Array<[SortKey, string]> = [["newest", "Newest first"], ["oldest", "Oldest first"], ["tier", "Tier (A first)"], ["score", "Fit score (high first)"], ["timer", "Call deadline (soonest first)"]];
 
 /** Calendar days in India time (Zoho's Created_Time is filtered the same way on the server). */
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
@@ -782,7 +794,7 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
     try {
       const r = await api.setLeadStatus(lead.id, to);
       setPicked(to);
-      toastOk(`Status: ${to}`, r.waitingForZoho ? "Saved in Sales OS. Zoho is updated when writing to Zoho is switched on." : undefined);
+      toastOk(`Status: ${to}`, r.waitingForZoho ? "Saved in Sales OS. Zoho will show it once updates to Zoho are switched on." : undefined);
       onChanged();
     } catch (e) { toastError(e, "Status not saved"); }
     finally { setSaving(undefined); }
@@ -809,8 +821,8 @@ export function LeadStatusPicker({ lead, onChanged }: { lead: { id: string; rawS
   );
 }
 const TABS: Array<{ key: "" | GateFilter; label: string }> = [
-  { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Stale (30+ days)" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
-  { key: "review", label: "Needs review" }, { key: "cold", label: "Cold backlog" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
+  { key: "action", label: "Needs action" }, { key: "pass", label: "Ready to call" }, { key: "formonly", label: "Ready · research skipped" }, { key: "stale", label: "Ready, not called 30+ days" }, { key: "hold", label: "Held" }, { key: "offservice", label: "Not our service" }, { key: "pending", label: "Researching" },
+  { key: "review", label: "Needs review" }, { key: "cold", label: "Cold: quiet 90+ days" }, { key: "none", label: "Not researched" }, { key: "", label: "All leads" },
 ];
 /** The tabs in 4 groups: the group row stays short, the open group's views show as small chips under it. */
 const TAB_GROUPS: Array<{ label: string; hint: string; keys: Array<"" | GateFilter> }> = [
@@ -896,7 +908,7 @@ function PillToggle({ on, onClick, children, block = false }: { on: boolean; onC
 /** "12 queued, 3 already done, 1 capped": only the states that happened. */
 export function bulkSummary(r: BulkResult): string {
   const c = r.counts, label: Array<[number, string]> = [
-    [c.queued, "queued"], [c.done, "done"], [c.already_done, "already done"], [c.capped, "capped"], [c.paused ?? 0, "paused"], [c.skipped, "skipped"], [c.not_found, "not found"], [c.failed, "failed"]];
+    [c.queued, "started"], [c.done, "done"], [c.already_done, "done earlier"], [c.capped, "not run (daily limit reached)"], [c.paused ?? 0, "not run (paused)"], [c.skipped, "skipped"], [c.not_found, "lead not found"], [c.failed, "failed"]];
   return label.filter(([n]) => n > 0).map(([n, t]) => `${n} ${t}`).join(", ") || "Nothing to do";
 }
 
@@ -1046,7 +1058,7 @@ export function LeadsPage({ me }: { me: Me }) {
     ...(applied.service ? [{ key: "service", label: SERVICE_LABEL[applied.service] ?? applied.service, clear: () => set(without("service")) }] : []),
     ...(applied.source ? [{ key: "source", label: SOURCE_LABEL[applied.source] ?? applied.source, clear: () => set(without("source")) }] : []),
     ...(applied.owner ? [{ key: "owner", label: owners.loading && !owners.data ? "Owner…" : ownerName(applied.owner), clear: () => set(without("owner")) }] : []),
-    ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has contact details", clear: () => set(without("enriched")) }] : []),
+    ...(applied.enriched === "yes" ? [{ key: "enriched", label: "Has phone or email", clear: () => set(without("enriched")) }] : []),
     ...(applied.followup ? [{ key: "followup", label: "Follow-up due", clear: () => set(without("followup")) }] : []),
     ...(applied.called ? [{ key: "called", label: "Called, Zoho status not updated", clear: () => set(without("called")) }] : []),
     ...(applied.zsource ? [{ key: "zsource", label: `Zoho source: ${applied.zsource === "-" ? "None" : applied.zsource}`, short: applied.zsource === "-" ? "No source" : applied.zsource, clear: () => set(without("zsource")) }] : []),
@@ -1158,7 +1170,7 @@ export function LeadsPage({ me }: { me: Me }) {
   const togglePick = (id: string) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   const runBulk = async (action: "research" | "enrich") => {
     const ids = [...picked];
-    if (action === "enrich" && !window.confirm(`Enrich ${ids.length} lead${ids.length === 1 ? "" : "s"}? This spends Apollo/Clay credits, even on leads the gate held.`)) return;
+    if (action === "enrich" && !window.confirm(`Enrich ${ids.length} lead${ids.length === 1 ? "" : "s"}? This spends Apollo/Clay credits, even on held leads.`)) return;
     setBulkBusy(action);
     try {
       const r = await api.bulkLeads(ids, action);
@@ -1390,7 +1402,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
                 <SortHead k="why" label="Why" className="hidden min-w-[8rem] md:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="contact" label="Contact" className="sm:w-32 sm:min-w-[8.5rem]" sort={shownSort} onSort={onSort} />
-                {canManage && <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Zoho owner; 'With' = who has it in Sales OS" />}
+                {canManage && <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Owner in Zoho. 'With' shows the rep it is assigned to in Sales OS." />}
               </TableRow>
             </TableHeader>
             <TableBody>

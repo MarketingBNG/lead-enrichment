@@ -30,7 +30,7 @@ export function HeldPage() {
     try {
       await api.reviewHeld(l.id, d);
       setDone((x) => ({ ...x, [l.id]: d }));
-      toastOk(d === "approve" ? "Approved: ready to call" : "Rejected", leadName(l));
+      toastOk(d === "approve" ? "Approved: ready to call" : "Rejected: stays held", leadName(l));
     } catch (e) { toastError(e); } finally { setBusyIds((x) => { const n = new Set(x); n.delete(l.id); return n; }); }
   };
 

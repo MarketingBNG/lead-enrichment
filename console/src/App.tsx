@@ -87,7 +87,7 @@ function Redirect({ to }: { to: string }) {
   return null;
 }
 
-const ROLE_LABEL: Record<Role, string> = { salesperson: "Salesperson", manager: "Manager", ops_admin: "Ops admin" };
+const ROLE_LABEL: Record<Role, string> = { salesperson: "Salesperson", manager: "Manager", ops_admin: "Admin" };
 
 /** Pending review count for the nav badge (same scope as the Reviews page list). */
 function usePendingCount(me: Me | null | undefined, section: string): number | undefined {
@@ -141,7 +141,7 @@ export function App() {
   if (me === null) {
     return meError
       ? <main className="mx-auto max-w-xl p-4">
-          <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error((meError.body as { message?: string } | null)?.message ?? "Your Google account's domain isn't allowed.") : meError} />
+          <ErrorBox error={meError instanceof ApiError && meError.status === 403 ? new Error((meError.body as { message?: string } | null)?.message ?? "This Google account is not allowed. Sign in with your company account, or ask an admin to add you.") : meError} />
           <div className="flex flex-wrap gap-2">
             {!(meError instanceof ApiError && meError.status === 403) && <Button onClick={() => window.location.reload()}>Try again</Button>}
             <Button variant="outline" onClick={() => void signOut({ callbackUrl: "/login" })}>Sign out and try another account</Button>

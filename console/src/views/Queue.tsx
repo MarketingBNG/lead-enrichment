@@ -46,7 +46,7 @@ export function QueuePage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
                   {i.overdue && <Badge tone="danger">Overdue</Badge>}
-                  {i.source === "system" && <Badge tone="info">System</Badge>}
+                  {i.source === "system" && <Badge tone="info">Auto-created</Badge>}
                   <time dateTime={i.dueAt} className="text-xs">Due {fmtDate(i.dueAt)}</time>
                 </div>
               </Card>

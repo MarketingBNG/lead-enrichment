@@ -33,7 +33,7 @@ const BASE: Col[] = [
 ];
 const STALE_COLS: Col[] = [...BASE,
   { key: "days", label: "Days since activity", right: true, text: (r) => (typeof r.daysSinceActivity === "number" ? String(Math.round(r.daysSinceActivity)) : "—") },
-  { key: "level", label: "Level", text: (r) => cap(r.level) }];
+  { key: "level", label: "How stale", text: (r) => cap(r.level) }];
 const OVERDUE_COLS: Col[] = [...BASE,
   { key: "problem", label: "Problem", text: (r) => VIOLATION[String(r.violation)] ?? cap(r.violation) },
   { key: "hours", label: "Overdue by", right: true, text: (r) => (typeof r.overdueHours === "number" ? `${Math.round(r.overdueHours)} h` : "—") }];
@@ -119,7 +119,7 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
             <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Stat to={leadsHref()} hint="Show these leads" label="Open leads" value={nf(d.leads.open)} note={`of ${nf(d.leads.total)} leads (${nf(d.leads.converted)} converted, ${nf(d.leads.closed)} closed)`} />
               <Stat to={leadsHref({ status: "untouched" })} hint="Show these leads" warn={d.leads.untouched > 0} label="Untouched" value={nf(d.leads.untouched)} note={d.leads.measured.n < d.leads.measured.of ? `${nf(d.leads.measured.n)} of ${nf(d.leads.measured.of)} measured` : undefined} />
-              <Stat to={d.stale.length ? "#stale" : undefined} hint="Jump to the list below" warn={d.stale.length > 0 && !notMeasured} label="Stale" value={notMeasured ? "Not measured" : d.stale.length} />
+              <Stat to={d.stale.length ? "#stale" : undefined} hint="Jump to the list below" warn={d.stale.length > 0 && !notMeasured} label="Stale (no recent activity)" value={notMeasured ? "Not measured" : d.stale.length} />
               <Stat to={d.overdue.length ? "#overdue" : undefined} hint="Jump to the list below" warn={d.overdue.length > 0 && !notMeasured} label="Overdue" value={notMeasured ? "Not measured" : d.overdue.length} />
             </div>
           ) : (
@@ -151,7 +151,7 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
             )}
             <Card aria-labelledby="cov-h" role="region">
               <CardHeader>
-                <CardTitle id="cov-h">Next-action coverage</CardTitle>
+                <CardTitle id="cov-h">Records with a next action</CardTitle>
                 <CardDescription>Share of active records with an open next action (target 100%).</CardDescription>
               </CardHeader>
               <CardContent>
@@ -160,7 +160,7 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
                   <TableBody>
                     {(["leads", "opportunities"] as const).map((k) => (
                       <TableRow key={k}>
-                        <TableHead scope="row" className={rowHead}>{k === "leads" ? "Leads" : "Opportunities"}</TableHead>
+                        <TableHead scope="row" className={rowHead}>{k === "leads" ? "Leads" : "Deals"}</TableHead>
                         <TableCell className={num}>{measuredPct(d.nextActionMeasured?.[k], d.nextActionCoverage[k])}{measuredNote(d.nextActionMeasured?.[k]) ? <span className="block text-xs font-normal text-muted-foreground">{measuredNote(d.nextActionMeasured?.[k])}</span> : null}</TableCell>
                         <TableCell className="hidden sm:table-cell w-[40%] align-middle">{d.nextActionMeasured?.[k].of === 0 ? null : <Bar value={d.nextActionCoverage[k]} max={1} label={`${pct(d.nextActionCoverage[k])} coverage`} />}</TableCell>
                       </TableRow>
@@ -182,7 +182,7 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <TableBody>
                         {keys.map((k) => (
                           <TableRow key={k}>
-                            <TableHead scope="row" className={rowHead}>{k}</TableHead>
+                            <TableHead scope="row" className={rowHead}>{cap(k)}</TableHead>
                             <TableCell className={num}>{d.funnel[k]}</TableCell>
                             <TableCell className="hidden sm:table-cell w-[40%] align-middle"><Bar value={d.funnel[k] ?? 0} max={max} label={`${k}: ${d.funnel[k]}`} /></TableCell>
                           </TableRow>
@@ -195,14 +195,14 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
             </Card>
 
             <Card className="lg:col-span-2" aria-labelledby="age-h" role="region">
-              <CardHeader><CardTitle id="age-h">Stage aging</CardTitle></CardHeader>
+              <CardHeader><CardTitle id="age-h">Time spent in each stage</CardTitle></CardHeader>
               <CardContent>
                 {d.stageAging.length === 0 ? <Empty>No open deals.</Empty> : (() => {
                   const max = Math.max(1, ...d.stageAging.map((s) => s.avgDays));
                   return (
                     <Table>
                       <TableCaption className="sr-only">Average days in stage</TableCaption>
-                      <TableHeader><TableRow><TableHead scope="col">Stage</TableHead><TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Avg days</TableHead><TableHead scope="col" className="hidden sm:table-cell"><span className="sr-only">Chart</span></TableHead></TableRow></TableHeader>
+                      <TableHeader><TableRow><TableHead scope="col">Stage</TableHead><TableHead scope="col" className="text-right">Deals</TableHead><TableHead scope="col" className="text-right">Avg days in stage</TableHead><TableHead scope="col" className="hidden sm:table-cell"><span className="sr-only">Chart</span></TableHead></TableRow></TableHeader>
                       <TableBody>
                         {d.stageAging.map((s) => (
                           <TableRow key={s.stage}>
@@ -220,11 +220,11 @@ export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
             </Card>
 
             <Card id="stale" className="scroll-mt-4 lg:col-span-2" aria-labelledby="stale-h" role="region">
-              <CardHeader><CardTitle id="stale-h">Stale ({d.stale.length})</CardTitle></CardHeader>
+              <CardHeader><CardTitle id="stale-h">Stale: no recent activity ({d.stale.length})</CardTitle></CardHeader>
               <CardContent><RowsTable rows={d.stale} caption="Stale records" cols={STALE_COLS} owner={owner} /></CardContent>
             </Card>
             <Card id="overdue" className="scroll-mt-4 lg:col-span-2" aria-labelledby="od-h" role="region">
-              <CardHeader><CardTitle id="od-h">Overdue ({d.overdue.length})</CardTitle></CardHeader>
+              <CardHeader><CardTitle id="od-h">Overdue next actions ({d.overdue.length})</CardTitle></CardHeader>
               <CardContent><RowsTable rows={d.overdue} caption="Overdue next actions" cols={OVERDUE_COLS} owner={owner} /></CardContent>
             </Card>
           </div>

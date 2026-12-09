@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Phone } from "lucide-react";
 import { ApiError } from "../api";
-import { alloc, OUTCOME_LABEL, timeLeft, type Assignment, type CallOutcome } from "../allocation";
+import { alloc, OUTCOME_LABEL, SKIP_LABEL, timeLeft, type Assignment, type CallOutcome } from "../allocation";
 import { href, navigate } from "../router";
 import { ErrorBox, fmtDate, toastError, toastOk, useAsync } from "../ui";
 import { SKIP_TITLE } from "../researchState";
@@ -87,8 +87,8 @@ export function CallsPage() {
 }
 
 const EVENT_LABEL: Record<string, string> = {
-  assigned: "Assigned", reassigned: "Moved", manager_queue: "To manager queue", override: "Reassigned by manager", call: "Call",
-  outcome: "Outcome", warn_rep: "Reminder sent", warn_manager: "Manager alerted", miss: "Missed", tier_change: "Tier changed", zoho_sync: "Owner set in Zoho",
+  assigned: "Assigned", reassigned: "Moved to the next rep", manager_queue: "Sent to a manager to assign", override: "Reassigned by manager", call: "Call made",
+  outcome: "Call outcome saved", warn_rep: "Reminder sent to the rep", warn_manager: "Manager alerted", miss: "Call time missed", tier_change: "Tier changed", zoho_sync: "Owner set in Zoho",
 };
 
 /** Lead card: who has the lead, which rule, since when, the timer, the call button and the full log. */
@@ -108,7 +108,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
           <span className="font-semibold">{x.rep ? `With ${x.repName ?? x.rep}` : "Waiting for a manager"}</span>
           <span className="text-muted-foreground"> · {x.row ?? "no rule"} · since {fmtDate(x.assignedAt)}</span>
           <div className="text-xs text-muted-foreground">
-            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Must be called · {t.text}</span> : null}
+            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Call due · {t.text}</span> : null}
             {x.outcome && ` · Last outcome: ${OUTCOME_LABEL[x.outcome]}`}{x.callbackAt && ` (call back ${fmtDate(x.callbackAt)})`}
           </div>
         </div>
@@ -127,7 +127,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
           {[...x.log].reverse().map((e, i) => (
             <li key={i}><span className="tabular-nums text-muted-foreground">{fmtDate(e.at)}</span> · {EVENT_LABEL[e.kind] ?? e.kind}
               {e.rep && ` · ${name(e.rep)}`}{e.detail && ` · ${e.detail}`}{e.by && ` · by ${e.by}`}{e.reason && ` · "${e.reason}"`}
-              {e.skipped?.length ? ` · skipped ${e.skipped.map((s) => `${name(s.rep)} (${s.why.replace("_", " ")})`).join(", ")}` : ""}</li>
+              {e.skipped?.length ? ` · skipped ${e.skipped.map((s) => `${name(s.rep)} (${SKIP_LABEL[s.why] ?? s.why.replace(/_/g, " ")})`).join(", ")}` : ""}</li>
           ))}
         </ol>
       </details>

@@ -34,7 +34,7 @@ export function RevenueRulePage() {
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run()}>
             {busy ? <Loader2 className="animate-spin" /> : <Search />} {r ? "Run again" : "Preview"}
           </Button>
-          {r ? <Badge tone={r.ruleOn ? "ok" : "neutral"}>Rule is {r.ruleOn ? "on" : "off"}</Badge> : null}
+          {r ? <Badge tone={r.ruleOn ? "ok" : "neutral"}>Stated-revenue rule is {r.ruleOn ? "on" : "off"}</Badge> : null}
           {busy ? <span className="text-sm text-muted-foreground">Checking every researched lead; this can take a minute.</span> : null}
         </div>
         {r ? (
