@@ -3,6 +3,7 @@
  *   GET  /api/admin/api-keys              every key (never the key itself)
  *   POST /api/admin/api-keys              {name, role, actsAsEmail?, actsForAny?, canSpend?, ratePerMin?, expiresAt?} -> the key, shown once
  *   POST /api/admin/api-keys/:id/revoke   the key stops working at once
+ *   DELETE /api/admin/api-keys/:id        the key is deleted (an active one stops working at once); its calls stay in the log
  *   GET  /api/admin/api-log               ?keyId=&actedAs=&status=ok|error|<code>&from=&to=&cursor=&limit=  newest first
  */
 import type { FastifyInstance } from "fastify";
@@ -106,6 +107,17 @@ export function registerApiKeys(api: FastifyInstance, ctx: RouteCtx): void {
     deps.log.info({ event: "api_key_revoked", keyId: row.id, by }, "API key revoked");
     req.activity = { label: `Revoked API key ${row.name}`, recordType: "api_key", recordId: row.id, recordName: row.name };
     return row;
+  });
+
+  api.delete<{ Params: { id: string } }>("/admin/api-keys/:id", admin, async (req) => {
+    const row = await store().remove(req.params.id);
+    if (!row) throw new HttpError(404, "not_found");
+    const by = user(req).id;
+    const was = row.revokedAt ? "revoked" : row.expiresAt && Date.parse(row.expiresAt) <= deps.clock.now().getTime() ? "expired" : "active";
+    await audit(row, "api_key_deleted", by, { deleted: { before: was, after: "deleted" } }, `API key "${row.name}" (${was}) deleted by ${by}`);
+    deps.log.info({ event: "api_key_deleted", keyId: row.id, was, by }, "API key deleted");
+    req.activity = { label: `Deleted API key ${row.name}${was === "active" ? " (it was still active)" : ""}`, recordType: "api_key", recordId: row.id, recordName: row.name };
+    return { ok: true, id: row.id, was };
   });
 
   api.get<{ Querystring: { keyId?: string; actedAs?: string; status?: string; from?: string; to?: string; cursor?: string; limit?: string } }>("/admin/api-log", admin, async (req) => {

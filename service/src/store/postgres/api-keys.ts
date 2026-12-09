@@ -44,6 +44,12 @@ export function createPgApiKeyStore(db: Db, clock: Clock, ids: IdGen): ApiKeySto
       const r = await db.api_keys.findUnique({ where: { id } });
       return r ? toKey(r) : null;
     },
+    async remove(id) {
+      const r = await db.api_keys.findUnique({ where: { id } });
+      if (!r) return null;
+      await db.api_keys.deleteMany({ where: { id } });
+      return toKey(r);
+    },
     async touch(id) {
       await db.api_keys.updateMany({ where: { id }, data: { last_used_at: now() } });
     },

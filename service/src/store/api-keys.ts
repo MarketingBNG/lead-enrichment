@@ -73,6 +73,8 @@ export interface ApiKeyStore {
   list(): Promise<ApiKeyRow[]>;
   /** Sets revokedAt once; returns the row (null when unknown). */
   revoke(id: string): Promise<ApiKeyRow | null>;
+  /** Deletes the key (it stops working at once); returns the row it was (null when unknown). Its calls stay in the log. */
+  remove(id: string): Promise<ApiKeyRow | null>;
   touch(id: string): Promise<void>;
   log(e: NewApiLog): Promise<void>;
   /** Newest first, at most 500. */
@@ -120,6 +122,7 @@ export function createMemoryApiKeyStore(clock: Clock, ids: IdGen): ApiKeyStore {
       k.revokedAt ??= now();
       return pub(k);
     },
+    async remove(id) { const k = keys.get(id); if (!k) return null; keys.delete(id); return pub(k); },
     async touch(id) { const k = keys.get(id); if (k) k.lastUsedAt = now(); },
     async log(e) { logs.push({ ...e, seq: ++seq, at: now() }); },
     async listLog(f) { return logs.filter((r) => apiLogMatches(r, f)).reverse().slice(0, apiLogLimit(f.limit)).map((r) => ({ ...r })); },

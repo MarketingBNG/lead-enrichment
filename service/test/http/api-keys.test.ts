@@ -112,6 +112,27 @@ describe("API keys", () => {
     expect((await t.call(s.key, "POST", "/api/research/rerun", { set: "held" })).statusCode).toBe(200);
   });
 
+  it("an admin deletes a key: an active one stops at once, its calls stay in the log under its prefix", async () => {
+    const t = await setup();
+    const k = await t.createKey({ name: "Old dialer", role: "manager" });
+    expect((await t.call(k.key, "GET", "/api/me")).statusCode).toBe(200);
+    const del = await t.app.inject({ method: "DELETE", url: `/api/admin/api-keys/${k.id}`, cookies: t.ops });
+    expect([del.statusCode, del.json()]).toEqual([200, { ok: true, id: k.id, was: "active" }]);
+    expect((await t.call(k.key, "GET", "/api/me")).statusCode).toBe(401);
+    const list = await t.app.inject({ method: "GET", url: "/api/admin/api-keys", cookies: t.ops });
+    expect(list.json().map((x: { id: string }) => x.id)).not.toContain(k.id);
+    const log = (await t.app.inject({ method: "GET", url: `/api/admin/api-log?keyId=${k.id}`, cookies: t.ops })).json();
+    expect(log.rows[0]).toMatchObject({ keyId: k.id, keyName: null, keyPrefix: k.prefix, status: 200 });
+    expect((await t.app.inject({ method: "DELETE", url: `/api/admin/api-keys/${k.id}`, cookies: t.ops })).statusCode).toBe(404);
+    // A revoked key can be deleted too; another key cannot reach admin pages to delete anything.
+    const r = await t.createKey({ name: "Revoked one", role: "manager" });
+    await t.app.inject({ method: "POST", url: `/api/admin/api-keys/${r.id}/revoke`, cookies: t.ops });
+    expect((await t.app.inject({ method: "DELETE", url: `/api/admin/api-keys/${r.id}`, cookies: t.ops })).json()).toMatchObject({ was: "revoked" });
+    const other = await t.createKey({ name: "Admin app", role: "ops_admin" });
+    const s = await t.createKey({ name: "Keep me", role: "manager" });
+    expect((await t.app.inject({ method: "DELETE", url: `/api/admin/api-keys/${s.id}`, headers: { "x-api-key": other.key } })).statusCode).toBe(403);
+  });
+
   it("429 with Retry-After over the key's calls a minute", async () => {
     const t = await setup();
     const k = await t.createKey({ name: "slow", role: "manager", ratePerMin: 2 });

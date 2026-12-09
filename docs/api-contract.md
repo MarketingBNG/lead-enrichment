@@ -85,6 +85,7 @@ curl https://<service-host>/api/leads?search=acme -H "x-api-key: sos_live_..."
 | GET | `/api/admin/api-keys` | **ops_admin, console only.** `ApiKey[]`, newest first: `{id, name, prefix, role, actsAsEmail, actsForAny, canSpend, ratePerMin, createdBy, createdAt, lastUsedAt, expiresAt, revokedAt}`. Never the key or its hash |
 | POST | `/api/admin/api-keys` `{name, role, actsAsEmail?, actsForAny?, canSpend?, ratePerMin?, expiresAt?}` | **ops_admin, console only.** 201 with the `ApiKey` plus `key`, the only time it is returned. `actsAsEmail` and `actsForAny` cannot both be set. `expiresAt` is a date (end of that UTC day) or a timestamp. Audited as `api_key_created` |
 | POST | `/api/admin/api-keys/:id/revoke` | **ops_admin, console only.** The key stops working at once. Audited as `api_key_revoked` |
+| DELETE | `/api/admin/api-keys/:id` | **ops_admin, console only.** Deletes the key: gone from the list, and an active key stops working at once (401). Its calls stay in the API log, shown as "Deleted key" with the prefix. `{ok, id, was: "active"\|"revoked"\|"expired"}`; 404 when unknown. Audited as `api_key_deleted` |
 | GET | `/api/admin/api-log?keyId=&actedAs=&status=ok\|error\|<code>&from=&to=&cursor=&limit=` | **ops_admin, console only.** `{rows:[{seq, keyId, keyName, keyPrefix, method, route, path, status, ms, ip, errorCode, actedAs, at}], nextCursor}`, newest first, `limit` up to 500 (default 100). Pass `nextCursor` back as `cursor` for the next page |
 
 ### Phone lookup (dialers)

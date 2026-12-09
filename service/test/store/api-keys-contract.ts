@@ -31,6 +31,20 @@ export function apiKeysContract(name: string, make: (clock: FixedClock) => Promi
       expect(await s.revoke("missing")).toBeNull();
     });
 
+    it("deletes a key: gone from the list and from lookups, its log rows kept", async () => {
+      const clock = fixedClock("2026-12-07T10:00:00Z");
+      const s = await make(clock);
+      const a = await s.create(key({ hash: "h-a" }));
+      const b = await s.create(key({ hash: "h-b", name: "Other" }));
+      await s.log({ ...call, keyId: a.id, status: 200, actedAs: "rep1@example.com" });
+      expect(await s.remove(a.id)).toMatchObject({ id: a.id, name: "Dialer" });
+      expect(await s.get(a.id)).toBeNull();
+      expect(await s.byHash("h-a")).toBeNull();
+      expect((await s.list()).map((k) => k.id)).toEqual([b.id]);
+      expect(await s.remove(a.id)).toBeNull();
+      expect((await s.listLog({ keyId: a.id })).map((r) => r.status)).toEqual([200]);
+    });
+
     it("logs who each call was for, filters by key, person, status and time, pages newest first and purges", async () => {
       const clock = fixedClock("2026-12-07T10:00:00Z");
       const s = await make(clock);

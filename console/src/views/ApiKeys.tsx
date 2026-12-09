@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Loader2, Plus, RefreshCw } from "lucide-react";
-import { api } from "../api";
+import { Copy, KeyRound, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { api, request } from "../api";
 import type { ApiKey, ApiLogRow, Role } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, toastError, toastOk, useAsync, type Tone } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -31,12 +31,23 @@ export function ApiKeysPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [created, setCreated] = useState<(ApiKey & { key: string }) | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
+  const [deleting, setDeleting] = useState<ApiKey | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const revoke = async (k: ApiKey) => {
     setBusy(k.id);
     try { await api.revokeApiKey(k.id); toastOk("Key revoked", `"${k.name}" stops working now.`); keys.reload(); }
     catch (e) { toastError(e, "Could not revoke the key"); }
+    finally { setBusy(null); }
+  };
+  const remove = async (k: ApiKey) => {
+    setBusy(k.id);
+    try {
+      await request("DELETE", `/sapi/admin/api-keys/${encodeURIComponent(k.id)}`);
+      toastOk("Key deleted", keyState(k).label === "Active" ? `"${k.name}" stopped working and is gone from the list.` : `"${k.name}" is gone from the list.`);
+      keys.reload();
+    }
+    catch (e) { toastError(e, "Could not delete the key"); keys.reload(); } // e.g. already deleted in another tab: show the list as it is now
     finally { setBusy(null); }
   };
 
@@ -86,11 +97,17 @@ export function ApiKeysPage() {
                         <TableCell className="max-sm:p-0 max-sm:pt-1">
                           <div className="flex items-center justify-between gap-2 sm:justify-start">
                             <Badge tone={st.tone}>{st.label}</Badge>
-                            {!k.revokedAt && (
-                              <Button size="sm" variant="outline" className="h-7" disabled={busy === k.id} onClick={() => setRevoking(k)} aria-label={`Revoke ${k.name}`}>
-                                {busy === k.id ? <Loader2 className="animate-spin" /> : null} Revoke
+                            <div className="flex items-center gap-1">
+                              {!k.revokedAt && (
+                                <Button size="sm" variant="outline" className="h-7" disabled={busy === k.id} onClick={() => setRevoking(k)} aria-label={`Revoke ${k.name}`}>
+                                  {busy === k.id ? <Loader2 className="animate-spin" /> : null} Revoke
+                                </Button>
+                              )}
+                              <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground hover:text-destructive" disabled={busy === k.id}
+                                onClick={() => setDeleting(k)} aria-label={`Delete ${k.name}`} title="Delete">
+                                {busy === k.id && k.revokedAt ? <Loader2 className="animate-spin" /> : <Trash2 />}
                               </Button>
-                            )}
+                            </div>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -108,6 +125,11 @@ export function ApiKeysPage() {
       <ConfirmDialog open={revoking !== null} onOpenChange={(o) => { if (!o) setRevoking(null); }} destructive title="Revoke key?" confirmLabel="Revoke"
         description={revoking ? `"${revoking.name}" stops working at once. Apps using it will get "unauthorized". This cannot be undone.` : ""}
         onConfirm={() => { if (revoking) void revoke(revoking); }} />
+      <ConfirmDialog open={deleting !== null} onOpenChange={(o) => { if (!o) setDeleting(null); }} destructive title="Delete key?" confirmLabel="Delete"
+        description={deleting ? (keyState(deleting).label === "Active"
+          ? `"${deleting.name}" is still active: it stops working at once and apps using it will get "unauthorized". It is removed from the list; its calls stay in the call log. This cannot be undone.`
+          : `"${deleting.name}" is removed from the list. Its calls stay in the call log. This cannot be undone.`) : ""}
+        onConfirm={() => { if (deleting) void remove(deleting); }} />
     </section>
   );
 }
@@ -307,7 +329,8 @@ function ApiLog({ keys }: { keys: ApiKey[] }) {
                 <TableRow key={r.seq} className="[&>td]:align-middle max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:p-3">
                   <TableCell className="whitespace-nowrap text-xs text-muted-foreground max-sm:p-0">{fmtDate(r.at)}</TableCell>
                   <TableCell className="min-w-0 max-sm:p-0">
-                    {r.keyId ? <span className="text-sm">{r.keyName ?? r.keyId}</span>
+                    {r.keyId ? (r.keyName ? <span className="text-sm">{r.keyName}</span>
+                      : <span className="text-sm text-muted-foreground">Deleted key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>)
                       : <span className="text-sm text-destructive">Wrong key{r.keyPrefix ? <span className="font-mono text-xs"> {r.keyPrefix}…</span> : null}</span>}
                     {r.actedAs && <div className="text-xs text-muted-foreground break-all">for {r.actedAs}</div>}
                   </TableCell>
