@@ -389,7 +389,7 @@ export const EnvConfig = z.object({
   // Console sign-in for ops admins only (default on, 9 Dec 2026). Set "false" to let every allowed user back in.
   ADMIN_ONLY_ACCESS: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   // Non-admins still let in while ADMIN_ONLY_ACCESS is on (comma-separated).
-  ADMIN_ONLY_ALLOW_EMAILS: z.string().default("sadhana@usaindiacfo.com"),
+  ADMIN_ONLY_ALLOW_EMAILS: z.string().default("sadhana@usaindiacfo.com,nafis@usaindiacfo.com"),
   // CRM
   // Which CRM is connected (see CRM_PROVIDERS). Blank counts as not set.
   CRM_PROVIDER: z.preprocess((v) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined), z.enum(CRM_PROVIDERS).default("zoho")),
