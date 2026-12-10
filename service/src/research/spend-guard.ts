@@ -40,7 +40,8 @@ const FEATURE_OF: Record<string, SpendFeature> = {
 export const featureOf = (task: string): SpendFeature => FEATURE_OF[task] ?? "other";
 
 export interface MonthUsage {
-  usage: SpendUsage[];
+  /** Each row with what it was for; task is the AI task name (lead_research for runs from before the spend log). */
+  usage: Array<SpendUsage & { feature: SpendFeature; task: string }>;
   /** Dollars per feature, largest first; features with no spend are left out. */
   byFeature: Array<{ feature: SpendFeature; usd: number }>;
   /** When the spend log started, if that is inside this month (earlier days come from the research runs). */
@@ -53,13 +54,14 @@ export async function monthUsage(deps: Pick<Deps, "stores" | "clock">, now = dep
   const from = `${fromDay}T00:00:00.000Z`, to = `${toDay}T00:00:00.000Z`;
   const log = deps.stores.aiSpend;
   const first = log ? await log.firstAt() : null;
-  const cut = first === null ? to : Date.parse(first) > Date.parse(from) ? first : from;
+  // Before the log started: research runs only. Kept inside the month, so a month wholly before the log is not read past its end.
+  const cut = first === null || Date.parse(first) >= Date.parse(to) ? to : Date.parse(first) > Date.parse(from) ? first : from;
   const [older, logged] = await Promise.all([
     Date.parse(cut) > Date.parse(from) ? deps.stores.research.overview(from, cut, 0).then((o) => o.usage) : Promise.resolve([]),
     log && first !== null ? log.summary(cut, to) : Promise.resolve([] as AiSpendSum[]),
   ]);
-  const usage: Array<SpendUsage & { feature: SpendFeature }> = [
-    ...older.map((u) => ({ ...u, feature: "research" as const })),
+  const usage: Array<SpendUsage & { feature: SpendFeature; task: string }> = [
+    ...older.map((u) => ({ ...u, feature: "research" as const, task: "lead_research" })),
     ...logged.map((u) => ({ ...u, feature: featureOf(u.task) })),
   ];
   const sums = new Map<SpendFeature, number>();

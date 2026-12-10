@@ -9,6 +9,7 @@ import { registerAuth, registerMe } from "./auth.js";
 import { captureErrorCode, logApiCall, requireAuthOrApiKey } from "./api-key-auth.js";
 import { registerApiKeys } from "./routes/api-keys.js";
 import { registerDialerLink } from "./routes/dialer-link.js";
+import { registerSpending } from "./routes/spending.js";
 import { registerDigest } from "./routes/digest.js";
 import { registerAlerts } from "./routes/alerts.js";
 import { registerHealthAndMetrics } from "./metrics.js";
@@ -121,6 +122,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerAdmin(api, ctx);
     registerApiKeys(api, ctx);
     registerDialerLink(api, ctx);
+    registerSpending(api, ctx);
     registerDigest(api, ctx);
     registerAlerts(api, ctx);
     registerAllocation(api, ctx);
