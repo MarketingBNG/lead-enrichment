@@ -34,6 +34,19 @@ describe("missed calls in Zoho", () => {
     expect(s["103"]!.missed).toBeUndefined();
   });
 
+  it("callSummary keeps the newest time any call on the lead was logged or edited (Zoho moves Last_Activity_Time then)", async () => {
+    const { crm, f } = crmWith([
+      { ...rows[0], Modified_Time: "2026-12-09T21:15:41+05:30" }, // a missed call logged tonight
+      { ...rows[1], Modified_Time: "2026-12-10T01:52:36+05:30" }, // an old call's result filled in later
+      { What_Id: lead("101"), Call_Start_Time: "2099-01-01T10:00:00+05:30", Call_Type: "Outbound", Modified_Time: "2026-12-08T10:00:00+05:30" }, // scheduled
+      { ...rows[4] },
+    ]);
+    const s = await crm.callSummary!(["101", "103"]);
+    expect((f.calls.at(-1)!.body as { select_query: string }).select_query).toContain("Modified_Time");
+    expect(s["101"]).toMatchObject({ count: 1, changedAt: "2026-12-09T20:22:36.000Z", missed: { count: 1 } });
+    expect(s["103"]!.changedAt).toBeUndefined();
+  });
+
   it("callTimesForLeads leaves missed calls out (last contact, follow-up due)", async () => {
     const { crm } = crmWith(rows);
     const t = await crm.callTimesForLeads!(["101", "102", "103"]);

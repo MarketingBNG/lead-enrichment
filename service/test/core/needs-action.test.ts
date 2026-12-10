@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsAction } from "../../src/core/needs-action.js";
+import { contactActivityAt, needsAction } from "../../src/core/needs-action.js";
 
 const now = new Date("2026-11-20T10:00:00Z");
 const d = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString();
@@ -38,5 +38,25 @@ describe("needsAction", () => {
     expect(needsAction({ status: "Not Reachable", createdAt: d(120), modifiedAt: d(1) }, now)).toBeNull();
     expect(needsAction({ status: "Not Reachable", createdAt: d(120), modifiedAt: d(5) }, now)).toMatchObject({ kind: "cnr", days: 5 });
     expect(needsAction({ status: "Follow-up", createdAt: d(120), modifiedAt: d(3), lastActivityAt: d(10) }, now)).toMatchObject({ kind: "followup", days: 10 });
+  });
+});
+
+describe("contactActivityAt (Zoho's last activity as a contact time)", () => {
+  const at = "2026-12-09T15:45:41.000Z";
+  it("is dropped when it only marks a call being logged or edited (a missed call logged, an old call's result filled in)", () => {
+    expect(contactActivityAt(at, at)).toBeUndefined();
+    expect(contactActivityAt(at, "2026-12-09T15:44:50.000Z")).toBeUndefined(); // within 2 minutes
+  });
+  it("is kept when something else happened (email, note, edit) or no call changed", () => {
+    expect(contactActivityAt(at, "2026-12-09T15:40:00.000Z")).toBe(at);
+    expect(contactActivityAt(at, "2026-12-09T15:50:00.000Z")).toBe(at);
+    expect(contactActivityAt(at, undefined)).toBe(at);
+    expect(contactActivityAt(undefined, at)).toBeUndefined();
+  });
+  it("a Not Reachable lead whose only 'activity' was a missed call logged stays due", () => {
+    const now = new Date("2026-12-10T06:00:00.000Z");
+    const lead = { status: "Not Reachable", createdAt: "2026-11-01T00:00:00.000Z", modifiedAt: "2026-11-20T00:00:00.000Z" };
+    expect(needsAction({ ...lead, lastActivityAt: at }, now)).toBeNull(); // before: the logged missed call reset the wait
+    expect(needsAction({ ...lead, lastActivityAt: contactActivityAt(at, at) }, now)).toMatchObject({ kind: "cnr", days: 20 });
   });
 });

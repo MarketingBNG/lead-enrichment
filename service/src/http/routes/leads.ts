@@ -38,7 +38,7 @@ import { findRelatedLeads } from "../../services/related-leads.js";
 import { getResearchPause } from "../../research/pause.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
-import { ACTION_STATUSES, needsAction } from "../../core/needs-action.js";
+import { ACTION_STATUSES, contactActivityAt, needsAction } from "../../core/needs-action.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 
@@ -417,9 +417,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const former = await allUserNames().catch(() => new Map<string, string>());
     const ownerLabel = (id: string) => names.get(id) ?? (former.get(id) ? `${former.get(id)} (former)` : null);
     const [allocCfg, allocAll] = await Promise.all([loadAllocConfig(deps), loadAllocations(deps)]);
-    /** Last contact: newest of Zoho Last_Activity_Time, Last_Contacted_At, dialer call logs and (when read) Zoho Calls that already happened. */
+    /**
+     * Last contact: newest of Zoho Last_Activity_Time (unless it only marks a call being logged or edited), Last_Contacted_At, dialer call
+     * logs and (when read) Zoho Calls that already happened.
+     */
     const lastContact = (l: ListedLead, zohoCalls: string[] = []) =>
-      mergeContactTimes(undefined, deps.clock.now().getTime(), [l.lastActivityAt, l.lastContactedAt, l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
+      mergeContactTimes(undefined, deps.clock.now().getTime(), [contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt, l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
     /** Last real call on the lead since it was added: Zoho Calls (copy of Zoho, or read for this page) and Sales OS dialer / console calls. */
     const lastCall = (l: ListedLead, zohoCalls: string[] = []): string | null => {
       const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
@@ -857,18 +860,19 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       revealedContacts(deps, req.params.id),
       deps.stores.kv.get(linkedinKey(req.params.id)),
     ]);
+    const copy = (await deps.stores.leadMirror?.query({ ids: [req.params.id], limit: 1 }).catch(() => null))?.items[0];
     // Last contact for the lead card: Zoho times, dialer call logs and Zoho Calls already held. Never fails the page.
+    // Zoho's last activity, unless it only marks a call on the lead being logged or edited (real calls are counted from their start times).
+    const activity = contactActivityAt((lead as { lastActivityAt?: string }).lastActivityAt, ((lead as { zohoCalls?: { changedAt?: string } }).zohoCalls ?? copy?.zohoCalls)?.changedAt);
     const lastActivityAt = await (async () => {
       try {
         const now = deps.clock.now().getTime();
         const zc = (await deps.crm.callTimesForLeads?.([req.params.id]))?.[req.params.id] ?? [];
         const dialer = ((await loadAllocations(deps))[req.params.id]?.calls ?? []).map((c) => c.at);
-        const l = lead as { lastActivityAt?: string; lastContactedAt?: string };
-        return mergeContactTimes(undefined, now, [l.lastActivityAt, l.lastContactedAt, ...dialer, ...zc].filter((x): x is string => !!x)) ?? undefined;
-      } catch { return (lead as { lastActivityAt?: string }).lastActivityAt; }
+        return mergeContactTimes(undefined, now, [activity, (lead as { lastContactedAt?: string }).lastContactedAt, ...dialer, ...zc].filter((x): x is string => !!x)) ?? undefined;
+      } catch { return activity; }
     })();
-    // The copy of Zoho holds what a single live read does not: the next follow-up (open Tasks) and the converted Deal.
-    const copy = (await deps.stores.leadMirror?.query({ ids: [req.params.id], limit: 1 }).catch(() => null))?.items[0];
+    // The copy of Zoho (read above) holds what a single live read does not: the next follow-up (open Tasks) and the converted Deal.
     const COPY_KEYS = ["createdAt", "zohoCalls", "rawStatus", "followUpAt", "deal", "dealId", "convertedAt", "lostReason", "conversionFailureReason", "qualificationTags", "leadSegment",
       "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"] as const;
     const extra: Record<string, unknown> = {};

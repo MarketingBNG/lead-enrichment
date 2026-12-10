@@ -68,6 +68,8 @@ export interface MirrorState {
   callCursor?: string;
   /** Last time every call was read (daily, like tasks). */
   lastCallFullAt?: string;
+  /** CALL_SUMMARY_VERSION of the last full call read: a newer version reads every call again on the next pass. */
+  callSummaryVersion?: number;
   callError?: string;
   /**
    * Set when a read could not reach every lead (more leads than one window share one second): the copy may be missing leads, so the
@@ -310,8 +312,10 @@ async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: Lis
 }
 
 const CALL_PAGES = 10;
+/** What a copied lead's zohoCalls holds. 2: missed calls kept apart, changedAt (10 Dec 2026). A bump re-reads every call on the next pass. */
+export const CALL_SUMMARY_VERSION = 2;
 const sameCalls = (a: CallSummary | undefined, b: CallSummary) => !!a && a.count === b.count && a.first === b.first && a.last === b.last && a.lastBy === b.lastBy
-  && a.missed?.count === b.missed?.count && a.missed?.last === b.missed?.last;
+  && a.missed?.count === b.missed?.count && a.missed?.last === b.missed?.last && a.changedAt === b.changedAt;
 
 /**
  * Calls logged in Zoho per lead (zohoCalls: count, first and last call that already happened, who made the last), kept on the copied lead.
@@ -337,6 +341,7 @@ async function callRefresh(deps: MirrorDeps & Pick<Deps, "crm">, state: MirrorSt
       }
       state.callCursor = startedAt;
       state.lastCallFullAt = startedAt;
+      state.callSummaryVersion = CALL_SUMMARY_VERSION;
     } else {
       const from = new Date(Date.parse(state.callCursor) - cfg.overlapMinutes * 60_000).toISOString();
       const ids = new Set<string>();
@@ -539,7 +544,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     const taskFullDue = !state.lastTaskFullAt || ageMs(state.lastTaskFullAt) >= cfg.reconcileHours * 3_600_000;
     read += await taskRefresh(deps, state, upsertCopy, taskFullDue);
     // Calls logged in Zoho (a called lead is "called" even when its status still says Untouched): same pattern as tasks.
-    const callFullDue = !state.lastCallFullAt || ageMs(state.lastCallFullAt) >= cfg.reconcileHours * 3_600_000;
+    const callFullDue = !state.lastCallFullAt || ageMs(state.lastCallFullAt) >= cfg.reconcileHours * 3_600_000 || state.callSummaryVersion !== CALL_SUMMARY_VERSION;
     read += await callRefresh(deps, state, upsertCopy, callFullDue);
     // Old-lead moves (off unless switched on; at most every 10 minutes) run on the freshest copy. Loaded here, not imported at the
     // top: old-leads uses the allocation and report services, which use this module.

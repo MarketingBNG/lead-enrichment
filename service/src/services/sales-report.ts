@@ -9,7 +9,7 @@ import type { Deps } from "../deps.js";
 import { calledBeforeGiven, type Assignment, type Tier } from "../core/allocation.js";
 import { isOffService, tierOfPriority } from "../core/gate.js";
 import { parseLeadForm, type ServiceTag } from "../core/lead-form.js";
-import { needsAction } from "../core/needs-action.js";
+import { contactActivityAt, needsAction } from "../core/needs-action.js";
 import type { ListedLead, ListLeadsResult } from "../ports/index.js";
 import { effective, loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
@@ -401,7 +401,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
           const calledAt = latest(l.zohoCalls?.last, lastCall(l.id));
           if (calledAt && Date.parse(calledAt) >= since) row.calledUntouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(l.lastActivityAt, l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
+        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);

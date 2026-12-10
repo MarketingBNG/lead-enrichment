@@ -3,13 +3,13 @@ import { setupEnrichment } from "../enrichment/helpers.js";
 import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
-import { leadMirrorSync } from "../../src/services/lead-mirror.js";
+import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY, leadMirrorSync } from "../../src/services/lead-mirror.js";
 import { needsAction } from "../../src/core/needs-action.js";
 import { defaultAllocConfig, migrateAllocConfig, type Assignment } from "../../src/core/allocation.js";
 import { allocationSweep, loadAll, saveConfig } from "../../src/services/allocation.js";
 
 const BASE = Date.parse("2026-03-01T00:00:00Z");
-type Calls = Record<string, { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string } }>;
+type Calls = Record<string, { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string }; changedAt?: string }>;
 
 function setup() {
   const t = setupEnrichment({});
@@ -74,6 +74,24 @@ describe("lead status tracking", () => {
     t.clock.advance(60_000);
     await leadMirrorSync(t.deps);
     expect((await t.copy("M"))?.zohoCalls).toMatchObject({ count: 0, missed: { count: 1, last: "2026-03-01T06:00:00.000Z" } });
+  });
+
+  it("copies made under older call rules are all re-read on the next pass, not a day later", async () => {
+    const t = setup();
+    t.lead("V", { rawStatus: "Not Reachable" });
+    t.calls.V = { count: 1, first: "2026-02-20T05:00:00.000Z", last: "2026-02-20T05:00:00.000Z" };
+    await leadMirrorSync(t.deps);
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    const state = JSON.parse((await t.deps.stores.kv.get(MIRROR_STATE_KEY))!);
+    expect(state.callSummaryVersion).toBe(CALL_SUMMARY_VERSION);
+    // A copy made before the rules changed (e.g. a missed call counted as a call made); no call changed in Zoho since.
+    t.calls.V = { count: 0, first: null, last: null, missed: { count: 1, last: "2026-02-20T05:00:00.000Z" }, changedAt: "2026-02-20T05:00:00.000Z" };
+    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ ...state, callSummaryVersion: CALL_SUMMARY_VERSION - 1 }));
+    t.clock.advance(60_000);
+    await leadMirrorSync(t.deps);
+    expect((await t.copy("V"))?.zohoCalls).toEqual(t.calls.V);
+    expect(JSON.parse((await t.deps.stores.kv.get(MIRROR_STATE_KEY))!).callSummaryVersion).toBe(CALL_SUMMARY_VERSION);
   });
 
   it("a called lead still marked Untouched needs a status update, not a first call", () => {

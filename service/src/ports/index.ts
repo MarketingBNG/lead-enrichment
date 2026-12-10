@@ -11,7 +11,6 @@ import type { EventEnvelope, EventStatus, EventType } from "../schemas/events.js
 import type { ReviewItem, ReviewKind, ReviewStatus } from "../schemas/review.js";
 
 // ---------------------------------------------------------------- utilities
-/** Calls logged in the CRM on one record. `missed`: calls from the lead that nobody answered (not counted in count / first / last). */
 /** One call logged in the CRM on a record (the lead page's call list). direction: "missed" = a call from the lead nobody answered. */
 export interface CallLogEntry {
   id: string; at: string; direction: "inbound" | "outbound" | "missed" | null; durationSec?: number;
@@ -20,7 +19,11 @@ export interface CallLogEntry {
   /** The call's notes: the outcome, the rep's note and the dialer's written summary, as logged. */ notes?: string;
   recordingUrl?: string; subject?: string;
 }
-export interface CallSummary { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string } }
+/**
+ * Calls logged in the CRM on one record. `missed`: calls from the lead that nobody answered (not counted in count / first / last).
+ * `changedAt`: the newest time any call on the record was logged or edited in the CRM (Zoho moves the lead's "last activity" then).
+ */
+export interface CallSummary { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string }; changedAt?: string }
 
 export interface Clock { now(): Date }
 export interface IdGen { next(prefix: string): string }

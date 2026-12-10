@@ -22,6 +22,17 @@ export interface NeedsAction {
 }
 
 const DAY = 86_400_000;
+
+/**
+ * The CRM's "last activity" time as a contact time, or undefined when it only marks call bookkeeping: Zoho moves a lead's
+ * Last_Activity_Time when any call on it is logged or edited (a missed call from the lead logged, an old call's result filled in).
+ * callsChangedAt = the newest time a call on the lead was logged or edited. Real calls are counted from their own start times.
+ */
+export function contactActivityAt(lastActivityAt: string | null | undefined, callsChangedAt: string | null | undefined): string | undefined {
+  if (!lastActivityAt) return undefined;
+  const a = Date.parse(lastActivityAt), c = callsChangedAt ? Date.parse(callsChangedAt) : NaN;
+  return Number.isFinite(a) && Number.isFinite(c) && Math.abs(a - c) <= 2 * 60_000 ? undefined : lastActivityAt;
+}
 const ts = (s?: string | null): number | null => { const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : null; };
 
 export const ACTION_STATUSES = ["Untouched Lead", "Not Reachable", "Follow-up"] as const;

@@ -632,14 +632,22 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (ids && !ids.length) return {};
       const where = ids ? `${F.call.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.call.whatId} is not null`;
       const max = ids ? 5000 : 300_000;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType} from ${M.call} where ${where} order by id asc`, max);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType}, Modified_Time from ${M.call} where ${where} order by id asc`, max);
       if (rows.length >= max) log.warn({ max }, "zoho: more calls than one read takes; some call counts may be low");
       const now = clock.now().getTime();
       const out: Record<string, CallSummary> = {};
       for (const r of rows) {
         const id = lookupId(r[F.call.whatId]);
+        if (!id) continue;
+        // Logging or editing any call (even a scheduled one) moves the lead's Last_Activity_Time in Zoho: keep when that last happened.
+        const m = typeof r.Modified_Time === "string" ? Date.parse(r.Modified_Time) : NaN;
+        if (Number.isFinite(m)) {
+          const changedAt = new Date(m).toISOString();
+          const s0 = (out[id] ??= { count: 0, first: null, last: null });
+          if (!s0.changedAt || changedAt > s0.changedAt) s0.changedAt = changedAt;
+        }
         const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
-        if (!id || !Number.isFinite(t) || t > now) continue;
+        if (!Number.isFinite(t) || t > now) continue;
         const iso = new Date(t).toISOString();
         const s = (out[id] ??= { count: 0, first: null, last: null });
         // A call from the lead that nobody answered: nobody spoke to the lead, so it is not a call made (timers keep running).

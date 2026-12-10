@@ -161,6 +161,8 @@ export const Lead = z.object({
     count: z.number(), first: z.string().nullable(), last: z.string().nullable(), lastBy: z.string().optional(),
     /** Calls from the lead that nobody answered: not counted above (nobody spoke to the lead). */
     missed: z.object({ count: z.number(), last: z.string() }).optional(),
+    /** Newest time any call on the lead was logged or edited in Zoho (Zoho moves the lead's Last_Activity_Time then). */
+    changedAt: z.string().optional(),
   }).optional(),
 });
 export type Lead = z.infer<typeof Lead>;
