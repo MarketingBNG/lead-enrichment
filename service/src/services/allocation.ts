@@ -255,7 +255,7 @@ export async function followOwnerMove(deps: Deps, leadId: string, rep: string, r
   await locked(async () => {
     const all = await loadAll(deps);
     const a = all[leadId];
-    if (!a || a.rep === rep) return;
+    if (!a || a.rep === rep || a.test) return; // a test lead stays with its tester
     a.log.push(ev(deps, { kind: "override", rep, by: "Old-lead move", reason, detail: `${a.rep ?? "nobody"} → ${rep}` }));
     a.rep = rep; delete a.zohoOwnerSynced;
     await saveAll(deps, all);
@@ -423,7 +423,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         backInQueue++;
       }
       // Called (logged in Zoho) since the lead came in: the call counts, timers stop and the lead is never moved for "no call".
-      const call = a.firstCallAt ? null : zohoCallFor(a, f?.zohoCalls);
+      const call = a.firstCallAt || a.test ? null : zohoCallFor(a, f?.zohoCalls); // a test lead's calls come from the dialer (an old test's Zoho call must not count)
       if (call) {
         if (!a.rep) calledInQueue++;
         markCalledInZoho(deps, a, call);
@@ -474,11 +474,14 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
 
 /**
  * Give a lead straight to a tester, for a dialer test (ops admins only): no research gate, row or timers; kept out of reminders, moves,
- * tier changes and reports. The lead must exist in the CRM and have no open assignment. Ends with an outcome or when closed in the CRM.
+ * tier changes, old-lead moves and reports. The lead must be open in the CRM and have no open assignment. Ends with a closing outcome
+ * (not_fit / wrong_number) or when closed in the CRM.
  */
 export async function assignTestLead(deps: Deps, leadId: string, rep: string, by: string): Promise<Assignment> {
-  const lead = await deps.crm.getLead(leadId).catch(() => null);
+  if (!/^\w+$/.test(leadId)) throw Object.assign(new Error("invalid_lead_id"), { status: 400 });
+  const lead = await deps.crm.getLead(leadId);
   if (!lead) throw Object.assign(new Error("not_found"), { status: 404 });
+  if (closedInCrm(deps, lead)) throw Object.assign(new Error("closed_in_crm"), { status: 409 }); // Junk / Lost / converted: the sweep would close it at once
   let cfgOut: AllocConfig | null = null;
   const result = await locked(async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);

@@ -212,7 +212,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
     return r;
   };
   for (const l of leads) {
-    const a = assignments[l.id];
+    const a = assignments[l.id]?.test ? undefined : assignments[l.id]; // a test lead counts as its Zoho owner's, never the tester's
     const tier: TierKey = tierOf.get(l.id) ?? a?.tier ?? "none";
     const key = a?.rep ?? keyOfOwner(l.ownerId);
     const conv = l.converted === true;
@@ -247,7 +247,7 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
 
   // Allocation log: only for leads created in the month.
   for (const a of Object.values(assignments) as Assignment[]) {
-    if (!ids.has(a.leadId)) continue;
+    if (!ids.has(a.leadId) || a.test) continue; // test leads are not in the speed figures
     for (const e of a.log) if (e.kind === "miss" && e.rep) rowOf(e.rep).misses++;
     if (!a.rep || calledBeforeGiven(a)) continue;
     const r = rowOf(a.rep);

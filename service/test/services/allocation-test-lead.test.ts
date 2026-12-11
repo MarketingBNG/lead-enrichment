@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocationSweep, allocateLead, assignTestLead, loadAll, loadConfig, saveConfig, setOutcome } from "../../src/services/allocation.js";
+import { allocationSweep, allocateLead, assignTestLead, followOwnerMove, loadAll, loadConfig, saveConfig, setOutcome } from "../../src/services/allocation.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
 const setup = async () => {
@@ -36,5 +36,16 @@ describe("test lead given straight to a tester", () => {
     await expect(assignTestLead(t.deps, "NOPE", "tester", "Ops")).rejects.toMatchObject({ status: 404 });
     expect(await allocateLead(t.deps, "L1", { priority: "P1" })).toBeTruthy();
     await expect(assignTestLead(t.deps, "L1", "tester", "Ops")).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("an old-lead move never takes it from the tester; closed or bad ids are refused", async () => {
+    const t = await setup();
+    t.crm.addLead({ id: "J1", lastName: "Converted", company: "X", converted: true } as never);
+    await assignTestLead(t.deps, "T1", "tester", "Ops");
+    const real = (await loadConfig(t.deps)).reps.find((r) => r.key !== "tester")!.key;
+    await followOwnerMove(t.deps, "T1", real, "Follow-up 10 days");
+    expect((await loadAll(t.deps)).T1!.rep).toBe("tester");
+    await expect(assignTestLead(t.deps, "J1", "tester", "Ops")).rejects.toMatchObject({ status: 409 });
+    await expect(assignTestLead(t.deps, "", "tester", "Ops")).rejects.toMatchObject({ status: 400 });
   });
 });
