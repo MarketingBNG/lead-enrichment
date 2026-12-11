@@ -4,7 +4,7 @@ import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 import { loadConfig, saveConfig } from "../../src/services/allocation.js";
-import { MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
+import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 
 const NOW = "2026-11-24T05:00:00.000Z";
@@ -18,7 +18,7 @@ async function setup() {
   const cfg = { ...previousAllocConfig(), enabled: true };
   cfg.reps = cfg.reps.map((r) => (r.key === "sadhana" ? { ...r, email: "rep1@example.com" } : r));
   await saveConfig(t.deps, cfg);
-  await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW }));
+  await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW, callSummaryVersion: CALL_SUMMARY_VERSION }));
   await t.deps.stores.kv.set("alloc:assignments", JSON.stringify({
     Q1: asg("Q1"), Q2: asg("Q2", { tier: "B", rowId: "b_website", leadType: "website" }),
     CALLED: asg("CALLED", { firstCallAt: "2026-11-24T04:40:00.000Z", calls: [{ id: "zoho:x", at: "2026-11-24T04:40:00.000Z", source: "zoho" }] }),

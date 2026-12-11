@@ -12,7 +12,7 @@ import {
 import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
-import { mirrorReady } from "./lead-mirror.js";
+import { CALL_SUMMARY_VERSION, mirrorReady, readMirrorState } from "./lead-mirror.js";
 import { findResearchedDuplicate } from "./duplicates.js";
 import { logActivity, type ActivityInput } from "./activity.js";
 import { removedUsers } from "../http/auth.js";
@@ -267,25 +267,31 @@ interface CopyFacts { createdAt?: string; zohoCalls?: NonNullable<ListedLead["zo
  * Created time and Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep.
  * A single live read of a lead (crm.getLead) does not carry its created time, so the copy is the place to get it.
  */
-async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<string, CopyFacts>; ok: boolean }> {
+async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<string, CopyFacts>; ok: boolean; callsCurrent: boolean }> {
   const out = new Map<string, CopyFacts>();
   const store = deps.stores.leadMirror;
-  if (!ids.length) return { facts: out, ok: true };
-  if (!store) return { facts: out, ok: false };
+  if (!ids.length) return { facts: out, ok: true, callsCurrent: true };
+  if (!store) return { facts: out, ok: false, callsCurrent: false };
   let ok = true;
+  // Call summaries made under older rules (before missed calls stopped counting) are not trusted until a full call read under the current rules.
+  let callsCurrent = false;
+  try { callsCurrent = (await readMirrorState(deps)).callSummaryVersion === CALL_SUMMARY_VERSION; } catch { callsCurrent = false; }
   try {
     for (let i = 0; i < ids.length; i += 500) {
       // The big text fields are not needed here: the manager queue can hold a thousand leads, read every minute.
       for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500, omit: ["description", "servicesRequired", "clientCategory", "consent"] })).items) {
-        if (l.createdAt || l.zohoCalls) out.set(l.id, { ...(l.createdAt ? { createdAt: l.createdAt } : {}), ...(l.zohoCalls ? { zohoCalls: l.zohoCalls } : {}) });
+        const zc = callsCurrent ? l.zohoCalls : undefined;
+        if (l.createdAt || zc) out.set(l.id, { ...(l.createdAt ? { createdAt: l.createdAt } : {}), ...(zc ? { zohoCalls: zc } : {}) });
       }
     }
   } catch (err) {
     ok = false;
     deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho created time and calls not read from the copy; timers use Sales OS calls only this time");
   }
-  return { facts: out, ok };
+  return { facts: out, ok, callsCurrent };
 }
+/** Marked called only by a Zoho call summary while nobody held it (no Sales OS or dialer call, no rep). */
+const zohoOnlyQueueCall = (a: Assignment) => !a.rep && !a.closed && !!a.firstCallAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && !c.rep);
 
 /**
  * From when a call logged in Zoho counts for an assignment: from when the lead came in (its created time; the time it was given out
@@ -397,8 +403,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const pcfg = await pickable(deps, cfg);
   // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho) and when each lead came in: read from the copy of Zoho, never live.
   // Every lead still waiting for a first call is checked, the ones in the manager queue too (nobody holds them, but they may already have been called).
-  const { facts } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt)).map((a) => a.leadId));
+  const { facts, ok: factsOk, callsCurrent } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt || zohoOnlyQueueCall(a))).map((a) => a.leadId));
   let calledInQueue = 0;
+  let backInQueue = 0;
   await locked(async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
@@ -407,6 +414,13 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (a.closed) continue;
       const f = facts.get(a.leadId);
       if (!a.createdAt && f?.createdAt) a.createdAt = f.createdAt;
+      // Repair: a queued lead marked called only from a Zoho summary that, read under the current rules, shows no real call (e.g. only a missed
+      // call from the lead) goes back to the queue. Only with a good read of current-rule summaries.
+      if (factsOk && callsCurrent && zohoOnlyQueueCall(a) && !zohoCallFor(a, f?.zohoCalls)) {
+        delete a.firstCallAt; a.calls = [];
+        a.log.push(ev(deps, { kind: "manager_queue", detail: "Back in the queue: the Zoho call was not a call made (missed call or no call)" }));
+        backInQueue++;
+      }
       // Called (logged in Zoho) since the lead came in: the call counts, timers stop and the lead is never moved for "no call".
       const call = a.firstCallAt ? null : zohoCallFor(a, f?.zohoCalls);
       if (call) {
@@ -448,6 +462,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     }
     if (JSON.stringify(all) !== before) await saveAll(deps, all); // unchanged: no rewrite of the whole blob. Saved before anything is sent: a crash mid-notify never repeats the reminders
   });
+  if (backInQueue) deps.log.info({ backInQueue }, "allocation: leads wrongly marked called from Zoho are back in the manager queue");
   if (calledInQueue) deps.log.info({ calledInQueue }, "allocation: leads in the manager queue that were already called in Zoho are off the queue");
   logActs(deps, acts);
   await flush(deps, cfg, groupNotes(q));
@@ -509,9 +524,9 @@ const inQueue = (a: Assignment) => !a.rep && !a.closed && !a.firstCallAt;
  */
 export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: string }): Promise<QueueHandOut> {
   const ids = Object.values(await loadAll(deps)).filter(inQueue).map((a) => a.leadId);
-  const { facts, ok } = await copyFactsFor(deps, ids);
+  const { facts, ok, callsCurrent } = await copyFactsFor(deps, ids);
   // Without the copy of Zoho (off, still loading, or the read failed) every lead looks uncalled: that is exactly what must not be handed out.
-  const callsChecked = !ids.length || (ok && await mirrorReady(deps).then((r) => !!r, () => false));
+  const callsChecked = !ids.length || (ok && callsCurrent && await mirrorReady(deps).then((r) => !!r, () => false));
   const notes: Note[] = [];
   let cfgOut: AllocConfig | null = null;
   const result = await locked(async () => {

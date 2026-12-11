@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { allocateLead, allocationSweep, groupNotes, handOutQueue, HAND_OUT_MAX, loadAll, loadConfig, saveConfig, zohoCallsSince, type Note } from "../../src/services/allocation.js";
-import { MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
+import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { calledBeforeGiven, defaultAllocConfig, type Assignment } from "../../src/core/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -12,7 +12,7 @@ const DIRECT = ["sadhana", "nafis", "prateek", "ravi"]; // the people of the "Ti
 const setup = async () => {
   const t = makeTestDeps({ now: NOW });
   await saveConfig(t.deps, { ...previousAllocConfig(), enabled: true });
-  await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW })); // the copy of Zoho is loaded and up to date
+  await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW, callSummaryVersion: CALL_SUMMARY_VERSION })); // the copy of Zoho is loaded and up to date
   return t;
 };
 type T = Awaited<ReturnType<typeof setup>>;
@@ -78,6 +78,42 @@ describe("Zoho calls and who gets the credit", () => {
     // a call after they had it still counts for them
     const b = { ...a, firstCallAt: "2026-11-24T05:10:00.000Z", calls: [{ id: "x", at: "2026-11-24T05:10:00.000Z", rep: "sadhana", source: "zoho" as const }] } as Assignment;
     expect(calledBeforeGiven(b)).toBe(false);
+  });
+});
+
+describe("call summaries made under older rules (missed calls counted as calls)", () => {
+  const called = { createdAt: "2026-11-24T04:00:00.000Z", calls: { first: "2026-11-24T04:20:00.000Z", last: "2026-11-24T04:20:00.000Z" } };
+  it("are not acted on until a full call read under the current rules: the lead stays in the queue and the hand-out refuses", async () => {
+    const t = await setup(); await queueUp(t, 1);
+    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW, callSummaryVersion: CALL_SUMMARY_VERSION - 1 }));
+    await mirror(t, [{ id: "L1", ...called }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    expect((await loadAll(t.deps)).L1!.firstCallAt).toBeUndefined();
+    expect((await handOutQueue(t.deps, { apply: false, by: "m" })).callsChecked).toBe(false);
+    await expect(handOutQueue(t.deps, { apply: true, by: "m" })).rejects.toThrow("calls_unchecked");
+  });
+  it("a queued lead marked called from an old summary goes back to the queue once the current summary shows no call", async () => {
+    const t = await setup(); await queueUp(t, 2);
+    await mirror(t, [{ id: "L1", ...called }, { id: "L2", ...called }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    expect(await board(t)).toHaveLength(0);
+    // Re-read: L1's only "call" was a missed call (no call now); L2 was really called.
+    await mirror(t, [{ id: "L1", createdAt: called.createdAt }, { id: "L2", ...called }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    const all = await loadAll(t.deps);
+    expect(all.L1).toMatchObject({ rep: null, calls: [] });
+    expect(all.L1!.firstCallAt).toBeUndefined();
+    expect(all.L2!.firstCallAt).toBe(called.calls.first);
+    expect((await board(t)).map((a) => a.leadId)).toEqual(["L1"]);
+  });
+  it("is not repaired while the summaries are old, and a lead a person called is never put back", async () => {
+    const t = await setup(); await queueUp(t, 1);
+    await mirror(t, [{ id: "L1", ...called }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW, callSummaryVersion: CALL_SUMMARY_VERSION - 1 }));
+    await mirror(t, [{ id: "L1", createdAt: called.createdAt }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    expect((await loadAll(t.deps)).L1!.firstCallAt).toBe(called.calls.first); // untouched until the full read is done
   });
 });
 
@@ -148,7 +184,7 @@ describe("handing out the manager queue", () => {
   it("on the real default plan: preview and real run agree, daily caps hold, overflow goes to the row's overflow people, one message per person", async () => {
     const t = makeTestDeps({ now: NOW });
     await saveConfig(t.deps, { ...defaultAllocConfig(), enabled: true });
-    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW }));
+    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: NOW, lastSyncAt: NOW, callSummaryVersion: CALL_SUMMARY_VERSION }));
     const B_META = ["prateek", "ravi", "debesh", "narpat", "hemlata", "madhu"];
     for (let i = 1; i <= 40; i++) t.crm.addLead({ id: `M${i}`, firstName: `N${i}`, lastName: "Rao", company: `Co${i}`, leadSource: "ig", phone: `+9198000000${String(i).padStart(2, "0")}`, email: `m${i}@x.com` });
     await setStatus(t, "leave", B_META);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { allocateLead, allocationSweep, loadAll, loadConfig, saveConfig, startCall } from "../../src/services/allocation.js";
-import { MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
+import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { addWorkMinutes, defaultAllocConfig, normalizeDialNumber, slaAction, timers, workMinutesBetween, type Assignment } from "../../src/core/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -64,7 +64,7 @@ describe("#2 tier upgrade counts the other open leads, not itself", () => {
 describe("#5 #9 CRM check reads the lead mirror; deleted leads close, read failures never do", () => {
   const mirror = async (t: Awaited<ReturnType<typeof setup>>, rows: Record<string, unknown>[]) => {
     await t.deps.stores.leadMirror!.upsertMany(rows as never, t.clock.now().toISOString());
-    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: t.clock.now().toISOString(), lastSyncAt: t.clock.now().toISOString() }));
+    await t.deps.stores.kv.set(MIRROR_STATE_KEY, JSON.stringify({ fullLoadCompletedAt: t.clock.now().toISOString(), lastSyncAt: t.clock.now().toISOString(), callSummaryVersion: CALL_SUMMARY_VERSION }));
   };
   it("with the mirror ready the sweep makes no live Zoho read for leads it holds, and closes a Junk one", async () => {
     const t = await setup();
