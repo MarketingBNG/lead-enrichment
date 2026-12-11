@@ -44,7 +44,8 @@ export async function aiKeyUsable(deps: Pick<Deps, "env" | "stores" | "clock">):
   const defs = llmKeyDefs(deps.env);
   if (!defs.length) return true; // no key list (single adapter / tests): let the call decide
   const state = new KeyState(() => deps.stores.kv, deps.clock, defs.map((d) => d.label));
-  for (const d of defs) if ((await state.decide(d.label)) === "ok") return true;
+  // "probe" counts: a key past its wait is re-tried by the next call, and only a call can find it topped up again.
+  for (const d of defs) if ((await state.decide(d.label)) !== "skip") return true;
   return false;
 }
 

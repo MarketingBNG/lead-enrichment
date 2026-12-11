@@ -129,7 +129,12 @@ export const handle: Handler = async (deps, event) => {
     const completed = await deps.stores.research.complete(rec.id, { status: "failed", gate, error: msg.slice(0, 2500), ...(usage ? { usage, ...(usage.model ? { model: usage.model } : {}) } : {}) });
     // No paid call happened when every AI key is out of credit: give the reserved daily/monthly research credit back.
     if (completed) logResearch(deps, rec, leadNameOf(lead), "research.failed", `Research failed: ${shortWhy(String((err as Error)?.message ?? err))}`, { reason: rec.reason, held: gate.reasons });
-    if (completed && err instanceof AllKeysExhaustedError && !usage) await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+    if (completed && err instanceof AllKeysExhaustedError && !usage) {
+      await deps.stores.enrichment.releaseCredit("research", rec.day, rec.reason);
+      // Never reached the AI (another worker was re-testing a key, or every key is still out): keep the lead's one automatic
+      // re-run for when a key works again. Bounded: the re-run waits while no key is usable, i.e. up to once a day.
+      await clearCreditRetryMark(deps, rec.zohoLeadId);
+    }
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
   }

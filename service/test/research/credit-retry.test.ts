@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { setupEnrichment } from "../enrichment/helpers.js";
 import { researchKey } from "../../src/research/orchestrator.js";
-import { creditFailedLeadIds, retryCreditFailures } from "../../src/research/credit-retry.js";
+import { aiKeyUsable, creditFailedLeadIds, retryCreditFailures } from "../../src/research/credit-retry.js";
 import { utcDay } from "../../src/enrichment/orchestrator.js";
 
 const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall" } } as never;
@@ -48,5 +48,15 @@ describe("credit-failure research re-run", () => {
     await t.deps.stores.kv.set("llmkeys:out:anthropic-1", t.deps.clock.now().toISOString());
     const r = await retryCreditFailures(t.deps);
     expect(r).toMatchObject({ waiting: 1, queued: 0 });
+  });
+
+  it("a key past its 24 h wait counts as usable, so the next call re-tries it (else research stays paused for good)", async () => {
+    const { t } = setup();
+    (t.deps.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY = "k";
+    const ago = (h: number) => new Date(t.deps.clock.now().getTime() - h * 3_600_000).toISOString();
+    await t.deps.stores.kv.set("llmkeys:out:anthropic-1", ago(1));
+    expect(await aiKeyUsable(t.deps)).toBe(false);
+    await t.deps.stores.kv.set("llmkeys:out:anthropic-1", ago(25));
+    expect(await aiKeyUsable(t.deps)).toBe(true);
   });
 });

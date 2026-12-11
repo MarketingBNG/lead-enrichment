@@ -9,6 +9,7 @@ import { defaultInterval } from "../../src/jobs/scheduler.js";
 import { AllKeysExhaustedError } from "../../src/adapters/llm/failover.js";
 import { OverlayCrm } from "../../src/adapters/overlay/index.js";
 import { mirrorList } from "../../src/services/lead-mirror.js";
+const MARK = (id: string) => `research:creditretry:${id}`;
 
 const GATED = { enrichment: { gate: { enabled: true }, providerStrategy: "waterfall", skipWhenWorkEmail: false, includedStatuses: ["Untouched Lead"] } } as never;
 const answer = () => ({
@@ -73,6 +74,16 @@ describe("#9 research credit released when every AI key is out of credit", () =>
     expect((await t.deps.stores.research.forLead("L1"))[0]!.status).toBe("failed");
     const used = (await t.deps.stores.enrichment.creditsUsed(utcDay(t.deps.clock.now()))).filter((u) => u.provider === "research");
     expect(used.reduce((n, u) => n + u.used, 0)).toBe(0);
+  });
+
+  it("a re-run that never reached the AI keeps the lead's one automatic re-run", async () => {
+    const t = setupEnrichment({ config: GATED });
+    lead(t, "L1");
+    await t.deps.stores.kv.set(MARK("L1"), t.deps.clock.now().toISOString());
+    t.llm.failNext("lead_research", new AllKeysExhaustedError("lead_research", "anthropic-1"));
+    expect((await evaluateLead(t.deps, "L1", { reason: "backfill", retryCreditFailure: true })).status).toBe("queued");
+    await t.drain();
+    expect(await t.deps.stores.kv.get(MARK("L1"))).toBeFalsy();
   });
 });
 
