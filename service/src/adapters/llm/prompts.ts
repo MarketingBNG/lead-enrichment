@@ -214,7 +214,8 @@ export function buildResearchPrompt(ctx: ResearchPromptContext): BuiltPrompt {
       "revenueGeography (where their customers are: india_only, us, india_and_us, other_international; unknown when unclear). " +
       "Read these off the pages you already found; do not spend extra searches only for them.",
     `triggers: reasons they may need a fractional CFO now, each with a source from your searches, ONLY events from ${yearAgo} or later (older news is not a reason today): ` +
-      "funding raised, finance/accounting job openings (finance_hiring), US or India expansion or new entity, CFO/finance-head change (leadership_change), " +
+      "funding raised, finance/accounting job openings (finance_hiring), US or India expansion: a new entity or office in a country the company did not operate in before " +
+      "(the company's own incorporation or founding is not one), CFO/finance-head change (leadership_change), " +
       "audit/tax/compliance problems (compliance_issue), a US/India filing gap such as missing ODI/FEMA filings, Form 5472/1120 not filed, overdue or unfiled returns, " +
       "state nexus or BE-13 not filed (compliance_gap), hiring for US-based roles of any function (us_hiring), acquisition. " +
       `date: the month (YYYY-MM) the source dates the event; something the company's website or an open job listing shows today is dated ${month}. ` +

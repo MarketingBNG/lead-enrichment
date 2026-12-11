@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addFreshNews, linkWasRead, locatePage, maybeFreshNews, monthsAgo, nameWords, openPage, plainText, ROUTINE_EVENT, FRESH_NEWS_VERSION } from "../../src/research/fresh-news.js";
+import { addFreshNews, linkWasRead, locatePage, maybeFreshNews, monthsAgo, nameWords, openPage, plainText, ROUTINE_EVENT, FRESH_NEWS_VERSION, buildFreshNewsPrompt, ownFounding } from "../../src/research/fresh-news.js";
 import { safeResponse } from "../../src/research/website.js";
 import { makeTestDeps } from "../helpers/deps.js";
 import type { LlmPort } from "../../src/ports/index.js";
@@ -223,6 +223,61 @@ describe("fresh news: helpers", () => {
   it("routine filings are recognised", () => {
     for (const t of ["Held its AGM on 30 Sep", "filed Form MGT-7A", "GSTR-1 returns filed", "Updated Terms & Conditions", "renewed its LEI"]) expect(ROUTINE_EVENT.test(t)).toBe(true);
     for (const t of ["Raised a $3M seed round", "Hiring a CFO", "Opened a New York office"]) expect(ROUTINE_EVENT.test(t)).toBe(false);
+  });
+  it("the company's own founding is not an expansion; a new entity abroad still is (live cases, 11 Dec 2026)", async () => {
+    const founding = [
+      "SAVEOAIR PRIVATE LIMITED was incorporated on Mar 20, 2026 in India as a Private Limited Company under CIN U79110DL2026PTC464804.",
+      "SOFTENAI GLOBAL PRIVATE LIMITED was incorporated on Jan 05, 2026 and is registered with the Registrar of Companies, Kolkata, West Bengal, India.",
+      "ELIXIRBOTAI INNOVATIONS PRIVATE LIMITED (CIN: U62011TS2026PTC211770) was incorporated on 20 Feb 2026 and registered at the Registrar of Companies, Hyderabad, with authorized share capital of Rs. 15000",
+    ];
+    const abroad = ["Acme Robotics incorporated a US subsidiary, Acme Robotics Inc., in Delaware.", "Acme Robotics opened a US office in Austin."];
+    const pages: Record<string, [number, string]> = {};
+    const events = [...founding, ...abroad].map((detail, i) => { pages[`https://news.test/${i}`] = [200, html("Acme Robotics " + detail)]; return ev({ type: i === 3 || i === 4 ? "us_expansion" : "india_expansion", date: "2026-0" + (i + 2), detail, url: `https://news.test/${i}` }); });
+    const out = await addFreshNews(gemini(events, Object.keys(pages)), web(pages), cfgOn(), baseData(), { company: "Acme Robotics", lookup: pub }, NOW);
+    expect(out.data.triggers!.map((t) => t.detail)).toEqual(abroad);
+    expect(out.result.dropped.map((d) => d.why)).toEqual(founding.map(() => "the company's own founding, not an expansion"));
+    // A stored trigger that is only the company's own founding is cleared; our other triggers stay.
+    const stored = baseData([{ type: "india_expansion", date: "2026-02", detail: founding[2] }, { type: "funding", date: "2026-05", detail: "Raised a seed round." }]);
+    (stored.company as { hqCountry?: string }).hqCountry = "India";
+    const clean = await addFreshNews(gemini([], []), web({}), cfgOn(), stored, { company: "Acme Robotics", lookup: pub }, NOW);
+    expect(clean.data.triggers!.map((t) => t.type)).toEqual(["funding"]);
+    expect(clean.result.dropped[0]!.why).toBe("the company's own founding, not an expansion");
+    // A founding can still be some other reason (e.g. funding at incorporation): only expansion types are dropped for it.
+    const fund = await addFreshNews(gemini([ev({ detail: "Raised seed funding soon after it was incorporated.", url: "https://news.test/f" })], ["https://news.test/f"]), web({ "https://news.test/f": [200, html("Acme Robotics seed")] }), cfgOn(), baseData(), { company: "Acme Robotics", lookup: pub }, NOW);
+    expect(fund.result.added).toBe(1);
+    expect(buildFreshNewsPrompt("Acme", undefined, "2026-12-11", 5).system).toMatch(/own incorporation or founding/);
+  });
+  it("ownFounding: founding wording vs a new entity abroad, by the company's home country", () => {
+    const own: Array<[string, string, string | undefined]> = [
+      ["india_expansion", "Acme Private Limited was incorporated on 20 Feb 2026 at the Registrar of Companies, Hyderabad.", "IN"],
+      ["india_expansion", "Acme Pvt Ltd registered under the Companies Act in March 2026.", undefined],
+      ["us_expansion", "Acme Inc. was incorporated on Mar 20, 2026.", undefined],
+      ["us_expansion", "Acme Inc. was incorporated in Delaware on Mar 20, 2026.", "US"],
+      ["us_expansion", "Acme Pvt Ltd was established in Jan 2026.", "IN"],
+      ["india_expansion", "Registered on 5 Jan 2026 with ROC Kolkata; Unit 402, Branch Road.", undefined],
+      ["india_expansion", "Acme is a wholly owned subsidiary of Beta; incorporated in 2026.", undefined],
+      ["india_expansion", "Acme is a subsidiary company of Beta, incorporated in 2026.", undefined],
+      ["india_expansion", "DIGITALX INDIA PRIVATE LIMITED was incorporated on 3 Mar 2026.", undefined],
+      ["india_expansion", "Incorporated a new Pvt Ltd in Hyderabad in 2026.", "IN"],
+    ];
+    for (const [type, detail, home] of own) expect(ownFounding({ type, detail }, home), detail).toBe(true);
+    const real: Array<[string, string, string | undefined]> = [
+      ["us_expansion", "Incorporated its US entity in 2026.", "IN"],
+      ["us_expansion", "Incorporated Acme US Corp in Texas.", undefined],
+      ["us_expansion", "Incorporated a US subsidiary in Delaware.", "US"],
+      ["us_expansion", "Completed its US incorporation in Wyoming.", undefined],
+      ["us_expansion", "The U.S. office was established in May 2026.", undefined],
+      ["us_expansion", "Registered a US LLC in March 2026.", undefined],
+      ["us_expansion", "Incorporated a US company to serve American clients.", "IN"],
+      ["us_expansion", "Was incorporated in the United States in 2026 to enter the US market.", "IN"],
+      ["india_expansion", "Acme Corp incorporated Acme India Private Limited in Pune.", "US"],
+      ["india_expansion", "Set up an India subsidiary in 2026.", undefined],
+      ["us_expansion", "Opened a New York office.", "IN"],
+      ["funding", "Raised seed funding after it was incorporated.", "IN"],
+      // Only expansion types are judged here: a "newly incorporated" note filed as other is left to the fact check.
+      ["other", "Newly incorporated in 2026 (CIN U62011TS2026PTC211770).", undefined],
+    ];
+    for (const [type, detail, home] of real) expect(ownFounding({ type, detail }, home), detail).toBe(false);
   });
   it("openPage refuses an internal address without fetching", async () => {
     let hit = false;
