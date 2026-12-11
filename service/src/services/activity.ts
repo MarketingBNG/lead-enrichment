@@ -189,7 +189,6 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "DELETE /api/admin/api-keys/:id": { action: "apikey.delete", label: "Deleted an API key", recordType: "api_key", recordParam: "id" },
   "PUT /api/admin/dialer-link": { action: "dialerlink.update", label: "Changed the dialer link" },
   "POST /api/admin/dialer-link/test": { action: "dialerlink.test", label: "Sent a test event to the dialer" },
-  "PUT /api/admin/spending/fixed": { action: "spending.fixed", label: "Changed the fixed monthly bills" },
   "PUT /api/dialer-link": { action: "dialerlink.update", label: "Set the Dialer link (from the dialer)" },
   "PUT /api/admin/digest": { action: "digest.update", label: "Changed the manager digest settings" },
   "POST /api/admin/digest/send": { action: "digest.send", label: "Sent the manager digest now" },
