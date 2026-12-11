@@ -104,6 +104,8 @@ export interface Assignment {
   warned: { rep?: boolean; manager?: boolean };
   overrides: number;
   zohoOwnerSynced?: string;
+  /** A test lead given by hand to a tester (POST /allocation/test-lead): no timers, moves, tier changes or reports; only a Zoho close or an outcome ends it. */
+  test?: boolean;
   log: AllocEvent[];
   calls: Array<{ id: string; /** The dialer's own call id, when it differs from the console id. */ dialerId?: string; at: string; rep?: string; durationSec?: number; recordingUrl?: string; outcome?: CallOutcome; source: "dialer" | "console" | "zoho" }>;
 }

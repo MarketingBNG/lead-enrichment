@@ -188,6 +188,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     if (!cfg.enabled) return null;
     const pcfg = await pickable(deps, cfg);
     const cur = all[leadId];
+    if (cur?.test) return cur; // a test lead stays with its tester
     if (cur && !cur.closed) {
       if (cur.tier !== tier) { applyTier(deps, pcfg, all, cur, tier, gate.tierReason, q, acts); await saveAll(deps, all); }
       return cur;
@@ -428,6 +429,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         markCalledInZoho(deps, a, call);
       }
       if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); acts.push(sys(a, "allocation.close", `Took lead out of the queue: ${closedInCrmIds.get(a.leadId)}`, { reason: "crm" })); continue; }
+      if (a.test) continue; // a test lead: only a Zoho close (above) ends it, research and tier never move it
       if (!states.has(a.leadId)) continue;
       const g = states.get(a.leadId)?.gate;
       if (g?.outcome !== "pass") { a.closed = true; a.closedReason = "not_ready"; a.log.push(ev(deps, { kind: "tier_change", detail: "no longer Ready", ...(g?.reasons?.length ? { reason: g.reasons.join(", ") } : {}) })); acts.push(sys(a, "allocation.close", "Took lead out of the queue: no longer Ready", { reason: "not_ready", ...(g?.reasons?.length ? { held: g.reasons } : {}) })); continue; }
@@ -438,6 +440,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const counts = openCounts(Object.values(all));
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
+      if (a.test) continue; // no reminders or moves for a test lead
       const act = slaAction(a, now, cfg.workHours);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
@@ -467,6 +470,36 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   logActs(deps, acts);
   await flush(deps, cfg, groupNotes(q));
   return out;
+}
+
+/**
+ * Give a lead straight to a tester, for a dialer test (ops admins only): no research gate, row or timers; kept out of reminders, moves,
+ * tier changes and reports. The lead must exist in the CRM and have no open assignment. Ends with an outcome or when closed in the CRM.
+ */
+export async function assignTestLead(deps: Deps, leadId: string, rep: string, by: string): Promise<Assignment> {
+  const lead = await deps.crm.getLead(leadId).catch(() => null);
+  if (!lead) throw Object.assign(new Error("not_found"), { status: 404 });
+  let cfgOut: AllocConfig | null = null;
+  const result = await locked(async () => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    if (!cfg.reps.some((r) => r.key === rep)) throw Object.assign(new Error("unknown_rep"), { status: 400 });
+    const cur = all[leadId];
+    if (cur && !cur.closed && !cur.test) throw Object.assign(new Error("already_assigned"), { status: 409 });
+    const now = deps.clock.now();
+    const far = new Date(now.getTime() + 3650 * 86_400_000).toISOString(); // never due: the sweep skips test leads anyway
+    const a: Assignment = {
+      leadId, leadName: [lead.firstName, lead.lastName].filter(Boolean).join(" "), ...(lead.company ? { company: lead.company } : {}),
+      tier: "C", tierReason: "Test lead", leadType: "other", rowId: null, rep, test: true,
+      assignedAt: now.toISOString(), slaStartAt: now.toISOString(), slaDueAt: far, reassignAt: far, missedBy: [], warned: {}, overrides: 0, calls: [],
+      log: [...(cur?.log ?? []), ev(deps, { kind: "override", rep, by, reason: "Test lead", detail: `test lead → ${repName(cfg, rep)}` })],
+    };
+    all[leadId] = a;
+    await saveAll(deps, all);
+    cfgOut = cfg;
+    return a;
+  });
+  if (cfgOut) await flush(deps, cfgOut, [{ repKey: rep, leadId, msg: `Test lead assigned to you by ${by}: ${result.leadName}.` }]);
+  return result;
 }
 
 /** Manager override (reason required). */

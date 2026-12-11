@@ -25,7 +25,7 @@ import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
 import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, handOutQueue, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+  allocationSweep, assignTestLead, handOutQueue, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { setCallback } from "../../services/allocation.js";
@@ -221,13 +221,16 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.get<{ Querystring: { days?: string } }>("/allocation/report", mgr, async (req) => {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days ?? "30", 10) || 30));
     const since = new Date(deps.clock.now().getTime() - days * 86_400_000).toISOString();
-    const list = Object.values(await loadAll(deps));
+    const list = Object.values(await loadAll(deps)).filter((a) => !a.test); // test leads are not in the reports
     const outcomes: Record<string, Record<string, number>> = {};
     for (const a of list) if (a.assignedAt >= since && a.outcome) { const k = `${a.rep ?? "-"}|${a.tier}`; (outcomes[k] ??= {})[a.outcome] = ((outcomes[k] ??= {})[a.outcome] ?? 0) + 1; }
     return { days, ...speedReport(list, since), outcomes: Object.entries(outcomes).map(([k, v]) => { const [rep, tier] = k.split("|"); return { rep, tier, ...v }; }) };
   });
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
+  /** A test lead given straight to a tester (dialer tests): see assignTestLead. */
+  api.post<{ Body: { leadId: string; rep: string } }>("/allocation/test-lead", { preHandler: requireRole("ops_admin") }, async (req) =>
+    assignTestLead(deps, String(req.body?.leadId ?? ""), String(req.body?.rep ?? ""), by(req)).catch(fail));
 
   /**
    * The manager queue (leads nobody in their row could take). GET = what a hand-out would do, nothing is changed. POST = do it: people get the

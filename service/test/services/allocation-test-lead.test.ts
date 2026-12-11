@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { allocationSweep, allocateLead, assignTestLead, loadAll, loadConfig, saveConfig, setOutcome } from "../../src/services/allocation.js";
+import { makeTestDeps } from "../helpers/deps.js";
+
+const setup = async () => {
+  const t = makeTestDeps({ now: "2026-12-11T05:00:00.000Z" });
+  t.crm.addLead({ id: "T1", lastName: "UIC Test Lead", company: "UIC Test", phone: "+910000000000" });
+  t.crm.addLead({ id: "L1", firstName: "Asha", lastName: "Rao", company: "Acme", leadSource: "Calendly", phone: "+919800000000", email: "a@acme.com" });
+  const c = await loadConfig(t.deps);
+  c.enabled = true;
+  c.reps.push({ key: "tester", name: "Tester", email: "tester@example.com", status: "active", limits: { A: 0, B: 0, C: 0 } });
+  await saveConfig(t.deps, c);
+  return t;
+};
+
+describe("test lead given straight to a tester", () => {
+  it("stays with the tester: no reminders, moves or re-allocation; an outcome ends it", async () => {
+    const t = await setup();
+    const a = await assignTestLead(t.deps, "T1", "tester", "Ops");
+    expect(a).toMatchObject({ rep: "tester", test: true, leadName: "UIC Test Lead", company: "UIC Test", rowId: null });
+    t.clock.advance(3 * 86_400_000);
+    const out = await allocationSweep(t.deps);
+    expect(out).toMatchObject({ warned: 0, reassigned: 0 });
+    // Research passing later never hands it to a real rep.
+    await allocateLead(t.deps, "T1", { priority: "P1" });
+    const after = (await loadAll(t.deps)).T1!;
+    expect(after).toMatchObject({ rep: "tester", test: true, missedBy: [], warned: {} });
+    expect(after.closed).toBeFalsy();
+    await setOutcome(t.deps, "T1", "not_fit", "Tester");
+    expect((await loadAll(t.deps)).T1).toMatchObject({ closed: true, rep: "tester" });
+  });
+
+  it("refuses an unknown person, a missing lead, and a lead a real rep already holds", async () => {
+    const t = await setup();
+    await expect(assignTestLead(t.deps, "T1", "nobody", "Ops")).rejects.toMatchObject({ status: 400 });
+    await expect(assignTestLead(t.deps, "NOPE", "tester", "Ops")).rejects.toMatchObject({ status: 404 });
+    expect(await allocateLead(t.deps, "L1", { priority: "P1" })).toBeTruthy();
+    await expect(assignTestLead(t.deps, "L1", "tester", "Ops")).rejects.toMatchObject({ status: 409 });
+  });
+});
