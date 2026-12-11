@@ -49,3 +49,26 @@ describe("test lead given straight to a tester", () => {
     await expect(assignTestLead(t.deps, "", "tester", "Ops")).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe("call timers paused by a manager", () => {
+  it("no reminders or moves while paused; new leads are still given out; resuming restarts waiting timers", async () => {
+    const t = await setup();
+    const { setTimersPaused } = await import("../../src/services/allocation.js");
+    await allocateLead(t.deps, "L1", { priority: "P1" });
+    const before = (await loadAll(t.deps)).L1!;
+    expect((await setTimersPaused(t.deps, true, "Mgr")).paused).toBe(true);
+    t.clock.advance(3 * 86_400_000);
+    expect(await allocationSweep(t.deps)).toMatchObject({ warned: 0, reassigned: 0 });
+    const held = (await loadAll(t.deps)).L1!;
+    expect(held.rep).toBe(before.rep);
+    expect(held.missedBy).toEqual([]);
+    t.crm.addLead({ id: "L2", firstName: "New", lastName: "Lead", company: "Co", leadSource: "Calendly", phone: "+919811111111" });
+    expect(await allocateLead(t.deps, "L2", { priority: "P1" })).toBeTruthy();
+    const r = await setTimersPaused(t.deps, false, "Mgr");
+    expect(r).toMatchObject({ paused: false });
+    expect(r.restarted).toBeGreaterThanOrEqual(1);
+    const after = (await loadAll(t.deps)).L1!;
+    expect(Date.parse(after.reassignAt)).toBeGreaterThan(Date.parse(t.clock.now().toISOString()));
+    expect((await loadConfig(t.deps)).timersPaused).toBeUndefined();
+  });
+});

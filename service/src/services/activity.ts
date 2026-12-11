@@ -201,6 +201,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
     dyn: (b, p) => ({ label: `Set ${s(p.key, 60)} to ${s(b.status) || "?"}` }) },
   "POST /api/allocation/lead/:id/assign": { action: "allocation.override", label: "Reassigned a lead by hand", recordType: "lead", recordParam: "id",
     dyn: (b) => ({ label: `Reassigned a lead to ${s(b.rep) || "?"}` }) },
+  "POST /api/allocation/lead/:id/handover": { action: "allocation.handover", label: "Passed a lead to another rep", recordType: "lead", recordParam: "id",
+    dyn: (b) => ({ label: `Passed a lead to ${s(b.rep) || "?"}` }) },
   "POST /api/allocation/lead/:id/call": { action: "allocation.call", label: "Started a call on a lead", recordType: "lead", recordParam: "id" },
   "POST /api/allocation/lead/:id/outcome": { action: "allocation.outcome", label: "Set a call outcome", recordType: "lead", recordParam: "id",
     dyn: (b) => ({ label: `Set a call outcome: ${s(b.outcome) || "?"}` }) },
@@ -208,6 +210,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
     dyn: (b) => ({ label: b.callbackAt === null ? "Cleared a callback" : "Moved a callback" }) },
   "POST /api/allocation/lead/:id/zoho-owner": { action: "allocation.zoho_owner", label: "Set a lead's owner", recordType: "lead", recordParam: "id" },
   "POST /api/allocation/run": { action: "allocation.run", label: "Ran lead allocation now" },
+  "POST /api/allocation/timers": { action: "allocation.timers", label: "Paused or resumed the call timers", dyn: (b) => ({ label: b.paused === true ? "Paused all call timers" : "Resumed all call timers" }) },
   "POST /api/allocation/test-lead": { action: "allocation.test_lead", label: "Gave a test lead to a tester" },
   "POST /api/allocation/queue/hand-out": { action: "allocation.hand_out", label: "Gave out the manager queue" },
   "POST /api/allocation/old-leads/run": { action: "oldleads.run", label: "Ran the old-lead moves now" },
@@ -263,7 +266,7 @@ export const FAILED_VERBS: Record<string, string> = {
   marked: "mark", created: "create", revoked: "revoke", removed: "remove", added: "add", saved: "save", ran: "run", took: "take", released: "release",
   sent: "send", moved: "move", dismissed: "dismiss", imported: "import", researched: "research", updated: "update", deleted: "delete", asked: "ask",
   replayed: "replay", "re-checked": "re-check", queued: "queue", enriched: "enrich", gave: "give", reviewed: "review", previewed: "preview",
-  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume",
+  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume", passed: "pass",
 };
 
 /** "Changed lead status to Qualified" -> "Could not change lead status to Qualified"; a label that starts otherwise -> "Failed: <label>". */

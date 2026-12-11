@@ -60,6 +60,8 @@ export interface AllocConfig {
   planVersion?: number;
   /** Old-lead moves (core/old-leads.ts): off until switched on; unset = the defaults. */
   oldLeads?: Partial<import("./old-leads.js").OldLeadRules>;
+  /** Call timers paused by a manager (POST /allocation/timers): no reminders or moves until resumed; resuming restarts every waiting lead's timers. */
+  timersPaused?: { at: string; by: string };
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }

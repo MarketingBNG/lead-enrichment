@@ -440,7 +440,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const counts = openCounts(Object.values(all));
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
-      if (a.test) continue; // no reminders or moves for a test lead
+      if (a.test || cfg.timersPaused) continue; // no reminders or moves for a test lead, or while a manager has paused the timers
       const act = slaAction(a, now, cfg.workHours);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
@@ -503,6 +503,68 @@ export async function assignTestLead(deps: Deps, leadId: string, rep: string, by
   });
   if (cfgOut) await flush(deps, cfgOut, [{ repKey: rep, leadId, msg: `Test lead assigned to you by ${by}: ${result.leadName}.` }]);
   return result;
+}
+
+/**
+ * The rep holding a lead passes it on (a dialer: the number already belongs to another rep there, so two reps never chase one person).
+ * `to` is a rep key or email. Only an open lead held by `from` (null = a manager, any holder) moves; the new rep gets fresh timers
+ * when nobody has called yet. Logged as an override with the reason, so managers see it.
+ */
+export async function handOverLead(deps: Deps, leadId: string, to: string, from: string | null, by: string, reason: string): Promise<Assignment> {
+  let note: Note | null = null;
+  let cfgOut: AllocConfig | null = null;
+  const result = await locked(async () => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const a = all[leadId];
+    if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
+    if (from !== null && a.rep !== from) throw Object.assign(new Error("not_your_lead"), { status: 403 });
+    if (a.closed) throw Object.assign(new Error("closed"), { status: 409 });
+    const t = to.trim().toLowerCase();
+    const rep = cfg.reps.find((r) => r.key === to || (!!t && r.email?.toLowerCase() === t));
+    if (!rep) throw Object.assign(new Error("unknown_rep"), { status: 400 });
+    if (a.rep === rep.key) return a; // already there (a retried call): nothing changes
+    const now = deps.clock.now();
+    const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
+    a.log.push(ev(deps, { kind: "override", rep: rep.key, by, reason, detail: `${repName(cfg, a.rep)} → ${repName(cfg, rep.key)}` }));
+    a.rep = rep.key; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {};
+    if (!a.firstCallAt) Object.assign(a, timers(row, now, cfg.workHours));
+    await saveAll(deps, all);
+    cfgOut = cfg;
+    note = { repKey: rep.key, leadId, msg: `Passed to you: ${a.leadName}${a.company ? `, ${a.company}` : ""} (Tier ${a.tier}). ${reason}` };
+    return a;
+  });
+  if (cfgOut && note) await flush(deps, cfgOut, [note]);
+  return result;
+}
+
+/**
+ * Pause or resume every lead's call timer. Paused: no reminders or moves (new leads are still given out). Resuming restarts the timers of every
+ * open lead nobody has called yet from now, in working hours, so nobody is warned or moved for the paused time. Returns the leads restarted.
+ */
+export async function setTimersPaused(deps: Deps, paused: boolean, by: string): Promise<{ paused: boolean; at: string | null; restarted: number }> {
+  return locked(async () => {
+    const cfg = await loadConfig(deps);
+    const now = deps.clock.now();
+    if (paused) {
+      if (!cfg.timersPaused) { cfg.timersPaused = { at: now.toISOString(), by }; await saveConfig(deps, cfg); }
+      return { paused: true, at: cfg.timersPaused.at, restarted: 0 };
+    }
+    let restarted = 0;
+    if (cfg.timersPaused) {
+      const all = await loadAll(deps);
+      for (const a of Object.values(all)) {
+        if (a.closed || a.firstCallAt || a.test || !a.rep) continue;
+        const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
+        Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+        a.log.push(ev(deps, { kind: "tier_change", detail: "Call timer restarted (timers resumed)", by }));
+        restarted++;
+      }
+      await saveAll(deps, all);
+      delete cfg.timersPaused;
+      await saveConfig(deps, cfg);
+    }
+    return { paused: false, at: null, restarted };
+  });
 }
 
 /** Manager override (reason required). */
