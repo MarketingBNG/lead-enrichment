@@ -266,6 +266,29 @@ function HandOutPanel({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** The call-timer switch: paused = no reminders or moves; resuming restarts every waiting lead's timer from now. */
+function TimersSwitch({ paused, onDone }: { paused: { at: string; by: string } | null | undefined; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const flip = async () => {
+    setBusy(true);
+    try {
+      const r = await alloc.setTimersPaused(!paused);
+      if (r.paused) toastOk("Call timers paused", "Nobody is reminded or moved until you resume. New leads are still given out.");
+      else toastOk("Call timers resumed", `${r.restarted} waiting lead${r.restarted === 1 ? "" : "s"} got a fresh timer from now.`);
+      onDone();
+    } catch (e) { toastError(e, paused ? "Could not resume the call timers" : "Could not pause the call timers"); } finally { setBusy(false); }
+  };
+  if (!paused) return <div><Button size="sm" variant="outline" disabled={busy} onClick={flip}>Pause all call timers</Button></div>;
+  const when = new Date(paused.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return (
+    <Card role="status" className="flex flex-col gap-2 border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40 sm:flex-row sm:items-center sm:justify-between">
+      <p className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+        <span><strong>Call timers are paused</strong> since {when} IST by {paused.by}. Nobody is reminded or moved; new leads are still given out. Resuming gives every waiting lead a fresh timer from then.</span></p>
+      <Button size="sm" disabled={busy} onClick={flip} className="shrink-0">Resume call timers</Button>
+    </Card>
+  );
+}
+
 function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules: () => void }) {
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -275,6 +298,7 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
   return (
     <div className="flex flex-col gap-6">
       {off && <AllocationOff onRules={onRules} />}
+      {!off && b.data && <TimersSwitch paused={b.data.timersPaused} onDone={b.reload} />}
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

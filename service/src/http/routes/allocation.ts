@@ -131,6 +131,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const counts = openCounts(list);
     const loads = repLoads(list, now);
     return {
+      timersPaused: cfg.timersPaused ?? null,
       // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
         atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]),
@@ -164,7 +165,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }); // reps only see their own leads
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[req.params.id];
-    return a ? { ...a, repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null } : null;
+    return a ? { ...a, repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null, timersPaused: !!cfg.timersPaused } : null;
   });
 
   api.post<{ Params: { id: string }; Body: { rep: string; reason: string } }>("/allocation/lead/:id/assign", mgr, async (req) => {

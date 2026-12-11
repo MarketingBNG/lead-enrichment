@@ -33,11 +33,13 @@ describe("handover", () => {
     expect(a).toMatchObject({ rep: "ravi", overrides: 1 });
     expect(a.reassignAt).not.toBe("2026-11-24T05:00:00.000Z"); // fresh timers for the new rep
     expect(a.log.at(-1)).toMatchObject({ kind: "override", rep: "ravi", reason: "Number owned by another dialer rep: rep2@example.com" });
-    await expect(handOverLead(t.deps, "L1", "ravi", "sadhana", "Dialer", "again")).rejects.toMatchObject({ status: 403 });
+    expect((await handOverLead(t.deps, "L1", "ravi", "sadhana", "Dialer", "again")).overrides).toBe(1); // a retried call from the dialer: nothing changes
     expect((await handOverLead(t.deps, "L1", "ravi", null, "Mgr", "same")).overrides).toBe(1);
   });
   it("refuses another rep's lead, a closed lead, an unknown rep and a missing lead", async () => {
     const t = await setup();
+    await t.deps.stores.kv.set("alloc:assignments", JSON.stringify({ ...JSON.parse((await t.deps.stores.kv.get("alloc:assignments"))!), K1: asg("K1", { firstCallAt: "2026-11-24T04:40:00.000Z", outcomePending: true }) }));
+    await expect(handOverLead(t.deps, "K1", "ravi", "sadhana", "Dialer", "called already")).rejects.toMatchObject({ status: 409, message: "already_called" });
     await expect(handOverLead(t.deps, "L2", "sadhana", "sadhana", "Dialer", "mine now")).rejects.toMatchObject({ status: 403 });
     await expect(handOverLead(t.deps, "C1", "ravi", "sadhana", "Dialer", "closed")).rejects.toMatchObject({ status: 409 });
     await expect(handOverLead(t.deps, "L1", "nobody@example.com", "sadhana", "Dialer", "who")).rejects.toMatchObject({ status: 400 });

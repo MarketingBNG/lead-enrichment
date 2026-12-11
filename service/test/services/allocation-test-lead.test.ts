@@ -72,3 +72,19 @@ describe("call timers paused by a manager", () => {
     expect((await loadConfig(t.deps)).timersPaused).toBeUndefined();
   });
 });
+
+describe("resuming keeps a same-day lead same-day", () => {
+  it("a lead handed out with an end-of-day deadline is not given the row's minutes on resume", async () => {
+    const t = await setup();
+    const { setTimersPaused } = await import("../../src/services/allocation.js");
+    await allocateLead(t.deps, "L1", { priority: "P1" });
+    const all = await loadAll(t.deps);
+    all.L1!.slaDueAt = all.L1!.reassignAt; // same-day shape (as a queue hand-out leaves it)
+    await t.deps.stores.kv.set("alloc:assignments", JSON.stringify(all));
+    await setTimersPaused(t.deps, true, "Mgr");
+    t.clock.advance(60_000);
+    await setTimersPaused(t.deps, false, "Mgr");
+    const a = (await loadAll(t.deps)).L1!;
+    expect(a.slaDueAt).toBe(a.reassignAt);
+  });
+});

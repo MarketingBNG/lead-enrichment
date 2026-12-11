@@ -410,6 +410,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   await locked(async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
+    const paused = !!(await loadConfig(deps)).timersPaused; // read inside the lock: a pause made while this sweep was reading Zoho counts
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
@@ -440,7 +441,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const counts = openCounts(Object.values(all));
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
-      if (a.test || cfg.timersPaused) continue; // no reminders or moves for a test lead, or while a manager has paused the timers
+      if (a.test || paused) continue; // no reminders or moves for a test lead, or while a manager has paused the timers
       const act = slaAction(a, now, cfg.workHours);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
@@ -517,12 +518,14 @@ export async function handOverLead(deps: Deps, leadId: string, to: string, from:
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
-    if (from !== null && a.rep !== from) throw Object.assign(new Error("not_your_lead"), { status: 403 });
-    if (a.closed) throw Object.assign(new Error("closed"), { status: 409 });
     const t = to.trim().toLowerCase();
     const rep = cfg.reps.find((r) => r.key === to || (!!t && r.email?.toLowerCase() === t));
     if (!rep) throw Object.assign(new Error("unknown_rep"), { status: 400 });
-    if (a.rep === rep.key) return a; // already there (a retried call): nothing changes
+    if (a.rep === rep.key && !a.closed) return a; // already there (a retried call): nothing changes
+    if (from !== null && a.rep !== from) throw Object.assign(new Error("not_your_lead"), { status: 403 });
+    if (a.closed) throw Object.assign(new Error("closed"), { status: 409 });
+    // A rep passes on only a lead nobody has called yet (a manager uses the override for the rest): the call and its outcome stay with who made it.
+    if (from !== null && (a.firstCallAt || a.outcomePending)) throw Object.assign(new Error("already_called"), { status: 409 });
     const now = deps.clock.now();
     const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
     a.log.push(ev(deps, { kind: "override", rep: rep.key, by, reason, detail: `${repName(cfg, a.rep)} → ${repName(cfg, rep.key)}` }));
@@ -555,7 +558,9 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string): 
       for (const a of Object.values(all)) {
         if (a.closed || a.firstCallAt || a.test || !a.rep) continue;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
-        Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+        // A same-day lead (handed out from the queue, a callback, a row with no minutes) stays same-day: the row's minutes would move it within the hour.
+        const sameDay = a.slaDueAt === a.reassignAt;
+        Object.assign(a, timers(row && sameDay ? { ...row, firstCallMin: 0, reassignMin: 0 } : row, now, cfg.workHours)); a.warned = {};
         a.log.push(ev(deps, { kind: "tier_change", detail: "Call timer restarted (timers resumed)", by }));
         restarted++;
       }

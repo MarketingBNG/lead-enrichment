@@ -30,13 +30,15 @@ export interface Board {
   reps: Array<{ key: string; name: string; status: RepStatus; open: Record<Tier, number>; limits: Record<Tier, number>; atLimit: Tier[]; today?: number; month?: number; dailyCap?: number; todayCap?: number; rows?: string[] }>;
   atRisk: Assignment[]; managerQueue: Assignment[]; open: Assignment[];
   overrides: Array<{ leadId: string; leadName?: string; overrides: AllocEvent[] }>;
+  /** Call timers paused by a manager: no reminders or moves until resumed. */
+  timersPaused?: { at: string; by: string } | null;
 }
 /** What handing out the manager queue does (GET = preview, POST = done). Sales OS only: no Zoho owner changes. */
 export interface QueueHandOut {
   applied: boolean; callsChecked: boolean; waiting: number; alreadyCalled: number; handedOut: number; stillWaiting: number; capped: boolean; max: number;
   byRep: Array<{ rep: string; name: string; A: number; B: number; C: number; total: number }>;
 }
-export interface Mine { rep: string | null; status: RepStatus | null; open: Assignment[]; outcomePending: Assignment[]; callbacks: Assignment[] }
+export interface Mine { rep: string | null; status: RepStatus | null; timersPaused?: boolean; open: Assignment[]; outcomePending: Assignment[]; callbacks: Assignment[] }
 export interface Report {
   days: number;
   byRepTier: Array<{ rep: string; tier: Tier; leads: number; called: number; withinSla: number; misses: number; overrides: number; avgMinToFirstCall: number | null; pctWithinSla: number | null }>;
@@ -49,9 +51,9 @@ export const alloc = {
   config: () => request<AllocConfig>("GET", "/sapi/allocation/config"),
   saveConfig: (c: AllocConfig) => request<AllocConfig>("PUT", "/sapi/allocation/config", c),
   setStatus: (key: string, status: RepStatus) => request<Rep>("POST", `/sapi/allocation/reps/${enc(key)}/status`, { status }),
-  board: () => request<Board>("GET", "/sapi/allocation/board"),
-  mine: () => request<Mine>("GET", "/sapi/allocation/mine"),
-  lead: (id: string) => request<Assignment | null>("GET", `/sapi/allocation/lead/${enc(id)}`),
+  board: () => request<Board>("GET", "/sapi/allocation/board").then(notePaused),
+  mine: () => request<Mine>("GET", "/sapi/allocation/mine").then(notePaused),
+  lead: (id: string) => request<Assignment | null>("GET", `/sapi/allocation/lead/${enc(id)}`).then(notePaused),
   assign: (id: string, rep: string, reason: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/assign`, { rep, reason }),
   call: (id: string) => request<{ status: string; dialUrl: string | null }>("POST", `/sapi/allocation/lead/${enc(id)}/call`),
   outcome: (id: string, outcome: CallOutcome, callbackAt?: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/outcome`, { outcome, ...(callbackAt ? { callbackAt } : {}) }),
@@ -59,6 +61,7 @@ export const alloc = {
   report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}`),
   handOutPreview: () => request<QueueHandOut>("GET", "/sapi/allocation/queue/hand-out"),
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
+  setTimersPaused: (paused: boolean) => request<{ paused: boolean; at: string | null; restarted: number }>("POST", "/sapi/allocation/timers", { paused }),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
   oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
 };
@@ -68,7 +71,11 @@ export const STATUS_LABEL: Record<RepStatus, string> = { active: "Available", me
 export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", missed: "did not call in time" };
 
 /** "4:12 left" / "overdue 3 min", from now to an ISO time. */
+/** Set from the last board / own-list / lead read: while a manager has paused the call timers, countdowns say so instead of running out. */
+let timersPausedNow = false;
+const notePaused = <T,>(v: T): T => { const p = (v as { timersPaused?: unknown } | null)?.timersPaused; if (p !== undefined) timersPausedNow = !!p; return v; };
 export function timeLeft(iso: string, now: number): { text: string; late: boolean; urgent: boolean } {
+  if (timersPausedNow) return { text: "Timer paused", late: false, urgent: false };
   const ms = Date.parse(iso) - now;
   const m = Math.floor(Math.abs(ms) / 60_000), s = Math.floor((Math.abs(ms) % 60_000) / 1000);
   const t = m >= 90 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s).padStart(2, "0")}`;
