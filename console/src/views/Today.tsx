@@ -105,6 +105,20 @@ function Row({ it, onSnooze, onBack, snoozed }: { it: Item; onSnooze?: () => voi
   );
 }
 
+/** Which new leads to show, by when the lead came in (India time): this month by default. */
+type FreshRange = "month" | "3m" | "all";
+const FRESH_RANGES: Array<{ k: FreshRange; label: string }> = [{ k: "month", label: "This month" }, { k: "3m", label: "Last 3 months" }, { k: "all", label: "All" }];
+const IST_MS = 5.5 * 3_600_000;
+/** Start (ms) of the India month `back` months before the one `now` is in. */
+function istMonthStart(now: number, back: number): number {
+  const d = new Date(now + IST_MS);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1) - IST_MS;
+}
+export function inFreshRange(a: Pick<Assignment, "createdAt" | "assignedAt">, range: FreshRange, now: number): boolean {
+  if (range === "all") return true;
+  return Date.parse(a.createdAt ?? a.assignedAt) >= istMonthStart(now, range === "month" ? 0 : 2);
+}
+
 /** A lead just given to this rep: tier, time left to first call, one Call button. */
 function NewRow({ a, now, onCalled }: { a: Assignment; now: number; onCalled: () => void }) {
   const first = timeLeft(a.slaDueAt, now);
@@ -231,6 +245,10 @@ export function TodayPage() {
   // New leads: assigned to me, not called yet. Newest on top. They are taken out of the other groups.
   const fresh = useMemo(() => [...(mine?.open ?? [])].sort((x, y) => Date.parse(y.createdAt ?? y.assignedAt) - Date.parse(x.createdAt ?? x.assignedAt)), [mine]);
   const freshIds = useMemo(() => new Set(fresh.map((a) => a.leadId)), [fresh]);
+  // Older leads (e.g. a backlog handed out) stay out of sight until the rep picks a wider range.
+  const [range, setRange] = useState<FreshRange>("month");
+  const shown = useMemo(() => fresh.filter((a) => inFreshRange(a, range, Date.now())), [fresh, range]);
+  const olderHidden = fresh.length - shown.length;
   const pending = mine?.outcomePending ?? [];
   const items = useMemo(() => (q.data?.leads ?? []).filter((l) => !freshIds.has(l.id)).map((l) => classify(l)).filter((x): x is Item => !!x), [q.data, freshIds]);
   const live = (it: Item) => !snoozed[it.lead.id];
@@ -239,7 +257,7 @@ export function TodayPage() {
   const group = (b: Bucket) => items.filter((i) => i.bucket === b && live(i)).sort(order);
   const overdue = group("overdue"), today = group("today"), waiting = group("waiting");
   const [moreFresh, setMoreFresh] = useState(false);
-  const queue = [...new Set([...pending.map((a) => a.leadId), ...fresh.map((a) => a.leadId), ...overdue.map((i) => i.lead.id), ...today.map((i) => i.lead.id)])];
+  const queue = [...new Set([...pending.map((a) => a.leadId), ...shown.map((a) => a.leadId), ...overdue.map((i) => i.lead.id), ...today.map((i) => i.lead.id)])];
   const hidden = items.filter((i) => !live(i));
 
   const snooze = async (id: string) => {
@@ -255,7 +273,7 @@ export function TodayPage() {
     try { await api.unsnoozeLead(id); } catch (e) { setSnoozed(was); toastError(e, "Could not bring it back"); }
   };
 
-  const total = fresh.length + overdue.length + today.length;
+  const total = shown.length + overdue.length + today.length;
   return (
     <section aria-labelledby="today-h" onClick={askAlerts}>
       <PageHeader id="today-h" title="Today">
@@ -302,11 +320,19 @@ export function TodayPage() {
             <section aria-label="New leads" className="mb-6">
               <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
                 <h2 className="text-lg font-semibold">New leads</h2>
-                <Badge tone="info">{fresh.length}</Badge>
-                <span className="text-sm text-muted-foreground">Newest first. Call before the timer runs out</span>
+                <Badge tone="info">{shown.length}</Badge>
+                <span className="text-sm text-muted-foreground">{mine?.timersPaused ? "Newest first. Call timers are paused" : "Newest first. Call before the timer runs out"}</span>
               </div>
-              <ul className="flex flex-col gap-2">{(moreFresh ? fresh : fresh.slice(0, 10)).map((a) => <li key={a.leadId}><NewRow a={a} now={now} onCalled={q.reload} /></li>)}</ul>
-              {fresh.length > 10 && <Button size="sm" variant="outline" className="mt-2" onClick={() => setMoreFresh((m) => !m)}>{moreFresh ? "Show fewer" : `Show all ${fresh.length}`}</Button>}
+              <div role="group" aria-label="Show new leads that came in" className="mb-2 flex flex-wrap items-center gap-2">
+                {FRESH_RANGES.map((r) => (
+                  <Button key={r.k} size="sm" variant={range === r.k ? "default" : "outline"} aria-pressed={range === r.k} onClick={() => { setRange(r.k); setMoreFresh(false); }}>{r.label}</Button>
+                ))}
+                {olderHidden > 0 && <span className="text-sm text-muted-foreground">{olderHidden} older lead{olderHidden === 1 ? "" : "s"} hidden</span>}
+              </div>
+              {shown.length === 0
+                ? <p className="text-sm text-muted-foreground">No new leads came in {range === "month" ? "this month" : "in the last 3 months"}. Pick a wider range to see the older ones.</p>
+                : <ul className="flex flex-col gap-2">{(moreFresh ? shown : shown.slice(0, 10)).map((a) => <li key={a.leadId}><NewRow a={a} now={now} onCalled={q.reload} /></li>)}</ul>}
+              {shown.length > 10 && <Button size="sm" variant="outline" className="mt-2" onClick={() => setMoreFresh((m) => !m)}>{moreFresh ? "Show fewer" : `Show all ${shown.length}`}</Button>}
             </section>
           )}
           <Group title="Overdue" hint="Call these first" tone="danger" items={overdue} onSnooze={snooze} />
