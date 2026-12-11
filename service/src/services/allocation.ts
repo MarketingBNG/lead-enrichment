@@ -572,6 +572,84 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string): 
   });
 }
 
+/** What a reset to the CRM owners would do (or did). */
+export interface OwnerReset {
+  applied: boolean;
+  /** Open leads looked at (manager queue included; test leads and closed ones left out). */
+  open: number;
+  unchanged: number;
+  moved: number;
+  /** from → to (rep names), largest first. */
+  moves: Array<{ from: string; to: string; count: number }>;
+  /** CRM owners who are not a Sales OS rep: their leads stay where they are. */
+  notARep: Array<{ owner: string; count: number }>;
+  /** Not in the copy of the CRM: left as they are. */
+  notInCopy: number;
+}
+/**
+ * Every open lead goes back to the person who owns it in the CRM (read from the copy of the CRM, never live). A lead whose owner is not a
+ * Sales OS rep stays where it is (listed). Leads nobody has called get a same-day timer (end of the working day) so nobody is moved at once.
+ * Logged on each lead as an override. apply=false only counts.
+ */
+export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: string }): Promise<OwnerReset> {
+  if (!deps.stores.leadMirror || !(await mirrorReady(deps).catch(() => false))) throw Object.assign(new Error("crm_copy_not_ready"), { status: 503 });
+  const [cfg, all0, users] = await Promise.all([loadConfig(deps), loadAll(deps), deps.crm.listUsers().catch(() => [])]);
+  const ids = Object.values(all0).filter((a) => !a.closed && !a.test).map((a) => a.leadId);
+  const owner = new Map<string, string | undefined>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await deps.stores.leadMirror.query({ ids: ids.slice(i, i + 50), limit: 50 });
+    for (const l of r.items) owner.set(l.id, l.ownerId || undefined);
+  }
+  const userEmail = new Map(users.map((u) => [u.id, u.email?.trim().toLowerCase()]));
+  const userName = new Map(users.map((u) => [u.id, u.name]));
+  const repOf = (ownerId: string) => cfg.reps.find((r) => r.zohoUserId && r.zohoUserId === ownerId)
+    ?? (userEmail.get(ownerId) ? cfg.reps.find((r) => r.email && r.email.trim().toLowerCase() === userEmail.get(ownerId)) : undefined);
+  const plan = new Map<string, string>(); // leadId -> rep key
+  const notARep = new Map<string, number>();
+  let notInCopy = 0, unchanged = 0;
+  for (const id of ids) {
+    if (!owner.has(id)) { notInCopy++; continue; }
+    const o = owner.get(id);
+    const rep = o ? repOf(o) : undefined;
+    if (!rep) { const k = o ? userName.get(o) ?? o : "no owner"; notARep.set(k, (notARep.get(k) ?? 0) + 1); continue; }
+    if (all0[id]!.rep === rep.key) { unchanged++; continue; }
+    plan.set(id, rep.key);
+  }
+  const moves = new Map<string, number>();
+  let moved = 0;
+  const count = (all: Record<string, Assignment>) => {
+    moves.clear(); moved = 0;
+    for (const [id, key] of plan) {
+      const a = all[id];
+      if (!a || a.closed || a.test || a.rep === key) continue;
+      const k = `${repName(cfg, a.rep)} ${repName(cfg, key)}`; moves.set(k, (moves.get(k) ?? 0) + 1); moved++;
+    }
+  };
+  if (!opts.apply) count(all0);
+  else {
+    await locked(async () => {
+      const all = await loadAll(deps);
+      count(all);
+      const now = deps.clock.now();
+      for (const [id, key] of plan) {
+        const a = all[id];
+        if (!a || a.closed || a.test || a.rep === key) continue;
+        const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
+        a.log.push(ev(deps, { kind: "override", rep: key, by: opts.by, reason: "Reset to the CRM owner", detail: `${repName(cfg, a.rep)} → ${repName(cfg, key)}` }));
+        a.rep = key; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {};
+        if (!a.firstCallAt) Object.assign(a, timers(row ? { ...row, firstCallMin: 0, reassignMin: 0 } : null, now, cfg.workHours));
+      }
+      await saveAll(deps, all);
+    });
+  }
+  return {
+    applied: opts.apply, open: ids.length, unchanged, moved,
+    moves: [...moves].map(([k, n]) => { const [from, to] = k.split(" "); return { from: from!, to: to!, count: n }; }).sort((x, y) => y.count - x.count),
+    notARep: [...notARep].map(([o, n]) => ({ owner: o, count: n })).sort((x, y) => y.count - x.count),
+    notInCopy,
+  };
+}
+
 /** Manager override (reason required). */
 export async function overrideAssignment(deps: Deps, leadId: string, rep: string, by: string, reason: string): Promise<Assignment> {
   let cfgOut: AllocConfig | null = null;

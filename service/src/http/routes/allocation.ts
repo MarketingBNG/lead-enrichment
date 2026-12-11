@@ -25,7 +25,7 @@ import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
 import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, assignTestLead, handOutQueue, handOverLead, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+  allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { setCallback } from "../../services/allocation.js";
@@ -252,6 +252,9 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     if (typeof req.body?.paused !== "boolean") throw new HttpError(400, "invalid", { message: "paused must be true or false" });
     return setTimersPaused(deps, req.body.paused, by(req));
   });
+  /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
+  api.get("/allocation/reset-to-crm-owners", mgr, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));
+  api.post("/allocation/reset-to-crm-owners", { preHandler: requireRole("ops_admin") }, async (req) => resetToCrmOwners(deps, { apply: true, by: by(req) }).catch(fail));
   /** A test lead given straight to a tester (dialer tests): see assignTestLead. */
   api.post<{ Body: { leadId: string; rep: string } }>("/allocation/test-lead", { preHandler: requireRole("ops_admin") }, async (req) =>
     assignTestLead(deps, String(req.body?.leadId ?? ""), String(req.body?.rep ?? ""), by(req)).catch(fail));

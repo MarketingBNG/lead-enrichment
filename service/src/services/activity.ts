@@ -211,6 +211,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/allocation/lead/:id/zoho-owner": { action: "allocation.zoho_owner", label: "Set a lead's owner", recordType: "lead", recordParam: "id" },
   "POST /api/allocation/run": { action: "allocation.run", label: "Ran lead allocation now" },
   "POST /api/allocation/timers": { action: "allocation.timers", label: "Paused or resumed the call timers", dyn: (b) => ({ label: b.paused === true ? "Paused all call timers" : "Resumed all call timers" }) },
+  "POST /api/allocation/reset-to-crm-owners": { action: "allocation.owner_reset", label: "Reset leads to their CRM owners" },
   "POST /api/allocation/test-lead": { action: "allocation.test_lead", label: "Gave a test lead to a tester" },
   "POST /api/allocation/queue/hand-out": { action: "allocation.hand_out", label: "Gave out the manager queue" },
   "POST /api/allocation/old-leads/run": { action: "oldleads.run", label: "Ran the old-lead moves now" },
@@ -266,7 +267,7 @@ export const FAILED_VERBS: Record<string, string> = {
   marked: "mark", created: "create", revoked: "revoke", removed: "remove", added: "add", saved: "save", ran: "run", took: "take", released: "release",
   sent: "send", moved: "move", dismissed: "dismiss", imported: "import", researched: "research", updated: "update", deleted: "delete", asked: "ask",
   replayed: "replay", "re-checked": "re-check", queued: "queue", enriched: "enrich", gave: "give", reviewed: "review", previewed: "preview",
-  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume", passed: "pass",
+  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume", passed: "pass", reset: "reset",
 };
 
 /** "Changed lead status to Qualified" -> "Could not change lead status to Qualified"; a label that starts otherwise -> "Failed: <label>". */
