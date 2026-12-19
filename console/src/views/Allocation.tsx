@@ -42,13 +42,16 @@ export function Reassign({ a, reps, onDone, section = "" }: { a: Assignment; rep
   const [rep, setRep] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
   const id = useId();
   const who = `${a.leadName ?? a.leadId}${section ? ` (${section})` : ""}`;
   const go = async () => {
     setBusy(true);
-    try { await alloc.assign(a.leadId, rep, reason.trim()); toastOk("Reassigned"); setRep(""); setReason(""); onDone(); }
+    try { await alloc.assign(a.leadId, rep, reason.trim()); toastOk("Reassigned"); setRep(""); setReason(""); setOpen(false); onDone(); }
     catch (e) { toastError(e, "Could not reassign"); } finally { setBusy(false); }
   };
+  // Closed by default: one small button per lead; the form opens only when needed.
+  if (!open) return <Button size="sm" variant="outline" className="h-8" aria-label={`Move ${who}`} onClick={() => setOpen(true)}>Move…</Button>;
   return (
     <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
       <Select value={rep} onValueChange={setRep}>
@@ -58,6 +61,7 @@ export function Reassign({ a, reps, onDone, section = "" }: { a: Assignment; rep
       <Label htmlFor={id} className="sr-only">Reason for moving {who}</Label>
       <Input id={id} className="h-8 w-full lg:w-44" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
       <Button size="sm" variant="outline" className="w-full lg:w-auto" disabled={busy || !rep || reason.trim().length < 3} onClick={() => void go()}>Move</Button>
+      <Button size="sm" variant="ghost" className="w-full lg:w-auto" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
     </div>
   );
 }
@@ -79,7 +83,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge></TableCell>
             <TableCell data-label="Assigned to" className={cn(lgCell, "text-sm")}>{a.rep ? name(a.rep) : <Badge tone="warn">Waiting for a manager</Badge>}
               {last && <div className="text-xs text-muted-foreground">Skipped: {last.skipped!.map((x) => `${name(x.rep)} (${SKIP_LABEL[x.why] ?? x.why})`).join(", ")}</div>}</TableCell>
-            <TableCell data-label="Moves to next rep" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep ? t.text : "—"}</TableCell>
+            <TableCell data-label="Moves to next rep" className={cn(lgCell, "whitespace-nowrap text-sm tabular-nums", t.late ? "font-semibold text-destructive" : t.urgent ? "text-warning" : "text-muted-foreground")}>{a.rep && t.text !== "Timer paused" ? t.text : "—"}</TableCell>
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Reassign a={a} reps={reps} onDone={onDone} section={section} /></TableCell>
           </TableRow>
         );
@@ -266,30 +270,51 @@ function HandOutPanel({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** The call-timer switch: paused = no reminders or moves; resuming restarts every waiting lead's timer from now. */
-function TimersSwitch({ paused, onDone }: { paused: { at: string; by: string } | null | undefined; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const flip = async () => {
-    setBusy(true);
-    try {
-      const r = await alloc.setTimersPaused(!paused);
-      if (r.paused) toastOk("Call timers paused", "Nobody is reminded or moved until you resume. New leads are still given out.");
-      else toastOk("Call timers resumed", `${r.restarted} waiting lead${r.restarted === 1 ? "" : "s"} got a fresh timer from now.`);
-      onDone();
-    } catch (e) { toastError(e, paused ? "Could not resume the call timers" : "Could not pause the call timers"); } finally { setBusy(false); }
-  };
-  if (!paused) return <div><Button size="sm" variant="outline" disabled={busy} onClick={flip}>Pause all call timers</Button></div>;
-  const when = new Date(paused.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** An on/off switch with its label and a short state line. */
+function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: string; detail: string; busy: boolean; onFlip: () => void }) {
   return (
-    <Card role="status" className="flex flex-col gap-2 border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/40 sm:flex-row sm:items-center sm:justify-between">
-      <p className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-        <span><strong>Call timers are paused</strong> since {when} IST by {paused.by}. Nobody is reminded or moved; new leads are still given out. Resuming gives every waiting lead a fresh timer from then.</span></p>
-      <Button size="sm" disabled={busy} onClick={flip} className="shrink-0">Resume call timers</Button>
-    </Card>
+    <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+      <div className="min-w-0">
+        <div className="text-sm font-medium">{label}</div>
+        <div className="text-xs text-muted-foreground">{detail}</div>
+      </div>
+      <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={busy} onClick={onFlip}
+        className={cn("relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", on ? "bg-primary" : "bg-muted-foreground/30")}>
+        <span className={cn("inline-block h-5 w-5 rounded-full bg-background shadow transition-transform", on ? "translate-x-5" : "translate-x-0.5")} />
+      </button>
+    </div>
   );
 }
 
-function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules: () => void }) {
+/** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
+function Switches({ cfg, paused, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; onDone: () => void }) {
+  const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
+  const on = cfg.data?.enabled !== false;
+  const flipAlloc = async () => {
+    if (!cfg.data) return;
+    if (on && !window.confirm("Turn allocation off? New leads will not be given to anyone until it is turned on again.")) return;
+    setBusy("alloc");
+    try { await alloc.saveConfig({ ...cfg.data, enabled: !on }); toastOk(on ? "Allocation off" : "Allocation on"); cfg.reload(); onDone(); }
+    catch (e) { toastError(e, "Could not change allocation"); } finally { setBusy(null); }
+  };
+  const flipTimers = async () => {
+    setBusy("timers");
+    try {
+      const r = await alloc.setTimersPaused(!paused);
+      toastOk(r.paused ? "Call timers paused" : "Call timers running", r.paused ? undefined : `${r.restarted} waiting lead${r.restarted === 1 ? "" : "s"} got a fresh timer.`);
+      onDone();
+    } catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(null); }
+  };
+  const when = paused ? new Date(paused.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
+      <Toggle on={!paused} label="Call timers" detail={paused ? `Paused since ${when} by ${paused.by}` : "Running: reminders and moves are on"} busy={busy !== null} onFlip={() => void flipTimers()} />
+    </div>
+  );
+}
+
+function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; off: boolean }) {
   const now = useNow();
   useEffect(() => { const h = setInterval(() => b.reload(), 30_000); return () => clearInterval(h); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const reps = b.data?.reps ?? [];
@@ -297,8 +322,7 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
-      {off && <AllocationOff onRules={onRules} />}
-      {!off && b.data && <TimersSwitch paused={b.data.timersPaused} onDone={b.reload} />}
+      <Switches cfg={cfg} paused={b.data?.timersPaused} onDone={b.reload} />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />
@@ -311,8 +335,9 @@ function BoardTab({ b, off, onRules }: { b: Async<Board>; off: boolean; onRules:
                 <Card key={r.key} className="flex h-full items-start justify-between gap-2 p-3">
                   <div className="min-w-0">
                     <div className="font-medium">{r.name}</div>
-                    <div className="text-xs text-muted-foreground tabular-nums">Open leads: {TIERS.map((t) => `Tier ${t} ${r.open[t]}${r.limits[t] ? ` of ${r.limits[t]}` : ""}`).join(" · ")}</div>
-                    {r.today !== undefined && <div className="text-xs text-muted-foreground tabular-nums">New leads today: {r.today}{r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} · Given this month: {r.month ?? 0}</div>}
+                    <div className="text-xs text-muted-foreground tabular-nums" title={TIERS.map((t) => `Tier ${t}: ${r.open[t]}${r.limits[t] ? ` of ${r.limits[t]}` : ""}`).join(" · ") + ` · this month ${r.month ?? 0}`}>
+                      {TIERS.reduce((n, t) => n + r.open[t], 0)} open{r.today !== undefined ? ` · ${r.today}${r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} today` : ""}
+                    </div>
                     {r.rows && r.rows.length === 0 && <div className="text-xs text-muted-foreground">In no row: gets no new leads</div>}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -612,7 +637,6 @@ export function AllocationPage() {
   const b = useAsync(() => alloc.board(), []);
   const cfg = useAsync(() => alloc.config(), []);
   const off = cfg.data?.enabled === false;
-  const toRules = () => setTab("rules");
   return (
     <section aria-labelledby="alloc-h">
       <PageHeader id="alloc-h" title="Allocation" />
@@ -624,7 +648,7 @@ export function AllocationPage() {
           </TabsList>
           {tab === "board" && <Button size="sm" variant="outline" onClick={b.reload} disabled={b.loading}><RefreshCw className={b.loading ? "animate-spin" : undefined} /> Refresh</Button>}
         </div>
-        <TabsContent value="board" className="mt-0"><BoardTab b={b} off={off} onRules={toRules} /></TabsContent>
+        <TabsContent value="board" className="mt-0"><BoardTab b={b} cfg={cfg} off={off} /></TabsContent>
         {/* Kept mounted so edits survive a switch to another tab. */}
         <TabsContent value="rules" forceMount className="mt-0 data-[state=inactive]:hidden"><RulesTab onDirty={setDirty} onSaved={cfg.reload} /></TabsContent>
       </Tabs>
