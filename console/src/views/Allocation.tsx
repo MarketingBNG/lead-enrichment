@@ -369,7 +369,7 @@ function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: Allo
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const unlinked = (d?.targets ?? []).filter((t) => !t.zohoUserId);
   return (
-    <section aria-labelledby="old-h">
+    <section aria-labelledby="old-h" className="rounded-xl border bg-card p-4 shadow-sm">
       <h2 id="old-h" className="mb-1 text-lg font-semibold">Old leads</h2>
       <ul className="mb-2 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
         <li>Untouched and never called 24 hours after it was added (or last moved): to the next person in its row. A lead that was called is never moved, even if Zoho still says Untouched.</li>
@@ -469,11 +469,11 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
     || draft.reps.some((r) => emailError(r.email) || TIERS.some((t) => numError(`${r.key}.${t}`, r.limits[t])));
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 rounded-xl border bg-card p-4 shadow-sm">
         <Checkbox id="alloc-auto" checked={draft.enabled} onCheckedChange={(v) => upd((d) => { d.enabled = v === true; })} />
         <Label htmlFor="alloc-auto" className="text-sm font-normal">Assign new leads that are ready to call automatically</Label>
       </div>
-      <section>
+      <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="mb-1 text-lg font-semibold">Rows</h2>
         <p className="mb-2 text-xs text-muted-foreground">In each row the next lead goes to the person with the fewest leads from that row this month; if tied, the first name listed. A name listed twice gets a double share. People on leave, in a meeting or done for today are skipped (their leads go to the names shown under the row). Names comma-separated.</p>
         <Table className={mdTable}>
@@ -482,7 +482,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
             const ne = nameError(r), fe = numError(`${r.id}.first`, r.firstCallMin), me = numError(`${r.id}.move`, r.reassignMin), oe = orderError(r);
             return (
               <TableRow key={r.id} className={cn(mdRow, "max-md:grid-cols-2")}>
-                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5">{r.label}<div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · everyone takes turns" : ""}{r.fewestThisMonth ? " · fewest leads this month goes first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
+                <TableCell className="min-w-[9rem] text-sm max-md:col-span-2 max-md:p-0 md:pt-3.5"><span className="font-semibold">{r.label}</span><div className="text-xs text-muted-foreground">Tier {r.tiers.join("/")}{r.roundRobin && !r.fewestThisMonth ? " · everyone takes turns" : ""}{r.fewestThisMonth ? " · fewest leads this month goes first" : ""}{r.overflow?.length ? ` · when someone is done for today: ${r.overflow.map((k) => draft.reps.find((x) => x.key === k)?.name ?? k).join(" or ")}` : ""}</div></TableCell>
                 <TableCell data-label="People" className={cn(mdCell, "max-md:col-span-2")}>
                   <textarea rows={1} className="flex min-h-8 w-full resize-none rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-sm [field-sizing:content] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-[invalid=true]:border-destructive md:min-w-[18rem]"
                     aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
@@ -504,7 +504,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
         <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day.</p>
       </section>
       <OldLeadsSection draft={draft} upd={upd} />
-      <section>
+      <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="mb-1 text-lg font-semibold">People</h2>
         <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
         <Table className={mdTable}>
@@ -513,7 +513,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
             const ee = emailError(r.email);
             return (
               <TableRow key={r.key} className={cn(mdRow, "max-md:grid-cols-3")}>
-                <TableCell className="text-sm font-medium max-md:col-span-3 max-md:p-0 md:pt-3.5">{r.name}{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only in row: {inRows[0]!.label}</div> : null; })()}</TableCell>
+                <TableCell className="text-sm font-semibold max-md:col-span-3 max-md:p-0 md:pt-3.5"><span className="inline-flex items-center gap-2"><span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">{r.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("")}</span>{r.name}</span>{r.dailyCap ? <div className="text-xs font-normal text-muted-foreground">{Number.isInteger(r.dailyCap) ? `At most ${r.dailyCap} new leads a day` : `${Math.floor(r.dailyCap)}–${Math.ceil(r.dailyCap)} new leads a day (${r.dailyCap} on average)`}</div> : null}{(() => { const inRows = draft.rows.filter((x) => x.reps.includes(r.key)); return inRows.length === 0 ? <div className="text-xs font-normal text-muted-foreground">In no row: gets no new leads</div> : inRows.length === 1 ? <div className="text-xs font-normal text-muted-foreground">Only in row: {inRows[0]!.label}</div> : null; })()}</TableCell>
                 <TableCell data-label="Email" className={cn(mdCell, "max-md:col-span-3")}>
                   <Input className="h-8 md:min-w-[17rem] lg:min-w-[20rem]" type="email" placeholder="name@company.com" aria-label={`${r.name} email`} aria-invalid={!!ee} value={r.email ?? ""} onChange={(e) => upd((d) => { d.reps[i]!.email = e.target.value.trim() || undefined; })} />
                   {ee && <Err>{ee}</Err>}
@@ -542,7 +542,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
           return true;
         }} />
       </section>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={cn("flex flex-wrap items-center gap-2", dirty && "sticky bottom-0 z-10 -mx-1 rounded-xl border bg-background/95 p-3 shadow-lg backdrop-blur max-md:bottom-20")}>
         <Button disabled={busy || !dirty || invalid} onClick={() => void save()}>Save rules</Button>
         <Button variant="outline" disabled={busy || !dirty} onClick={reset}>Undo changes</Button>
         {dirty && <span className={cn("text-sm", invalid ? "text-destructive" : "text-warning")} role="status">{invalid ? "Fix the highlighted fields to save" : "Unsaved changes"}</span>}
