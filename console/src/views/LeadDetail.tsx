@@ -784,19 +784,35 @@ export function ResearchBrief({ rec, leadId, revealed, reload, canSpend }: { rec
   if (!rec?.data) return null;
   const { company: c, poc } = rec.data;
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
-  const facts = [c.industry, c.employeeRange && `${c.employeeRange} staff`, c.hqCountry && `HQ ${c.hqCountry}`].filter(Boolean).join(" · ");
+  const known = (v?: string | null) => !!v && !/^unknown$/i.test(v.trim());
+  const facts: Array<[string, string]> = [];
+  if (known(c.industry)) facts.push(["Industry", c.industry!]);
+  if (known(c.employeeRange)) facts.push(["Staff", c.employeeRange]);
+  if (known(c.hqCountry)) facts.push(["HQ", c.hqCountry!]);
+  if (known(c.usPresence)) facts.push(["US presence", c.usPresence]);
+  if (known(c.indiaPresence)) facts.push(["India presence", c.indiaPresence]);
+  const dmTone = poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral";
   return (
     <div className="flex flex-col gap-4 [&>*]:min-w-0">
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center gap-2 text-base">Research summary <ConfidenceBadge value={companyConfidence(rec.data)} label="Company identified" /></CardTitle></CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <p>{c.summary || "—"}</p>
-          {facts && <p className="text-muted-foreground">{facts}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone={presenceTone(c.usPresence)}>US presence: {c.usPresence}</Badge>
-            <Badge tone={presenceTone(c.indiaPresence)}>India presence: {c.indiaPresence}</Badge>
-          </div>
-          {poc.reasoning && <p><span className="font-medium">Point of contact ({DM_VERDICT[poc.decisionMaker]}): </span>{poc.confirmedTitle ? `${poc.confirmedTitle}. ` : ""}{poc.reasoning}</p>}
+        <CardHeader className="pb-3"><CardTitle className="flex flex-wrap items-center gap-2 text-base">Research summary <ConfidenceBadge value={companyConfidence(rec.data)} label="Company identified" /></CardTitle></CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          <section>
+            <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Company</h4>
+            <p className="leading-relaxed">{c.summary || "Nothing found."}</p>
+            {facts.length > 0 && (
+              <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {facts.map(([k, v]) => <div key={k} className="rounded-md bg-muted/50 px-3 py-2"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="font-medium">{v.charAt(0).toUpperCase() + v.slice(1)}</dd></div>)}
+              </dl>
+            )}
+          </section>
+          {poc.reasoning && (
+            <section className="border-t pt-4">
+              <h4 className="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Point of contact <Badge tone={dmTone} className="normal-case tracking-normal">{DM_VERDICT[poc.decisionMaker]}</Badge></h4>
+              {poc.confirmedTitle && <p className="font-medium">{poc.confirmedTitle}</p>}
+              <p className="leading-relaxed text-muted-foreground">{poc.reasoning}</p>
+            </section>
+          )}
         </CardContent>
       </Card>
       <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} canSpend={canSpend} />
