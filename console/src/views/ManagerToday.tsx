@@ -1,7 +1,7 @@
 "use client";
 /** Manager home: three tiles (each opens its list) and one "Act now" list with Reassign. Reads only; Zoho is never written. */
 import { useEffect, useMemo, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronRight, Clock, Hourglass, RefreshCw, UserPlus } from "lucide-react";
 import { api } from "../api";
 import { alloc, timeLeft, type Assignment, type Board } from "../allocation";
 import { InternalLink, leadsHref } from "../leadLinks";
@@ -19,15 +19,20 @@ const nf = (n: number) => n.toLocaleString("en-IN");
 const istDay = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 
 
-interface TileData { label: string; n: number | undefined; to: string; hint: string; plus?: boolean; error?: boolean }
+interface TileData { icon: typeof Clock; label: string; n: number | undefined; to: string; hint: string; plus?: boolean; error?: boolean }
 
 function Tile({ t, className }: { t: TileData; className?: string }) {
   const warn = !!t.n && t.n > 0;
+  const Icon = t.icon;
   return (
-    <InternalLink to={t.to} title={t.hint} className={cn("block min-w-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
-      <Card className={cn("h-full p-4 transition-colors hover:border-primary/50 hover:bg-accent/40", warn && "border-warning/50 bg-warning/10")}>
-        <div className={cn("text-2xl font-bold tabular-nums", warn && "text-warning")}>{t.n === undefined ? (t.error ? "–" : "…") : `${nf(t.n)}${t.plus ? "+" : ""}`}</div>
-        <div className="text-sm text-muted-foreground">{t.label}</div>
+    <InternalLink to={t.to} title={t.hint} className={cn("group block min-w-0 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+      <Card className={cn("flex h-full items-start gap-3 p-4 transition-colors hover:border-primary/50 hover:bg-accent/40", warn && "border-l-4 border-l-warning")}>
+        <div className={cn("flex h-9 w-9 shrink-0 items-center max-sm:hidden justify-center rounded-lg", warn ? "bg-warning/15 text-warning" : "bg-muted text-muted-foreground")}><Icon className="h-4 w-4" aria-hidden="true" /></div>
+        <div className="min-w-0 flex-1">
+          <div className="text-2xl font-bold tabular-nums leading-tight">{t.n === undefined ? (t.error ? "–" : "…") : `${nf(t.n)}${t.plus ? "+" : ""}`}</div>
+          <div className="text-sm text-muted-foreground">{t.label}</div>
+        </div>
+        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
       </Card>
     </InternalLink>
   );
@@ -75,9 +80,9 @@ export function ManagerTodayPage() {
   const busy = board.loading || old.loading;
 
   const tiles: TileData[] = [
-    { label: "Call time running out", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
-    { label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
-    { label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
+    { icon: Clock, label: "Call time running out", n: b?.atRisk.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
+    { icon: Hourglass, label: "Untouched 7+ days", n: old.data, error: !!old.error, to: leadsHref({ status: "untouched", olderThan7d: true }), hint: "Show these leads" },
+    { icon: UserPlus, label: "Needs an owner", n: b?.managerQueue.length, error: !!board.error, to: href("/allocation"), hint: "Open the live board" },
   ];
 
   return (
@@ -90,16 +95,20 @@ export function ManagerTodayPage() {
         {tiles.map((t, i) => <Tile key={t.label} t={t} className={i === tiles.length - 1 ? "max-sm:col-span-2" : undefined} />)}
       </div>
 
-      <h2 className="mb-2 text-sm font-semibold">Act now <span className="font-normal text-muted-foreground">({b ? items.length : 0})</span></h2>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-lg font-semibold">Act now</h2>
+        <Badge tone={items.length ? "danger" : "neutral"}>{b ? items.length : 0}</Badge>
+        <span className="text-sm text-muted-foreground">Leads without an owner or past their call time</span>
+      </div>
       <ErrorBox error={board.error} onRetry={board.reload} />
       {board.error ? null : board.loading && !b ? <Loading variant="cards" /> : items.length === 0 ? (
         <Empty>{cfg.data?.enabled === false ? "Nothing here, because allocation is off. Leads are not being assigned to people." : "Nothing needs you right now."}</Empty>
       ) : (
         <>
-          <ul className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-2">
             {shown.map(({ a, why, late, since }) => (
               <li key={a.leadId}>
-                <Card className="grid gap-3 p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6">
+                <Card className={cn("grid gap-3 border-l-4 p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center lg:gap-6", late ? "border-l-destructive" : "border-l-amber-500")}>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge>
@@ -112,7 +121,7 @@ export function ManagerTodayPage() {
                       {ago(since, now) && <span className="text-muted-foreground">Added {ago(since, now)} ago</span>}
                     </div>
                   </div>
-                  <div className="min-w-0 lg:w-[34rem]"><Reassign a={a} reps={b?.reps ?? []} onDone={reload} section="act now" /></div>
+                  <div className="min-w-0 lg:max-w-[34rem] lg:justify-self-end"><Reassign a={a} reps={b?.reps ?? []} onDone={reload} section="act now" /></div>
                 </Card>
               </li>
             ))}

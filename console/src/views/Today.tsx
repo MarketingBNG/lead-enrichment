@@ -163,7 +163,7 @@ function MovedToMe() {
   if (!list.length) return null;
   return (
     <section aria-label="Old leads moved to you" className="mb-6">
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-2"><h2 className="text-sm font-semibold">Old leads moved to you</h2><Badge tone="info">{list.length}</Badge><span className="text-sm text-muted-foreground">Last 14 days</span></div>
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-2"><h2 className="text-lg font-semibold">Old leads moved to you</h2><Badge tone="info">{list.length}</Badge><span className="text-sm text-muted-foreground">Last 14 days</span></div>
       <ul className="divide-y rounded-lg border">
         {list.slice(0, 30).map((x, i) => (
           <li key={`${x.leadId}-${i}`} className="flex flex-col gap-0.5 px-3 py-2 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-x-3">
@@ -184,7 +184,7 @@ function SemiQualified() {
   return (
     <section aria-label="Semi-qualified leads" className="mb-6">
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-semibold">Semi-qualified: connect today</h2>
+        <h2 className="text-lg font-semibold">Semi-qualified: connect today</h2>
         <span className="text-sm text-muted-foreground">Not contacted for the longest first</span>
         <InternalLink to={href("/leads", { gate: "all", range: "all", status: "Semi-Qualified Lead" })} className="text-sm underline decoration-dotted underline-offset-4 hover:decoration-solid">See all</InternalLink>
       </div>
@@ -305,7 +305,7 @@ export function TodayPage() {
           {total === 0 && (waiting.length > 0 || hidden.length > 0) && <Empty className="mb-6">Nothing overdue or due today.</Empty>}
           {pending.length > 0 && (
             <section aria-label="Pick an outcome" className="mb-6">
-              <h2 className="mb-2 text-sm font-semibold">How did the call go? <span className="font-normal text-muted-foreground">Pick one before your next call.</span></h2>
+              <h2 className="mb-2 text-lg font-semibold">How did the call go? <span className="font-normal text-muted-foreground">Pick one before your next call.</span></h2>
               <ul className="flex flex-col gap-2">
                 {pending.map((a) => (
                   <li key={a.leadId}><Card className="flex flex-col gap-3 border-l-4 border-l-primary p-3">
