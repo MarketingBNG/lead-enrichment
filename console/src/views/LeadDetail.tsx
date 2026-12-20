@@ -691,18 +691,9 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
         <CardContent className="space-y-3 text-sm">
           {!c.found && <Alert variant="warning"><AlertDescription>The company could not be identified with confidence.</AlertDescription></Alert>}
           <p>{c.summary || "—"}</p>
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone={presenceTone(c.usPresence)}>US presence: {c.usPresence}</Badge>
-            <Badge tone={presenceTone(c.indiaPresence)}>India presence: {c.indiaPresence}</Badge>
-            {c.publiclyListed && <Badge tone="warn">Publicly listed</Badge>}
-          </div>
+          {c.publiclyListed && <Badge tone="warn">Publicly listed</Badge>}
+          <FactTiles facts={companyFacts(c, true)} />
           <Verification data={rec.data} />
-          <Table><TableBody>
-            <TableRow><TableHead scope="row" className={rowHead}>Industry</TableHead><TableCell>{show(c.industry)}</TableCell></TableRow>
-            <TableRow><TableHead scope="row" className={rowHead}>Employees</TableHead><TableCell>{c.employeeRange}</TableCell></TableRow>
-            <TableRow><TableHead scope="row" className={rowHead}>HQ</TableHead><TableCell>{show(c.hqCountry)}</TableCell></TableRow>
-            <TableRow><TableHead scope="row" className={rowHead}>Website</TableHead><TableCell className="[overflow-wrap:anywhere]">{show(c.website)}</TableCell></TableRow>
-          </TableBody></Table>
           {c.crossBorderEvidence.length > 0 && (<div><div className="font-medium">US-India evidence</div><ul className="list-disc pl-4">{c.crossBorderEvidence.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
           {c.signals.length > 0 && (<div><div className="font-medium">Other signals about the company</div><ul className="list-disc pl-4">{c.signals.map((x) => <li key={x}>{x}</li>)}</ul></div>)}
         </CardContent>
@@ -748,18 +739,34 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
   );
 }
 
+const knownVal = (v?: string | null) => !!v && !/^(unknown|n\/a|none|—|-)$/i.test(v.trim());
+/** The company facts research found; unknowns left out. */
+function companyFacts(c: ResearchData["company"], withWebsite = false): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  if (knownVal(c.industry)) out.push(["Industry", c.industry!]);
+  if (knownVal(c.employeeRange)) out.push(["Staff", c.employeeRange]);
+  if (knownVal(c.hqCountry)) out.push(["HQ", c.hqCountry!]);
+  if (knownVal(c.usPresence)) out.push(["US presence", c.usPresence]);
+  if (knownVal(c.indiaPresence)) out.push(["India presence", c.indiaPresence]);
+  if (withWebsite && knownVal(c.website)) out.push(["Website", c.website!]);
+  return out;
+}
+/** Small labelled tiles: label above, value below. */
+function FactTiles({ facts, className = "" }: { facts: Array<[string, string]>; className?: string }) {
+  if (!facts.length) return null;
+  return (
+    <dl className={`grid grid-cols-2 gap-2 sm:grid-cols-3 ${className}`}>
+      {facts.map(([k, v]) => <div key={k} className="min-w-0 rounded-md bg-muted/50 px-3 py-2"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="font-medium [overflow-wrap:anywhere]">{k === "Website" ? v : v.charAt(0).toUpperCase() + v.slice(1)}</dd></div>)}
+    </dl>
+  );
+}
+
 /** Lead drawer: the research in short (company, point of contact) and the contacts. Full cards stay on the lead page. */
 export function ResearchBrief({ rec, leadId, revealed, reload, canSpend }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; canSpend: boolean }) {
   if (!rec?.data) return null;
   const { company: c, poc } = rec.data;
   const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
-  const known = (v?: string | null) => !!v && !/^unknown$/i.test(v.trim());
-  const facts: Array<[string, string]> = [];
-  if (known(c.industry)) facts.push(["Industry", c.industry!]);
-  if (known(c.employeeRange)) facts.push(["Staff", c.employeeRange]);
-  if (known(c.hqCountry)) facts.push(["HQ", c.hqCountry!]);
-  if (known(c.usPresence)) facts.push(["US presence", c.usPresence]);
-  if (known(c.indiaPresence)) facts.push(["India presence", c.indiaPresence]);
+  const facts = companyFacts(c);
   const dmTone = poc.decisionMaker === "yes" || poc.decisionMaker === "likely" ? "ok" : poc.decisionMaker === "unlikely" ? "danger" : "neutral";
   return (
     <div className="flex flex-col gap-4 [&>*]:min-w-0">
@@ -769,11 +776,7 @@ export function ResearchBrief({ rec, leadId, revealed, reload, canSpend }: { rec
           <section>
             <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Company</h4>
             <p className="leading-relaxed">{c.summary || "Nothing found."}</p>
-            {facts.length > 0 && (
-              <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {facts.map(([k, v]) => <div key={k} className="rounded-md bg-muted/50 px-3 py-2"><dt className="text-xs text-muted-foreground">{k}</dt><dd className="font-medium">{v.charAt(0).toUpperCase() + v.slice(1)}</dd></div>)}
-              </dl>
-            )}
+            <FactTiles facts={facts} className="mt-3" />
           </section>
           {poc.reasoning && (
             <section className="border-t pt-4">
@@ -896,7 +899,7 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
               </CardHeader>
               <CardContent>
                 <Table><TableBody>
-                  {ZOHO_FIELDS.map(([k, label]) => (
+                  {ZOHO_FIELDS.filter(([k]) => show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k]) !== "—").map(([k, label]) => (
                     <TableRow key={k}>
                       <TableHead scope="row" className={rowHead}>{label}</TableHead>
                       <TableCell className="whitespace-pre-line break-words">{show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k])}{k === "rawStatus" && lead.statusWaiting ? ` (set in Sales OS; Zoho still shows ${lead.statusWaiting.zohoStatus ?? "no status"})` : ""}</TableCell>
@@ -908,6 +911,8 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
                     <TableRow key={label}><TableHead scope="row" className={rowHead}>{label}</TableHead><TableCell className="break-words">{value}</TableCell></TableRow>
                   ))}
                 </TableBody></Table>
+                {(() => { const empty = ZOHO_FIELDS.filter(([k]) => show(k === "rawStatus" ? (lead.rawStatus ?? lead.legacyStatus ?? lead.status) : lead[k]) === "—").map(([, l]) => l);
+                  return empty.length ? <p className="mt-3 text-xs text-muted-foreground">Empty in Zoho: {empty.join(", ")}.</p> : null; })()}
               </CardContent>
             </Card>
             <StatusHistoryCard id={id} version={`${lead.rawStatus ?? ""}|${lead.statusWaiting?.at ?? ""}`} />
