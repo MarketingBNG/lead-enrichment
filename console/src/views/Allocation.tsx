@@ -78,7 +78,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
         const last = [...a.log].reverse().find((e) => e.skipped?.length);
         return (
           <TableRow key={a.leadId} className={lgRow}>
-            <TableCell className={cn(lgCell, "break-words max-lg:col-span-2")}><a className="font-medium hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
+            <TableCell className={cn(lgCell, "break-words max-lg:col-span-2")}><a className="font-semibold hover:underline" href={href(`/leads/${a.leadId}`)}>{a.leadName ?? a.leadId}</a>
               {a.company && <div className="text-xs text-muted-foreground">{a.company}</div>}</TableCell>
             <TableCell className={cn(lgCell, "max-lg:col-span-2")}><Badge tone={TIER_TONE[a.tier]}>Tier {a.tier}</Badge></TableCell>
             <TableCell data-label="Assigned to" className={cn(lgCell, "text-sm")}>{a.rep ? name(a.rep) : <Badge tone="warn">Waiting for a manager</Badge>}
@@ -120,7 +120,7 @@ function WorkloadSection() {
   const R = "text-right tabular-nums";
   return (
     <section aria-labelledby="b-work">
-      <h2 id="b-work" className="mb-2 text-sm font-semibold">Owner workload</h2>
+      <h2 id="b-work" className="mb-2 text-lg font-semibold">Owner workload</h2>
       <ErrorBox error={w.error} onRetry={w.reload} />
       {w.error ? null : w.loading && !d ? <Loading variant="cards" /> : !d?.available ? <Empty>Not available yet. The copy of Zoho leads is still loading.</Empty> : d.rows.length === 0 ? <Empty>No open leads.</Empty> : (
         <>
@@ -172,7 +172,7 @@ function StatusChangesSection() {
   return (
     <section aria-labelledby="b-status">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="b-status" className="text-sm font-semibold">Status changes</h2>
+        <h2 id="b-status" className="text-lg font-semibold">Status changes</h2>
         <Select value={String(days)} onValueChange={(v) => setDays(Number(v))}>
           <SelectTrigger className="h-8 w-44" aria-label="Period"><SelectValue /></SelectTrigger>
           <SelectContent>{DAYS_CHOICES.map(([n, l]) => <SelectItem key={n} value={String(n)}>{l}</SelectItem>)}</SelectContent>
@@ -329,15 +329,17 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
       {b.error ? null : b.loading && !b.data ? <Loading variant="cards" /> : (
         <>
           <section aria-labelledby="b-reps">
-            <h2 id="b-reps" className="mb-2 text-sm font-semibold">People</h2>
+            <h2 id="b-reps" className="mb-2 text-lg font-semibold">People</h2>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {reps.map((r) => (
-                <Card key={r.key} className="flex h-full items-start justify-between gap-2 p-3">
-                  <div className="min-w-0">
-                    <div className="font-medium">{r.name}</div>
+                <Card key={r.key} className="flex h-full items-start justify-between gap-3 p-3">
+                  <div aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{r.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("")}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold">{r.name}</div>
                     <div className="text-xs text-muted-foreground tabular-nums" title={TIERS.map((t) => `Tier ${t}: ${r.open[t]}${r.limits[t] ? ` of ${r.limits[t]}` : ""}`).join(" · ") + ` · this month ${r.month ?? 0}`}>
                       {TIERS.reduce((n, t) => n + r.open[t], 0)} open{r.today !== undefined ? ` · ${r.today}${r.todayCap !== undefined ? ` of ${r.todayCap}` : ""} today` : ""}
                     </div>
+                    {r.todayCap ? <div className="mt-2 h-1.5 w-full max-w-[10rem] overflow-hidden rounded-full bg-muted" title={`${r.today ?? 0} of ${r.todayCap} leads today`}><div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.min(100, ((r.today ?? 0) / r.todayCap) * 100)}%` }} /></div> : null}
                     {r.rows && r.rows.length === 0 && <div className="text-xs text-muted-foreground">In no row: gets no new leads</div>}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -349,9 +351,9 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
               ))}
             </div>
           </section>
-          <section><h2 className="mb-2 text-sm font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{!off && (b.data?.managerQueue.length ?? 0) > 0 && <HandOutPanel onDone={b.reload} />}{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">Call time running out <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
-          <section><h2 className="mb-2 text-sm font-semibold">All open leads <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
+          <section><h2 className="mb-2 text-lg font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{!off && (b.data?.managerQueue.length ?? 0) > 0 && <HandOutPanel onDone={b.reload} />}{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
+          <section><h2 className="mb-2 text-lg font-semibold">Call time running out <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
+          <section><h2 className="mb-2 text-lg font-semibold">All open leads <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
         </>
       )}
     </div>
@@ -368,7 +370,7 @@ function OldLeadsSection({ draft, upd }: { draft: AllocConfig; upd: (f: (d: Allo
   const unlinked = (d?.targets ?? []).filter((t) => !t.zohoUserId);
   return (
     <section aria-labelledby="old-h">
-      <h2 id="old-h" className="mb-1 text-sm font-semibold">Old leads</h2>
+      <h2 id="old-h" className="mb-1 text-lg font-semibold">Old leads</h2>
       <ul className="mb-2 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
         <li>Untouched and never called 24 hours after it was added (or last moved): to the next person in its row. A lead that was called is never moved, even if Zoho still says Untouched.</li>
         <li>Dead lead or Lead lost, 24 hours after it was marked: to {name("hardik")}.</li>
@@ -472,7 +474,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
         <Label htmlFor="alloc-auto" className="text-sm font-normal">Assign new leads that are ready to call automatically</Label>
       </div>
       <section>
-        <h2 className="mb-1 text-sm font-semibold">Rows</h2>
+        <h2 className="mb-1 text-lg font-semibold">Rows</h2>
         <p className="mb-2 text-xs text-muted-foreground">In each row the next lead goes to the person with the fewest leads from that row this month; if tied, the first name listed. A name listed twice gets a double share. People on leave, in a meeting or done for today are skipped (their leads go to the names shown under the row). Names comma-separated.</p>
         <Table className={mdTable}>
           <TableHeader><TableRow><TableHead className="min-w-[9rem]">Row</TableHead><TableHead>People</TableHead><TableHead>First call within (min)</TableHead><TableHead>Move to next person after (min)</TableHead></TableRow></TableHeader>
@@ -503,7 +505,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
       </section>
       <OldLeadsSection draft={draft} upd={upd} />
       <section>
-        <h2 className="mb-1 text-sm font-semibold">People</h2>
+        <h2 className="mb-1 text-lg font-semibold">People</h2>
         <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
         <Table className={mdTable}>
           <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead><TableHead>Open-lead limits (Tier A / B / C)</TableHead></TableRow></TableHeader>
@@ -586,7 +588,7 @@ export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void
       {r.error ? null : r.loading && !d ? <Loading variant="cards" /> : !d || d.byRepTier.length === 0 ? <Empty>{off ? "No assigned leads, because allocation is off." : "No assigned leads in this period yet."}</Empty> : (
         <>
           <section>
-            <h2 className="mb-2 text-sm font-semibold">Speed to lead</h2>
+            <h2 className="mb-2 text-lg font-semibold">Speed to lead</h2>
             <Table className={mdTable}>
               <TableHeader><TableRow>{H(sp, "rep", "Person")}{H(sp, "tier", "Tier")}{H(sp, "leads", "Leads", true)}{H(sp, "called", "Called", true)}{H(sp, "avg", "Avg minutes to first call", true)}{H(sp, "sla", "On time", true)}{H(sp, "misses", "Missed call time", true)}{H(sp, "overrides", "Moved by manager", true)}</TableRow></TableHeader>
               <TableBody>{sp.sorted.map((x) => (
@@ -604,7 +606,7 @@ export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void
             </Table>
           </section>
           <section>
-            <h2 className="mb-2 text-sm font-semibold">Missed and moved, by week</h2>
+            <h2 className="mb-2 text-lg font-semibold">Missed and moved, by week</h2>
             {d.missesByWeek.length === 0 ? <Empty>No missed call times.</Empty> : (
               <ul className="flex flex-col gap-1 text-sm">{d.missesByWeek.map((w) => (
                 <li key={w.week}><span className="tabular-nums text-muted-foreground">Week of {fmtWeek(w.week)}:</span> {Object.entries(w.byRep).map(([k, n]) => `${name(k)}: ${n} missed`).join(", ")}</li>
@@ -612,7 +614,7 @@ export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void
             )}
           </section>
           <section>
-            <h2 className="mb-2 text-sm font-semibold">Call outcomes by tier</h2>
+            <h2 className="mb-2 text-lg font-semibold">Call outcomes by tier</h2>
             <Table className={mdTable}>
               <TableHeader><TableRow><SortHead k="rep" label="Person" sort={oc.sort} onSort={oc.toggle} /><SortHead k="tier" label="Tier" sort={oc.sort} onSort={oc.toggle} />{([["connected", "Connected"], ["no_answer", "No answer"], ["callback", "Call back"], ["not_fit", "Not a fit"], ["wrong_number", "Wrong number"]] as const).map(([k, l]) => <SortHead key={k} k={k} label={l} sort={oc.sort} onSort={oc.toggle} className="text-right" align="right" />)}</TableRow></TableHeader>
               <TableBody>{oc.sorted.map((o) => (
