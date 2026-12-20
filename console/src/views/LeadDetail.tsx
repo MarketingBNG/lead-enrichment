@@ -779,6 +779,31 @@ export function ResearchPanel({ rec, latest, leadId, revealed, reload, narrow = 
   );
 }
 
+/** Lead drawer: the research in short (company, point of contact) and the contacts. Full cards stay on the lead page. */
+export function ResearchBrief({ rec, leadId, revealed, reload, canSpend }: { rec: ResearchRecord | null | undefined; leadId: string; revealed: RevealedContact[]; reload: () => void; canSpend: boolean }) {
+  if (!rec?.data) return null;
+  const { company: c, poc } = rec.data;
+  const fb = (part: FeedbackPart) => <Thumbs key={rec.id + part} leadId={leadId} rec={rec} part={part} />;
+  const facts = [c.industry, c.employeeRange && `${c.employeeRange} staff`, c.hqCountry && `HQ ${c.hqCountry}`].filter(Boolean).join(" · ");
+  return (
+    <div className="flex flex-col gap-4 [&>*]:min-w-0">
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="flex flex-wrap items-center gap-2 text-base">Research summary <ConfidenceBadge value={companyConfidence(rec.data)} label="Company identified" /></CardTitle></CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <p>{c.summary || "—"}</p>
+          {facts && <p className="text-muted-foreground">{facts}</p>}
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone={presenceTone(c.usPresence)}>US presence: {c.usPresence}</Badge>
+            <Badge tone={presenceTone(c.indiaPresence)}>India presence: {c.indiaPresence}</Badge>
+          </div>
+          {poc.reasoning && <p><span className="font-medium">Point of contact ({DM_VERDICT[poc.decisionMaker]}): </span>{poc.confirmedTitle ? `${poc.confirmedTitle}. ` : ""}{poc.reasoning}</p>}
+        </CardContent>
+      </Card>
+      <DecisionMakers leadId={leadId} list={rec.data.decisionMakers ?? []} revealed={revealed} reload={reload} fb={fb} canSpend={canSpend} />
+    </div>
+  );
+}
+
 function GateChip({ g }: { g: { outcome: string; reasons: string[] } }) {
   return <Badge tone={g.outcome === "pass" ? "ok" : "warn"} className="max-w-full whitespace-normal text-left">{g.outcome === "pass" ? "Ready to call" : `Held: ${uniqReasons(g.reasons).map(reasonLabel).join(", ")}`}</Badge>;
 }

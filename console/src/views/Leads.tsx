@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AssignmentCard } from "./Calls";
+import { ResearchBrief } from "./LeadDetail";
 import { OUTCOME_LABEL } from "../allocation";
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Mail, Phone, RefreshCw, Search, Plus, SlidersHorizontal, Sparkles, Telescope, X, ArrowDownUp, MoreHorizontal } from "lucide-react";
 import { DateFilter } from "./DateFilter";
@@ -706,9 +707,10 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </DropdownMenu>
         </div>
         <AssignmentCard leadId={id} canManage={canManage} />
-        {/* Card = what is needed to make the call. The reasons, research, contacts and Zoho fields are one click away. */}
+        {lead.research?.gate && <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!(lead.offService ?? row?.offService)} /></div>}
+        <div className="mt-4"><ResearchBrief rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} canSpend={canManage} /></div>
         <p className="mt-4 text-sm text-muted-foreground">
-          Why this rating, research, contacts and Zoho fields: <a className="font-medium text-primary underline-offset-4 hover:underline" href={fullPage} target="_blank" rel="noopener">open full details</a>.
+          Sources, outreach ideas, call history and Zoho fields: <a className="font-medium text-primary underline-offset-4 hover:underline" href={fullPage} target="_blank" rel="noopener">open full details</a>.
         </p>
       </div>
       {!canManage && <MobileContactBar mode="sticky" {...bestContact(lead, d.data.profile?.fields)} zohoId={lead.id} />}
