@@ -706,9 +706,9 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        <AssignmentCard leadId={id} canManage={canManage} />
         {lead.research?.gate && <div className="mt-4"><WhyCard research={lead.research} role={lead.titleRole ?? row?.titleRole} offService={!!(lead.offService ?? row?.offService)} /></div>}
         <div className="mt-4"><ResearchBrief rec={research?.lastDone} leadId={id} revealed={d.data.revealedContacts ?? []} reload={d.reload} canSpend={canManage} /></div>
+        <AssignmentCard leadId={id} canManage={canManage} />
         <p className="mt-4 text-sm text-muted-foreground">
           Sources, outreach ideas, call history and Zoho fields: <a className="font-medium text-primary underline-offset-4 hover:underline" href={fullPage} target="_blank" rel="noopener">open full details</a>.
         </p>
