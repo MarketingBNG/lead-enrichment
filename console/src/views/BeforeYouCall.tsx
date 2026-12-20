@@ -64,8 +64,8 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
           ? <ul className="mt-1 space-y-1">{dms.map((c, i) => <li key={`${c.name}-${i}`} className="text-base"><span className="font-semibold">{c.name}</span>{c.title ? <span className="text-muted-foreground">, {c.title}</span> : null}</li>)}</ul>
           : <p className="mt-1 text-base text-muted-foreground">No decision maker found yet.</p>}
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-base">
-        {known.filter(([k]) => !brief || k !== "Came from").map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
+      <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-6 gap-y-2 text-base">
+        {known.filter(([k]) => !brief || k !== "Came from").map(([k, v]) => <div key={k} className="contents"><dt className="text-sm font-medium text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
       </dl>
       </div>
       {!brief && missing.length > 0 && <p className="text-sm text-muted-foreground">Not given on the form: {missing.join(", ")}.</p>}

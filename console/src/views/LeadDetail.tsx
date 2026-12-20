@@ -414,30 +414,32 @@ function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { lead
         <CardDescription>{canSpend ? <>Found on the web and in Apollo search (free). <b>Reveal</b> gets email via Apollo and uses 1 credit.</> : "People to ask for at this company."}</CardDescription>
       </CardHeader>
       <CardContent>
-        {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (<>
-          <ul className="space-y-3 md:hidden">
+        {list.length === 0 ? <Empty>No other decision makers found. Research again to search for them.</Empty> : (
+          <ul className="divide-y rounded-lg border">
             {dm.sorted.map((c) => {
               const r = findRevealed(c);
               const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
               const src = safeUrl(c.sourceUrl ?? "");
               const key = c.apolloId ?? c.linkedinUrl ?? c.name;
               const canReveal = canSpend && !!(c.apolloId || c.linkedinUrl);
+              const name = r?.name ?? c.name;
+              const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
               return (
-                <li key={key} className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
-                  <div className="font-medium [overflow-wrap:anywhere]">
-                    {r?.name ?? c.name}
-                    {li && <a className="ml-1 inline-flex text-primary" href={li} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"><ExternalLink className="h-3 w-3" /></a>}
+                <li key={key} className="flex min-w-0 flex-wrap items-start gap-3 p-3 text-sm sm:flex-nowrap">
+                  <div aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">{initials || "?"}</div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-semibold [overflow-wrap:anywhere]">{name}</span>
+                      {li && <a className="inline-flex items-center gap-0.5 text-xs text-primary hover:underline" href={li} target="_blank" rel="noopener noreferrer">LinkedIn<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>}
+                      <Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge>
+                    </div>
+                    <div className="text-muted-foreground [overflow-wrap:anywhere]">{r?.title ?? c.title ?? "Title not found"}</div>
+                    {c.evidence && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.evidence}{src && <> · <a className="text-primary hover:underline" href={src} target="_blank" rel="noopener noreferrer">source</a></>}</div>}
+                    <div className="text-xs text-muted-foreground">Found via {SOURCE_LABEL[c.source]}{c.hasEmail ? " · email in Apollo" : ""}</div>
                   </div>
-                  <div className="[overflow-wrap:anywhere]">{r?.title ?? c.title ?? "—"}</div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge>
-                    <span className="text-xs text-muted-foreground">Found via {SOURCE_LABEL[c.source]}</span>
-                    {c.hasEmail ? <Badge tone="info">Email in Apollo</Badge> : null}
-                  </div>
-                  {c.evidence && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{c.evidence}{src && <> · <a className="text-primary hover:underline" href={src} target="_blank" rel="noopener noreferrer">source</a></>}</div>}
-                  <div className="[overflow-wrap:anywhere]">
+                  <div className="w-full shrink-0 pl-12 sm:w-auto sm:pl-0 sm:text-right [overflow-wrap:anywhere]">
                     {r ? (
-                      <div>{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
+                      <div>{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : <span className="text-muted-foreground">No email</span>}{r.phone && <div>{r.phone}</div>}</div>
                     ) : canReveal ? (
                       <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
                         {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal contact
@@ -448,40 +450,7 @@ function DecisionMakers({ leadId, list, revealed, reload, fb, canSpend }: { lead
               );
             })}
           </ul>
-          <div className="hidden md:block"><Table>
-            <TableHeader><TableRow><SortHead k="name" label="Name" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="title" label="Title" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="dm" label="Decision maker" sort={dm.sort} onSort={dm.toggle} className="whitespace-nowrap" /><SortHead k="via" label="Found via" sort={dm.sort} onSort={dm.toggle} className="min-w-[8rem] whitespace-nowrap" /><TableHead>Contact</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {dm.sorted.map((c) => {
-                const r = findRevealed(c);
-                const li = safeUrl(r?.linkedinUrl ?? c.linkedinUrl ?? "");
-                const src = safeUrl(c.sourceUrl ?? "");
-                const key = c.apolloId ?? c.linkedinUrl ?? c.name;
-                const canReveal = canSpend && !!(c.apolloId || c.linkedinUrl);
-                return (
-                  <TableRow key={key}>
-                    <TableCell className="font-medium">
-                      {r?.name ?? c.name}
-                      {li && <a className="ml-1 inline-flex text-primary" href={li} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"><ExternalLink className="h-3 w-3" /></a>}
-                      {c.evidence && <div className="text-xs text-muted-foreground">{c.evidence}{src && <> · <a className="text-primary hover:underline" href={src} target="_blank" rel="noopener noreferrer">source</a></>}</div>}
-                    </TableCell>
-                    <TableCell>{r?.title ?? c.title ?? "—"}</TableCell>
-                    <TableCell><Badge tone={dmTone(c.decisionMaker)}>{DM_VERDICT[c.decisionMaker]}</Badge></TableCell>
-                    <TableCell className="whitespace-nowrap">{SOURCE_LABEL[c.source]}{c.hasEmail ? <div className="mt-1"><Badge tone="info">Email in Apollo</Badge></div> : null}</TableCell>
-                    <TableCell className="break-words">
-                      {r ? (
-                        <div className="text-sm">{r.email ? <a className="text-primary hover:underline" href={`mailto:${r.email}`}>{r.email}</a> : "No email"}{r.phone && <div>{r.phone}</div>}</div>
-                      ) : canReveal ? (
-                        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => reveal(c)}>
-                          {busy === key ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />} Reveal contact
-                        </Button>
-                      ) : <span className="text-xs text-muted-foreground">{canSpend ? "No Apollo or LinkedIn match" : "No contact details"}</span>}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table></div>
-        </>)}
+        )}
       </CardContent>
     </Card>
   );
