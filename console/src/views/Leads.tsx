@@ -1404,7 +1404,7 @@ export function LeadsPage({ me }: { me: Me }) {
                 <SortHead k="status" label="Status" className="sm:w-36" sort={shownSort} onSort={onSort} title="Sort this page by tier" />
                 <SortHead k="why" label="Why" className="hidden min-w-[8rem] md:table-cell" sort={shownSort} onSort={onSort} />
                 <SortHead k="contact" label="Contact" className="sm:w-32 sm:min-w-[8.5rem]" sort={shownSort} onSort={onSort} />
-                {canManage && <SortHead k="owner" label="Owner" className="hidden w-32 lg:table-cell" sort={shownSort} onSort={onSort} title="Owner in Zoho. 'With' shows the rep it is assigned to in Sales OS." />}
+                {canManage && <SortHead k="owner" label="Owner" className="hidden w-44 lg:table-cell" sort={shownSort} onSort={onSort} title="Owner in Zoho. 'With' shows the rep it is assigned to in Sales OS." />}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1417,10 +1417,10 @@ export function LeadsPage({ me }: { me: Me }) {
                   )}
                   <TableCell>
                     <div className="min-w-0 max-sm:min-w-[6.5rem]">
-                      <button type="button" className="rounded-sm text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      <button type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={(e) => { e.stopPropagation(); setOpen(l.id); }}>{leadName(l)}</button>
                       {(l.title || l.company) && <div className="max-w-[18rem] break-words text-xs text-muted-foreground" title={l.company || undefined}>{[l.title, l.company].filter(Boolean).join(" · ")}</div>}
-                      {l.createdAt && <div className="text-xs tabular-nums text-muted-foreground" title={`Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST`}>Added {fmtDay(l.createdAt)}, {fmtTime(l.createdAt)}</div>}
+                      {l.createdAt && <div className="text-xs tabular-nums text-muted-foreground" title={`Added to Zoho ${new Date(l.createdAt).toLocaleString(undefined, { timeZone: "Asia/Kolkata" })} IST`}>Added {fmtDay(l.createdAt)}</div>}
                       <SameNumber n={l.sameNumber} />
                     </div>
                   </TableCell>
@@ -1433,8 +1433,14 @@ export function LeadsPage({ me }: { me: Me }) {
                   <TableCell className="max-w-[7rem] sm:max-w-none"><LeadStatus l={l} /></TableCell>
                   <TableCell className="hidden min-w-[8rem] max-w-[16rem] text-sm md:table-cell"><Why research={l.research} role={l.titleRole} offService={!!l.offService} /></TableCell>
                   <TableCell><ContactCell lead={l} /></TableCell>
-                  {canManage && <TableCell className="hidden text-sm lg:table-cell">{l.ownerName ?? <span className="text-muted-foreground">—</span>}
-                    {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>}
+                  {canManage && <TableCell className="hidden text-sm lg:table-cell">
+                    {l.ownerName ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">{l.ownerName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("")}</span>
+                        <span className="whitespace-nowrap">{l.ownerName}</span>
+                      </span>
+                    ) : <span className="text-muted-foreground">—</span>}
+                    {l.assignment?.rep && l.assignment.rep !== l.ownerName && <div className="mt-1 text-xs text-muted-foreground">With {l.assignment.rep}</div>}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
