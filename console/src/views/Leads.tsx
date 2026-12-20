@@ -692,9 +692,8 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           </div>
           {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>
-        <div className={inline ? undefined : "lg:grid lg:grid-cols-2 lg:items-start lg:gap-6"}>
-        <div className="min-w-0">
         <div className="mt-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={() => { d.refresh(); onChanged(); }} /></div>
+        <SeenBefore className="mt-4" related={d.data.related} canOpen />
         <div className="mt-4"><BeforeYouCall brief lead={{ ...lead, form: lead.form ?? row?.form }} research={lead.research} data={research?.lastDone?.data} fields={d.data.profile?.fields} role={lead.titleRole ?? row?.titleRole} lastContactAt={lead.lastActivityAt ?? row?.lastActivityAt} phoneBar={!canManage} showZoho={false} /></div>
         <div className="mt-4 flex flex-wrap items-start gap-2">
           <LeadActions lead={lead} usage={usage} onDone={() => { d.reload(); onChanged(); }} compact={false} canOverride={canManage} />
@@ -706,16 +705,11 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        </div>
-        <div className="min-w-0">
-        <SeenBefore className="mt-4 lg:mt-3"related={d.data.related} canOpen />
         <AssignmentCard leadId={id} canManage={canManage} />
         {/* Card = what is needed to make the call. The reasons, research, contacts and Zoho fields are one click away. */}
         <p className="mt-4 text-sm text-muted-foreground">
           Why this rating, research, contacts and Zoho fields: <a className="font-medium text-primary underline-offset-4 hover:underline" href={fullPage} target="_blank" rel="noopener">open full details</a>.
         </p>
-        </div>
-        </div>
       </div>
       {!canManage && <MobileContactBar mode="sticky" {...bestContact(lead, d.data.profile?.fields)} zohoId={lead.id} />}
     </div>

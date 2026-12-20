@@ -1,7 +1,6 @@
 import { BeforeYouCall } from "./BeforeYouCall";
 import { SeenBefore } from "./SeenBefore";
 import { LeadCallsCard } from "./LeadCalls";
-import { AssignmentCard } from "./Calls";
 import { DialerBar } from "./TodayDialer";
 import { useState } from "react";
 import { ArrowRight, ChevronRight, ExternalLink, Loader2, Lock, RotateCw, Sparkles, Telescope, ThumbsDown, ThumbsUp } from "lucide-react";
@@ -857,24 +856,17 @@ export function LeadDetailPage({ id, me }: { id: string; me: Me }) {
         )}
         <Button size="sm" variant="outline" className="h-11 sm:h-8" asChild><a href={href(`/brief/lead/${lead.id}`)}>Open pre-call brief <ArrowRight /></a></Button>
       </PageHeader>
-      <div className="mb-4 grid items-start gap-x-8 lg:grid-cols-2">
-      <div className="min-w-0">
       <div className="mb-3"><LeadStatusPicker key={lead.id} lead={lead} onChanged={d.refresh} /></div>
-      <BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} showTier={!gateOn} />
-      </div>
-      <div className="min-w-0 lg:[&>*:first-child]:mt-0">
-      <AssignmentCard leadId={lead.id} canManage={!isRep} />
       {lead.freeFacts && (lead.freeFacts.title || lead.freeFacts.org || lead.freeFacts.clay) && (
-        <p className="mb-3 mt-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        <p className="mb-3 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">Found by free search: </span>
           {[lead.freeFacts.title ? `${lead.freeFacts.title}${lead.freeFacts.org ? ` at ${lead.freeFacts.org}` : ""} (Apollo)` : lead.freeFacts.org ? `${lead.freeFacts.org} (Apollo)` : "",
             lead.freeFacts.seniorPeople ? `${lead.freeFacts.seniorPeople} senior people at the company in Apollo` : "",
             lead.freeFacts.clay ? `${lead.freeFacts.clay.name}${lead.freeFacts.clay.size ? `, ${lead.freeFacts.clay.size} staff` : ""}${lead.freeFacts.clay.country ? `, ${lead.freeFacts.clay.country}` : ""} (Clay)` : ""].filter(Boolean).join(" · ")}
         </p>
       )}
-      <SeenBefore className="mt-3" related={d.data.related} canOpen />
-      </div>
-      </div>
+      <SeenBefore className="mb-4" related={d.data.related} canOpen />
+      <div className="mb-4"><BeforeYouCall lead={lead} research={summary} data={research?.lastDone?.data} fields={profile.fields} role={lead.titleRole} lastContactAt={lead.lastActivityAt} phoneBar={isRep} showTier={!gateOn} /></div>
       {msg && <Alert variant="info" role="status" className="mb-4"><AlertDescription>{msg}</AlertDescription></Alert>}
       <ErrorBox error={err} />
       <Tabs defaultValue={tab && tabs.includes(tab) ? tab : "overview"} className="mb-4">
