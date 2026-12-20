@@ -83,17 +83,17 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
         </Button>
       </PageHeader>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-2 text-sm text-muted-foreground">
-          Type
-          <select
-            className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
-            value={kind}
-            onChange={(e) => navigate("/reviews", e.target.value === "all" ? {} : { kind: e.target.value })}
-          >
-            <option value="all">All types ({total})</option>
-            {REVIEW_KINDS.map((k) => <option key={k} value={k}>{KIND_LABELS[k]} ({counts[k]})</option>)}
-          </select>
-        </label>
+        <div role="group" aria-label="Type" className="flex flex-wrap gap-1.5">
+          {([["all", "All", total], ...REVIEW_KINDS.filter((k) => counts[k] > 0 || k === kind).map((k) => [k, KIND_LABELS[k], counts[k]] as const)] as const).map(([k, label, n]) => (
+            <button key={k} type="button" aria-pressed={kind === k}
+              onClick={() => navigate("/reviews", k === "all" ? {} : { kind: k })}
+              className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                kind === k ? "border-primary bg-primary text-primary-foreground" : "bg-background text-foreground hover:bg-accent")}>
+              {label}
+              <span className={cn("rounded-full px-1.5 text-xs tabular-nums", kind === k ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground")}>{n}</span>
+            </button>
+          ))}
+        </div>
         {!isRep && (
           <Button size="sm" variant="outline" onClick={() => setEveryone((v) => !v)} aria-pressed={everyone}>
             {everyone ? "Showing everyone's" : "Showing mine"}
@@ -113,13 +113,14 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
                     const sel = i.id === selectedId;
                     return (
                       <li key={i.id}>
-                        <Card className={cn("flex items-start justify-between gap-2 border-l-4 p-3 transition-colors", sel ? "border-l-primary bg-accent" : "border-l-border")}>
-                          <div className="min-w-0">
-                            <a className="tap-link rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring break-words"
+                        <Card className={cn("flex items-start justify-between gap-2 border-l-4 p-3 transition-colors", sel ? "border-l-primary bg-accent" : "border-l-border hover:border-l-primary/50 hover:bg-accent/40")}>
+                          <div className="min-w-0 space-y-1">
+                            <Badge tone="neutral" className="whitespace-nowrap">{KIND_LABELS[i.kind]}</Badge>
+                            <a className="tap-link block rounded-sm font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring break-words"
                               href={href("/reviews", kind === "all" ? { id: i.id } : { kind, id: i.id })} aria-current={sel ? "true" : undefined}>
                               {i.title}
                             </a>
-                            <div className="text-xs text-muted-foreground">{KIND_LABELS[i.kind]} · {recordLabel(i.record)}</div>
+                            <div className="break-words text-sm text-muted-foreground">{recordLabel(i.record)}</div>
                             <div className="whitespace-nowrap text-xs text-muted-foreground">{fmtDate(i.createdAt)}</div>
                           </div>
                           {Array.isArray(i.payload.riskFlags) && i.payload.riskFlags.length > 0 && (
