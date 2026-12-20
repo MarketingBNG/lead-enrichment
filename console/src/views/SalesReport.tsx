@@ -154,7 +154,7 @@ function SourceTable({ title, label, kind, month, rows, more, total, conv, deals
     ...(costs ? [["Cost per lead", COST(r.costPerLead)], ...(conv ? [["Cost per deal", COST(r.costPerDeal)]] : []), ...(deals ? [["Cost per won deal", COST(r.costPerWon)]] : []), ...(value ? [["Return", r.returnX == null ? "—" : `${r.returnX}×`]] : [])] as Array<[string, React.ReactNode]> : [])];
   return (
     <Card className="p-4">
-      <h2 className="mb-2 text-base font-semibold">{title}</h2>
+      <h2 className="mb-2 text-lg font-semibold">{title}</h2>
       <PhoneCards items={rows.map((r) => ({ key: r.key, title: r.key, cells: cells(r) }))} />
       <div className="hidden overflow-x-auto sm:block">
         <Table>
@@ -306,7 +306,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
           {d.totalLeads === 0 ? <Empty>No leads created this month.</Empty> : (
             <>
               <Card className="p-4">
-                <h2 className="mb-2 text-base font-semibold">Deals by tier</h2>
+                <h2 className="mb-2 text-lg font-semibold">Deals by tier</h2>
                 {d.tierFlag && (
                   <p className="mb-3 flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm" role="status">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />{d.tierFlag}
@@ -344,7 +344,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               {!!(d.campaigns?.length || d.sources?.length) && <Hint>Ad spend is typed by hand for this month, in the same currency as the deal amounts. Type it on a campaign, a lead source or a UTM row (Add spend for another row reaches the ones not listed); the three tables are separate, so enter each amount in one table only. A spend of 0 means no paid spend and is left out of the totals. Cost per deal counts converted leads; return is won value divided by spend.</Hint>}
               {!!d.reasons?.length && (
                 <Card className="p-4">
-                  <h2 className="mb-2 text-base font-semibold">Why leads were lost</h2>
+                  <h2 className="mb-2 text-lg font-semibold">Why leads were lost</h2>
                   <PhoneCards items={d.reasons.map((r) => ({ key: `${r.kind}|${r.reason}`, title: r.reason, cells: [["What happened", <Badge key="k" tone={r.kind === "deal_lost" ? "danger" : "neutral"}>{REASON_KIND[r.kind]}</Badge>], ["Leads", r.leads]] }))} />
                   <div className="hidden overflow-x-auto sm:block">
                     <Table>
@@ -368,7 +368,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
 
               {conv && !!d.dealStages?.length && (
                 <Card className="p-4">
-                  <h2 className="mb-2 text-base font-semibold">Deals by stage</h2>
+                  <h2 className="mb-2 text-lg font-semibold">Deals by stage</h2>
                   <PhoneCards items={d.dealStages.map((s) => ({ key: s.stage, title: s.stage, cells: [["Outcome", outcomeBadge(s)], ["Deals", s.deals], ...(valueOn ? [["Won value", s.outcome === "won" && !NO_DEAL_ROWS.includes(s.stage) ? MONEY(s.value) : "—"]] as Array<[string, React.ReactNode]> : [])] }))} />
                   <div className="hidden overflow-x-auto sm:block">
                     <Table>
@@ -394,12 +394,12 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               )}
 
               <Card className="p-4">
-                <h2 className="mb-2 text-base font-semibold">Rep ranking</h2>
+                <h2 className="mb-2 text-lg font-semibold">Rep ranking</h2>
                 {d.allocationEnabled === false && <div className="mb-3"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
                 <ul className="grid gap-2 sm:grid-cols-2 lg:hidden">
                   {reps.sorted.map((r) => (
                     <li key={r.rep} className="rounded-md border p-3">
-                      <div className="mb-2 flex items-baseline gap-2"><span className="text-sm tabular-nums text-muted-foreground">#{people.indexOf(r) + 1}</span><span className="font-medium">{r.name}</span></div>
+                      <div className="mb-2 flex items-center gap-2"><RankBadge n={people.indexOf(r) + 1} /><Initials name={r.name} /><span className="font-semibold">{r.name}</span></div>
                       <dl className="grid grid-cols-3 gap-x-2 gap-y-2 text-sm">
                         {([["Leads", String(r.leads)], ["Deals", conv ? String(r.converted) : "—"], ["Conversion", conv ? PCT(r.pct) : "—"], ...(hasDeals ? [["Won", String(r.won ?? 0)], ["Won %", PCT(r.wonPct ?? null)], ...(valueOn ? [["Won value", MONEY(r.wonValue ?? 0)]] as const : [])] as const : []), ["To first call", MIN(r.avgMinToFirstCall)], ["Called in time", PCT(r.pctWithinSla)], ["Missed", r.assigned || r.misses ? String(r.misses) : "—"]] as const).map(([k, v]) => (
                           <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="tabular-nums">{v}</dd></div>
@@ -426,8 +426,8 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
                     <TableBody>
                       {reps.sorted.map((r) => (
                         <TableRow key={r.rep}>
-                          <TableCell className="text-muted-foreground tabular-nums">{people.indexOf(r) + 1}</TableCell>
-                          <TableCell className="whitespace-nowrap font-medium">{r.name}</TableCell>
+                          <TableCell><RankBadge n={people.indexOf(r) + 1} /></TableCell>
+                          <TableCell className="whitespace-nowrap font-semibold"><span className="inline-flex items-center gap-2"><Initials name={r.name} />{r.name}</span></TableCell>
                           <TableCell className="text-right tabular-nums">{r.leads}</TableCell>
                           <TableCell className="text-right tabular-nums">{conv ? r.converted : "—"}</TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{conv ? PCT(r.pct) : "—"}</TableCell>
@@ -447,7 +447,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
               </Card>
 
               <Card className="p-4">
-                <h2 className="mb-1 text-base font-semibold">Skill matrix</h2>
+                <h2 className="mb-1 text-lg font-semibold">Skill matrix</h2>
                 <p className="text-sm text-muted-foreground">Conversion per rep. Use it to update the allocation rows each month. Cells under {d.minLeads} leads show converted / total (for example 3/10) instead of a percentage.</p>
                 <Matrix title="By tier" cols={TIER_COLS} label={(c) => TIER_LABEL[c as TierKey]} pick={(r, c) => r.byTier[c as TierKey]} rows={people} min={d.minLeads} hasConv={conv} />
                 <Matrix title="By service" cols={[...SERVICES]} label={(c) => SERVICE_LABEL[c as ServiceKey]} pick={(r, c) => r.byService[c as ServiceKey]} rows={people} min={d.minLeads} hasConv={conv} />
@@ -458,4 +458,14 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
       )}
     </section>
   );
+}
+
+/** Rank number; the top three get a coloured circle. */
+function RankBadge({ n }: { n: number }) {
+  const tone = n === 1 ? "bg-amber-400/20 text-amber-700 dark:text-amber-300" : n === 2 ? "bg-slate-400/20 text-slate-700 dark:text-slate-300" : n === 3 ? "bg-orange-400/20 text-orange-700 dark:text-orange-300" : "text-muted-foreground";
+  return <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${tone}`}>{n}</span>;
+}
+/** A person's initials in a small circle. */
+function Initials({ name }: { name: string }) {
+  return <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">{name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("")}</span>;
 }
