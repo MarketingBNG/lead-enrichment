@@ -47,14 +47,17 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
   (timeline ? known.push(["Timeline", timeline]) : missing.push("timeline"));
   known.push(["Last contact", last]);
   return (
-    <section aria-label="Before you call" className="space-y-5">
-      <div className={`flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
-        <ContactActions {...bestContact(lead, fields)} />
-        {showZoho && <OpenInZoho id={lead.id} />}
+    <section aria-label="Before you call" className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {/* Hidden on phones when the bottom bar is shown; the time hint and tier stay. */}
+        <div className={`flex flex-wrap items-center gap-2${phoneBar ? " max-md:hidden" : ""}`}>
+          <ContactActions {...bestContact(lead, fields)} />
+          {showZoho && <OpenInZoho id={lead.id} />}
+        </div>
+        <LocalTimeChip className="inline-flex" phone={bestContact(lead, fields).phone} country={lead.country} />
+        {showTier && <span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span>}
       </div>
-      {/* Outside the row above: that row is hidden on phones when the bottom bar is shown, the time hint must not be. */}
-      <LocalTimeChip className="block" phone={bestContact(lead, fields).phone} country={lead.country} />
-      {showTier && <p><span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${tierTone}`}>{tierLabel}</span></p>}
+      <div className="grid gap-4 sm:grid-cols-2 sm:gap-6">
       <div>
         <p className="text-sm font-medium text-muted-foreground">Ask for</p>
         {dms.length
@@ -64,6 +67,7 @@ export function BeforeYouCall({ lead, research, data, fields, role, lastContactA
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-base">
         {known.filter(([k]) => !brief || k !== "Came from").map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></div>)}
       </dl>
+      </div>
       {!brief && missing.length > 0 && <p className="text-sm text-muted-foreground">Not given on the form: {missing.join(", ")}.</p>}
     </section>
   );
