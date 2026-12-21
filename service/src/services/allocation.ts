@@ -333,15 +333,18 @@ export function zohoCallsSince(a: Pick<Assignment, "createdAt" | "assignedAt" | 
   return Math.max(Number.isFinite(created) ? created : -Infinity, Number.isFinite(first) ? first - AUTO_WINDOW_MS : -Infinity);
 }
 /** The first Zoho call that counts for this assignment (the earliest one since `zohoCallsSince`; the latest when only that is known), or null. */
-function zohoCallFor(a: Pick<Assignment, "createdAt" | "assignedAt" | "log">, zc: CopyFacts["zohoCalls"]): { at: string; last: string } | null {
+function zohoCallFor(a: Pick<Assignment, "createdAt" | "assignedAt" | "log">, zc: CopyFacts["zohoCalls"]): { at: string; last: string; by?: string } | null {
   const since = zohoCallsSince(a);
   if (!zc?.last || !(Date.parse(zc.last) >= since)) return null;
-  return { at: zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last, last: zc.last };
+  return { at: zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last, last: zc.last, ...(zc.lastBy ? { by: zc.lastBy } : {}) };
 }
 /** A call logged in Zoho counts as the lead's first call: its timers stop and it is never moved for "no call". */
-function markCalledInZoho(deps: Deps, a: Assignment, call: { at: string; last: string }): void {
-  // The person it is with gets the credit only for a call made after they were given the lead, not for one made before anyone held it.
-  const rep = a.rep && Date.parse(call.at) >= Date.parse(a.assignedAt) ? a.rep : undefined;
+function markCalledInZoho(deps: Deps, cfg: AllocConfig, a: Assignment, call: { at: string; last: string; by?: string }): void {
+  // Credit the person Zoho says made the call, never simply whoever holds the lead (the CRM owner may call a lead Sales OS gave
+  // someone else). Unknown caller: no one is credited.
+  const caller = (call.by && repKeyFor(cfg, { zohoUserId: call.by })) || undefined;
+  // The holder still gets no credit for a call made before they were given the lead.
+  const rep = caller && !(caller === a.rep && Date.parse(call.at) < Date.parse(a.assignedAt)) ? caller : undefined;
   a.firstCallAt = call.at;
   a.calls.push({ id: `zoho:${call.last}`, at: call.at, ...(rep ? { rep } : {}), source: "zoho" });
   a.log.push(ev(deps, { kind: "call", ...(rep ? { rep } : {}), detail: "Call logged in Zoho" }));
@@ -455,7 +458,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       const call = a.firstCallAt || a.test ? null : zohoCallFor(a, f?.zohoCalls); // a test lead's calls come from the dialer (an old test's Zoho call must not count)
       if (call) {
         if (!a.rep) calledInQueue++;
-        markCalledInZoho(deps, a, call);
+        markCalledInZoho(deps, cfg, a, call);
       }
       if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); acts.push(sys(a, "allocation.close", `Took lead out of the queue: ${closedInCrmIds.get(a.leadId)}`, { reason: "crm" })); continue; }
       if (a.test) continue; // a test lead: only a Zoho close (above) ends it, research and tier never move it
@@ -927,7 +930,7 @@ export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: strin
       const f = facts.get(a.leadId);
       if (opts.apply && !a.createdAt && f?.createdAt) { a.createdAt = f.createdAt; changed = true; }
       const call = zohoCallFor({ ...a, createdAt: a.createdAt ?? f?.createdAt }, f?.zohoCalls);
-      if (call) { out.alreadyCalled++; if (opts.apply) { markCalledInZoho(deps, a, call); changed = true; } continue; }
+      if (call) { out.alreadyCalled++; if (opts.apply) { markCalledInZoho(deps, cfg, a, call); changed = true; } continue; }
       todo.push(a);
     }
     const TIER_RANK: Record<Tier, number> = { A: 0, B: 1, C: 2 };

@@ -61,6 +61,26 @@ describe("created time of the lead on its assignment", () => {
 });
 
 describe("Zoho calls and who gets the credit", () => {
+  it("a Zoho call is credited to the person Zoho says made it, not to whoever holds the lead (21 Dec: Prateek's call showed as Hemlata's)", async () => {
+    const t = await setup(); addLeads(t, 2);
+    await mirror(t, [{ id: "L1", createdAt: "2026-11-24T04:00:00.000Z" }, { id: "L2", createdAt: "2026-11-24T04:00:00.000Z" }]);
+    await allocateLead(t.deps, "L1", { priority: "P1" });
+    await allocateLead(t.deps, "L2", { priority: "P1" });
+    const holder = (await loadAll(t.deps)).L1!.rep!;
+    const other = DIRECT.find((k) => k !== holder)!;
+    const c = await loadConfig(t.deps);
+    for (const r of c.reps) if (r.key === other) r.zohoUserId = "Z_OTHER";
+    await saveConfig(t.deps, c);
+    const at = "2026-11-24T05:10:00.000Z";
+    await t.deps.stores.leadMirror!.upsertMany([
+      { id: "L1", lastName: "Rao", converted: false, createdAt: "2026-11-24T04:00:00.000Z", modifiedAt: NOW, zohoCalls: { count: 1, first: at, last: at, lastBy: "Z_OTHER" } },
+      { id: "L2", lastName: "Rao", converted: false, createdAt: "2026-11-24T04:00:00.000Z", modifiedAt: NOW, zohoCalls: { count: 1, first: at, last: at, lastBy: "Z_UNKNOWN" } },
+    ] as never, NOW);
+    t.clock.advance(20 * 60_000); await allocationSweep(t.deps);
+    const all = await loadAll(t.deps);
+    expect(all.L1!.calls).toEqual([{ id: `zoho:${at}`, at, rep: other, source: "zoho" }]);
+    expect(all.L2!.calls).toEqual([{ id: `zoho:${at}`, at, source: "zoho" }]); // caller not a known rep: nobody credited
+  });
   it("counts from when the lead last became Ready again, not from its first assignment months ago", () => {
     const a = { assignedAt: "2026-11-30T05:00:00.000Z", createdAt: "2026-09-01T05:00:00.000Z", log: [{ at: "2026-10-01T05:00:00.000Z", kind: "assigned" as const }, { at: "2026-11-30T05:00:00.000Z", kind: "reopened" as const }] };
     expect(zohoCallsSince(a)).toBe(Date.parse("2026-11-28T05:00:00.000Z")); // 2 days before the reopening
