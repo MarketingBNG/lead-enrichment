@@ -4,6 +4,7 @@ import { PageHeader } from "../ui";
 import { Button } from "@/components/ui/button";
 import { HealthLine, OpsPage } from "./Ops";
 import { UsersPage } from "./Users";
+import { DepartmentsBoard } from "./Departments";
 import { ApiKeysPage } from "./ApiKeys";
 import { DialerLinkPage } from "./DialerLink";
 import { SpendingPage } from "./Spending";
@@ -21,6 +22,7 @@ export function AdminPage() {
       </PageHeader>
       <HealthLine key={`h${n}`} />
       <div className="mb-8"><UsersPage key={`u${n}`} embedded /></div>
+      <DepartmentsBoard key={`dp${n}`} />
       <SpendingPage key={`s${n}`} />
       <ApiKeysPage key={`k${n}`} />
       <DialerLinkPage key={`d${n}`} />

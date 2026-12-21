@@ -184,6 +184,10 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "PUT /api/admin/users/:email": { action: "user.role", label: "Changed a person's role", recordType: "user", recordParam: "email",
     dyn: (b, p) => ({ label: `Set role of ${s(p.email, 80)} to ${s(b.role) || "?"}` }) },
   "DELETE /api/admin/users/:email": { action: "user.remove", label: "Removed a person from Sales OS", recordType: "user", recordParam: "email" },
+  "POST /api/admin/departments": { action: "department.add", label: "Added a department" },
+  "PATCH /api/admin/departments/:id": { action: "department.rename", label: "Renamed a department" },
+  "DELETE /api/admin/departments/:id": { action: "department.delete", label: "Deleted a department" },
+  "POST /api/admin/departments/place": { action: "department.place", label: "Moved a person on the departments board" },
   "POST /api/admin/api-keys": { action: "apikey.create", label: "Created an API key" },
   "POST /api/admin/api-keys/:id/revoke": { action: "apikey.revoke", label: "Revoked an API key", recordType: "api_key", recordParam: "id" },
   "DELETE /api/admin/api-keys/:id": { action: "apikey.delete", label: "Deleted an API key", recordType: "api_key", recordParam: "id" },
@@ -268,7 +272,7 @@ export const FAILED_VERBS: Record<string, string> = {
   marked: "mark", created: "create", revoked: "revoke", removed: "remove", added: "add", saved: "save", ran: "run", took: "take", released: "release",
   sent: "send", moved: "move", dismissed: "dismiss", imported: "import", researched: "research", updated: "update", deleted: "delete", asked: "ask",
   replayed: "replay", "re-checked": "re-check", queued: "queue", enriched: "enrich", gave: "give", reviewed: "review", previewed: "preview",
-  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume", passed: "pass", reset: "reset",
+  counted: "count", collected: "collect", signed: "sign", synced: "sync", paused: "pause", resumed: "resume", passed: "pass", reset: "reset", renamed: "rename",
 };
 
 /** "Changed lead status to Qualified" -> "Could not change lead status to Qualified"; a label that starts otherwise -> "Failed: <label>". */

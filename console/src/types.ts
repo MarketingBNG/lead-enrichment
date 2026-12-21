@@ -9,6 +9,11 @@ export interface Me {
   /** Which CRM is connected, its name for screens, and whether Sales OS may write to it. */
   crm?: { provider: string; name: string; readOnly: boolean };
 }
+/** Departments board (mirrors service/src/core/departments.ts). */
+export type DeptPlace = "head" | "manager" | "member";
+export interface Department { id: string; name: string; head: string | null; managers: string[]; members: string[] }
+export interface DepartmentsDoc { version: number; departments: Department[] }
+export interface DepartmentsBoard extends DepartmentsDoc { people: Array<{ email: string; name: string | null; role: Role }> }
 export interface AdminUser { email: string; name: string | null; role: Role; source: "env" | "db" | "default"; lastSeenAt: string | null; locked: boolean }
 /** An API key for another app (the key itself is only returned once, on create). */
 export interface ApiKey {

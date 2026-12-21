@@ -6,6 +6,9 @@ import { allowedDomains, isEnvAdmin, removedUsers, resolveRole, requireRole, set
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
 import { loadConfig, saveConfig } from "../../services/allocation.js";
+import { randomUUID } from "node:crypto";
+import { addDepartment, deleteDepartment, DeptError, placePerson, renameDepartment, type DeptPlace } from "../../core/departments.js";
+import { changeDepartments, loadDepartments } from "../../services/departments.js";
 
 const ROLES: AppRole[] = ["salesperson", "manager", "ops_admin"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -35,6 +38,48 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   }
 
   api.get("/admin/users", admin, async () => listUsers());
+
+  /**
+   * Departments board (organising only for now). GET = the board and everyone on the Users list;
+   * changes: add, rename, delete a department, and place a person (head, manager, member, or no department).
+   */
+  const deptFail = (e: unknown): never => {
+    if (e instanceof DeptError) throw new HttpError(e.code === "not_found" ? 404 : 400, e.message);
+    throw e;
+  };
+  api.get("/admin/departments", admin, async () => {
+    const [doc, people] = await Promise.all([loadDepartments(deps), listUsers()]);
+    return { ...doc, people: people.map((p) => ({ email: p.email, name: p.name, role: p.role })) };
+  });
+  api.post<{ Body: { name?: unknown } }>("/admin/departments", admin, async (req) => {
+    const name = String(req.body?.name ?? "");
+    const doc = await changeDepartments(deps, (d) => addDepartment(d, randomUUID(), name)).catch(deptFail);
+    req.activity = { label: `Added department ${name.trim()}`, details: null };
+    return doc;
+  });
+  api.patch<{ Params: { id: string }; Body: { name?: unknown } }>("/admin/departments/:id", admin, async (req) => {
+    const name = String(req.body?.name ?? "");
+    const doc = await changeDepartments(deps, (d) => renameDepartment(d, req.params.id, name)).catch(deptFail);
+    req.activity = { label: `Renamed a department to ${name.trim()}`, details: null };
+    return doc;
+  });
+  api.delete<{ Params: { id: string } }>("/admin/departments/:id", admin, async (req) => {
+    const name = (await loadDepartments(deps)).departments.find((d) => d.id === req.params.id)?.name ?? "a department";
+    const doc = await changeDepartments(deps, (d) => deleteDepartment(d, req.params.id)).catch(deptFail);
+    req.activity = { label: `Deleted department ${name}`, details: null };
+    return doc;
+  });
+  api.post<{ Body: { email?: unknown; departmentId?: unknown; as?: unknown } }>("/admin/departments/place", admin, async (req) => {
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) throw new HttpError(400, "That is not a valid email address.");
+    const id = req.body?.departmentId;
+    const as = String(req.body?.as ?? "member") as DeptPlace;
+    const to = typeof id === "string" && id ? { departmentId: id, as } : null;
+    const doc = await changeDepartments(deps, (d) => placePerson(d, email, to)).catch(deptFail);
+    const where = to ? `${doc.departments.find((d) => d.id === to.departmentId)?.name ?? "a department"} as ${as}` : "No department";
+    req.activity = { label: `Moved ${email} to ${where}`, details: null };
+    return doc;
+  });
 
   api.put<{ Params: { email: string }; Body: { role?: unknown } }>("/admin/users/:email", admin, async (req) => {
     const email = decodeURIComponent(req.params.email).trim().toLowerCase();

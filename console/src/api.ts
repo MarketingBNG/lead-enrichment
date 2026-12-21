@@ -1,6 +1,6 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
 import type {
-  ActivityItem, ActivityPerson, AdminUser, AlertChannelView, ApiKey, ApiLogRow, DialerLinkView, DigestPreview, DigestView, RevenueRulePreview, NewApiKeyInput, Role,
+  ActivityItem, ActivityPerson, AdminUser, DepartmentsBoard, DepartmentsDoc, DeptPlace, AlertChannelView, ApiKey, ApiLogRow, DialerLinkView, DigestPreview, DigestView, RevenueRulePreview, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
   ReviewDetail, ReviewItem, ReviewKind, NotificationList,
   BulkResult, EnqueueResult, EvaluateResult, EnrichmentUsage, LeadDetail, LeadPage, RevealResult, FeedbackPart, ResearchFeedback, Overview, ResearchPause, WrongFeedbackList } from "./types";
@@ -89,6 +89,12 @@ export const api = {
   adminUsers: () => request<AdminUser[]>("GET", "/sapi/admin/users"),
   setUserRole: (email: string, role: Role) => request<unknown>("PUT", `/sapi/admin/users/${enc(email)}`, { role }),
   removeUser: (email: string) => request<unknown>("DELETE", `/sapi/admin/users/${enc(email)}`),
+  departments: () => request<DepartmentsBoard>("GET", "/sapi/admin/departments"),
+  addDepartment: (name: string) => request<DepartmentsDoc>("POST", "/sapi/admin/departments", { name }),
+  renameDepartment: (id: string, name: string) => request<DepartmentsDoc>("PATCH", `/sapi/admin/departments/${enc(id)}`, { name }),
+  deleteDepartment: (id: string) => request<DepartmentsDoc>("DELETE", `/sapi/admin/departments/${enc(id)}`),
+  placePerson: (email: string, to: { departmentId: string; as: DeptPlace } | null) =>
+    request<DepartmentsDoc>("POST", "/sapi/admin/departments/place", { email, ...(to ? { departmentId: to.departmentId, as: to.as } : { departmentId: null }) }),
   apiKeys: () => request<ApiKey[]>("GET", "/sapi/admin/api-keys"),
   /** The returned `key` is shown once and cannot be fetched again. */
   createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),
