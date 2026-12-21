@@ -237,6 +237,26 @@ export interface MeetingIntelPort {
   listCompletedSince(sinceIso: string): Promise<string[]>;
 }
 
+/**
+ * One email read from a connected mailbox (metadata only: no body is read or kept). Read-only port: there is no send method.
+ * `at` is reliable only when `timeSource` is "server" (the provider's own sent / received time, e.g. Gmail internalDate,
+ * Microsoft Graph sentDateTime / receivedDateTime); "header" = only the Date header written by the sender's machine.
+ */
+export interface MailMessage {
+  /** Provider message id (unique per mailbox). */ id: string;
+  /** RFC 5322 Message-ID: the same email seen in two mailboxes (or in Zoho) carries the same one. */ internetMessageId?: string;
+  /** The connected mailbox this copy was read from (the salesperson's address). */ mailbox: string;
+  from: string; to: string[]; cc: string[];
+  at: string; timeSource: "server" | "header";
+  subject?: string;
+}
+export interface MailboxPort {
+  /** e.g. "gmail", "microsoft", "fake". */
+  readonly provider: string;
+  /** Messages in every connected mailbox sent or received at or after `sinceIso`, one page. */
+  listMessages(sinceIso: string, cursor: string | null, limit: number): Promise<{ items: MailMessage[]; nextCursor: string | null }>;
+}
+
 export interface ResearchOverview {
   /** Counts by outcome: passed / held (incl. free Tier-0 holds) / failed / researching (still running). */
   passed: number; held: number; failed: number; researching: number;

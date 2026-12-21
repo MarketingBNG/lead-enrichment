@@ -6,9 +6,10 @@
  * - Lead, owner, status, quote (converted Deal amount), open follow-up task: Zoho CRM via the lead mirror / CrmPort (read-only).
  * - Calls: the calls logged on the lead in Zoho (the dialer at calls.usaindiacfo.com logs its calls there, with notes and recording),
  *   plus the calls Sales OS allocation saw from the dialer / console (Assignment.calls).
- * - Email / WhatsApp / LinkedIn: activities logged in Zoho or recorded when a rep marked an approved draft as sent in Sales OS.
- *   Sales OS has no WhatsApp or mailbox integration: a message sent outside Sales OS and not logged in Zoho is invisible here, so
- *   "none recorded" never means "not sent".
+ * - Email / WhatsApp / LinkedIn: messages a rep marked as sent in Sales OS (local activities; Zoho's activity read covers calls
+ *   and tasks only, not Zoho emails), plus email from connected mailboxes (services/mail-log.ts) when one is connected. A mailbox
+ *   email and a "marked sent" entry for the same send are shown once. Sales OS has no WhatsApp integration: "none recorded" never
+ *   means "not sent".
  * - Meeting notes: Fireflies meetings Sales OS linked to the lead (conversation store; summary, action items, transcript link).
  * - Class / tier and ability to pay: allocation tier or the research gate; research revenue estimate; budget signal from Fireflies.
  * - Salesperson actions in Sales OS: not repeated here; the console reuses the lead page's Activity card (GET /activity?lead=).
@@ -24,6 +25,7 @@ import type { ActivityEntry, CallLogEntry, ListedLead } from "../ports/index.js"
 import { loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
 import { ownerNamer, repForOwner } from "./sales-report.js";
+import { mailForLead, mailSince, mailStats, reliableAfterCall, type MailEntry } from "./mail-log.js";
 
 const DAY_MS = 86_400_000;
 /** Two call records less than this apart are the same call seen twice (dialer + Zoho log). */
@@ -40,7 +42,19 @@ export interface TrackedCall {
   at: string; direction: "inbound" | "outbound" | "missed" | null; by: string | null; durationSec: number | null;
   result: string | null; notes: string | null; recordingUrl: string | null; source: "zoho" | "dialer" | "console";
 }
-export interface TrackedMessage { at: string; channel: MessageChannel; by: string | null; subject: string | null; outcome: string | null; source: "zoho_or_sales_os" }
+export interface TrackedMessage {
+  at: string; channel: MessageChannel; by: string | null; subject: string | null; outcome: string | null;
+  /** out = from the salesperson; in = from the lead (mailbox only). */
+  direction: "out" | "in";
+  /** sales_os_marked = a rep marked it sent (time = when marked); mailbox = read from a connected mailbox. */
+  source: "sales_os_marked" | "mailbox";
+  /** A mailbox email the rep also marked sent in Sales OS (one send, shown once). */
+  alsoMarkedSent?: boolean;
+  /** Mailbox only: "server" = the provider's own time; "header" = the sender's Date header (not used for timing). */
+  timeSource?: "server" | "header";
+}
+/** reliable: mailbox time, clearly after the call; approximate: only a "marked sent" time (when the rep clicked). */
+export type EmailTiming = "reliable" | "approximate";
 export interface TrackedMeeting { at: string; title: string | null; summary: string; actionItems: string[]; transcriptUrl: string | null; budgetSignal: string | null }
 
 export interface LeadTrack {
@@ -59,7 +73,9 @@ export interface LeadTrack {
   calls: TrackedCall[] | null;
   firstCall: { at: string; by: string | null } | null;
   messages: TrackedMessage[] | null;
-  emailAfterCall: { at: string; minutesAfterCall: number } | null;
+  emailAfterCall: { at: string; minutesAfterCall: number; timing: EmailTiming; source: TrackedMessage["source"] } | null;
+  /** Whether a mailbox is connected (null: none; then email is only what reps marked sent). */
+  mailbox: { provider: string; lastSyncAt: string | null } | null;
   whatsapp: { count: number; last: string | null } | null;
   followUps: { count: number; openTaskDue: string | null } | null;
   meetings: TrackedMeeting[] | null;
@@ -74,13 +90,22 @@ export interface LeadTrack {
 export interface TrackerRow {
   id: string; name: string; company: string | null; ownerKey: string; ownerName: string; createdAt: string | null;
   tier: "A" | "B" | "C" | null; called: boolean; calls: number; firstCallAt: string | null; minutesToFirstCall: number | null;
-  emails: number; whatsapps: number; minutesCallToEmail: number | null; followUpDue: string | null;
+  /** Emails to the lead: marked sent + mailbox, the same send counted once. */
+  emails: number; emailsMarked: number; emailsMailbox: number; emailsFromLead: number;
+  whatsapps: number; minutesCallToEmail: number | null;
+  /** null: no email after the first call; "unknown": an email exists but its timing vs the call is uncertain. */
+  emailTiming: EmailTiming | "unknown" | null;
+  followUpDue: string | null;
   quote: number | null; status: string | null; group: StatusGroup | null; converted: boolean;
 }
 export interface TrackerRep {
   /** Average time to first call, follow-ups due and conversion per rep are already in the Sales, Speed to lead and Allocation reports. */
   key: string; name: string; leads: number; called: number; notCalled: number;
   emailsMarked: number; leadsWithEmailAfterCall: number; whatsappsMarked: number;
+  /** Emails this person sent from their connected mailbox to leads in view (by sender, not lead owner). */
+  mailboxEmailsSent: number;
+  /** Leads with an email after the call whose timing is uncertain (not in leadsWithEmailAfterCall). */
+  leadsEmailTimingUnknown: number;
   quoted: number; quotedValue: number; byGroup: Partial<Record<StatusGroup, number>>;
 }
 export interface TrackerOverview {
@@ -88,10 +113,12 @@ export interface TrackerOverview {
   reps: TrackerRep[]; leads: TrackerRow[];
   /** Integration gaps the department head should know about (shown on the page, never hidden). */
   gaps: string[];
+  mailbox: { provider: string; lastSyncAt: string | null; ambiguous: number; unmatched: number } | null;
 }
 
 // ---------------------------------------------------------------- helpers
 const leadName = (l: Pick<Lead, "firstName" | "lastName">) => [l.firstName, l.lastName].filter(Boolean).join(" ") || l.lastName || "(no name)";
+const when = (iso: string) => new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 const minutesBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 60_000);
 const isMessageChannel = (c: unknown): c is MessageChannel => typeof c === "string" && (MESSAGE_CHANNELS as readonly string[]).includes(c);
 
@@ -116,8 +143,37 @@ export function firstOutreachCall(calls: TrackedCall[]): TrackedCall | null {
 
 function toMessages(acts: Activity[]): TrackedMessage[] {
   return acts.filter((a) => isMessageChannel(a.channel) && a.type !== "call" && a.type !== "task" && a.type !== "note")
-    .map((a) => ({ at: a.timestamp, channel: a.channel as MessageChannel, by: a.ownerId ?? null, subject: a.subject ?? null, outcome: a.outcome ?? null, source: "zoho_or_sales_os" as const }))
+    .map((a) => ({ at: a.timestamp, channel: a.channel as MessageChannel, by: a.ownerId ?? null, subject: a.subject ?? null, outcome: a.outcome ?? null,
+      direction: "out" as const, source: "sales_os_marked" as const }))
     .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** A rep marks an email sent after sending it from their mailbox: a marked entry this close after (or just before) a mailbox email to the lead is the same send. */
+export const MARKED_MATCH_AFTER_MS = 60 * 60_000;
+export const MARKED_MATCH_BEFORE_MS = 5 * 60_000;
+const sameSend = (mailAt: string, markedAt: string) => {
+  const d = Date.parse(markedAt) - Date.parse(mailAt);
+  return d <= MARKED_MATCH_AFTER_MS && d >= -MARKED_MATCH_BEFORE_MS;
+};
+/** Marked-sent messages + mailbox emails, each send once (a marked email matched to a mailbox email is dropped; the mailbox copy says so). Newest first. */
+export function mergeEmails<T extends { at: string; channel: MessageChannel }>(marked: T[], mail: MailEntry[]): { marked: T[]; mail: Array<MailEntry & { alsoMarkedSent: boolean }> } {
+  const used = new Set<number>();
+  const out = mail.slice().sort((a, b) => a.at.localeCompare(b.at)).map((e) => {
+    if (e.dir !== "out") return { ...e, alsoMarkedSent: false };
+    const i = marked.findIndex((m, j) => !used.has(j) && m.channel === "email" && sameSend(e.at, m.at));
+    if (i >= 0) used.add(i);
+    return { ...e, alsoMarkedSent: i >= 0 };
+  });
+  return { marked: marked.filter((_, j) => !used.has(j)), mail: out.reverse() };
+}
+
+/** First email to the lead after the first call, and whether its timing can be trusted. */
+export function emailAfterCallOf(msgs: TrackedMessage[], call: { at: string; durationSec: number | null }):
+  { msg: TrackedMessage; timing: EmailTiming | "unknown" } | null {
+  const first = msgs.filter((m) => m.channel === "email" && m.direction === "out" && m.at >= call.at).sort((a, b) => a.at.localeCompare(b.at))[0];
+  if (!first) return null;
+  if (first.source === "sales_os_marked") return { msg: first, timing: "approximate" };
+  return { msg: first, timing: reliableAfterCall({ at: first.at, timeSource: first.timeSource ?? "header" }, call) ? "reliable" : "unknown" };
 }
 
 function budgetOf(extraction: unknown): string | null {
@@ -153,9 +209,24 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
   try { messages = toMessages(await deps.crm.recentActivities({ type: "lead", id }, 100)); }
   catch (err) { unknowns.push(`Messages: activities could not be read (${err instanceof Error ? err.message : String(err)}).`); }
   if (messages) messages = messages.map((m) => ({ ...m, by: m.by ? nameOf(repForOwner(cfg.reps, users, m.by)?.key ?? m.by) : null }));
-  const emailAfter = first && messages
-    ? messages.filter((m) => m.channel === "email" && m.at >= first.at).reduce<TrackedMessage | null>((x, m) => (!x || m.at < x.at ? m : x), null)
-    : null;
+  // Connected mailboxes: merged in, a send the rep also marked counted once.
+  let mailbox: LeadTrack["mailbox"] = null;
+  if (deps.mailbox) {
+    const st = await mailStats(deps);
+    mailbox = { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null };
+    const mail = await mailForLead(deps, id).catch(() => null);
+    if (!mail) unknowns.push("Email: mailbox email could not be read just now.");
+    else if (messages) {
+      const m = mergeEmails(messages, mail);
+      messages = [...m.marked, ...m.mail.map((e): TrackedMessage => ({ at: e.at, channel: "email", by: e.rep ? nameOf(e.rep) : e.mailbox, subject: e.subject ?? null, outcome: null,
+        direction: e.dir, source: "mailbox", alsoMarkedSent: e.alsoMarkedSent, timeSource: e.timeSource }))].sort((a, b) => b.at.localeCompare(a.at));
+    }
+    if (!st) unknowns.push("Email: the mailbox has not been read yet; emails sent before the first read are not shown.");
+  } else unknowns.push("Email: no mailbox is connected, so only emails marked sent in Sales OS are seen.");
+  const firstDur = first ? first.durationSec : null;
+  const ea = first && messages ? emailAfterCallOf(messages, { at: first.at, durationSec: firstDur }) : null;
+  const emailAfter = ea && ea.timing !== "unknown" ? ea : null;
+  if (ea?.timing === "unknown") unknowns.push(`Email after call: an email went out ${when(ea.msg.at)}, but whether it was after the call cannot be told reliably (email time from the sender's clock, or within the call).`);
   const wa = messages?.filter((m) => m.channel === "whatsapp") ?? null;
 
   // Fireflies meetings linked to this lead.
@@ -193,17 +264,19 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
     : "Quote: no Deal yet. Quotes sent before conversion are not recorded in Zoho fields Sales OS reads.");
 
   const raw = (lead as ListedLead).rawStatus ?? lead.legacyStatus ?? lead.status ?? null;
-  const followUpsCount = calls && messages && first ? calls.filter((c) => c.at > first.at && c.direction !== "missed").length + messages.filter((m) => m.at > first.at).length : null;
+  const followUpsCount = calls && messages && first ? calls.filter((c) => c.at > first.at && c.direction !== "missed").length + messages.filter((m) => m.direction === "out" && m.at > first.at).length : null;
   const openTaskDue = lead.followUpAt ?? null;
-  if (messages && !messages.length) unknowns.push("Email / WhatsApp: none recorded. Sales OS only sees messages logged in Zoho or marked sent in Sales OS; it has no WhatsApp or mailbox connection.");
+  if (messages && !messages.length) unknowns.push("Email / WhatsApp: none recorded. Sales OS sees messages marked sent in Sales OS and connected-mailbox email only; it has no WhatsApp connection.");
 
   const step = (key: string, label: string, state: StepState, at: string | null, detail: string | null, source: string): FlowStep => ({ key, label, state, at, detail, source });
   const lastMeeting = meetings?.[0];
   const flow: FlowStep[] = [
     step("assigned", "Assigned", ownerKey ? "done" : "unknown", alloc?.assignedAt ?? (lead as ListedLead).createdAt ?? null, ownerKey ? nameOf(ownerKey) : null, alloc ? "Sales OS allocation" : "Zoho owner"),
     step("called", "Called", calls === null ? "unknown" : first ? "done" : "not_recorded", first?.at ?? null, first?.by ? `by ${first.by}` : null, "Zoho call log (dialer) / Sales OS"),
-    step("email", "Email after call", !first ? "not_applicable" : messages === null ? "unknown" : emailAfter ? "done" : "not_recorded",
-      emailAfter?.at ?? null, emailAfter && first ? `${minutesBetween(first.at, emailAfter.at)} min after the first call` : null, "Zoho activities / marked sent in Sales OS"),
+    step("email", "Email after call", !first ? "not_applicable" : messages === null || ea?.timing === "unknown" ? "unknown" : emailAfter ? "done" : "not_recorded",
+      (emailAfter ?? ea)?.msg.at ?? null,
+      emailAfter && first ? `${minutesBetween(first.at, emailAfter.msg.at)} min after the first call${emailAfter.timing === "approximate" ? " (approx.: time marked sent)" : ""}` : ea ? "timing vs the call uncertain" : null,
+      deps.mailbox ? "Connected mailbox / marked sent in Sales OS" : "Marked sent in Sales OS (no mailbox connected)"),
     step("followup", "Follow-ups", followUpsCount === null ? (first ? "unknown" : "not_applicable") : followUpsCount > 0 ? "done" : "not_recorded",
       null, followUpsCount !== null ? `${followUpsCount} after the first call${wa?.length ? `, ${wa.length} WhatsApp` : ""}` : null, "Calls + messages"),
     step("meeting", "Meeting (Fireflies)", meetings === null ? "unknown" : lastMeeting ? "done" : "not_recorded", lastMeeting?.at ?? null, lastMeeting ? `${meetings!.length} meeting(s)` : null, "Fireflies"),
@@ -219,7 +292,8 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
     abilityToPay: { revenueUsd, revenueRange: str(details?.revenueRange), revenueBasis: str(details?.revenueBasis), businessStage: str(details?.businessStage), budgetSignal,
       clientCategory: lead.clientCategory ?? null, segment: lead.leadSegment ?? null },
     calls, firstCall: first ? { at: first.at, by: first.by } : null, messages,
-    emailAfterCall: emailAfter && first ? { at: emailAfter.at, minutesAfterCall: minutesBetween(first.at, emailAfter.at) } : null,
+    emailAfterCall: emailAfter && first ? { at: emailAfter.msg.at, minutesAfterCall: minutesBetween(first.at, emailAfter.msg.at), timing: emailAfter.timing as EmailTiming, source: emailAfter.msg.source } : null,
+    mailbox,
     whatsapp: wa ? { count: wa.length, last: wa[0]?.at ?? null } : null,
     followUps: followUpsCount === null && !openTaskDue ? null : { count: followUpsCount ?? 0, openTaskDue },
     meetings, notes, quote,
@@ -253,11 +327,14 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
   const from = new Date(now.getTime() - days * DAY_MS).toISOString();
   const gaps = [
     "WhatsApp: Sales OS has no WhatsApp connection. A WhatsApp message counts only when it was logged in Zoho or marked sent in Sales OS.",
-    "Email: only emails logged in Zoho or marked sent in Sales OS are seen. Emails sent from a mailbox and not logged are not visible.",
+    deps.mailbox
+      ? "Email: connected-mailbox email is matched to a lead only by an exact, unique email address; ambiguous or unmatched emails are left out (counted below). Email-after-call time is shown only when the mailbox's own time is clearly after the call."
+      : "Email: no mailbox is connected. Only emails marked sent in Sales OS are seen (timed by when they were marked); emails sent from a mailbox are not visible. Zoho's own email records are not read.",
     "Quotes: only the amount on the Zoho Deal a lead became is read. Quotes given before conversion are not recorded anywhere Sales OS reads.",
-    "The table counts Sales OS 'marked sent' messages only; open a lead for its Zoho activities too.",
   ];
-  const base = { generatedAt: now.toISOString(), days, from, gaps };
+  const st = deps.mailbox ? await mailStats(deps) : null;
+  const mailbox = deps.mailbox ? { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null, ambiguous: st?.ambiguous ?? 0, unmatched: st?.unmatched ?? 0 } : null;
+  const base = { generatedAt: now.toISOString(), days, from, gaps, mailbox };
   if (!deps.stores.leadMirror || !(await mirrorReady(deps))) return { available: false, capped: false, reps: [], leads: [], ...base };
 
   const cfg = await loadConfig(deps);
@@ -279,6 +356,9 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
 
   const research = await deps.stores.research.forLeads(kept.filter((l) => !allocs[l.id]?.tier).map((l) => l.id), { slim: true }).catch(() => ({} as Record<string, never[]>));
   const sends = await markedSends(deps, from).catch(() => new Map<string, Array<{ at: string; channel: MessageChannel }>>());
+  const mailByLead = new Map<string, MailEntry[]>();
+  if (deps.mailbox) for (const e of await mailSince(deps, from, now.toISOString()).catch(() => [])) (mailByLead.get(e.leadId) ?? mailByLead.set(e.leadId, []).get(e.leadId)!).push(e);
+  const sentBy = new Map<string, number>();
 
   const rows: TrackerRow[] = kept.map((l) => {
     const a = allocs[l.id];
@@ -287,8 +367,16 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
     const zFirst = l.zohoCalls?.first ?? null;
     const firstCallAt = [allocFirst, zFirst].filter((x): x is string => !!x).sort()[0] ?? null;
     const callCount = Math.max(l.zohoCalls?.count ?? 0, a?.calls?.length ?? 0);
-    const s = sends.get(l.id) ?? [];
-    const firstEmailAfter = firstCallAt ? s.filter((x) => x.channel === "email" && x.at >= firstCallAt).map((x) => x.at).sort()[0] : undefined;
+    const merged = mergeEmails(sends.get(l.id) ?? [], mailByLead.get(l.id) ?? []);
+    const s = merged.marked;
+    const mailOut = merged.mail.filter((e) => e.dir === "out");
+    for (const e of mailOut) if (e.rep) sentBy.set(e.rep, (sentBy.get(e.rep) ?? 0) + 1);
+    // The overview has no call length: an email within 10 minutes of the call start counts as uncertain (see reliableAfterCall).
+    const msgs: TrackedMessage[] = [
+      ...s.map((x) => ({ at: x.at, channel: x.channel, by: null, subject: null, outcome: null, direction: "out" as const, source: "sales_os_marked" as const })),
+      ...mailOut.map((e) => ({ at: e.at, channel: "email" as const, by: null, subject: null, outcome: null, direction: "out" as const, source: "mailbox" as const, timeSource: e.timeSource })),
+    ];
+    const ea = firstCallAt ? emailAfterCallOf(msgs, { at: firstCallAt, durationSec: null }) : null;
     const tier = a?.tier ?? tierOfPriority((research as Record<string, Array<{ gate?: { priority?: string } }>>)[l.id]?.[0]?.gate?.priority) ?? null;
     const raw = l.rawStatus ?? l.legacyStatus ?? null;
     const amount = l.deal?.amount && l.deal.amount > 1 ? l.deal.amount : null;
@@ -297,8 +385,12 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
       id: l.id, name: leadName(l), company: l.company || null, ownerKey, ownerName: ownerKey === "unassigned" ? "Unassigned" : nameOf(ownerKey), createdAt: created,
       tier, called: !!firstCallAt || callCount > 0, calls: callCount, firstCallAt,
       minutesToFirstCall: firstCallAt && (a?.assignedAt ?? created) ? Math.max(0, minutesBetween((a?.assignedAt ?? created)!, firstCallAt)) : null,
-      emails: s.filter((x) => x.channel === "email").length, whatsapps: s.filter((x) => x.channel === "whatsapp").length,
-      minutesCallToEmail: firstCallAt && firstEmailAfter ? minutesBetween(firstCallAt, firstEmailAfter) : null,
+      emails: s.filter((x) => x.channel === "email").length + mailOut.length,
+      emailsMarked: s.filter((x) => x.channel === "email").length + mailOut.filter((e) => e.alsoMarkedSent).length,
+      emailsMailbox: mailOut.length, emailsFromLead: merged.mail.length - mailOut.length,
+      whatsapps: s.filter((x) => x.channel === "whatsapp").length,
+      minutesCallToEmail: firstCallAt && ea && ea.timing !== "unknown" ? minutesBetween(firstCallAt, ea.msg.at) : null,
+      emailTiming: ea ? ea.timing : null,
       followUpDue: l.followUpAt ?? null, quote: amount, status: raw, group: statusGroup(raw), converted: l.converted,
     };
   });
@@ -307,15 +399,17 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
   for (const r of rows) {
     let x = byRep.get(r.ownerKey);
     if (!x) byRep.set(r.ownerKey, x = { key: r.ownerKey, name: r.ownerName, leads: 0, called: 0, notCalled: 0, emailsMarked: 0,
-      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, quoted: 0, quotedValue: 0, byGroup: {} });
+      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, mailboxEmailsSent: 0, leadsEmailTimingUnknown: 0, quoted: 0, quotedValue: 0, byGroup: {} });
     x.leads++;
     if (r.called) x.called++; else x.notCalled++;
-    x.emailsMarked += r.emails; x.whatsappsMarked += r.whatsapps;
+    x.emailsMarked += r.emailsMarked; x.whatsappsMarked += r.whatsapps;
+    if (r.emailTiming === "unknown") x.leadsEmailTimingUnknown++;
     if (r.minutesCallToEmail !== null) x.leadsWithEmailAfterCall++;
     if (r.quote !== null) { x.quoted++; x.quotedValue += r.quote; }
     const g = r.group ?? "other";
     x.byGroup[g] = (x.byGroup[g] ?? 0) + 1;
   }
+  for (const [k, n] of sentBy) { const x = byRep.get(k); if (x) x.mailboxEmailsSent += n; }
   const reps = [...byRep.values()].sort((a, b) => b.leads - a.leads);
   return { available: true, capped, reps, leads: rows, ...base };
 }

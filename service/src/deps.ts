@@ -23,6 +23,8 @@ export interface Deps {
   pdl?: import("./ports/index.js").PdlPort;
   /** Clay Public API search (CLAY_API_KEY); absent = Clay lookups off. */
   claySearch?: import("./ports/clay.js").ClaySearchPort;
+  /** Connected mailboxes, read-only (email visibility in the lead tracker). Absent => no mailbox connected; nothing changes. */
+  mailbox?: import("./ports/index.js").MailboxPort;
   /** Plain HTTP for opening a lead's own website before research. Absent (tests) => sites are not opened. */
   webFetch?: typeof fetch;
   /** Anthropic Message Batches client (tests inject a fake; production builds one from ANTHROPIC_API_KEY). */
