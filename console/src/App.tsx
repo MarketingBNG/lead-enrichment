@@ -16,6 +16,7 @@ import { ReviewsPage } from "./views/Reviews";
 import { HeldPage } from "./views/Held";
 import { BriefPage } from "./views/Brief";
 import { TeamReportPage } from "./views/TeamReport";
+import { MailboxPage } from "./views/Mailbox";
 import { AdminPage } from "./views/Admin";
 import { LeadsPage, UsageBadges, usageTooltip } from "./views/Leads";
 import { LeadDetailPage } from "./views/LeadDetail";
@@ -168,6 +169,7 @@ export function App() {
       page = allowed(["manager", "ops_admin"]) ? <TeamReportPage me={me} /> : <Forbidden />; break;
     case "held":
       page = allowed(["manager", "ops_admin"]) ? <HeldPage /> : <Forbidden />; break;
+    case "mailbox": page = <MailboxPage />; break;
     case "reviews": page = <ReviewsPage me={me} route={route} />; break;
     case "brief": page = <BriefPage type={route.path[1] ?? ""} id={route.path[2] ?? ""} />; break;
     case "admin":

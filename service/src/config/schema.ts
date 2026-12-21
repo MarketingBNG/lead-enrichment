@@ -427,6 +427,24 @@ export const EnvConfig = z.object({
   PDL_DAILY_LEADS: z.coerce.number().int().min(0).default(10),
   /** Most AI job checks a day (research/job-check.ts: does the contact still work at the lead's company? ~2-3 cents each). 0 = off. */
   JOB_CHECK_DAILY_CAP: z.coerce.number().int().min(0).default(10),
+  /** Connected-mailbox email for the lead tracker (read-only). "none" (default): no mailbox is read and the sync job is off. */
+  MAILBOX_PROVIDER: z.enum(["none", "gmail", "gmail_oauth"]).default("none"),
+  /** gmail_oauth only: the Google OAuth client (web application, user type Internal) and its redirect address (the console's /mailbox/callback page). */
+  GMAIL_OAUTH_CLIENT_ID: z.string().optional(),
+  GMAIL_OAUTH_CLIENT_SECRET: z.string().optional(),
+  GMAIL_OAUTH_REDIRECT_URI: z.string().optional(),
+  /** gmail_oauth only: 32 random bytes, base64, that encrypt the stored refresh tokens. A secret: keep it outside the database. */
+  MAILBOX_TOKEN_KEY: z.string().optional(),
+  /** gmail_oauth only: comma-separated domains a connected mailbox must be in (e.g. usaindiacfo.com). */
+  MAILBOX_ALLOWED_DOMAINS: z.string().optional(),
+  /** gmail_oauth only: revoke at Google on disconnect (default true). A Google revoke removes ALL of that person's grants to the Google Cloud project. */
+  MAILBOX_REVOKE_ON_DISCONNECT: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
+  /** Optional: the console's Google sign-in client id, only to warn when the mailbox client shares its Google Cloud project. */
+  AUTH_GOOGLE_ID: z.string().optional(),
+  /** Gmail only: the service account JSON key (domain-wide delegation, gmail.metadata scope). A secret: never logged. */
+  GMAIL_SERVICE_ACCOUNT_JSON: z.string().optional(),
+  /** Gmail only: comma-separated salesperson mailboxes to read. */
+  GMAIL_MAILBOXES: z.string().optional(),
   FIREFLIES_API_KEY: z.string().optional(),
   FIREFLIES_API_URL: z.string().default("https://api.fireflies.ai/graphql"),
   FIREFLIES_WEBHOOK_SECRET: z.string().optional(),

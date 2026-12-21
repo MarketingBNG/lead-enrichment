@@ -243,6 +243,10 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/ops/dead-letters/:id/replay": { action: "ops.replay", label: "Replayed a failed event", recordType: "dead_letter", recordParam: "id" },
   "POST /api/ops/llm-keys/retry": { action: "ops.llm_keys_retry", label: "Asked to try the AI keys again (credit added)" },
 
+  "POST /api/mailbox/connect": { action: "mailbox.connect_start", label: "Started connecting their mailbox" },
+  "POST /api/mailbox/oauth/callback": { action: "mailbox.connect", label: "Connected their mailbox (read email headers only)" },
+  "DELETE /api/mailbox/connection": { action: "mailbox.disconnect", label: "Disconnected their mailbox" },
+  "DELETE /api/mailbox/connections/:mailbox": { action: "mailbox.disconnect_other", label: "Disconnected a salesperson's mailbox", recordType: "mailbox", recordParam: "mailbox" },
   "POST /api/outreach/:reviewId/mark-sent": { action: "outreach.mark_sent", label: "Marked a message as sent", recordType: "review", recordParam: "reviewId",
     dyn: (b) => ({ label: CHANNEL_SENT[s(b.channel)] ?? "Marked a message as sent" }) },
   "POST /api/records/:type/:id/mark-replied": { action: "record.mark_replied", label: "Marked a reply received", typeParam: "type", recordParam: "id",
@@ -271,7 +275,7 @@ const FALLBACK_ACTION = "http.other";
 
 /** First word of a label (past tense) -> what to say when the action failed: "Changed ..." -> "Could not change ...". */
 export const FAILED_VERBS: Record<string, string> = {
-  changed: "change", set: "set", reassigned: "reassign", revealed: "reveal", started: "start", snoozed: "snooze", approved: "approve", rejected: "reject",
+  changed: "change", connected: "connect", disconnected: "disconnect", set: "set", reassigned: "reassign", revealed: "reveal", started: "start", snoozed: "snooze", approved: "approve", rejected: "reject",
   marked: "mark", created: "create", revoked: "revoke", removed: "remove", added: "add", saved: "save", ran: "run", took: "take", released: "release",
   sent: "send", moved: "move", dismissed: "dismiss", imported: "import", researched: "research", updated: "update", deleted: "delete", asked: "ask",
   replayed: "replay", "re-checked": "re-check", queued: "queue", enriched: "enrich", gave: "give", reviewed: "review", previewed: "preview",

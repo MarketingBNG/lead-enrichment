@@ -69,9 +69,160 @@ matching by email (allocation reps / CRM users, as `repForOwner`), the poll-job 
   ended (start + duration; with no duration, ≥10 min after the start). Otherwise it is **unknown**. Marked-sent times are
   shown as **approximate** (time the rep clicked).
 
+**Optional Gmail adapter (built, NOT connected, provider NOT confirmed)**
+
+Evidence for Google Workspace is indirect: staff sign in to the console with Google limited to the company domain
+(`console/src/auth.ts`, README "Internal, if your Workspace allows it"). That does not prove every sales mailbox is in Gmail.
+Confirm the domain's MX records point to Google and that each salesperson's address is a Workspace mailbox before connecting.
+
+- Code: `service/src/adapters/gmail/index.ts` (no new dependency; JWT signed with `node:crypto`). Used only when
+  `MAILBOX_PROVIDER=gmail` **and** `GMAIL_SERVICE_ACCOUNT_JSON` **and** `GMAIL_MAILBOXES` are set; otherwise no mailbox and the
+  sync job is off. Default `MAILBOX_PROVIDER=none`.
+- Calls: `users.getProfile`, `users.history.list` (messageAdded), `users.messages.list`, `users.messages.get?format=metadata`
+  with headers From, To, Cc, Message-ID only (no Subject, no body). All GET. No send / modify / delete exists.
+
+*Authorization model (exact)*
+- Google Cloud project with the Gmail API enabled; a **service account with a JSON key** (the adapter does not support keyless
+  federation). An org policy blocking key creation (`iam.disableServiceAccountKeyCreation`) would have to be decided by an admin.
+- **Domain-wide delegation is required**: a Workspace super admin authorises the service account's client ID in Admin console
+  (Security → Access and data control → API controls → Domain-wide delegation) for exactly
+  `https://www.googleapis.com/auth/gmail.metadata`. Google notes propagation can take up to 24 hours.
+- One token per mailbox: JWT (RS256) with `iss` = service account, `sub` = the salesperson's address, `scope` = gmail.metadata,
+  `aud` = `https://oauth2.googleapis.com/token`, `exp` ≤ 1 h; grant `urn:ietf:params:oauth:grant-type:jwt-bearer`.
+- Risk to weigh: delegation lets the key read metadata of **any** mailbox in the domain; `GMAIL_MAILBOXES` limits what Sales OS
+  asks for, Google does not enforce it. Treat the key as a high-value secret (secret store only, rotate, never in git/chat/logs).
+- `gmail.metadata` is a Google *restricted* scope. Google's restricted-scope verification / security assessment targets apps used
+  by other organisations' users; whether it applies to an internal delegated service account was **not confirmed**: check with
+  the Workspace admin / Google before connecting.
+
+*Sync, limits and cost*
+- Per mailbox: first a **full scan**, then **partial sync** from the saved `historyId` (Google's recommended pattern). An
+  expired history id (404; Google keeps history "typically at least one week", possibly much less) sends only that mailbox back
+  to a full scan.
+- Initial-sync boundary: the full scan takes `getProfile`'s historyId *before* listing, carries it in the cursor across capped
+  runs, and saves it only after the scan is filed. Mail added during the scan is read by the first partial sync (duplicates
+  deduped). Checkpoints are saved only after their mail is filed (`commit`), so a crash re-reads instead of skipping.
+- `messages.list` cannot filter by date with gmail.metadata (`q` is refused) and Google does not document its order, so a full
+  scan **reads the whole mailbox** (no early stop): headers for every listed id, ≈ 20 units per message (get 20 + list 5 per 100).
+  E.g. 50,000 messages ≈ 1,000,000 units ≈ 3.5 h of paced reads over ~25 runs: bounded and resumable, not fast. Older mail is
+  examined but not kept.
+- **Coverage is shown, not hidden**: each mailbox is `not_started`, `scanning` (with messages examined), `complete` (set only
+  when its checkpoint is committed after filing) or `failed` (with the reason). While any mailbox is not complete the tracker
+  says "Email coverage is partial", rep counts show "≥", and a missing email is **Unknown (mail still being read)**, never
+  "None recorded". Kept in kv `gmail:coverage:<mailbox>`.
+- Bounds: ≤100 header reads per adapter call, ≤20 calls per run (≈2,000 reads), reads paced 250 ms apart (≤240/min ≈ 4,800
+  units/min, under Google's 6,000 units / user / minute). Progress is saved after every page (`mailbox:pass`).
+- Partial sync is cheap: `history.list` 2 units per page + 20 per new message.
+- Isolation: a mailbox that fails (not delegated, token refused) is skipped for the pass and listed in `mailbox:stats.problems`;
+  a rate limit keeps what was already read. Other mailboxes are unaffected.
+
+*Deliberately not read*
+- Mail older than `since`: 30 days before the first connection; after an expired history id, mail before the last completed pass.
+- Spam and Trash; message bodies and subjects; mail added with an `internalDate` before `since` (imports / migrations).
+- **Covered interval per mailbox** (`coveredFrom` → `coveredTo`): a first read keeps 30 days back from when *that mailbox* is
+  first read (a mailbox added later gets its own 30 days); `coveredTo` is when it was last read up to. After an expired history
+  id the full read restarts 15 min before the old `coveredTo`, so the interval stays unbroken. The tracker uses the interval
+  every mailbox shares: the latest start and the earliest end.
+- **Absence is "none" only inside verified coverage**: every mailbox complete *and* verified, and the time that matters (the
+  lead's first call, else its start; for the overview, the view's start) between `coveredFrom` and `coveredTo`. Otherwise it is
+  **unknown**: views longer than the coverage (e.g. 60 days) are flagged, leads called earlier show unknown, rep counts show
+  "≥". A lead called after `coveredTo` is unknown ("not read yet"); inside coverage it says "none as of `coveredTo`". The
+  overview warns when the last read is over an hour old.
+- **Snapshot check**: Google does not document whether list page tokens survive deletions. Each full read ends with a history
+  check from its start for deletions and Trash / Spam moves. Any churn, or a check that cannot run (history expired, more than
+  20 pages of changes), marks the mailbox **unverified**: its absence of email is unknown. A test with offset-style tokens
+  reproduces the risk: a deletion between pages skips an older in-window email; the mailbox is then flagged, not shown as "none".
+- **Irreducible limits** (without `q`, i.e. with gmail.metadata only): a full read cannot take an atomic snapshot, so a busy
+  mailbox may never get a verified full read; it stays "unverified" (honest, but less useful). Mail before the first 30 days is
+  never read. The upper edge is always "as of the last read". New mail after a read is caught by history (by id, not position).
+
+*Stored per email (kv):* lead id, time, time source, direction, mailbox, salesperson, a hashed dedupe key. No subject, no
+addresses, no body. Plus per mailbox its historyId (`gmail:history:<mailbox>`).
+
+*Least privilege: per-user consent vs domain-wide delegation* (only delegation is implemented)
+
+| | Per-user OAuth consent | Domain-wide delegation (implemented) |
+|---|---|---|
+| Who grants | Each salesperson, for their own mailbox | One Workspace super admin, for the whole domain |
+| What the credential can reach | Only mailboxes whose owner consented | Metadata of **any** mailbox in the domain (Sales OS limits itself to `GMAIL_MAILBOXES`; Google does not) |
+| Secret held by Sales OS | One refresh token per salesperson | One service account key |
+| Revocation | Per person (their Google account) or by admin | Admin removes the client ID, or the key is deleted |
+| Coverage risk | A person who never consents, leaves, or whose token is revoked is not read (shown as not started / failed) | None per person; all or nothing |
+| Extra work | A console "Connect my mailbox" flow, an OAuth client (Internal), encrypted token storage; not built | Admin setup only |
+| Review | An Internal OAuth client is limited to the organisation; whether restricted-scope verification applies was not confirmed | Same open question |
+
+Per-user consent is the least-privilege option (blast radius = consenting mailboxes; no impersonation power). Delegation is
+simpler to run but one leaked key exposes every mailbox's metadata. The adapter's token step is the only part that would change.
+
+**Per-user consent (`MAILBOX_PROVIDER=gmail_oauth`): built, off by default, never connected**
+
+Salespeople use Gmail (confirmed). Each salesperson connects their own mailbox at `/mailbox` ("Connect my Gmail"); only
+connected mailboxes are read. Code: `service/src/services/mailbox-connect.ts`, `service/src/adapters/gmail/oauth.ts`,
+`service/src/http/routes/mailbox.ts`, `console/src/views/Mailbox.tsx`. The Gmail adapter and the coverage rules above are shared.
+
+- Scope: `https://www.googleapis.com/auth/gmail.metadata` only, nothing else (no `openid` / `email`: the account is identified
+  with Gmail `getProfile`, which this scope allows). `access_type=offline`, `prompt=consent`, `include_granted_scopes=false`,
+  `login_hint` = the user's address, `hd` = the domain when there is one.
+- Security: start only for the signed-in user's own address (an allocation rep or CRM user in `MAILBOX_ALLOWED_DOMAINS`);
+  random `state`, stored hashed, single use, 10 minutes, bound to that user (a stolen or replayed link is refused and burned);
+  PKCE S256; the callback must come from the same signed-in user; the granted scope must be exactly gmail.metadata (granular
+  consent); the consenting Google account must be the user's own address. Any failure revokes what Google issued and stores nothing.
+- Tokens: only the refresh token is kept, AES-256-GCM with `MAILBOX_TOKEN_KEY` and the mailbox as associated data (a copied
+  ciphertext cannot be used for another mailbox). Access tokens are in memory only. No token, code or state is returned,
+  logged or written to the activity log (those routes log no body).
+- Refresh refused (`invalid_grant`: revoked in the Google account, expired, password change, admin action): the grant is deleted,
+  the mailbox drops out and shows "not connected"; the others go on. Disconnect (own, or a manager / ops admin for someone else)
+  revokes at Google (best effort), deletes the grant and the history checkpoint (a reconnect reads in full). Salespeople who never
+  connected show "not connected", so the tracker's email coverage stays partial, never "none".
+- Retention: email metadata already filed under leads is kept after a disconnect (decide whether to purge it).
+- **Revocation is wider than the mailbox** (Google web-server guide, "Revoking a token"): a revoke removes *every* scope that
+  person granted to the Google Cloud project and invalidates their tokens for *all* of the project's OAuth clients. It affects
+  only that person. Modelled and disclosed:
+  - Disconnect revokes and says so ("This removed all of this person's access grants to the Google Cloud project…"); with
+    `MAILBOX_REVOKE_ON_DISCONNECT=false` it only deletes the grant in Sales OS and says it stays in the Google account.
+  - Reconnect does **not** revoke the old grant (it would revoke the new one too); the old one is discarded.
+  - A refused callback revokes what Google issued; if that was the person's own account and they were connected, their existing
+    connection is revoked too and shown as "not connected" with the reason.
+  - **Use a dedicated Google Cloud project** holding only the mailbox OAuth client. If it shares a project with the console's
+    Google sign-in client (`AUTH_GOOGLE_ID`), a mailbox revoke also removes that person's sign-in grant (they would see Google's
+    consent again at next sign-in); Sales OS warns at start-up when the two client ids share a project number. No project was created.
+
+*Google's requirements for gmail.metadata (a restricted scope), from Google's pages*
+- Restricted-scope apps need verification "unless your app's use qualifies for an exception". One listed exception is
+  **Internal use only**: used only by people in your own Google Workspace organisation, with the OAuth consent screen's user
+  type **Internal** ("your app might need approval from an organization administrator"). Unverified-app 100-user cap and the
+  "unverified app" screen apply to External apps; Google's unverified-apps page lists Internal apps as not needing verification.
+- **Not confirmed**: whether Internal apps are also exempt from the CASA security assessment that applies to apps that "store or
+  transmit restricted scope data on servers". Sales OS stores Gmail metadata (times, directions) on its server; confirm with
+  Google / the Workspace admin before production use.
+- Workspace admin controls: an admin can set the OAuth app to Trusted, Limited, Specific Google data or Blocked. If Gmail is a
+  restricted service (or its high-risk scopes are restricted) in Admin console, only apps set to Trusted / Specific data can get
+  Gmail scopes; set this app to **Specific Google data → gmail.metadata** (narrower than Trusted).
+- Not confirmed on Google's web-server page: PKCE parameters (`code_challenge`, `code_verifier`) and `hd`. PKCE is sent as defence
+  in depth; if Google rejected it the flow would fail at code exchange (test it in staging). `hd` is only a hint: the account check
+  after consent is what enforces the domain. Refresh-token lifetime rules beyond revoke / expiry (6 months unused, password change,
+  7-day limit in Testing status) were not confirmed on the pages read; any of them surfaces as `invalid_grant` -> "not connected".
+
+*Delegation vs per-user consent*: see the table above. Per-user consent is the least-privilege choice: no credential that can read
+every mailbox, per-person revocation, and nothing read without the owner's consent. Its costs: each person must connect (and
+reconnect after a revoke), refresh tokens must be protected (`MAILBOX_TOKEN_KEY`), and coverage depends on everyone connecting.
+
+**To connect it (nothing done)**
+1. Workspace admin + a **dedicated** Google Cloud project owned by the organisation (not the console sign-in project): enable the Gmail API; OAuth consent screen user type
+   **Internal**, app name "Sales OS", scope gmail.metadata only.
+2. Create an OAuth client, type Web application, authorised redirect URI `https://<console host>/mailbox/callback` (e.g.
+   `https://leads.usaindiacfo.us/mailbox/callback` if that is the console).
+3. In Admin console → Security → API controls → App access control: configure the client as **Specific Google data:
+   gmail.metadata** (or Trusted) if Gmail is restricted; confirm the CASA question.
+4. Secrets in Coolify (never in git or chat): `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REDIRECT_URI`,
+   `MAILBOX_TOKEN_KEY` (`openssl rand -base64 32`), `MAILBOX_ALLOWED_DOMAINS=usaindiacfo.com`, `MAILBOX_PROVIDER=gmail_oauth`;
+   optionally `AUTH_GOOGLE_ID` (the console's sign-in client id) so a shared project is warned about.
+   Fill in each salesperson's email under Allocation.
+5. Staging first: one salesperson connects at `/mailbox` (Google returns to `/mailbox/callback`); check the code exchange works (PKCE), the tracker shows their coverage,
+   disconnect revokes. Then the others connect; the tracker stays "partial" until all have.
+
 **Needed to connect a real mailbox (not done; needs a decision)**
-- Provider: Google Workspace (Gmail API) or Microsoft 365 (Graph), whichever the sales team's mail is on; an adapter
-  implementing `MailboxPort` (~100 lines) then set `deps.mailbox` in `container.ts`.
+- Provider decision: Gmail is implemented (above) but optional; Microsoft 365 (Graph) would need its own adapter behind the same port.
 - Google: a service account with domain-wide delegation, scope `https://www.googleapis.com/auth/gmail.metadata` (headers only,
   no bodies), limited to the salespeople's mailboxes; granted by a Workspace super admin. Use `internalDate` (server time) and
   the `Message-ID` header. Microsoft: app registration with application permission `Mail.ReadBasic.All` (admin consent) and an

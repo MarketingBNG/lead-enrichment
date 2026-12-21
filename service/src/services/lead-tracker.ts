@@ -25,7 +25,8 @@ import type { ActivityEntry, CallLogEntry, ListedLead } from "../ports/index.js"
 import { loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
 import { ownerNamer, repForOwner } from "./sales-report.js";
-import { mailForLead, mailSince, mailStats, reliableAfterCall, type MailEntry } from "./mail-log.js";
+import { coveredSince, mailCoverage, mailForLead, mailSince, mailStats, reliableAfterCall, type MailEntry } from "./mail-log.js";
+import type { MailboxCoverage } from "../ports/index.js";
 
 const DAY_MS = 86_400_000;
 /** Two call records less than this apart are the same call seen twice (dialer + Zoho log). */
@@ -75,7 +76,13 @@ export interface LeadTrack {
   messages: TrackedMessage[] | null;
   emailAfterCall: { at: string; minutesAfterCall: number; timing: EmailTiming; source: TrackedMessage["source"] } | null;
   /** Whether a mailbox is connected (null: none; then email is only what reps marked sent). */
-  mailbox: { provider: string; lastSyncAt: string | null } | null;
+  mailbox: {
+    provider: string; lastSyncAt: string | null;
+    /** false while any mailbox is not fully read. */ complete: boolean;
+    /** Every mailbox read from coveredFrom to coveredTo (null when not complete, or no known limit). */ coveredFrom: string | null; coveredTo: string | null;
+    /** Whether a missing email after this lead's first call (else its creation) really means none. */ coversLead: boolean;
+    coverage: MailboxCoverage[];
+  } | null;
   whatsapp: { count: number; last: string | null } | null;
   followUps: { count: number; openTaskDue: string | null } | null;
   meetings: TrackedMeeting[] | null;
@@ -96,6 +103,8 @@ export interface TrackerRow {
   /** null: no email after the first call; "unknown": an email exists but its timing vs the call is uncertain. */
   emailTiming: EmailTiming | "unknown" | null;
   followUpDue: string | null;
+  /** Mailbox connected: whether every mailbox was read from this lead's first call (else creation) on. false = a missing email is unknown. null = no mailbox. */
+  emailCovered: boolean | null;
   quote: number | null; status: string | null; group: StatusGroup | null; converted: boolean;
 }
 export interface TrackerRep {
@@ -106,6 +115,8 @@ export interface TrackerRep {
   mailboxEmailsSent: number;
   /** Leads with an email after the call whose timing is uncertain (not in leadsWithEmailAfterCall). */
   leadsEmailTimingUnknown: number;
+  /** Some of this person's leads fall outside the mailbox coverage: their email counts are a lower bound. */
+  emailCoveragePartial: boolean;
   quoted: number; quotedValue: number; byGroup: Partial<Record<StatusGroup, number>>;
 }
 export interface TrackerOverview {
@@ -113,7 +124,8 @@ export interface TrackerOverview {
   reps: TrackerRep[]; leads: TrackerRow[];
   /** Integration gaps the department head should know about (shown on the page, never hidden). */
   gaps: string[];
-  mailbox: { provider: string; lastSyncAt: string | null; ambiguous: number; unmatched: number } | null;
+  mailbox: { provider: string; lastSyncAt: string | null; ambiguous: number; unmatched: number; complete: boolean; verified: boolean;
+    coveredFrom: string | null; coveredTo: string | null; /** Every mailbox read for the whole period of this view. */ coversView: boolean; coverage: MailboxCoverage[] } | null;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -213,7 +225,21 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
   let mailbox: LeadTrack["mailbox"] = null;
   if (deps.mailbox) {
     const st = await mailStats(deps);
-    mailbox = { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null };
+    const cov = await mailCoverage(deps);
+    // The time from which a missing email matters: the first call (email after call), else when the lead came in.
+    const fromAt = first?.at ?? (lead as ListedLead).createdAt ?? deps.clock.now().toISOString();
+    mailbox = { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null, complete: cov?.complete ?? false,
+      coveredFrom: cov?.coveredFrom ?? null, coveredTo: cov?.coveredTo ?? null, coversLead: coveredSince(cov, fromAt), coverage: cov?.mailboxes ?? [] };
+    const unverified = mailbox.coverage.filter((c) => c.state === "complete" && c.verified === false).map((c) => c.mailbox);
+    if (unverified.length) unknowns.push(`Email: the full read of ${unverified.join(", ")} cannot be proven complete (mail was deleted or moved to Trash / Spam while it was being read, or that could not be checked), so an older email may have been missed.`);
+    else if (mailbox.complete && mailbox.coveredTo && fromAt > mailbox.coveredTo)
+      unknowns.push(`Email: mailboxes were last read up to ${when(mailbox.coveredTo)}, before this lead's ${first ? "first call" : "start"}; newer email is not known yet.`);
+    else if (mailbox.complete && !mailbox.coversLead && mailbox.coveredFrom)
+      unknowns.push(`Email: mailboxes are read only from ${when(mailbox.coveredFrom)}; this lead's ${first ? "first call" : "start"} (${when(fromAt)}) is earlier, so earlier emails were never read and their absence is unknown.`);
+    if (!mailbox.complete) {
+      const open = mailbox.coverage.filter((c) => c.state !== "complete").map((c) => `${c.mailbox} (${c.state.replace("_", " ")})`);
+      unknowns.push(`Email: mailbox coverage is partial${open.length ? `: ${open.join(", ")}` : ""}. Emails not read yet may exist, so "none" is shown as unknown.`);
+    }
     const mail = await mailForLead(deps, id).catch(() => null);
     if (!mail) unknowns.push("Email: mailbox email could not be read just now.");
     else if (messages) {
@@ -273,9 +299,10 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
   const flow: FlowStep[] = [
     step("assigned", "Assigned", ownerKey ? "done" : "unknown", alloc?.assignedAt ?? (lead as ListedLead).createdAt ?? null, ownerKey ? nameOf(ownerKey) : null, alloc ? "Sales OS allocation" : "Zoho owner"),
     step("called", "Called", calls === null ? "unknown" : first ? "done" : "not_recorded", first?.at ?? null, first?.by ? `by ${first.by}` : null, "Zoho call log (dialer) / Sales OS"),
-    step("email", "Email after call", !first ? "not_applicable" : messages === null || ea?.timing === "unknown" ? "unknown" : emailAfter ? "done" : "not_recorded",
+    step("email", "Email after call", !first ? "not_applicable" : messages === null || ea?.timing === "unknown" || (!emailAfter && mailbox && !mailbox.coversLead) ? "unknown" : emailAfter ? "done" : "not_recorded",
       (emailAfter ?? ea)?.msg.at ?? null,
-      emailAfter && first ? `${minutesBetween(first.at, emailAfter.msg.at)} min after the first call${emailAfter.timing === "approximate" ? " (approx.: time marked sent)" : ""}` : ea ? "timing vs the call uncertain" : null,
+      emailAfter && first ? `${minutesBetween(first.at, emailAfter.msg.at)} min after the first call${emailAfter.timing === "approximate" ? " (approx.: time marked sent)" : ""}` : ea ? "timing vs the call uncertain" : mailbox && !mailbox.complete ? "mail still being read" : mailbox && !mailbox.coversLead ? "outside the verified mailbox coverage"
+        : mailbox?.coveredTo ? `none as of ${when(mailbox.coveredTo)}` : null,
       deps.mailbox ? "Connected mailbox / marked sent in Sales OS" : "Marked sent in Sales OS (no mailbox connected)"),
     step("followup", "Follow-ups", followUpsCount === null ? (first ? "unknown" : "not_applicable") : followUpsCount > 0 ? "done" : "not_recorded",
       null, followUpsCount !== null ? `${followUpsCount} after the first call${wa?.length ? `, ${wa.length} WhatsApp` : ""}` : null, "Calls + messages"),
@@ -333,7 +360,16 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
     "Quotes: only the amount on the Zoho Deal a lead became is read. Quotes given before conversion are not recorded anywhere Sales OS reads.",
   ];
   const st = deps.mailbox ? await mailStats(deps) : null;
-  const mailbox = deps.mailbox ? { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null, ambiguous: st?.ambiguous ?? 0, unmatched: st?.unmatched ?? 0 } : null;
+  const cov = await mailCoverage(deps);
+  const mailbox = deps.mailbox ? { provider: deps.mailbox.provider, lastSyncAt: st?.lastRunAt ?? null, ambiguous: st?.ambiguous ?? 0, unmatched: st?.unmatched ?? 0,
+    complete: cov?.complete ?? false, verified: cov?.verified ?? false, coveredFrom: cov?.coveredFrom ?? null, coveredTo: cov?.coveredTo ?? null, coversView: coveredSince(cov, from),
+    coverage: cov?.mailboxes ?? [] } : null;
+  const staleMin = mailbox?.coveredTo ? Math.round((now.getTime() - Date.parse(mailbox.coveredTo)) / 60_000) : null;
+  if (mailbox?.coveredTo && staleMin !== null && staleMin > 60) gaps.unshift(`Email was last read up to ${when(mailbox.coveredTo)} (${staleMin} min ago): newer email is not shown yet.`);
+  if (mailbox && mailbox.complete && !mailbox.verified) gaps.unshift("Email coverage is unverified: mail was deleted or moved to Trash / Spam while a mailbox was being read (or that could not be checked), so older email may have been missed. A missing email shows as unknown.");
+  if (mailbox && !mailbox.complete) gaps.unshift("Email coverage is partial: some mailboxes are still being read (or failed). Email counts are a lower bound and a missing email shows as unknown.");
+  else if (mailbox && !mailbox.coversView && mailbox.coveredFrom)
+    gaps.unshift(`Email is read only from ${when(mailbox.coveredFrom)}, but this view starts ${when(from)}. For leads called before that, email counts are a lower bound and a missing email shows as unknown.`);
   const base = { generatedAt: now.toISOString(), days, from, gaps, mailbox };
   if (!deps.stores.leadMirror || !(await mirrorReady(deps))) return { available: false, capped: false, reps: [], leads: [], ...base };
 
@@ -391,6 +427,7 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
       whatsapps: s.filter((x) => x.channel === "whatsapp").length,
       minutesCallToEmail: firstCallAt && ea && ea.timing !== "unknown" ? minutesBetween(firstCallAt, ea.msg.at) : null,
       emailTiming: ea ? ea.timing : null,
+      emailCovered: deps.mailbox ? coveredSince(cov, firstCallAt ?? created ?? from) : null,
       followUpDue: l.followUpAt ?? null, quote: amount, status: raw, group: statusGroup(raw), converted: l.converted,
     };
   });
@@ -399,11 +436,12 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
   for (const r of rows) {
     let x = byRep.get(r.ownerKey);
     if (!x) byRep.set(r.ownerKey, x = { key: r.ownerKey, name: r.ownerName, leads: 0, called: 0, notCalled: 0, emailsMarked: 0,
-      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, mailboxEmailsSent: 0, leadsEmailTimingUnknown: 0, quoted: 0, quotedValue: 0, byGroup: {} });
+      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, mailboxEmailsSent: 0, leadsEmailTimingUnknown: 0, emailCoveragePartial: false, quoted: 0, quotedValue: 0, byGroup: {} });
     x.leads++;
     if (r.called) x.called++; else x.notCalled++;
     x.emailsMarked += r.emailsMarked; x.whatsappsMarked += r.whatsapps;
     if (r.emailTiming === "unknown") x.leadsEmailTimingUnknown++;
+    if (r.emailCovered === false) x.emailCoveragePartial = true;
     if (r.minutesCallToEmail !== null) x.leadsWithEmailAfterCall++;
     if (r.quote !== null) { x.quoted++; x.quotedValue += r.quote; }
     const g = r.group ?? "other";

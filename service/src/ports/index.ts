@@ -254,7 +254,33 @@ export interface MailboxPort {
   /** e.g. "gmail", "microsoft", "fake". */
   readonly provider: string;
   /** Messages in every connected mailbox sent or received at or after `sinceIso`, one page. */
-  listMessages(sinceIso: string, cursor: string | null, limit: number): Promise<{ items: MailMessage[]; nextCursor: string | null }>;
+  listMessages(sinceIso: string, cursor: string | null, limit: number): Promise<{ items: MailMessage[]; nextCursor: string | null; checkpoint?: string; /** Mailboxes skipped this pass and why (no secrets). */ problems?: string[] }>;
+  /**
+   * Optional (providers with incremental sync, e.g. Gmail history): saves a checkpoint a page returned. The sync calls it only
+   * after that page's mail is filed, so a crash before filing re-reads the mail instead of skipping it.
+   */
+  commit?(checkpoint: string): Promise<void>;
+  /** Optional: how far each mailbox has been read. Anything not "complete" means mail may be missing (shown as partial coverage). */
+  coverage?(): Promise<MailboxCoverage[]>;
+}
+export interface MailboxCoverage {
+  mailbox: string;
+  /** not_started: never read; scanning: first (or post-expiry) full read under way; complete: read up to the last saved checkpoint; failed: last attempt failed. */
+  state: "not_started" | "scanning" | "complete" | "failed" | "not_connected";
+  /** Messages examined in the current / last full read. */ scanned?: number;
+  /**
+   * The interval whose mail this mailbox has fully read: from `coveredFrom` (the oldest time its full read kept; 30 days before it
+   * was first read) to `coveredTo` (when it was last read up to). Mail outside it was never read: its absence means unknown.
+   */
+  coveredFrom?: string; coveredTo?: string;
+  /**
+   * false: the full read cannot be proven complete. Mail was deleted or moved to / from Trash or Spam while the list was being paged
+   * (page positions may have shifted past an older message), or that could not be checked. Absence of email is then unknown.
+   */
+  verified?: boolean;
+  /** Deletions / Trash / Spam moves seen during the last full read. */ churn?: number;
+  completedAt?: string; updatedAt?: string;
+  /** Why it failed (mailbox and Google's status only). */ problem?: string;
 }
 
 export interface ResearchOverview {

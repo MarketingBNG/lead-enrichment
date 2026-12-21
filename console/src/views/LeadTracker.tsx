@@ -57,7 +57,10 @@ export function LeadTrackerTab() {
           <p className="text-sm text-muted-foreground">Average time to first call, calls in time and conversions per salesperson are in the <b>Sales</b> and <b>Speed to lead</b> tabs; follow-ups due per owner are in <b>Pipeline</b>.</p>
           <p className="text-sm text-muted-foreground">
             {r.data.mailbox
-              ? <>Mailbox email ({r.data.mailbox.provider}) last read {when(r.data.mailbox.lastSyncAt) ?? "not yet"}; {r.data.mailbox.ambiguous} email(s) matched more than one lead and {r.data.mailbox.unmatched} matched no lead, so they are not counted.</>
+              ? <>{!r.data.mailbox.complete && <span className="mb-1 block font-medium text-amber-700 dark:text-amber-400">Email coverage is partial: {r.data.mailbox.coverage.filter((c) => c.state !== "complete").map((c) => `${c.mailbox} ${c.state.replace("_", " ")}${c.scanned ? ` (${c.scanned} examined)` : ""}`).join(", ") || "mailbox status unavailable"}. Email counts are a lower bound.</span>}
+                {r.data.mailbox.complete && !r.data.mailbox.coversView && r.data.mailbox.coveredFrom && <span className="mb-1 block font-medium text-amber-700 dark:text-amber-400">Email is read only from {when(r.data.mailbox.coveredFrom)}; this view starts {when(r.data.from)}. Earlier email is unknown.</span>}
+                {r.data.mailbox.complete && !r.data.mailbox.verified && <span className="mb-1 block font-medium text-amber-700 dark:text-amber-400">Email coverage is unverified: mail was deleted or moved while a mailbox was being read, so older email may have been missed. Missing email shows as unknown.</span>}
+                {r.data.mailbox.coverage.length > 0 && <span className="mb-1 block text-xs">Covered per mailbox: {r.data.mailbox.coverage.map((c) => `${c.mailbox} ${c.coveredFrom && c.coveredTo ? `${when(c.coveredFrom)} → ${when(c.coveredTo)}${c.verified === false ? " (unverified)" : ""}` : c.state.replace("_", " ")}`).join("; ")}</span>}Mailbox email ({r.data.mailbox.provider}) last read {when(r.data.mailbox.lastSyncAt) ?? "not yet"}; {r.data.mailbox.ambiguous} email(s) matched more than one lead and {r.data.mailbox.unmatched} matched no lead, so they are not counted.</>
               : <>No mailbox is connected: email counts are only what salespeople marked as sent.</>}
           </p>
           <Gaps gaps={r.data.gaps} />
@@ -82,8 +85,8 @@ function RepCards({ reps, selected, onSelect }: { reps: TrackerRep[]; selected: 
           <div className="flex items-baseline justify-between"><span className="font-semibold">{p.name}</span><span className="text-sm text-muted-foreground">{p.leads} leads</span></div>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
             <Stat label="Called" value={`${p.called}/${p.leads}`} warn={p.notCalled > 0} />
-            <Stat label="Email after call" value={`${p.leadsWithEmailAfterCall}${p.leadsEmailTimingUnknown ? ` (+${p.leadsEmailTimingUnknown} timing unknown)` : ""}`} />
-            <Stat label="Emails sent (mailbox)" value={`${p.mailboxEmailsSent}`} />
+            <Stat label="Email after call" value={`${p.emailCoveragePartial ? "≥ " : ""}${p.leadsWithEmailAfterCall}${p.leadsEmailTimingUnknown ? ` (+${p.leadsEmailTimingUnknown} timing unknown)` : ""}`} />
+            <Stat label="Emails sent (mailbox)" value={`${p.emailCoveragePartial ? "≥ " : ""}${p.mailboxEmailsSent}`} />
             <Stat label="WhatsApp marked" value={`${p.whatsappsMarked}`} />
             <Stat label="Quoted" value={p.quoted ? `${p.quoted} · ${money(p.quotedValue)}` : "0"} />
           </dl>
@@ -115,7 +118,7 @@ function LeadsTable({ rows, onOpen }: { rows: TrackerRow[]; onOpen: (id: string)
             <TableCell>{l.called ? <span>{l.calls} call(s){l.minutesToFirstCall !== null ? <span className="block text-xs text-muted-foreground">1st after {mins(l.minutesToFirstCall)}</span> : null}</span> : <Badge tone="warn">No call recorded</Badge>}</TableCell>
             <TableCell>{l.emailTiming === "unknown" ? <span title="An email went out but its time vs the call is uncertain">{UNKNOWN}</span>
               : l.minutesCallToEmail !== null ? <>{mins(l.minutesCallToEmail)}{l.emailTiming === "approximate" ? <span className="block text-xs text-muted-foreground">approx. (marked sent)</span> : null}</>
-              : l.called ? NONE : "—"}{l.emails ? <span className="block text-xs text-muted-foreground">{l.emails} sent{l.emailsFromLead ? ` · ${l.emailsFromLead} from lead` : ""}</span> : null}</TableCell>
+              : l.called ? (l.emailCovered === false ? <span title="Outside the period the mailboxes have been read for">{UNKNOWN}</span> : NONE) : "—"}{l.emails ? <span className="block text-xs text-muted-foreground">{l.emails} sent{l.emailsFromLead ? ` · ${l.emailsFromLead} from lead` : ""}</span> : null}</TableCell>
             <TableCell>{l.whatsapps || NONE}</TableCell>
             <TableCell>{l.followUpDue ?? "—"}</TableCell>
             <TableCell>{l.quote !== null ? money(l.quote) : UNKNOWN}</TableCell>
@@ -191,7 +194,7 @@ function LeadFlow({ id }: { id: string }) {
         <Row k="Email after call">{t.emailAfterCall
           ? `${mins(t.emailAfterCall.minutesAfterCall)} after the first call (${when(t.emailAfterCall.at)})${t.emailAfterCall.timing === "approximate" ? " · approx.: time it was marked sent" : " · mailbox time"}`
           : t.flow.find((s) => s.key === "email")?.state === "unknown" ? UNKNOWN : t.firstCall ? NONE : "No call yet"}</Row>
-        <Row k="Mailbox">{t.mailbox ? `${t.mailbox.provider}, last read ${when(t.mailbox.lastSyncAt) ?? "not yet"}` : <span className="text-muted-foreground">Not connected</span>}</Row>
+        <Row k="Mailbox">{t.mailbox ? `${t.mailbox.provider}, ${t.mailbox.coveredFrom ? `email read from ${when(t.mailbox.coveredFrom)} to ${when(t.mailbox.coveredTo)}` : t.mailbox.complete ? `last read ${when(t.mailbox.lastSyncAt) ?? "not yet"}` : "still being read"}${t.mailbox.coversLead ? "" : " (does not cover this lead's whole period)"}` : <span className="text-muted-foreground">Not connected</span>}</Row>
         <Row k="WhatsApp">{t.whatsapp ? (t.whatsapp.count ? `${t.whatsapp.count} sent, last ${when(t.whatsapp.last)}` : NONE) : UNKNOWN}</Row>
         <Row k="Follow-ups">{t.followUps ? `${t.followUps.count} after the first call${t.followUps.openTaskDue ? ` · open task due ${t.followUps.openTaskDue}` : ""}` : UNKNOWN}</Row>
         {!!t.messages?.length && <ul className="mt-2 space-y-1 text-sm">{t.messages.map((m, i) => <li key={i}><Badge>{m.channel}</Badge> {m.direction === "in" ? <Badge tone="info">from lead</Badge> : null} {when(m.at)}{m.by ? ` · ${m.by}` : ""}{m.subject ? ` · ${m.subject}` : ""}

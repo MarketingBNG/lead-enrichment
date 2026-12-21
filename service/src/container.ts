@@ -16,6 +16,9 @@ import { createPdl } from "./adapters/pdl/client.js";
 import { createClaySearch } from "./adapters/clay/search.js";
 import { createClayEnricher } from "./adapters/clay/index.js";
 import { createFireflies } from "./adapters/fireflies/index.js";
+import { createGmailMailbox, parseServiceAccountKey } from "./adapters/gmail/index.js";
+import type { MailboxPort } from "./ports/index.js";
+import { connectedMailboxes, eligibleMailboxes, expectedMailboxes, oauthTokenSource, parseTokenKey, sameGoogleProject, type ConnectConfig } from "./services/mailbox-connect.js";
 import { createAnthropicLlm, createFailoverLlm, KeyState, llmKeyDefs, makeSwitchAlert } from "./adapters/llm/index.js";
 import { createGeminiLlm } from "./adapters/llm/gemini.js";
 import { logNotifier } from "./adapters/notify/index.js";
@@ -176,8 +179,36 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
 
   const pdl = overrides.pdl ?? (has(env.PDL_API_KEY) ? createPdl({ apiKey: env.PDL_API_KEY!, fetch: f }) : undefined);
   const claySearch = overrides.claySearch ?? (has(env.CLAY_API_KEY) ? createClaySearch({ apiKey: env.CLAY_API_KEY!, fetch: f }) : undefined);
+  // Mailbox (read-only): only when explicitly switched on and fully configured. Off => the mailboxSync job does not run.
+  let mailbox: MailboxPort | undefined = overrides.mailbox;
+  if (!mailbox && env.MAILBOX_PROVIDER === "gmail") {
+    const boxes = (env.GMAIL_MAILBOXES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (!has(env.GMAIL_SERVICE_ACCOUNT_JSON) || !boxes.length) log.warn("[sales-os] MAILBOX_PROVIDER=gmail but GMAIL_SERVICE_ACCOUNT_JSON or GMAIL_MAILBOXES is missing: no mailbox is read.");
+    else mailbox = createGmailMailbox({ key: parseServiceAccountKey(env.GMAIL_SERVICE_ACCOUNT_JSON!), mailboxes: boxes, fetch: f, kv: stores.kv });
+  }
+  // Per-user consent: each salesperson connects their own mailbox; only connected mailboxes are read.
+  let mailboxConnect: ConnectConfig | undefined = overrides.mailboxConnect;
+  if (!mailbox && !mailboxConnect && env.MAILBOX_PROVIDER === "gmail_oauth") {
+    const domains = (env.MAILBOX_ALLOWED_DOMAINS ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (has(env.GMAIL_OAUTH_REDIRECT_URI) && !/\/mailbox\/callback$/.test(env.GMAIL_OAUTH_REDIRECT_URI!))
+      log.warn("[sales-os] GMAIL_OAUTH_REDIRECT_URI should be https://<console host>/mailbox/callback (the console's server-side callback).");
+    const redirectOk = /^https:\/\//.test(env.GMAIL_OAUTH_REDIRECT_URI ?? "") || (env.NODE_ENV !== "production" && /^http:\/\/localhost[:/]/.test(env.GMAIL_OAUTH_REDIRECT_URI ?? ""));
+    if (has(env.GMAIL_OAUTH_REDIRECT_URI) && !redirectOk)
+      log.warn("[sales-os] GMAIL_OAUTH_REDIRECT_URI must be an https address (http://localhost only outside production): mailbox connection stays off.");
+    else if (!has(env.GMAIL_OAUTH_CLIENT_ID, env.GMAIL_OAUTH_CLIENT_SECRET, env.GMAIL_OAUTH_REDIRECT_URI, env.MAILBOX_TOKEN_KEY) || !domains.length)
+      log.warn("[sales-os] MAILBOX_PROVIDER=gmail_oauth but the OAuth client, redirect, MAILBOX_TOKEN_KEY or MAILBOX_ALLOWED_DOMAINS is missing: no mailbox is read.");
+    else mailboxConnect = { client: { clientId: env.GMAIL_OAUTH_CLIENT_ID!, clientSecret: env.GMAIL_OAUTH_CLIENT_SECRET!, redirectUri: env.GMAIL_OAUTH_REDIRECT_URI! },
+      tokenKey: parseTokenKey(env.MAILBOX_TOKEN_KEY!), domains, fetch: f, revokeOnDisconnect: env.MAILBOX_REVOKE_ON_DISCONNECT };
+    if (mailboxConnect && sameGoogleProject(env.GMAIL_OAUTH_CLIENT_ID, env.AUTH_GOOGLE_ID))
+      log.warn("[sales-os] The Gmail mailbox client shares a Google Cloud project with the console sign-in client: a mailbox revoke also removes that person's sign-in grant. Use a dedicated project.");
+  }
+  if (!mailbox && mailboxConnect) {
+    const mc = mailboxConnect;
+    mailbox = createGmailMailbox({ accessToken: oauthTokenSource({ stores, clock, log }, mc), mailboxes: async () => connectedMailboxes(stores.kv, await eligibleMailboxes({ crm, stores }, mc.domains).catch(() => [])),
+      expected: () => expectedMailboxes({ crm, stores }, mc.domains), fetch: f, kv: stores.kv });
+  }
   return {
-    env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f, ...(pdl ? { pdl } : {}), ...(claySearch ? { claySearch } : {}),
+    env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f, ...(mailbox ? { mailbox } : {}), ...(mailboxConnect ? { mailboxConnect } : {}), ...(pdl ? { pdl } : {}), ...(claySearch ? { claySearch } : {}),
     // Every AI call's usage goes to the spend log (an injected test LLM is used as given).
     llm: overrides.llm ? llm : withSpendLog(llm, { stores, clock, log }),
     ...(has(env.GEMINI_API_KEY) ? { gemini: withSpendLog(createGeminiLlm({ apiKey: env.GEMINI_API_KEY!, model: env.GEMINI_MODEL, fetch: f, log }), { stores, clock, log }) } : {}),
