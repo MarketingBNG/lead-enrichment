@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noTimer, slaAction } from "../../src/core/allocation.js";
+import { noTimer, slaAction, timers } from "../../src/core/allocation.js";
 import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused, setZohoOwnerSync } from "../../src/services/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -135,6 +135,14 @@ describe("resume call timers for new leads only", () => {
     expect(t.crm.ownerWrites).toHaveLength(1); // written once
     await setZohoOwnerSync(t.deps, false, "Mgr");
     expect((await loadConfig(t.deps)).zohoOwnerSync).toBeUndefined();
+  });
+  it("office hours from 10:30: a lead given out at 10:00 IST starts counting at 10:30", () => {
+    const hours = { days: [1, 2, 3, 4, 5, 6], startHour: 10.5, endHour: 19 };
+    const row = { id: "r", firstCallMin: 5, reassignMin: 60 } as never;
+    const t0 = new Date("2026-12-22T04:30:00.000Z"); // Tue 10:00 IST
+    const tm = timers(row, t0, hours);
+    expect(tm.slaDueAt).toBe("2026-12-22T05:05:00.000Z"); // 10:35 IST
+    expect(tm.reassignAt).toBe("2026-12-22T06:00:00.000Z"); // 11:30 IST
   });
   it("noTimer / slaAction rule", () => {
     const a = { leadId: "x", tier: "A", rep: "r", assignedAt: "2026-12-01T00:00:00.000Z", slaStartAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-01T00:05:00.000Z", reassignAt: "2026-12-01T00:30:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] } as never;
