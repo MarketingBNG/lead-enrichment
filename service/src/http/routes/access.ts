@@ -98,6 +98,7 @@ export const COMPANY_WIDE_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/research/rerun",
   "POST /api/research/batch",
   "GET /api/research/gate-preview",
+  "POST /api/research/gate-preview",
   "GET /api/research/revenue-rule-preview",
   "POST /api/enrichment/enrich-ready",
   "POST /api/reviews/dismiss-unlinked",
@@ -118,7 +119,9 @@ export function departmentScopeHook(deps: Deps) {
   return async (req: FastifyRequest): Promise<void> => {
     if (req.user?.role !== "manager") return;
     const url = req.routeOptions?.url ?? "";
-    if (COMPANY_WIDE_ROUTES.has(`${req.method} ${url}`)) return assertAllDepartments(deps, req);
+    // HEAD is Fastify's automatic copy of each GET route: same check.
+    const method = req.method === "HEAD" ? "GET" : req.method;
+    if (COMPANY_WIDE_ROUTES.has(`${method} ${url}`)) return assertAllDepartments(deps, req);
     const p = (req.params ?? {}) as Record<string, string | undefined>;
     if (p.reviewId) {
       const item = await deps.stores.reviews.get(p.reviewId);

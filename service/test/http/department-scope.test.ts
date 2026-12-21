@@ -114,8 +114,20 @@ describe("department manager: routes outside the per-lead hook (review findings)
     for (const [method, url, payload] of calls) {
       expect((await t.app.inject({ method, url, cookies: mgr, ...(payload ? { payload } : {}) })).statusCode, `${method} ${url}`).toBe(403);
     }
+    // the starting form of the gate preview, and HEAD copies of GET routes, are refused too
+    expect((await t.app.inject({ method: "POST", url: "/api/research/gate-preview", cookies: mgr, payload: {} })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "HEAD", url: "/api/activity", cookies: mgr })).statusCode).toBe(403);
     // an admin still can
     expect((await t.app.inject({ method: "GET", url: "/api/activity/people", cookies: t.ops })).statusCode).not.toBe(403);
+  });
+  it("the fact-check audit's wrong list (lead names and claims) is hidden from a department manager", async () => {
+    const t = await setup();
+    await t.deps.stores.kv.set("research:audit:latest", JSON.stringify({ at: "2026-12-20T00:00:00.000Z", sampled: 1, claims: 1, confirmed: 0, contradicted: 1, unverified: 0, pct: 0, byKind: {}, wrong: [{ zohoLeadId: "OUT1", claim: "Beta has 900 staff", note: "site says 90" }], errors: 0 }));
+    const mgr = await t.login("mgr_1");
+    const u = (await t.app.inject({ method: "GET", url: "/api/enrichment/usage", cookies: mgr })).json();
+    expect(JSON.stringify(u)).not.toContain("Beta has 900 staff");
+    const admin = (await t.app.inject({ method: "GET", url: "/api/enrichment/usage", cookies: t.ops })).json();
+    expect(JSON.stringify(admin)).toContain("Beta has 900 staff");
   });
   it("marking another department's outreach draft sent is refused", async () => {
     const t = await setup();

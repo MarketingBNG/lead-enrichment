@@ -26,6 +26,20 @@ export const deptParam = (sep: "?" | "&"): string => (current ? `${sep}departmen
 interface DeptList { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null }
 const loadList = () => request<DeptList>("GET", "/sapi/departments");
 
+let mineOnce: Promise<boolean> | null = null;
+/**
+ * True for a manager placed in a department (company-wide actions are hidden for them); false for everyone else, and while loading.
+ * Read once per page load. Salespeople get false (they are refused by the server, and never see these controls anyway).
+ */
+export function useInDepartment(enabled: boolean): boolean {
+  const d = useAsync(() => {
+    if (!enabled) return Promise.resolve(false);
+    mineOnce ??= loadList().then((r) => !!r.mine, () => false);
+    return mineOnce;
+  }, [enabled]);
+  return d.data === true;
+}
+
 /** Manager pages: "Department: CFO 3" for a manager placed in one, else a menu (All departments / each one). Nothing when there are none. */
 export function DepartmentPicker({ className = "" }: { className?: string }) {
   const d = useAsync(loadList, []);

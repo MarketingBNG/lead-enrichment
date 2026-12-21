@@ -81,6 +81,11 @@ export function DepartmentsBoard() {
     <section aria-labelledby="dept-h" className="mb-8">
       <h2 id="dept-h" className="mb-1 text-lg font-semibold tracking-tight">Departments</h2>
       <p className="mb-3 text-sm text-muted-foreground">Group people into departments with a head, managers and members. Drag a person onto a section, or use "Move to…". A manager placed in a department sees and manages only that department's leads and people. Managers in no department and admins see everything.</p>
+      {b.data?.unreadable && (
+        <p role="alert" className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          The saved departments could not be read, so department managers are refused for now. Set the departments up again here: the first change saves a fresh board.
+        </p>
+      )}
       <form className="mb-4 flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run(() => api.addDepartment(name), `Added ${name.trim()}`).then((ok) => ok && setName("")); }}>
         <Input aria-label="New department name" placeholder="New department, e.g. CFO 3" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         <Button type="submit" disabled={busy || !name.trim()}><Plus /> Add</Button>

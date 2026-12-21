@@ -87,7 +87,8 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       },
       accuracy: audit && audit.pct !== null ? { pct: audit.pct, at: audit.at, sampled: audit.sampled, wrong: audit.contradicted, checked: audit.confirmed + audit.contradicted } : null,
       model: deps.env.RESEARCH_LLM_MODEL ?? deps.env.LLM_MODEL,
-      gaps: researchGaps(sample),
+      // Counts stay company-wide; example lead ids only for people who see every department.
+      gaps: ((g) => (scope.all ? g : { ...g, gaps: g.gaps.map((x) => ({ ...x, examples: [] })) }))(researchGaps(sample)),
       readyWithoutEmail: (await readyWithoutEmail(deps)).length,
       roleUnknownOutdated: outdatedRoleUnknown(await deps.stores.research.sampleDone(new Date(now.getTime() - 365 * 86_400_000).toISOString(), 20_000)).length,
       outdatedPassed: outdatedPassed(await deps.stores.research.sampleDone(new Date(now.getTime() - 120 * 86_400_000).toISOString(), 5000)).length,

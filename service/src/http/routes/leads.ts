@@ -1027,7 +1027,10 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     return reply.send({ status: decision === "approve" ? "approved" : "rejected", gate });
   });
 
-  api.get("/enrichment/usage", async () => {
+  api.get("/enrichment/usage", async (req) => {
+    // The audit's wrong[] names leads and their contradicted facts: only for people who see every lead.
+    const seesAll = !isSalesperson(req) && (await scopeOf(deps, req)).all;
+    const audit = await latestAudit(deps);
     const e = deps.config.enrichment;
     const day = utcDay(deps.clock.now());
     return {
@@ -1050,7 +1053,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         /** Human feedback per part: correct / wrong counts (accuracy = correct / (correct + wrong)). */
         accuracy: await deps.stores.research.feedbackStats(),
         /** Weekly AI fact-check audit of a random sample of researched leads. */
-        audit: await latestAudit(deps),
+        audit: audit && !seesAll ? { ...audit, wrong: [] } : audit,
       },
       gate: {
         enabled: e.gate.enabled, minPreScore: e.gate.minPreScore, maxEmployees: e.gate.maxEmployees,

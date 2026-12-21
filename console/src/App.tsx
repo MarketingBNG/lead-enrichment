@@ -8,6 +8,7 @@ import { api, ApiError } from "./api";
 import { href, useRoute } from "./router";
 import type { EnrichmentUsage, Me, Role } from "./types";
 import { ErrorBox, ShellSkeleton, toastError } from "./ui";
+import { useInDepartment } from "./department";
 import { QueuePage } from "./views/Queue";
 import { TodayPage } from "./views/Today";
 import { ManagerTodayPage } from "./views/ManagerToday";
@@ -116,6 +117,8 @@ export function App() {
   const loadUsage = () => { setUsageFailed(false); api.enrichmentUsage().then(setUsage, () => setUsageFailed(true)); };
   const section = route.path[0] ?? (me && me.role !== "salesperson" ? "today" : "leads");
   const pending = usePendingCount(me, `${section}?${route.query.toString()}`);
+  // A manager placed in a department: the company-wide Activity log is not for them (the server refuses it).
+  const inDept = useInDepartment(me?.role === "manager");
 
   const loadMe = () => {
     setMeError(undefined);
@@ -174,7 +177,7 @@ export function App() {
   }
   const activeSection = SECTION_ALIAS[section] ?? section;
   const mainItems = MAIN_NAV.filter((n) => allowed(n.roles));
-  const manageItems = MANAGE_NAV.filter((n) => allowed(n.roles));
+  const manageItems = MANAGE_NAV.filter((n) => allowed(n.roles) && !(inDept && n.path === "/activity"));
   const manageActive = manageItems.some((n) => `/${activeSection}` === n.path);
 
   const logout = async () => {

@@ -4,6 +4,7 @@ import { api } from "../api";
 import { href, navigate, type Route } from "../router";
 import { KIND_LABELS, REVIEW_KINDS, type Me, type ReviewItem, type ReviewKind } from "../types";
 import { Badge, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { useInDepartment } from "../department";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ReviewDetailView } from "../reviews/ReviewDetail";
 import { Button } from "@/components/ui/button";
@@ -41,7 +42,9 @@ export function ReviewsPage({ me, route }: { me: Me; route: Route }) {
   const exact = useAsync(() => api.reviewCounts({ mine: mineOnly }), [mineOnly]);
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [dismissing, setDismissing] = useState(false);
-  const canDismiss = me.role !== "salesperson";
+  // Dismissing unlinked calls clears them for every department: not for a manager placed in one.
+  const inDept = useInDepartment(me.role === "manager");
+  const canDismiss = me.role !== "salesperson" && !inDept;
   const dismissUnlinked = async () => {
     setDismissing(true);
     try {

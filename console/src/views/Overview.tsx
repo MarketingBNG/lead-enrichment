@@ -6,6 +6,7 @@ import { href, navigate } from "../router";
 import type { FeedbackPart, Me, Overview, SpendFeature } from "../types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge, Bar, Empty, ErrorBox, fmtDate, Loading, PageHeader, toastError, toastOk, useAsync } from "../ui";
+import { useInDepartment } from "../department";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -184,6 +185,9 @@ function RerunHeld({ onDone }: { onDone: () => void }) {
 export function OverviewPage({ me }: { me: Me }) {
   const o = useAsync(() => api.overview(), []);
   const d = o.data;
+  // Company-wide actions (pause, re-research, enrich, marked-wrong list): admins and managers in no department.
+  const inDept = useInDepartment(me.role === "manager");
+  const canAct = me.role !== "salesperson" && !inDept;
   const rs = useSort(d?.ready, {
     tier: (r) => r.tier, company: (r) => r.company, contact: (r) => r.name, dm: (r) => r.decisionMaker?.name,
     why: (r) => (r.trigger ? TRIGGER_LABEL[r.trigger.type] ?? r.trigger.type : undefined),
@@ -202,9 +206,9 @@ export function OverviewPage({ me }: { me: Me }) {
   return (
     <section aria-labelledby="ov-h">
       <PageHeader id="ov-h" title={d ? monthName(d.month) : "This month"}>
-        {me.role !== "salesperson" && <RerunHeld onDone={o.reload} />}
-        {me.role !== "salesperson" && (d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
-        {me.role !== "salesperson" && (d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
+        {canAct &&<RerunHeld onDone={o.reload} />}
+        {canAct &&(d?.roleUnknownOutdated ?? 0) > 0 && <RefreshRoleUnknown count={d!.roleUnknownOutdated!} onDone={o.reload} />}
+        {canAct &&(d?.readyWithoutEmail ?? 0) > 0 && <EnrichReady count={d!.readyWithoutEmail!} onDone={o.reload} />}
         <Button size="sm" variant="outline" onClick={o.reload} disabled={o.loading}>
           <RefreshCw className={o.loading ? "animate-spin" : undefined} /> Refresh
         </Button>
@@ -322,7 +326,7 @@ export function OverviewPage({ me }: { me: Me }) {
                 <SpendOutlook spend={d.spend} />
                 <div className="flex justify-between border-t pt-3"><span className="font-medium">Apollo credits used</span><span className="tabular-nums">{n(d.spend.apolloCredits)}</span></div>
                 {d.spend.clayCredits > 0 && <div className="flex justify-between"><span className="font-medium">Clay credits used</span><span className="tabular-nums">{n(d.spend.clayCredits)}</span></div>}
-                {me.role !== "salesperson" && <PauseResearch pause={d.spend.pause} onDone={o.reload} />}
+                {canAct &&<PauseResearch pause={d.spend.pause} onDone={o.reload} />}
               </CardContent>
             </Card>
 
@@ -330,7 +334,7 @@ export function OverviewPage({ me }: { me: Me }) {
               <Card className="lg:col-span-2">
                 <CardHeader>
                   <CardTitle className="flex flex-wrap items-center justify-between gap-2">What the research couldn't find
-                    {me.role !== "salesperson" && (d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
+                    {canAct &&(d.outdatedPassed ?? 0) > 0 && <RefreshPassed count={d.outdatedPassed!} onDone={o.reload} />}
                   </CardTitle>
                   <CardDescription>Across {n(d.gaps.checked)} {d.gaps.checked === 1 ? "lead" : "leads"} researched this month ({n(d.gaps.passed)} ready for sales). A gap here is a gap on many leads, not just one. Click a lead to fix it by hand.</CardDescription>
                 </CardHeader>
@@ -371,7 +375,7 @@ export function OverviewPage({ me }: { me: Me }) {
                 ) : <Empty>The first weekly check hasn't run yet.</Empty>}
               </CardContent>
             </Card>
-            {me.role !== "salesperson" && <MarkedWrongCard />}
+            {canAct &&<MarkedWrongCard />}
           </div>
         </div>
       )}
