@@ -18,6 +18,7 @@ import { decide, rulesOf, sinceMs, type OldLeadFacts, type OldLeadRules, type Ol
 import { effective, followOwnerMove, loadAll, loadConfig, pickable } from "./allocation.js";
 import { repForOwner } from "./sales-report.js";
 import { logActivity } from "./activity.js";
+import { rawStatusesFor, statusGroup } from "../core/status-groups.js";
 
 /** The rule in plain words, for the Activity log. */
 const RULE_WORDS: Record<OldRule, string> = { untouched: "Untouched 24h", dead: "Dead", lost: "Lead Lost", followup: "Follow-up 90 days" };
@@ -30,7 +31,8 @@ const LEASE_MS = 15 * 60_000;
 const MOVES_PER_RUN = 25;
 const TIMELINE_PER_RUN = 50;
 const TIMELINE_PARALLEL = 5;
-const STATUSES = ["Untouched Lead", "Dead Lead", "Lead Lost", "Follow-up"] as const;
+/** The status groups old-lead moves work on. The lead copy is queried with the CRM's words for each. */
+const GROUPS = ["untouched", "dead", "lost", "followup"] as const;
 
 export interface OldLeadsState {
   moves: Record<string, OldMove[]>;
@@ -94,9 +96,9 @@ function zohoIdOf(cfg: AllocConfig, users: Array<{ id: string; email?: string }>
 async function candidates(deps: Deps, sinceIso: string): Promise<ListedLead[]> {
   const store = deps.stores.leadMirror!;
   const out: ListedLead[] = [];
-  for (const status of STATUSES) {
+  for (const group of GROUPS) for (const status of rawStatusesFor(group)) {
     // Untouched: added since; Dead / Lost: changed in Zoho since (marking them changes them); Follow-up: all.
-    const q = status === "Untouched Lead" ? { createdAfter: new Date(Date.parse(sinceIso) - 1000).toISOString() } : status === "Follow-up" ? {} : { modifiedAfter: new Date(Date.parse(sinceIso) - 1000).toISOString() };
+    const q = group === "untouched" ? { createdAfter: new Date(Date.parse(sinceIso) - 1000).toISOString() } : group === "followup" ? {} : { modifiedAfter: new Date(Date.parse(sinceIso) - 1000).toISOString() };
     let cursor: string | null = "0";
     while (cursor !== null) {
       const r = await store.query({ status, excludeConverted: true, order: "created_asc", limit: 2000, cursor, ...q });
@@ -135,7 +137,8 @@ async function markedTimes(deps: Deps, leads: ListedLead[], rules: OldLeadRules,
   const toRead: ListedLead[] = [];
   for (const l of leads) {
     const status = l.rawStatus;
-    if (status !== "Dead Lead" && status !== "Lead Lost") continue;
+    const sg = statusGroup(status);
+    if (sg !== "dead" && sg !== "lost") continue;
     const log = logged.get(`${l.id}|${status}`);
     if (log) { out.set(l.id, log); continue; }
     const known = state.marked[l.id];
@@ -192,7 +195,7 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
       const pcfg = await pickable(deps, cfg);
       const marked = await markedTimes(deps, leads, rules, state, doMoves, now);
       // Research tiers, for the Untouched row (no research = Tier C's row).
-      const untouchedIds = leads.filter((l) => l.rawStatus === "Untouched Lead").map((l) => l.id);
+      const untouchedIds = leads.filter((l) => statusGroup(l.rawStatus) === "untouched").map((l) => l.id);
       const tierOf = new Map<string, Tier>();
       for (let i = 0; i < untouchedIds.length; i += 200) {
         for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(untouchedIds.slice(i, i + 200)))) {
@@ -203,8 +206,9 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
       const facts: Array<{ l: ListedLead; f: OldLeadFacts }> = [];
       for (const l of leads) {
         const status = l.rawStatus ?? null;
-        const closedStatus = status === "Dead Lead" || status === "Lead Lost";
-        if (closedStatus && !marked.has(l.id)) { counts[status === "Dead Lead" ? "dead" : "lost"].checking++; continue; }
+        const sg = statusGroup(status);
+        const closedStatus = sg === "dead" || sg === "lost";
+        if (closedStatus && !marked.has(l.id)) { counts[sg].checking++; continue; }
         const a = all[l.id];
         const sales = (a?.calls ?? []).map((c) => c.at);
         const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;

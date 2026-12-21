@@ -1,4 +1,5 @@
 import { followUpDue } from "./lead-form.js";
+import { rawStatusesFor, statusGroup } from "./status-groups.js";
 
 /**
  * Leads a rep must act on now. Untouched: always (red after 1 day). Not Reachable: no contact for 2 days. Follow-up: no contact for 7 days.
@@ -35,7 +36,8 @@ export function contactActivityAt(lastActivityAt: string | null | undefined, cal
 }
 const ts = (s?: string | null): number | null => { const n = s ? Date.parse(s) : NaN; return Number.isFinite(n) ? n : null; };
 
-export const ACTION_STATUSES = ["Untouched Lead", "Not Reachable", "Follow-up"] as const;
+/** The CRM words of the groups Needs action works on (untouched, unreachable, follow-up). */
+export const actionStatuses = (): string[] => [...rawStatusesFor("untouched"), ...rawStatusesFor("unreachable"), ...rawStatusesFor("followup")];
 
 /** IST calendar day "YYYY-MM-DD". */
 const istDay = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(0, 10);
@@ -50,7 +52,8 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
   const last = ts(l.lastActivityAt);
   const t = now.getTime();
   const daysSince = (from: number | null) => (from === null ? null : Math.max(0, Math.floor((t - from) / DAY)));
-  if (l.status === "Untouched Lead") {
+  const group = statusGroup(l.status);
+  if (group === "untouched") {
     // Called (logged in Zoho or from Sales OS) but the status was never changed: not untouched any more, the status needs updating.
     const called = ts(l.calledAt);
     if (called !== null) return { kind: "update_status", days: daysSince(called), urgent: false, sinceAt: new Date(called).toISOString() };
@@ -65,17 +68,17 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
     l.followUpAt && l.followUpAt !== "0000-00-00" ? Date.parse(`${l.followUpAt}T00:00:00+05:30`) : -Infinity);
   const cold = Number.isFinite(newest) && t - newest >= ACTION_RULES.coldAfterDays * DAY ? { cold: true as const } : {};
   // A dated open Zoho task decides on its own (no contact time needed). A task with no date is due now (counted from the last change).
-  if (l.status === "Follow-up" && l.followUpAt && l.followUpAt !== "0000-00-00") {
+  if (group === "followup" && l.followUpAt && l.followUpAt !== "0000-00-00") {
     if (l.followUpAt > istDay(t)) return null;
     const dueAt = Date.parse(`${l.followUpAt}T00:00:00+05:30`);
     return { kind: "followup", days: daysSince(dueAt), urgent: false, sinceAt: new Date(dueAt).toISOString(), ...cold };
   }
   if (from === null) return null;
   const sinceAt = new Date(from).toISOString();
-  if (l.status === "Not Reachable") {
+  if (group === "unreachable") {
     return t - from >= ACTION_RULES.notReachableDays * DAY ? { kind: "cnr", days: daysSince(from), urgent: false, sinceAt, ...cold } : null;
   }
-  if (l.status === "Follow-up") {
+  if (group === "followup") {
     if (l.followUpAt === "0000-00-00") return { kind: "followup", days: daysSince(from), urgent: false, sinceAt, ...cold };
     return followUpDue([sinceAt], now, ACTION_RULES.followUpDays) ? { kind: "followup", days: daysSince(from), urgent: false, sinceAt, ...cold } : null;
   }

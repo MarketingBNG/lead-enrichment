@@ -39,9 +39,10 @@ import { findRelatedLeads } from "../../services/related-leads.js";
 import { getResearchPause } from "../../research/pause.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
-import { ACTION_STATUSES, contactActivityAt, needsAction } from "../../core/needs-action.js";
+import { actionStatuses, contactActivityAt, needsAction } from "../../core/needs-action.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
+import { statusGroup } from "../../core/status-groups.js";
 
 const PAGE = 50;
 /** Bulk research / enrich: most leads per request, and how many run at once. */
@@ -60,9 +61,9 @@ export const STALE_DAYS = 30;
  */
 function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string; cold?: true } | null, calls: string[], booked: boolean, now: Date): boolean {
   if (closed || action?.cold) return false; // cold: in the Cold backlog, not due
-  if ((l.rawStatus ?? l.legacyStatus) === "Follow-up") return action?.kind === "followup";
+  if (statusGroup(l.rawStatus ?? l.legacyStatus) === "followup") return action?.kind === "followup";
   // Still Untouched in Zoho: the next step is a first call, or (when called) updating the status; never "follow-up due".
-  if ((l.rawStatus ?? l.legacyStatus) === "Untouched Lead") return false;
+  if (statusGroup(l.rawStatus ?? l.legacyStatus) === "untouched") return false;
   return !booked && followUpDue(calls, now);
 }
 
@@ -675,7 +676,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         /** Cold backlog: numbers that also have a live Needs action lead. That person is being worked: not listed as cold. */
         const live = new Set<string>();
         const omit = needForm ? [] : ["description"];
-        for (const status of ACTION_STATUSES) {
+        for (const status of actionStatuses()) {
           const sb = { ...base, status };
           let offset = 0, more = true, pages = 0;
           while (more && (useMirror || pages < COUNT_MAX_PAGES)) {

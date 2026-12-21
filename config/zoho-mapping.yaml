@@ -133,6 +133,15 @@ legacyLeadStatusMap:
   "Lead Lost": null
   "Dead Lead": disqualified
   "Looking For Job": disqualified
+# N2: neutral status groups the rules read (core/status-groups.ts). Exact Zoho Lead_Status words; a word in no group counts as "other".
+leadStatusGroups:
+  untouched: ["Untouched Lead"]
+  unreachable: ["Not Reachable"]
+  followup: ["Follow-up"]
+  progressing: ["Semi-Qualified Lead", "Qualified", "Contacted", "Updated Prospectives"]
+  dead: ["Dead Lead"]
+  lost: ["Lead Lost"]
+  junk: ["Looking For Job", "Junk Lead"]
 stageValues:
   discovery: "Discovery"                       # NEW value
   qualified_opportunity: "Qualified Deal"      # existing (D9)

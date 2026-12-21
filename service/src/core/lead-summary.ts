@@ -1,4 +1,5 @@
 /** Manager overview numbers from the lead mirror (real Zoho leads), not from Sales-OS-managed records (there are none in read-only mode). */
+import { statusGroup } from "./status-groups.js";
 
 /** One row per (status, owner, converted) in the lead mirror. */
 export interface LeadCountRow { status: string | null; ownerId: string | null; converted: boolean; n: number }
@@ -21,7 +22,6 @@ export interface LeadSummary {
   byOwner: OwnerLeadCount[];
 }
 
-export const UNTOUCHED_STATUS = "Untouched Lead";
 
 export function computeLeadSummary(rows: LeadCountRow[], closedStatuses: readonly string[]): LeadSummary {
   const closedSet = new Set(closedStatuses);
@@ -39,7 +39,7 @@ export function computeLeadSummary(rows: LeadCountRow[], closedStatuses: readonl
     if (owner === null) s.unassigned += r.n;
     if (r.status !== null) {
       s.measured.n += r.n;
-      if (r.status === UNTOUCHED_STATUS) { s.untouched += r.n; o.untouched += r.n; }
+      if (statusGroup(r.status) === "untouched") { s.untouched += r.n; o.untouched += r.n; }
     }
   }
   s.measured.of = s.open;

@@ -7,6 +7,7 @@
  * Only leads from `since` on: added since then (Untouched), marked since then (Dead / Lost). Moves change the owner inside Sales OS
  * only (Zoho is read-only). Leads with an open Sales OS allocation are left to the allocation timers.
  */
+import { statusGroup } from "./status-groups.js";
 
 export type OldRule = "untouched" | "dead" | "lost" | "followup";
 export interface OldLeadRules {
@@ -61,7 +62,8 @@ export type Decision =
 export function decide(l: OldLeadFacts, rules: OldLeadRules, moves: OldMove[], now: Date, istToday: string): Decision {
   const t = now.getTime(), since = sinceMs(rules);
   const last = moves[moves.length - 1];
-  if (l.status === "Untouched Lead") {
+  const group = statusGroup(l.status);
+  if (group === "untouched") {
     const created = l.createdAt ? Date.parse(l.createdAt) : NaN;
     if (!Number.isFinite(created) || created < since) return { move: false, rule: "untouched", why: "not_old" };
     if (l.called) return { move: false, rule: "untouched", why: "called" };
@@ -70,8 +72,8 @@ export function decide(l: OldLeadFacts, rules: OldLeadRules, moves: OldMove[], n
     if (t - from < rules.untouchedHours * H) return { move: false, rule: "untouched", why: "not_yet" };
     return { move: true, rule: "untouched", round: moves.filter((m) => m.rule === "untouched").length + 1, to: "next_in_row" };
   }
-  if (l.status === "Dead Lead" || l.status === "Lead Lost") {
-    const rule: OldRule = l.status === "Dead Lead" ? "dead" : "lost";
+  if (group === "dead" || group === "lost") {
+    const rule: OldRule = group;
     if (!l.markedAt) return { move: false, rule, why: "marked_unknown" };
     const marked = Date.parse(l.markedAt);
     if (marked < since) return { move: false, rule, why: "not_old" };
@@ -80,7 +82,7 @@ export function decide(l: OldLeadFacts, rules: OldLeadRules, moves: OldMove[], n
     if (t - marked < rules.closedHours * H) return { move: false, rule, why: "not_yet" };
     return { move: true, rule, round: 1, to: rules.closedTo };
   }
-  if (l.status === "Follow-up") {
+  if (group === "followup") {
     // A dated open task today or later: a rep planned the call, so it is not taken away.
     if (l.followUpAt && l.followUpAt !== "0000-00-00" && l.followUpAt >= istToday) return { move: false, rule: "followup", why: "has_task" };
     const fu = moves.filter((m) => m.rule === "followup");

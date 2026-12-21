@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import { setStatusGroups } from "../core/status-groups.js";
 import { AppConfig, EnvConfig, type CrmProvider } from "./schema.js";
 
 function readYaml(dir: string, file: string): unknown {
@@ -38,6 +39,7 @@ export function loadAppConfig(configDir: string, provider: CrmProvider = "zoho")
     // §11 safety rail: loud warning, never silent.
     console.warn("[sales-os] WARNING: policy.autoSendEnabled=true — outbound sends may bypass human approval.");
   }
+  setStatusGroups(parsed.data.zoho.leadStatusGroups);
   return parsed.data;
 }
 

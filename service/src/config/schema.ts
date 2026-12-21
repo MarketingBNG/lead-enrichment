@@ -98,6 +98,8 @@ export const ZohoMapping = z.object({
   conversationFields: z.record(z.string(), z.string()),
   leadStatusValues: z.record(z.string(), z.string()), // canonical -> Zoho picklist display value
   legacyLeadStatusMap: z.record(z.string(), z.string().nullable()),
+  // N2: which Zoho Lead Status words are in which neutral group (see core/status-groups.ts). Missing groups keep the defaults.
+  leadStatusGroups: z.partialRecord(z.enum(["untouched", "unreachable", "followup", "progressing", "dead", "lost", "junk"]), z.array(z.string())).optional(),
   stageValues: z.record(z.string(), z.string()),
   legacyStageMap: z.record(z.string(), z.string().nullable()),
   enumValues: z.record(z.string(), z.record(z.string(), z.string())),

@@ -1,5 +1,5 @@
 import type { ListLeadsOptions } from "../ports/index.js";
-import { ACTION_STATUSES } from "../core/needs-action.js";
+import { actionStatuses } from "../core/needs-action.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
 import { logActivity } from "../services/activity.js";
 /**
@@ -20,6 +20,7 @@ import { pdlDaily } from "../research/pdl-daily.js";
 import { clayDaily } from "../research/clay-daily.js";
 import { evaluateLead, recentlyResearched, researchCapFor, researchAvailable } from "../research/orchestrator.js";
 import { aiKeyUsable } from "../research/credit-retry.js";
+import { statusGroup } from "../core/status-groups.js";
 
 export const NEW_LEADS_CURSOR_KEY = "enrichment:newLeads:cursor";
 const PAGE = 100;
@@ -34,7 +35,7 @@ export function statusGroups(e: { includedStatuses: string[]; excludedStatuses: 
   if (!e.includedStatuses.length) return [{ excludeStatuses: e.excludedStatuses }];
   // First, the leads reps must call (Needs action: Untouched, Not Reachable, Follow-up) together, newest first; this group also
   // takes leads with no status yet. Then every other researched status (Dead Lead...), one at a time.
-  const action = e.includedStatuses.filter((s) => (ACTION_STATUSES as readonly string[]).includes(s));
+  const action = e.includedStatuses.filter((s) => actionStatuses().includes(s));
   const rest = e.includedStatuses.filter((s) => !action.includes(s));
   return [...(action.length ? [{ includeStatuses: action }] : []), ...rest.map((s, i) => (i === 0 && !action.length ? { includeStatuses: [s] } : { status: s }))];
 }
@@ -204,7 +205,7 @@ async function gatedBackfill(deps: Deps): Promise<{ scanned: number; queued: num
       if (isExcluded(deps, lead) || recentlyResearched(rhist[lead.id] ?? [], now, e.research.refreshDays)
         || recentlyAttempted(ehist[lead.id] ?? [], now, e.refreshDays)) continue;
       // Follow-up leads are already in conversation with a rep: research them (tier, opener, who decides) but buy no Apollo/Clay contact.
-      const followUp = rawZohoStatus(lead, deps.config.zoho) === "Follow-up";
+      const followUp = statusGroup(rawZohoStatus(lead, deps.config.zoho)) === "followup";
       const res = await evaluateLead(deps, lead.id, { reason: "backfill", lead, ...(followUp ? { noEnrich: true } : {}) });
       if (res.status === "queued" || res.status === "passed") queued++;
       if (res.status === "research_capped") { remaining = 0; break; }

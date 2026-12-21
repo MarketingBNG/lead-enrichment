@@ -14,6 +14,7 @@ import type { ListedLead, ListLeadsResult } from "../ports/index.js";
 import { effective, loadAll, loadConfig } from "./allocation.js";
 import { mirrorReady } from "./lead-mirror.js";
 import { applySpend, loadSpend, type AllSourceRows, type SpendKind, type SpendTotal } from "./ad-spend.js";
+import { rawStatusOf, statusGroup } from "../core/status-groups.js";
 
 export const MIN_LEADS = 5;
 const CAP = 20_000;
@@ -345,7 +346,7 @@ const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
  */
 export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
   // A cold one (nothing on it for 90 days) is in the Cold backlog, not due.
-  const a = needsAction({ status: "Follow-up", createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
+  const a = needsAction({ status: rawStatusOf("followup"), createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
   return a?.kind === "followup" && !a.cold;
 }
 const latest = (a?: string | null, b?: string | null): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b ?? undefined));
@@ -395,13 +396,14 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         }
         row.open++;
         const status = l.rawStatus ?? l.legacyStatus ?? "";
-        if (status === "Untouched Lead") {
+        const group = statusGroup(status);
+        if (group === "untouched") {
           row.untouched++;
           const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
           const calledAt = latest(l.zohoCalls?.last, lastCall(l.id));
           if (calledAt && Date.parse(calledAt) >= since) row.calledUntouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (status === "Follow-up" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
+        } else if (group === "followup" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);
