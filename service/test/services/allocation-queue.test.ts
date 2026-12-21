@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateLead, allocationSweep, groupNotes, handOutQueue, HAND_OUT_MAX, loadAll, loadConfig, saveConfig, zohoCallsSince, type Note } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, repairZohoCallers, groupNotes, handOutQueue, HAND_OUT_MAX, loadAll, loadConfig, saveConfig, zohoCallsSince, type Note } from "../../src/services/allocation.js";
 import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { calledBeforeGiven, defaultAllocConfig, type Assignment } from "../../src/core/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
@@ -83,6 +83,18 @@ describe("Zoho calls and who gets the credit", () => {
     const all = await loadAll(t.deps);
     expect(all.L1!.calls).toEqual([{ id: `zoho:${at}`, at, rep: other, source: "zoho" }]);
     expect(all.L2!.calls).toEqual([{ id: `zoho:${at}`, at, source: "zoho" }]); // caller not a known rep: nobody credited
+    // Repair of calls credited the old way (to the holder): report first, then fix the call and its history line.
+    const saved = await loadAll(t.deps);
+    saved.L1!.calls[0]!.rep = holder;
+    const line = saved.L1!.log.find((e) => e.kind === "call")!; line.rep = holder;
+    await t.deps.stores.kv.set("alloc:assignments", JSON.stringify(saved));
+    const dry = await repairZohoCallers(t.deps, false);
+    expect(dry).toMatchObject({ applied: false, wrong: 1, fixed: 0, samples: [{ leadId: "L1", was: holder, now: other }] });
+    expect(await repairZohoCallers(t.deps, true)).toMatchObject({ fixed: 1 });
+    const fixed = (await loadAll(t.deps)).L1!;
+    expect(fixed.calls[0]!.rep).toBe(other);
+    expect(fixed.log.find((e) => e.kind === "call")!.rep).toBe(other);
+    expect(await repairZohoCallers(t.deps, false)).toMatchObject({ wrong: 0 });
   });
   it("counts from when the lead last became Ready again, not from its first assignment months ago", () => {
     const a = { assignedAt: "2026-11-30T05:00:00.000Z", createdAt: "2026-09-01T05:00:00.000Z", log: [{ at: "2026-10-01T05:00:00.000Z", kind: "assigned" as const }, { at: "2026-11-30T05:00:00.000Z", kind: "reopened" as const }] };

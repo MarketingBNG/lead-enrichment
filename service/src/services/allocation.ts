@@ -1165,3 +1165,41 @@ export async function syncZohoOwner(deps: Deps, leadId: string, by: string): Pro
 }
 
 export const allocIsOpen = isOpen;
+
+/**
+ * One-off repair (21 Dec 2026): calls logged in Zoho used to be credited to whoever held the lead in Sales OS, not to the person
+ * Zoho says made them. Re-credits each such call from the copy of Zoho (the caller of the lead's last Zoho call, when that is the
+ * call recorded). apply=false: only report.
+ */
+export async function repairZohoCallers(deps: Deps, apply: boolean): Promise<{ applied: boolean; checked: number; wrong: number; fixed: number; unknown: number; samples: Array<{ leadId: string; leadName?: string; was: string | null; now: string | null }> }> {
+  const ids = Object.values(await loadAll(deps)).filter((a) => a.calls.some((c) => c.source === "zoho")).map((a) => a.leadId);
+  const { facts, ok, callsCurrent } = await copyFactsFor(deps, ids);
+  if (!ok || !callsCurrent) throw Object.assign(new Error("calls_unchecked"), { status: 409 });
+  const cfg = await loadConfig(deps);
+  const callerOf = await callerMap(deps, cfg);
+  return locked(async () => {
+    const all = await loadAll(deps);
+    const out = { applied: apply, checked: 0, wrong: 0, fixed: 0, unknown: 0, samples: [] as Array<{ leadId: string; leadName?: string; was: string | null; now: string | null }> };
+    for (const id of ids) {
+      const a = all[id]; const zc = facts.get(id)?.zohoCalls;
+      if (!a || !zc?.last) continue;
+      const c = a.calls.find((x) => x.source === "zoho" && x.id === `zoho:${zc.last}`);
+      if (!c) continue; // a newer Zoho call since: who made the recorded one is not known
+      out.checked++;
+      if (!zc.lastBy) { out.unknown++; continue; }
+      const caller = callerOf(zc.lastBy);
+      const right = caller && !(caller === a.rep && Date.parse(c.at) < Date.parse(a.assignedAt)) ? caller : undefined;
+      if ((c.rep ?? undefined) === right) continue;
+      out.wrong++;
+      if (out.samples.length < 30) out.samples.push({ leadId: id, ...(a.leadName ? { leadName: a.leadName } : {}), was: c.rep ?? null, now: right ?? null });
+      if (!apply) continue;
+      const was = c.rep;
+      if (right) c.rep = right; else delete c.rep;
+      const line = a.log.find((e) => e.kind === "call" && e.detail === "Call logged in Zoho" && e.rep === was);
+      if (line) { if (right) line.rep = right; else delete line.rep; }
+      out.fixed++;
+    }
+    if (apply && out.fixed) await saveAll(deps, all);
+    return out;
+  });
+}

@@ -29,7 +29,7 @@ import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
-import { deptOfRepFor, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
+import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
 import { loadDepartments } from "../../services/departments.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
@@ -367,6 +367,9 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return { zohoOwnerSync: r };
   });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
+  /** One-off: re-credit calls logged in Zoho to the person Zoho says made them. GET = report, POST = fix (admins). */
+  api.get("/allocation/repair-zoho-callers", { preHandler: requireRole("ops_admin") }, async () => repairZohoCallers(deps, false).catch(fail));
+  api.post("/allocation/repair-zoho-callers", { preHandler: requireRole("ops_admin") }, async () => repairZohoCallers(deps, true).catch(fail));
   api.get("/allocation/reset-to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));
   api.post("/allocation/reset-to-crm-owners", { preHandler: requireRole("ops_admin") }, async (req) => resetToCrmOwners(deps, { apply: true, by: by(req) }).catch(fail));
   /**
