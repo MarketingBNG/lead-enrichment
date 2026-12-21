@@ -26,7 +26,7 @@ import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
 import { closedInCrm, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { assignedLeadIds, auditSource, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
-import { leadInScope, scopeOf } from "../../services/dept-scope.js";
+import { leadInScope, scopeOf, type Scope } from "../../services/dept-scope.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
@@ -195,10 +195,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const { map, bd } = await loadOwners();
     // Managers and admins see every lead, so they can filter by every Zoho owner who has leads (named from the Zoho users list).
     const mirror = deps.stores.leadMirror;
+    // A department manager can filter only by owners in the department (every path below, the fallbacks included).
+    const scope: Scope = isSalesperson(req) ? { all: true } : await scopeOf(deps, req);
+    const inDept = (id: string) => scope.all || scope.ownerIds.has(id);
     if (!isSalesperson(req) && mirror) {
-      const scope = await scopeOf(deps, req);
-      // A department manager can filter only by owners in the department.
-      const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v && (scope.all || scope.ownerIds.has(v))));
+      const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v && inDept(v)));
       if (ids.size) {
         // Owners of older leads may be disabled or deleted in Zoho: name them from the all-users list (cached 10 minutes).
         const missing = [...ids].some((id) => !map.has(id));
@@ -208,7 +209,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       }
     }
     const roleStore = deps.stores.roles;
-    if (!roleStore) return [...map.entries()].filter(([id]) => bd.has(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+    if (!roleStore) return [...map.entries()].filter(([id]) => bd.has(id) && inDept(id)).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
     const [seen, roles, removed, zoho] = await Promise.all([roleStore.listSeen(), roleStore.listRoles(), removedUsers(deps), deps.crm.listUsers().catch(() => [])]);
     const zohoByEmail = new Map(zoho.filter((u) => u.active !== false && u.email).map((u) => [u.email!.trim().toLowerCase(), u]));
     const out = new Map<string, string>();
@@ -217,7 +218,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const { role } = await resolveRole(deps, email);
       if (role !== "salesperson" && role !== "manager") continue;
       const z = zohoByEmail.get(email);
-      if (z) out.set(z.id, z.name || seen.find((s) => s.email === email)?.name || email);
+      if (z && inDept(z.id)) out.set(z.id, z.name || seen.find((s) => s.email === email)?.name || email);
     }
     return [...out.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   });
@@ -396,7 +397,11 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const live = await Promise.all(missing.map((id) => deps.crm.getLead(id).catch(() => null)));
         found = [...seen.values(), ...live.map((l) => l as unknown as ListedLead | null)];
       } else {
-        found = (await Promise.all(ids.map((id) => deps.crm.getLead(id).catch(() => null)))) as unknown as Array<ListedLead | null>;
+        // No local copy: live reads, 10 at a time; a department's list reads at most 200 of its allocated leads this way.
+        const want = scopedAlloc ? ids.slice(0, 200) : ids;
+        for (let i = 0; i < want.length; i += 10) {
+          found.push(...((await Promise.all(want.slice(i, i + 10).map((id) => deps.crm.getLead(id).catch(() => null)))) as unknown as Array<ListedLead | null>));
+        }
       }
       return found.filter((l): l is ListedLead => !!l && !ownedHere(l.ownerId));
     })() : [];

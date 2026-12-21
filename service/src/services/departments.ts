@@ -11,7 +11,7 @@ export async function loadDepartments(deps: Deps): Promise<DepartmentsDoc> {
 /** Apply one change to the latest saved board and save it. */
 export function changeDepartments(deps: Deps, f: (doc: DepartmentsDoc) => DepartmentsDoc): Promise<DepartmentsDoc> {
   const run = chain.then(async () => {
-    const next = f(await loadDepartments(deps));
+    const { unreadable: _, ...next } = f(await loadDepartments(deps));
     await deps.stores.kv.set(DEPARTMENTS_KEY, JSON.stringify(next));
     return next;
   });

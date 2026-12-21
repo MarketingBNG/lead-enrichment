@@ -22,7 +22,7 @@ import { requireRole } from "../auth.js";
 import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { loadOwnedRecord, user } from "./access.js";
+import { assertAllDepartments, loadOwnedRecord, user } from "./access.js";
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
 import { capToday, isOpen, noTimer, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { setCallback } from "../../services/allocation.js";
+import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
 const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
 const STATUSES: RepStatus[] = ["active", "leave", "meeting"];
@@ -81,10 +82,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
   const mgr = { preHandler: requireRole("manager", "ops_admin") };
   /** Managers placed in a department: actions that change every department (rules, timers, the queue) are for admins and managers in no department. */
-  const allDepartments = { preHandler: [requireRole("manager", "ops_admin"), async (req: FastifyRequest) => {
-    const s = await scopeOf(deps, req);
-    if (!s.all) throw new HttpError(403, "forbidden", { message: `This changes every department, not just ${s.departmentName}. Ask an admin.` });
-  }] };
+  const allDepartments = { preHandler: [requireRole("manager", "ops_admin"), (req: FastifyRequest) => assertAllDepartments(deps, req)] };
   /** A department manager may only give leads to, or change, people in their department. */
   async function repAllowed(req: FastifyRequest, repKeyOrEmail: string): Promise<void> {
     const s = await scopeOf(deps, req);
@@ -147,9 +145,15 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     if (scope.all) return board;
     // Department: its people, the leads they hold, and queued leads whose CRM owner is in it.
     const queued = board.managerQueue.map((a) => a.leadId);
+    // CRM owners of the queued leads: from the local copy when it is ready (one read per 200), else live Zoho (50 per read).
+    // A failed read is an error, not a silently shorter queue.
     const owners = new Map<string, string | undefined>();
-    for (let i = 0; i < queued.length; i += 50) {
-      const r = await deps.crm.listLeads({ ids: queued.slice(i, i + 50), limit: 50 }).catch(() => ({ items: [] as Array<{ id: string; ownerId?: string }> }));
+    const useMirror = queued.length > 0 && await mirrorReady(deps);
+    const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
+    const step = useMirror ? 200 : 50;
+    for (let i = 0; i < queued.length; i += step) {
+      const ids = queued.slice(i, i + step);
+      const r = useMirror ? await mirrorList(deps, { ids, limit: step }, patches) : await deps.crm.listLeads({ ids, limit: step });
       for (const l of r.items) owners.set(l.id, l.ownerId);
     }
     const mine = (a: Assignment) => repInScope(scope, a.rep);

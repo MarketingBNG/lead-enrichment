@@ -1,7 +1,7 @@
 /** Manual-channel outreach: mark an approved draft sent, or mark a record replied. */
 import type { FastifyInstance } from "fastify";
 import { HttpError, type RouteCtx } from "../types.js";
-import { assertReviewAccess, loadOwnedRecord, ownerKey, parseChannel, parseRecordType, user } from "./access.js";
+import { assertReviewAccess, assertReviewScope, loadOwnedRecord, ownerKey, parseChannel, parseRecordType, user } from "./access.js";
 
 export function registerOutreach(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
@@ -11,6 +11,7 @@ export function registerOutreach(api: FastifyInstance, ctx: RouteCtx): void {
     const item = await deps.stores.reviews.get(req.params.reviewId);
     if (!item) throw new HttpError(404, "not_found");
     assertReviewAccess(req, item);
+    await assertReviewScope(deps, req, item);
     if (item.kind !== "outreach_draft") throw new HttpError(400, "not an outreach draft");
     req.activity = { recordType: item.record.type, recordId: item.record.id, details: { reviewId: item.id, channel } }; // activity log: shows on the lead
     const u = user(req);

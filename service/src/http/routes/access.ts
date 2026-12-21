@@ -81,17 +81,50 @@ export async function assertInScope(deps: Deps, req: FastifyRequest, leadId: str
   const alloc = leadId ? (await loadAll(deps))[leadId] ?? null : null;
   if (!leadInScope(scope, ownerId, alloc)) throw new HttpError(403, "forbidden", { message: `This lead is not in your department (${scope.departmentName}).` });
 }
+/** A department manager may not run actions that change, or read lead data of, every department. Admins and managers in no department pass. */
+export async function assertAllDepartments(deps: Deps, req: FastifyRequest): Promise<void> {
+  const s = await scopeOf(deps, req);
+  if (!s.all) throw new HttpError(403, "forbidden", { message: `This covers every department, not just ${s.departmentName}. Ask an admin.` });
+}
+/**
+ * Routes that work on every department at once (paid research switches and batches, imports by lead id, the company-wide
+ * activity log and feedback list, ad spend): closed to department managers. Routes on one lead or record are scoped by id below.
+ */
+export const COMPANY_WIDE_ROUTES: ReadonlySet<string> = new Set([
+  "POST /api/research/import",
+  "GET /api/research/feedback/wrong",
+  "POST /api/research/pause",
+  "POST /api/research/recheck",
+  "POST /api/research/rerun",
+  "POST /api/research/batch",
+  "GET /api/research/gate-preview",
+  "GET /api/research/revenue-rule-preview",
+  "POST /api/enrichment/enrich-ready",
+  "POST /api/reviews/dismiss-unlinked",
+  "PUT /api/ad-spend",
+  "GET /api/activity",
+  "GET /api/activity/people",
+]);
 const LEAD_ROUTE = /^\/api\/(leads|allocation\/lead)\/:id(\/|$)/;
 const RECORD_ROUTE = /^\/api\/(records|briefs)\/:type\/:id(\/|$)/;
 /**
- * preHandler on every /api route: a department manager reaching one lead or record by id (/leads/:id/..., /allocation/lead/:id/...,
- * /records/:type/:id, /briefs/:type/:id) must have it in their department. One check here covers every such route, new ones included.
+ * preHandler on every /api route, for department managers:
+ * - company-wide routes (COMPANY_WIDE_ROUTES) are refused;
+ * - one lead or record by id (/leads/:id/..., /allocation/lead/:id/..., /records/:type/:id, /briefs/:type/:id) must be in their department;
+ * - a review item by id (/outreach/:reviewId/...) must be in their department.
+ * One check here covers every such route, new ones included.
  */
 export function departmentScopeHook(deps: Deps) {
   return async (req: FastifyRequest): Promise<void> => {
     if (req.user?.role !== "manager") return;
     const url = req.routeOptions?.url ?? "";
+    if (COMPANY_WIDE_ROUTES.has(`${req.method} ${url}`)) return assertAllDepartments(deps, req);
     const p = (req.params ?? {}) as Record<string, string | undefined>;
+    if (p.reviewId) {
+      const item = await deps.stores.reviews.get(p.reviewId);
+      if (item) await assertReviewScope(deps, req, item);
+      return;
+    }
     if (!p.id) return;
     if (LEAD_ROUTE.test(url)) return assertLeadInScope(deps, req, p.id);
     if (RECORD_ROUTE.test(url)) {

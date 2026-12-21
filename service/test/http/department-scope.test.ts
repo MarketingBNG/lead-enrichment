@@ -13,7 +13,7 @@ import { resetScopeCache } from "../../src/services/dept-scope.js";
 beforeEach(() => resetScopeCache());
 
 async function setup(opts: { placeManager?: boolean } = { placeManager: true }) {
-  const t = setupEnrichment();
+  const t = setupEnrichment({ env: { ALLOWED_EMAIL_DOMAINS: "example.com" } });
   t.crm.addLead({ id: "IN1", firstName: "In", lastName: "Dept", company: "Alpha", ownerId: "rep_1", phone: "+919811111111" } as never);
   t.crm.addLead({ id: "OUT1", firstName: "Out", lastName: "Side", company: "Beta", ownerId: "rep_2", phone: "+919822222222" } as never);
   t.crm.addLead({ id: "ALLOC1", firstName: "Given", lastName: "ToDept", company: "Gamma", ownerId: "rep_2", phone: "+919833333333" } as never);
@@ -90,6 +90,68 @@ describe("department manager: only their department", () => {
     for (const [method, url] of [["POST", "/api/allocation/timers"], ["GET", "/api/allocation/queue/hand-out"], ["POST", "/api/allocation/queue/hand-out"], ["GET", "/api/allocation/queue/to-crm-owners"], ["PUT", "/api/allocation/config"]] as const) {
       expect((await t.app.inject({ method, url, cookies: mgr, payload: { paused: true } })).statusCode, url).toBe(403);
     }
+  });
+});
+
+describe("department manager: routes outside the per-lead hook (review findings)", () => {
+  it("company-wide routes are refused: research import/pause/recheck/rerun/batch, feedback list, enrich-ready, dismiss-unlinked, ad spend, activity log", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const calls = [
+      ["POST", "/api/research/import", { kind: "prompts", ids: ["OUT1"] }],
+      ["GET", "/api/research/feedback/wrong", undefined],
+      ["POST", "/api/research/pause", { paused: true }],
+      ["POST", "/api/research/recheck", { ids: ["OUT1"], noEnrich: true }],
+      ["POST", "/api/research/rerun", { ids: ["OUT1"], dryRun: true }],
+      ["POST", "/api/research/batch", {}],
+      ["GET", "/api/research/gate-preview", undefined],
+      ["POST", "/api/enrichment/enrich-ready", {}],
+      ["POST", "/api/reviews/dismiss-unlinked", {}],
+      ["PUT", "/api/ad-spend", { month: "2026-12", kind: "source", key: "Meta", amount: 1 }],
+      ["GET", "/api/activity?lead=OUT1", undefined],
+      ["GET", "/api/activity/people", undefined],
+    ] as const;
+    for (const [method, url, payload] of calls) {
+      expect((await t.app.inject({ method, url, cookies: mgr, ...(payload ? { payload } : {}) })).statusCode, `${method} ${url}`).toBe(403);
+    }
+    // an admin still can
+    expect((await t.app.inject({ method: "GET", url: "/api/activity/people", cookies: t.ops })).statusCode).not.toBe(403);
+  });
+  it("marking another department's outreach draft sent is refused", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const d = await t.deps.stores.reviews.create({ kind: "outreach_draft", record: { type: "lead", id: "OUT1" }, assigneeId: "rep_2", title: "draft", payload: {}, idempotencyKey: "od-out" } as never);
+    expect((await t.app.inject({ method: "POST", url: `/api/outreach/${d.id}/mark-sent`, cookies: mgr, payload: { channel: "email" } })).statusCode).toBe(403);
+  });
+  it("the owner filter list stays in the department even on the fallback path (no lead copy)", async () => {
+    const t = await setup();
+    await t.login("rep_2"); // rep_2 now appears in the signed-in list the fallback reads
+    const mgr = await t.login("mgr_1");
+    const owners = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json() as Array<{ id: string }>;
+    expect(owners.map((o) => o.id)).not.toContain("rep_2");
+  });
+  it("an unreadable departments board fails closed for managers (never opens every department)", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    await t.deps.stores.kv.set("org:departments", "{not json");
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: mgr })).statusCode).toBe(503);
+    // admins are not affected, and saving the board again repairs it
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: t.ops })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: "POST", url: "/api/admin/departments", cookies: t.ops, payload: { name: "Fresh" } })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: mgr })).statusCode).toBe(200);
+  });
+  it("an API key acting for a department manager gets that manager's scope", async () => {
+    const t = await setup();
+    const made = await t.app.inject({ method: "POST", url: "/api/admin/api-keys", cookies: t.ops, payload: { name: "Dialer", role: "manager", actsForAny: true } });
+    expect(made.statusCode).toBe(201);
+    const key = made.json().key as string;
+    const as = (email: string) => ({ "x-api-key": key, "x-act-as": email });
+    // mgr1@example.com is a manager
+    expect((await t.app.inject({ method: "PUT", url: "/api/admin/users/mgr1@example.com", cookies: t.ops, payload: { role: "manager" } })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", headers: as("mgr1@example.com") })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/IN1", headers: as("mgr1@example.com") })).statusCode).toBe(200);
+    // the key acting for nobody (the app itself) is not narrowed
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", headers: { "x-api-key": key } })).statusCode).toBe(200);
   });
 });
 

@@ -427,7 +427,7 @@ export interface StatusChanges {
 }
 
 /** Lead status changes in the last `days` days (India time), per owner and per new status, with the latest ones. */
-export async function statusChanges(deps: Deps, days: number): Promise<StatusChanges> {
+export async function statusChanges(deps: Deps, days: number, keepRecent: (ownerKey: string) => boolean = () => true): Promise<StatusChanges> {
   const nowMs = deps.clock.now().getTime();
   const d = Math.min(Math.max(Math.trunc(days) || 7, 1), 92);
   const from = new Date(nowMs - d * DAY_MS).toISOString(), to = new Date(nowMs + 60_000).toISOString();
@@ -451,6 +451,7 @@ export async function statusChanges(deps: Deps, days: number): Promise<StatusCha
     available: true, from, to, days: d, total: rows.length, trackedSince: oldest,
     byOwner: [...byOwner.values()].sort((a, b) => b.changes - a.changes),
     byStatus: [...byStatus].map(([status, n]) => ({ status, n })).sort((a, b) => b.n - a.n),
-    recent: rows.slice(0, 200).map((c) => { const k = keyOf(c.ownerId); return { leadId: c.leadId, leadName: c.leadName ?? null, from: c.from, to: c.to, at: c.changedAt, owner: k, ownerName: nameOf(k) }; }),
+    // keepRecent (a department's owners) is applied before the 200 cap, so a small department still gets its latest changes.
+    recent: rows.filter((c) => keepRecent(keyOf(c.ownerId))).slice(0, 200).map((c) => { const k = keyOf(c.ownerId); return { leadId: c.leadId, leadName: c.leadName ?? null, from: c.from, to: c.to, at: c.changedAt, owner: k, ownerName: nameOf(k) }; }),
   };
 }

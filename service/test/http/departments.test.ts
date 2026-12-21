@@ -32,7 +32,10 @@ describe("departments rules", () => {
     expect(() => placePerson(d, "z@x.com", { departmentId: "a", as: "boss" as never })).toThrow(/head, manager or member/);
   });
   it("parse drops bad entries and duplicates; bad JSON gives an empty board", () => {
-    expect(parseDepartments("{oops")).toEqual(emptyDepartments());
+    // bad JSON (or not a board) is an empty board marked unreadable, so department scope fails closed
+    expect(parseDepartments("{oops")).toEqual({ ...emptyDepartments(), unreadable: true });
+    expect(parseDepartments(JSON.stringify({ nope: 1 }))).toEqual({ ...emptyDepartments(), unreadable: true });
+    expect(parseDepartments(null)).toEqual(emptyDepartments());
     const p = parseDepartments(JSON.stringify({ version: 4, departments: [{ id: "a", name: "A", head: "H@x.com", managers: ["h@x.com", "m@x.com"], members: ["bad", 3] }, { name: "no id" }] }));
     expect(p).toEqual({ version: 4, departments: [{ id: "a", name: "A", head: "h@x.com", managers: ["m@x.com"], members: [] }] });
   });

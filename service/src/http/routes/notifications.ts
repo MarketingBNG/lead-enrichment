@@ -1,5 +1,6 @@
 /** In-app notifications (the bell): any signed-in person reads their own (see services/notifications.ts). */
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { scopeOf } from "../../services/dept-scope.js";
 import { requireRole } from "../auth.js";
 import { NOTIFICATION_LIST_MAX, recipientsFor, seenKey } from "../../services/notifications.js";
 import { HttpError, type RouteCtx } from "../types.js";
@@ -8,6 +9,16 @@ export function registerNotifications(api: FastifyInstance, ctx: RouteCtx): void
   const { deps } = ctx;
   const anyone = { preHandler: requireRole("salesperson", "manager", "ops_admin") };
   const seenAt = async (u: NonNullable<import("fastify").FastifyRequest["user"]>) => (await deps.stores.kv.get(seenKey(u))) ?? null;
+  /**
+   * Whose notifications the person reads. The "managers" group carries every department's lead and rep names, so a manager
+   * placed in a department does not read it (nor when their department cannot be checked): only their own.
+   */
+  const recipients = async (req: FastifyRequest): Promise<string[]> => {
+    const who = recipientsFor(req.user!);
+    if (req.user!.role !== "manager") return who;
+    const all = await scopeOf(deps, req).then((s) => s.all, () => false);
+    return all ? who : who.filter((r) => r !== "managers");
+  };
 
   /** Newest first, with how many are unread (newer than the last time the person opened the bell). */
   api.get<{ Querystring: { limit?: string } }>("/notifications", anyone, async (req) => {
@@ -17,7 +28,7 @@ export function registerNotifications(api: FastifyInstance, ctx: RouteCtx): void
     if (!Number.isInteger(n)) throw new HttpError(400, "invalid", { message: "limit must be a whole number" });
     const store = deps.stores.notifications;
     if (!store) return { items: [], unread: 0, seenAt: null };
-    const who = recipientsFor(u), seen = await seenAt(u);
+    const who = await recipients(req), seen = await seenAt(u);
     const [items, unread] = await Promise.all([store.list(who, Math.min(NOTIFICATION_LIST_MAX, Math.max(1, n))), store.countSince(who, seen)]);
     return { items: items.map(({ id, message, link, at }) => ({ id, message, link, at, unread: !seen || at > seen })), unread, seenAt: seen };
   });
@@ -26,7 +37,7 @@ export function registerNotifications(api: FastifyInstance, ctx: RouteCtx): void
   api.get("/notifications/unread", anyone, async (req) => {
     const store = deps.stores.notifications;
     if (!store) return { unread: 0 };
-    return { unread: await store.countSince(recipientsFor(req.user!), await seenAt(req.user!)) };
+    return { unread: await store.countSince(await recipients(req), await seenAt(req.user!)) };
   });
 
   /**
@@ -46,6 +57,6 @@ export function registerNotifications(api: FastifyInstance, ctx: RouteCtx): void
     const at = prev && prev > upTo ? prev : upTo;
     await deps.stores.kv.set(seenKey(u), at);
     const store = deps.stores.notifications;
-    return { unread: store ? await store.countSince(recipientsFor(u), at) : 0, seenAt: at };
+    return { unread: store ? await store.countSince(await recipients(req), at) : 0, seenAt: at };
   });
 }

@@ -1,7 +1,7 @@
 "use client";
 /**
  * Departments board (admins): departments with a head, managers and members; "No department" and "Admins" cards.
- * Move people with the "Move to…" menu or by dragging them onto a section. Organising only for now: nothing here changes access.
+ * Move people with the "Move to…" menu or by dragging them onto a section. A manager placed in a department sees and manages only that department.
  */
 import { useState } from "react";
 import { Crown, GripVertical, Pencil, Plus, ShieldCheck, Trash2, UserCog, Users } from "lucide-react";
@@ -124,7 +124,7 @@ export function DepartmentsBoard() {
         ))}
       </div>
       <ConfirmDialog open={deleting !== null} onOpenChange={(o) => { if (!o) setDeleting(null); }} destructive title={`Delete ${deleting?.name ?? ""}?`} confirmLabel="Delete"
-        description="Its people move to No department. Nobody is removed from Sales OS." onConfirm={() => { if (deleting) void run(() => api.deleteDepartment(deleting.id), `Deleted ${deleting.name}`); }} />
+        description="Its people move to No department. Its head and managers will then see every department's leads, as managers in no department do. Nobody is removed from Sales OS." onConfirm={() => { if (deleting) void run(() => api.deleteDepartment(deleting.id), `Deleted ${deleting.name}`); }} />
     </section>
   );
 }

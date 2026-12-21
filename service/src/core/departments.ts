@@ -1,11 +1,12 @@
 /**
  * Departments (pure rules, no I/O): a board of people grouped into departments, each with one head, managers and members.
  * People are keyed by sign-in email (lower case). A person is in at most one department. Admins are not stored here:
- * they come from the ops_admin role. Step 1: organising only; nothing here changes what anyone can see or do yet.
+ * they come from the ops_admin role. A manager placed here sees only their department (services/dept-scope.ts).
  */
 export type DeptPlace = "head" | "manager" | "member";
 export interface Department { id: string; name: string; head: string | null; managers: string[]; members: string[] }
-export interface DepartmentsDoc { version: number; departments: Department[] }
+/** `unreadable`: something was saved but it is not a board (scope then fails closed rather than opening every department). */
+export interface DepartmentsDoc { version: number; departments: Department[]; unreadable?: true }
 
 export const emptyDepartments = (): DepartmentsDoc => ({ version: 0, departments: [] });
 const norm = (e: string) => e.trim().toLowerCase();
@@ -19,8 +20,9 @@ export class DeptError extends Error {
 export function parseDepartments(raw: string | null | undefined): DepartmentsDoc {
   if (!raw) return emptyDepartments();
   let v: unknown;
-  try { v = JSON.parse(raw); } catch { return emptyDepartments(); }
-  const o = (v ?? {}) as Partial<DepartmentsDoc>;
+  try { v = JSON.parse(raw); } catch { return { ...emptyDepartments(), unreadable: true }; }
+  if (!v || typeof v !== "object" || !Array.isArray((v as Partial<DepartmentsDoc>).departments)) return { ...emptyDepartments(), unreadable: true };
+  const o = v as Partial<DepartmentsDoc>;
   const seen = new Set<string>();
   const take = (e: unknown) => { if (typeof e !== "string" || !e.includes("@")) return null; const k = norm(e); if (seen.has(k)) return null; seen.add(k); return k; };
   const departments: Department[] = [];

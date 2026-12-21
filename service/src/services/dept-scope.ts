@@ -1,6 +1,7 @@
 /**
  * Department scope: which leads and people a signed-in user may see and manage.
- * - Admins, API keys, salespeople (who keep their own "own leads" rules) and managers in no department: everything (scope.all).
+ * - Admins, API keys that act for nobody, salespeople (who keep their own "own leads" rules) and managers in no department: everything (scope.all).
+ *   A key acting for a named manager gets that manager's scope.
  * - A manager placed in a department (any slot): only that department's people, i.e. leads they own in the CRM
  *   or that Sales OS allocated to them, plus the manager's own.
  * Role decides powers; the department only narrows what they apply to. Fails closed: if the CRM users cannot be read, a
@@ -32,8 +33,12 @@ async function zohoIdsByEmail(deps: Deps): Promise<Map<string, string>> {
 export function resetScopeCache(): void { usersCache = null; }
 
 export async function scopeForUser(deps: Deps, u: SessionUser): Promise<Scope> {
-  if (u.role !== "manager" || u.id.startsWith("api:")) return { all: true };
+  if (u.role !== "manager") return { all: true };
+  // An API key that names nobody is another app acting as itself; one acting for a person (x-act-as or a fixed acts-as email)
+  // gets that person's department, never more than they would see in the console.
+  if (u.id.startsWith("api:") && !u.email) return { all: true };
   const doc = await loadDepartments(deps);
+  if (doc.unreadable) throw new HttpError(503, "The departments board could not be read. Ask an admin to check Admin > Departments.");
   if (!doc.departments.length) return { all: true };
   // Known email and not on the board: nothing to narrow (no CRM call, so a CRM outage never blocks them).
   if (u.email && !departmentOf(doc, u.email)) return { all: true };
@@ -53,7 +58,10 @@ async function build(deps: Deps, d: Department, byEmail: Map<string, string>, ex
   const ownerIds = new Set<string>(extraOwnerIds);
   for (const e of emails) { const id = byEmail.get(e); if (id) ownerIds.add(id); }
   const cfg = await loadConfig(deps);
-  const repKeys = new Set(cfg.reps.filter((r) => (r.email && emails.has(r.email.trim().toLowerCase())) || (r.zohoUserId && ownerIds.has(r.zohoUserId))).map((r) => r.key));
+  const reps = cfg.reps.filter((r) => (r.email && emails.has(r.email.trim().toLowerCase())) || (r.zohoUserId && ownerIds.has(r.zohoUserId)));
+  // A rep matched by email also brings their own CRM id (their Zoho email may differ from their sign-in email).
+  for (const r of reps) if (r.zohoUserId) ownerIds.add(r.zohoUserId);
+  const repKeys = new Set(reps.map((r) => r.key));
   return { all: false, departmentId: d.id, departmentName: d.name, emails, ownerIds, repKeys };
 }
 

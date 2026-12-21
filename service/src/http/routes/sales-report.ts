@@ -57,7 +57,7 @@ export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
   /** Lead status changes seen in Zoho, last N days (default 7, at most 92): per owner, per new status, and the latest ones. */
   api.get<{ Querystring: { days?: string; department?: string } }>("/status-changes", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
     const scope = await reportScope(deps, req, req.query.department);
-    const s = await statusChanges(deps, Number(req.query.days ?? 7));
+    const s = await statusChanges(deps, Number(req.query.days ?? 7), (k) => keyInScope(scope, k));
     if (scope.all) return s;
     const byOwner = s.byOwner.filter((x) => keyInScope(scope, x.owner));
     const byStatus = new Map<string, number>();

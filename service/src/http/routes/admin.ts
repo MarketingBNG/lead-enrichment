@@ -41,7 +41,7 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   api.get("/admin/users", admin, async () => listUsers());
 
   /**
-   * Departments board (organising only for now). GET = the board and everyone on the Users list;
+   * Departments board (a manager placed in one sees only it: services/dept-scope.ts). GET = the board and everyone on the Users list;
    * changes: add, rename, delete a department, and place a person (head, manager, member, or no department).
    */
   /** For the Department filter on reports: every department's name, and the signed-in manager's own (null = sees all, may pick). */

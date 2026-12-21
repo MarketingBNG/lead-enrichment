@@ -14,6 +14,8 @@ import { isSalesperson, user } from "./access.js";
 import { requireRole } from "../auth.js";
 import { HttpError } from "../types.js";
 import type { RouteCtx } from "../types.js";
+import { leadInScope, scopeOf } from "../../services/dept-scope.js";
+import { loadAll } from "../../services/allocation.js";
 
 export { usageUsd };
 
@@ -25,7 +27,9 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
     return enrichReady(deps, user(req).id, Math.max(1, Math.min(200, Number(req.body?.limit ?? 200))));
   });
   // Company-wide numbers, spend and other owners' leads: managers and ops only (reps get their own scoped Leads tabs).
-  api.get("/overview", { preHandler: requireRole("manager", "ops_admin") }, async () => {
+  api.get("/overview", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const scope = await scopeOf(deps, req);
+    const allocs = scope.all ? {} : await loadAll(deps);
     const now = deps.clock.now();
     const [fromDay, toDay] = monthRange(now);
     const fromIso = `${fromDay}T00:00:00.000Z`, toIso = `${toDay}T00:00:00.000Z`;
@@ -38,8 +42,10 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
       deps.stores.research.sampleDone(fromIso, 500),
       monthUsage(deps, now),
     ]);
-    const ready = await Promise.all(o.topPassed.map(async (r) => {
+    const readyAll = await Promise.all(o.topPassed.map(async (r) => {
       const lead = await deps.crm.getLead(r.zohoLeadId).catch(() => null);
+      // A department manager sees only their department's ready leads (the funnel and spend numbers stay company-wide).
+      if (!scope.all && !(lead && leadInScope(scope, lead.ownerId, allocs[r.zohoLeadId]))) return null;
       const dm = r.data?.decisionMakers?.find((c) => c.decisionMaker === "yes") ?? r.data?.decisionMakers?.[0];
       const t = r.data?.triggers?.[0];
       return {
@@ -55,6 +61,7 @@ export function registerOverview(api: FastifyInstance, ctx: RouteCtx): void {
         researchedAt: r.completedAt ?? r.requestedAt,
       };
     }));
+    const ready = readyAll.filter((x) => x !== null);
     const r = deps.config.enrichment.research;
     const figures = spendFigures(ai.usage, used, r, now);
     return {
