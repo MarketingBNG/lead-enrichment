@@ -289,6 +289,18 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         const t = now();
         await db.kv.upsert({ where: { key }, create: { key, value, updated_at: t }, update: { value, updated_at: t } });
       },
+      async tryLease(key, owner, ttlMs) {
+        // Taken when free, already ours (renewed), or the holder stopped renewing it (crashed or stopped copy).
+        const r = await db.$queryRawUnsafe<unknown[]>(
+          `INSERT INTO kv (key, value, updated_at) VALUES ($1, $2, now())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           WHERE kv.value = EXCLUDED.value OR kv.updated_at < now() - ($3::int * interval '1 millisecond')
+           RETURNING key`, key, owner, Math.round(ttlMs));
+        return r.length > 0;
+      },
+      async releaseLease(key, owner) {
+        await db.$executeRawUnsafe(`UPDATE kv SET updated_at = 'epoch' WHERE key = $1 AND value = $2`, key, owner);
+      },
     },
   };
 }

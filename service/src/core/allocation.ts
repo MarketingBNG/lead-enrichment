@@ -74,6 +74,12 @@ export interface AllocConfig {
    * Zoho Lead Owner set to the rep holding them; past leads are never touched. Only the Owner field is written.
    */
   zohoOwnerSync?: { from: string; by: string };
+  /** When allocation was switched off: on switch-on, timers that ran out meanwhile restart (nobody is moved for the time it was off). */
+  disabledAt?: string;
+  /** Allocation switches itself on at this time (the first sweep after it). */
+  enableAt?: string;
+  /** Only leads that became Ready at or after this time are given out; earlier ones stay where they are (with their CRM owner). */
+  newLeadsFrom?: string;
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }

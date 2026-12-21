@@ -399,6 +399,9 @@ export interface ConversationStore {
 export interface KvStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;
+  /** A lease shared by every running copy of the service (a deploy runs two for a moment): true when `owner` holds `key` now. Optional (one copy only). */
+  tryLease?(key: string, owner: string, ttlMs: number): Promise<boolean>;
+  releaseLease?(key: string, owner: string): Promise<void>;
 }
 
 // ---------------------------------------------------------------- local overlay (ZOHO_READ_ONLY)

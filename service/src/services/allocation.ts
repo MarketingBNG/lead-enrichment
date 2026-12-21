@@ -35,9 +35,33 @@ let tooOldSince = 0;
 const TOO_OLD_RECHECK_MS = 30 * 60_000;
 /** Same rule as the Leads list: the newest finished row decides (a running/failed re-research does not). */
 export const effective = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
-/** One writer at a time (single service instance): read-modify-write of the kv blobs. */
-function locked<T>(fn: () => Promise<T>): Promise<T> {
-  const run = chain.then(fn, fn);
+/**
+ * One writer at a time: read-modify-write of the kv blobs. In this process a promise chain; across copies of the service (a deploy
+ * runs the old and new one together for a moment) a lease in the database, renewed while held. No lease in time = nothing written.
+ */
+const LEASE_KEY = "alloc:lease";
+const LEASE_TTL_MS = 2 * 60_000;
+const LEASE_WAIT_MS = 45_000;
+const leaseOwner = randomUUID();
+async function withLease<T>(deps: Deps, fn: () => Promise<T>): Promise<T> {
+  const kv = deps.stores.kv;
+  if (!kv.tryLease || !kv.releaseLease) return fn();
+  const until = Date.now() + LEASE_WAIT_MS;
+  const take = () => kv.tryLease!(LEASE_KEY, leaseOwner, LEASE_TTL_MS).catch((err) => { deps.log.warn({ err: String(err) }, "allocation: lease read failed; going on with this copy's lock only"); return null; });
+  let got: boolean | null;
+  while (!(got = await take())) {
+    if (got === null) return fn(); // the database lease itself failed: never block allocation on it
+    if (Date.now() > until) throw Object.assign(new Error("allocation_busy"), { status: 503 });
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  let renewing: Promise<unknown> = Promise.resolve();
+  const renew = setInterval(() => { renewing = kv.tryLease!(LEASE_KEY, leaseOwner, LEASE_TTL_MS).catch(() => undefined); }, LEASE_TTL_MS / 4);
+  try { return await fn(); }
+  finally { clearInterval(renew); await renewing; await kv.releaseLease(LEASE_KEY, leaseOwner).catch(() => undefined); } // a renew in flight never re-takes it after release
+}
+function locked<T>(deps: Deps, fn: () => Promise<T>): Promise<T> {
+  const go = () => withLease(deps, fn);
+  const run = chain.then(go, go);
   chain = run.catch(() => undefined);
   return run;
 }
@@ -169,6 +193,7 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   // Placed by a person (a manager's override, a rep's hand-over, the reset to CRM owners, an old-lead move): only relabelled, never taken back.
   const lastPlace = [...a.log].reverse().find((e) => e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue");
   if (lastPlace?.kind === "override") return;
+  if (cfg.newLeadsFrom && (a.createdAt ?? "") < cfg.newLeadsFrom) return; // "new leads only": a lead from before never changes hands
   const row = rowFor(cfg, tier, a.leadType);
   if (!row || row.id === a.rowId) return;
   const counts = openCounts(Object.values(all).filter((x) => x !== a)); // every OTHER open lead under its own tier
@@ -198,21 +223,30 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   // An already-assigned lead is never re-checked. Of two unassigned leads for one person (double form submit) the older one
   // (lower Zoho id) is allocated: they used to see each other as "already researched" and neither was ever assigned.
   const before = await loadAll(deps).catch(() => ({} as Awaited<ReturnType<typeof loadAll>>));
-  if (!before[leadId]) {
+  // A manager's approval of this lead always wins. A twin blocks only while it can really be called: it is held open in Sales OS,
+  // or it is unassigned, older and Ready itself (it will be given out). A held, not-Ready or closed twin never blocks this one.
+  const approved = !!(gate as GateResult).review?.at;
+  if (!before[leadId] && !approved) {
     const dup = await findResearchedDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone }).catch(() => null);
-    if (dup && (before[dup.leadId] || dup.leadId < leadId)) return null;
+    if (dup) {
+      const twin = before[dup.leadId];
+      const twinReady = async () => effective((await deps.stores.research.forLeads([dup.leadId]).catch(() => ({} as Record<string, ResearchRecord[]>)))[dup.leadId])?.gate?.outcome === "pass";
+      if (twin ? !twin.closed : dup.leadId < leadId && await twinReady()) return null;
+    }
   }
   // When the lead came in: Zoho's single-lead read does not carry it, the copy of Zoho does (calls logged before the lead was given out count from it).
   const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;
-  const result = await locked(async () => {
+  const result = await locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     cfgOut = cfg;
     if (!cfg.enabled) return null;
-    const pcfg = await pickable(deps, cfg);
     const cur = all[leadId];
+    // "New leads only": a lead that came in before newLeadsFrom is never given out or re-opened to someone (an open one only follows its tier).
+    if (cfg.newLeadsFrom && (!cur || cur.closed) && (createdAt ?? cur?.createdAt ?? "") < cfg.newLeadsFrom) return null;
+    const pcfg = await pickable(deps, cfg);
     if (cur?.test) return cur; // a test lead stays with its tester
     if (cur && !cur.closed) {
       if (cur.tier !== tier) { applyTier(deps, pcfg, all, cur, tier, gate.tierReason, q, acts); await saveAll(deps, all); }
@@ -278,7 +312,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
  * new owner can call it and set outcomes, and the previous rep no longer has it. Logged as an override by "Old-lead move".
  */
 export async function followOwnerMove(deps: Deps, leadId: string, rep: string, reason: string): Promise<void> {
-  await locked(async () => {
+  await locked(deps, async () => {
     const all = await loadAll(deps);
     const a = all[leadId];
     if (!a || a.rep === rep || a.test) return; // a test lead stays with its tester
@@ -363,6 +397,27 @@ function markCalledInZoho(deps: Deps, callerOf: CallerOf, a: Assignment, call: {
  * closed only when it looks gone in two sweeps in a row. When the mirror is not ready, open leads are read live, at most every
  * 15 minutes. A failed read never closes anything.
  */
+/** Leads Sales OS closed because Zoho closed them, that the copy of Zoho now shows open again (a Lost lead back, a Junk by mistake). Copy only, never live. */
+async function crmReopenedIds(deps: Deps, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!ids.length || !deps.stores.leadMirror) return out;
+  try {
+    if (!(await mirrorReady(deps))) return out;
+    const patches = await deps.crm.leadPatchSnapshot?.().catch(() => undefined);
+    for (let i = 0; i < ids.length; i += 50) {
+      const r = await deps.stores.leadMirror.query({ ids: ids.slice(i, i + 50), limit: 50 });
+      const items = deps.crm.applyLeadPatches ? await deps.crm.applyLeadPatches(r.items, patches) : r.items;
+      for (const l of items) {
+        const p = patches?.get(l.id)?.patch as Record<string, unknown> | undefined;
+        const lead = p && ("legacyStatus" in p || "status" in p) ? { ...l, rawStatus: undefined } : l;
+        if (!closedInCrm(deps, lead)) out.add(l.id);
+      }
+    }
+  } catch (e) { deps.log.warn({ err: (e as Error).message }, "allocation: reopen check failed"); return new Set(); }
+  return out;
+}
+const REOPEN_WINDOW_MS = 30 * 86_400_000;
+
 async function crmClosedIds(deps: Deps, openIds: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!openIds.length) return out;
@@ -414,9 +469,21 @@ async function crmClosedIds(deps: Deps, openIds: string[]): Promise<Map<string, 
 /** Every minute: auto-assign new Ready leads, warn at 50% / 80%, reassign at the reassign time. */
 export async function allocationSweep(deps: Deps): Promise<{ assigned: number; warned: number; reassigned: number }> {
   const out = { assigned: 0, warned: 0, reassigned: 0 };
-  const cfg = await loadConfig(deps);
+  let cfg = await loadConfig(deps);
+  // Scheduled switch-on: the first sweep at or after enableAt turns allocation on (disabledAt is kept, so timers that ran out restart).
+  if (!cfg.enabled && cfg.enableAt && Date.parse(cfg.enableAt) <= deps.clock.now().getTime()) {
+    cfg = await locked(deps, async () => {
+      const c = await loadConfig(deps);
+      if (c.enabled || !c.enableAt || Date.parse(c.enableAt) > deps.clock.now().getTime()) return c;
+      c.enabled = true; delete c.enableAt; c.version = (c.version ?? 0) + 1;
+      if (!c.disabledAt) c.disabledAt = "1970-01-01T00:00:00.000Z";
+      await saveConfig(deps, c);
+      deps.log.info({ newLeadsFrom: c.newLeadsFrom }, "allocation: switched on at the scheduled time");
+      return c;
+    });
+  }
   if (!cfg.enabled) return out;
-  const cutoff = deps.clock.now().getTime() - AUTO_WINDOW_MS;
+  const cutoff = Math.max(deps.clock.now().getTime() - AUTO_WINDOW_MS, cfg.newLeadsFrom ? Date.parse(cfg.newLeadsFrom) : 0); // never a lead Ready before "new leads from"
   const all0 = await loadAll(deps);
   if (deps.clock.now().getTime() - tooOldSince > TOO_OLD_RECHECK_MS) { tooOld.clear(); tooOldSince = deps.clock.now().getTime(); }
   // Every lead whose current state is Ready (researched, form-only or approved), not yet assigned and not known-old.
@@ -435,6 +502,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const openIds = Object.values(await loadAll(deps)).filter((a) => !a.closed).map((a) => a.leadId);
   const states = new Map<string, ReturnType<typeof effective>>();
   const closedInCrmIds = await crmClosedIds(deps, openIds);
+  const nowMs0 = deps.clock.now().getTime();
+  const reopened = await crmReopenedIds(deps, Object.values(all0).filter((a) => a.closed && a.closedReason === "crm" && !a.test
+    && nowMs0 - Date.parse(a.log[a.log.length - 1]?.at ?? a.assignedAt) < REOPEN_WINDOW_MS).map((a) => a.leadId));
   for (let i = 0; i < openIds.length; i += 200) for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(openIds.slice(i, i + 200)))) states.set(id, effective(rows));
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
@@ -446,13 +516,34 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const { facts, ok: factsOk, callsCurrent } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt || zohoOnlyQueueCall(a))).map((a) => a.leadId));
   let calledInQueue = 0;
   let backInQueue = 0;
-  await locked(async () => {
+  await locked(deps, async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
     const lockedCfg = await loadConfig(deps); // read inside the lock: a pause or resume made while this sweep was reading Zoho counts
     const deptOf = await deptOfRepFor(deps, lockedCfg);
     const now = deps.clock.now();
+    // First sweep after allocation was switched back on: a running timer that ran out while it was off starts again from now,
+    // so nobody is moved or reminded for the time allocation was off.
+    if (lockedCfg.enabled && lockedCfg.disabledAt) {
+      let restarted = 0;
+      for (const a of Object.values(all)) {
+        if (!isOpen(a) || a.test || !timerRuns(a, lockedCfg, deptOf) || Date.parse(a.reassignAt) > now.getTime()) continue;
+        Object.assign(a, timers(cfg.rows.find((r) => r.id === a.rowId) ?? null, now, cfg.workHours)); a.warned = {};
+        restarted++;
+      }
+      delete lockedCfg.disabledAt;
+      await saveConfig(deps, lockedCfg);
+      deps.log.info({ restarted }, "allocation: switched back on; timers that ran out while it was off restart from now");
+    }
     for (const a of Object.values(all)) {
+      // Open again in Zoho: back with the same holder; an uncalled lead gets its timers again from now (never instantly late).
+      if (a.closed && a.closedReason === "crm" && reopened.has(a.leadId)) {
+        a.closed = false; delete a.closedReason;
+        if (!a.firstCallAt) { Object.assign(a, timers(cfg.rows.find((r) => r.id === a.rowId) ?? null, now, cfg.workHours)); a.warned = {}; }
+        a.log.push(ev(deps, { kind: "reopened", detail: "Open again in CRM" }));
+        acts.push(sys(a, "allocation.reopen", "Lead back in the queue: open again in the CRM", { rep: a.rep ?? null }));
+        continue;
+      }
       if (a.closed) continue;
       const f = facts.get(a.leadId);
       if (!a.createdAt && f?.createdAt) a.createdAt = f.createdAt;
@@ -556,7 +647,7 @@ export async function assignTestLead(deps: Deps, leadId: string, rep: string, by
   if (!lead) throw Object.assign(new Error("not_found"), { status: 404 });
   if (closedInCrm(deps, lead)) throw Object.assign(new Error("closed_in_crm"), { status: 409 }); // Junk / Lost / converted: the sweep would close it at once
   let cfgOut: AllocConfig | null = null;
-  const result = await locked(async () => {
+  const result = await locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     if (!cfg.reps.some((r) => r.key === rep)) throw Object.assign(new Error("unknown_rep"), { status: 400 });
     const cur = all[leadId];
@@ -586,7 +677,7 @@ export async function assignTestLead(deps: Deps, leadId: string, rep: string, by
 export async function handOverLead(deps: Deps, leadId: string, to: string, from: string | null, by: string, reason: string): Promise<Assignment> {
   let note: Note | null = null;
   let cfgOut: AllocConfig | null = null;
-  const result = await locked(async () => {
+  const result = await locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
@@ -617,7 +708,7 @@ export async function handOverLead(deps: Deps, leadId: string, to: string, from:
  * open lead nobody has called yet from now, in working hours, so nobody is warned or moved for the paused time. Returns the leads restarted.
  */
 export async function setTimersPaused(deps: Deps, paused: boolean, by: string, opts: { newOnly?: boolean } = {}): Promise<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const cfg = await loadConfig(deps);
     const now = deps.clock.now();
     if (paused) {
@@ -691,7 +782,7 @@ export async function repDepartments(deps: Deps, cfg: AllocConfig): Promise<Dept
  * already hold keep no timer until they change hands. Returns the department's switches after the change.
  */
 export async function setDeptTimers(deps: Deps, departmentId: string, on: boolean, by: string): Promise<Record<string, { from: string; by: string }>> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const cfg = await loadConfig(deps);
     if (!cfg.timersPaused) throw Object.assign(new Error("timers_running"), { status: 409 });
     const next = { ...(cfg.deptTimers ?? {}) };
@@ -705,7 +796,7 @@ export async function setDeptTimers(deps: Deps, departmentId: string, on: boolea
 
 /** Switch Zoho owner sync on (from now: only leads given out from now on) or off. */
 export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Promise<AllocConfig["zohoOwnerSync"] | null> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const cfg = await loadConfig(deps);
     if (on) cfg.zohoOwnerSync ??= { from: deps.clock.now().toISOString(), by };
     else delete cfg.zohoOwnerSync;
@@ -766,7 +857,7 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
     }
   }
   if (done.length) {
-    await locked(async () => {
+    await locked(deps, async () => {
       const fresh = await loadAll(deps);
       for (const d of done) {
         const x = fresh[d.leadId];
@@ -836,7 +927,7 @@ export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: s
   };
   if (!opts.apply) count(all0);
   else {
-    await locked(async () => {
+    await locked(deps, async () => {
       const all = await loadAll(deps);
       count(all);
       const now = deps.clock.now();
@@ -862,7 +953,7 @@ export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: s
 /** Manager override (reason required). */
 export async function overrideAssignment(deps: Deps, leadId: string, rep: string, by: string, reason: string): Promise<Assignment> {
   let cfgOut: AllocConfig | null = null;
-  const result = await locked(async () => {
+  const result = await locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
@@ -919,7 +1010,7 @@ export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: strin
   const callsChecked = !ids.length || (ok && callsCurrent && await mirrorReady(deps).then((r) => !!r, () => false));
   const notes: Note[] = [];
   let cfgOut: AllocConfig | null = null;
-  const result = await locked(async () => {
+  const result = await locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     cfgOut = cfg;
     if (opts.apply && !cfg.enabled) throw Object.assign(new Error("allocation_off"), { status: 409 });
@@ -990,7 +1081,7 @@ export function repKeyFor(cfg: AllocConfig, u: { email?: string; zohoUserId?: st
 export async function startCall(deps: Deps, leadId: string, rep: string | null): Promise<{ status: "ok" | "outcome_pending" | "no_phone"; pendingLeadId?: string; dialUrl: string | null; callId?: string }> {
   const lead = await deps.crm.getLead(leadId).catch(() => null);
   const phone = normalizeDialNumber(lead?.phone);
-  return locked(async () => {
+  return locked(deps, async () => {
     const all = await loadAll(deps);
     if (rep) {
       const pending = Object.values(all).find((x) => x.rep === rep && x.outcomePending && !x.closed && x.leadId !== leadId);
@@ -1024,7 +1115,7 @@ export async function recordDialerCall(deps: Deps, c: DialerCallLog): Promise<bo
 export interface DialerCallLog { leadId: string; callId: string; startedAt?: string; durationSec?: number; recordingUrl?: string; rep?: string; outcome?: CallOutcome; callbackAt?: string }
 /** What happened to the call and, when the log carried an outcome, the outcome the call now has (kept: it already had a different one). */
 export async function recordDialerCallDetailed(deps: Deps, c: DialerCallLog): Promise<{ ok: boolean; outcome?: CallOutcome; kept?: boolean }> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const all = await loadAll(deps);
     const a = all[c.leadId];
     if (!a) return { ok: false };
@@ -1081,7 +1172,7 @@ export const isCallbackTime = (x: unknown): x is string => typeof x === "string"
  * 409 unknown_call when the lead has no such call yet (the dialer sends the call log first, then tries again).
  */
 export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcome, by: string, callbackAt?: string, callId?: string): Promise<Assignment> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const all = await loadAll(deps);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
@@ -1108,7 +1199,7 @@ export async function setOutcome(deps: Deps, leadId: string, outcome: CallOutcom
  * 404 not_assigned, 409 lead_closed or not_a_callback, 400 invalid_callback_time.
  */
 export async function setCallback(deps: Deps, leadId: string, callbackAt: string | null, by: string): Promise<Assignment> {
-  return locked(async () => {
+  return locked(deps, async () => {
     const all = await loadAll(deps);
     const a = all[leadId];
     if (!a) throw Object.assign(new Error("not_assigned"), { status: 404 });
@@ -1154,7 +1245,7 @@ export async function syncZohoOwner(deps: Deps, leadId: string, by: string): Pro
     }
     await deps.crm.writeLeadOwner(leadId, zid);
   } else await deps.crm.updateLead(leadId, { ownerId: zid } as never);
-  return locked(async () => {
+  return locked(deps, async () => {
     const fresh = await loadAll(deps);
     const x = fresh[leadId]!;
     x.zohoOwnerSynced = zid; x.log.push(ev(deps, { kind: "zoho_sync", by, detail: zid }));
@@ -1176,7 +1267,7 @@ export async function repairZohoCallers(deps: Deps, apply: boolean): Promise<{ a
   if (!ok || !callsCurrent) throw Object.assign(new Error("calls_unchecked"), { status: 409 });
   const cfg = await loadConfig(deps);
   const callerOf = await callerMap(deps, cfg);
-  return locked(async () => {
+  return locked(deps, async () => {
     const all = await loadAll(deps);
     const out = { applied: apply, checked: 0, wrong: 0, fixed: 0, unknown: 0, samples: [] as Array<{ leadId: string; leadName?: string; was: string | null; now: string | null }> };
     for (const id of ids) {

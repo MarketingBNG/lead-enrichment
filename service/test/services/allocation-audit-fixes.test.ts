@@ -65,6 +65,43 @@ describe("allocation audit fixes (21 Dec 2026)", () => {
     expect(out.map((o) => o.about).sort()).toEqual(["a", "b"]);
   });
 
+  it("switching allocation back on restarts timers that ran out while off: nobody is moved", async () => {
+    const t = await setup();
+    await allocateLead(t.deps, "L1", { priority: "P2" });
+    const rep0 = (await loadAll(t.deps)).L1!.rep;
+    const { loadConfig } = await import("../../src/services/allocation.js");
+    const c = await loadConfig(t.deps);
+    await saveConfig(t.deps, { ...c, enabled: true, disabledAt: t.deps.clock.now().toISOString() });
+    t.clock.advance(3 * 3600_000);
+    gates(t, { L1: { outcome: "pass", priority: "P2" } });
+    const out = await allocationSweep(t.deps);
+    const a = (await loadAll(t.deps)).L1!;
+    expect(out.reassigned).toBe(0);
+    expect(a.rep).toBe(rep0);
+    expect(Date.parse(a.reassignAt)).toBeGreaterThan(t.deps.clock.now().getTime());
+    expect((await loadConfig(t.deps)).disabledAt).toBeUndefined();
+  });
+
+  it("scheduled switch-on, and leads from before 'new leads from' are never given out", async () => {
+    const t = await setup();
+    const { loadConfig } = await import("../../src/services/allocation.js");
+    const c = await loadConfig(t.deps);
+    const from = new Date(t.deps.clock.now().getTime() + 3600_000).toISOString();
+    await saveConfig(t.deps, { ...c, enabled: false, enableAt: from, newLeadsFrom: from });
+    (t.crm as unknown as { addLead: (l: object) => void }).addLead({ id: "L2", firstName: "New", lastName: "One", company: "N", leadSource: "Calendly", phone: "+919800000009", createdAt: new Date(Date.parse(from) + 60_000).toISOString() });
+    (await t.crm.getLead("L1") as { createdAt?: string }).createdAt = new Date(Date.parse(from) - 86_400_000).toISOString();
+    t.clock.advance(2 * 3600_000);
+    const r = t.deps.stores.research as unknown as { forLeads: unknown; leadIdsByGate: unknown };
+    const at = t.deps.clock.now().toISOString();
+    r.leadIdsByGate = async () => ["L1", "L2"];
+    r.forLeads = async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, [{ status: "done", gate: { outcome: "pass", priority: "P2", reasons: [] }, requestedAt: at, completedAt: at }]]));
+    await allocationSweep(t.deps);
+    const all = await loadAll(t.deps);
+    expect((await loadConfig(t.deps)).enabled).toBe(true);
+    expect(all.L1).toBeUndefined();
+    expect(all.L2?.rep).toBeTruthy();
+  });
+
   it("a department manager sees a queued lead their rep missed", () => {
     const scope = { all: false, ownerIds: new Set<string>(), repKeys: new Set(["r1"]) } as unknown as Scope;
     expect(leadInScope(scope, "admin", { rep: null, closed: false, missedBy: ["r1"] })).toBe(true);
