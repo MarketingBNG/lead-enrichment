@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, isOpen, leadTypeOf, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timers,
+  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timers,
   type AllocConfig, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
@@ -449,7 +449,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         const missed = a.rep!;
         a.missedBy.push(missed);
         a.log.push(ev(deps, { kind: "miss", rep: missed }));
-        counts[missed] && counts[missed]![a.tier]--;
+        if (!fromOwnerReset(a)) counts[missed] && counts[missed]![a.tier]--; // a reset lead was never in the limit count
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy, loads) : { rep: null, skipped: [] };
         if (pick.rep) addLoad(loads, pick.rep, row?.id ?? null);
@@ -635,7 +635,7 @@ export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: s
         const a = all[id];
         if (!a || a.closed || a.test || a.rep === key) continue;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
-        a.log.push(ev(deps, { kind: "override", rep: key, by: opts.by, reason: "Reset to the CRM owner", detail: `${repName(cfg, a.rep)} → ${repName(cfg, key)}` }));
+        a.log.push(ev(deps, { kind: "override", rep: key, by: opts.by, reason: OWNER_RESET_REASON, detail: `${repName(cfg, a.rep)} → ${repName(cfg, key)}` }));
         a.rep = key; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {};
         if (!a.firstCallAt) Object.assign(a, timers(row ? { ...row, firstCallMin: 0, reassignMin: 0 } : null, now, cfg.workHours));
       }

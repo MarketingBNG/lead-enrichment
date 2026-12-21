@@ -379,9 +379,24 @@ export const isOpen = (a: Assignment) => !a.closed && !a.firstCallAt && !!a.rep;
 /** Already called in Zoho before anyone was given it (nobody's call: no rep on it, and earlier than the time it was given out). Not in a person's speed or SLA numbers. */
 export const calledBeforeGiven = (a: Pick<Assignment, "firstCallAt" | "assignedAt" | "calls">): boolean =>
   !!a.firstCallAt && a.firstCallAt < a.assignedAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && !c.rep);
-export function openCounts(all: Assignment[]): Record<string, Record<Tier, number>> {
+/** Reason logged when "Reset to CRM owners" hands a lead back to its CRM owner. */
+export const OWNER_RESET_REASON = "Reset to the CRM owner";
+/** The rep holds this lead only because of the reset to CRM owners (no hand-out, move or override since). */
+export function fromOwnerReset(a: Pick<Assignment, "rep" | "log">): boolean {
+  for (let i = a.log.length - 1; i >= 0; i--) {
+    const e = a.log[i]!;
+    if (e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue")
+      return e.kind === "override" && e.reason === OWNER_RESET_REASON && e.rep === a.rep;
+  }
+  return false;
+}
+/**
+ * Open leads per rep and tier. mode "limit" (default) is what counts toward the open-lead limit: leads a rep holds only
+ * because of the reset to CRM owners are left out, so that backlog does not block every new lead. "all" counts every open lead.
+ */
+export function openCounts(all: Assignment[], mode: "limit" | "all" = "limit"): Record<string, Record<Tier, number>> {
   const out: Record<string, Record<Tier, number>> = {};
-  for (const a of all) if (isOpen(a)) { const c = (out[a.rep!] ??= { A: 0, B: 0, C: 0 }); c[a.tier]++; }
+  for (const a of all) if (isOpen(a) && (mode === "all" || !fromOwnerReset(a))) { const c = (out[a.rep!] ??= { A: 0, B: 0, C: 0 }); c[a.tier]++; }
   return out;
 }
 

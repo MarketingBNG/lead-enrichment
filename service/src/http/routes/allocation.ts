@@ -128,13 +128,14 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const list = Object.values(all);
     const now = deps.clock.now();
-    const counts = openCounts(list);
+    const counts = openCounts(list, "all");
+    const limitCounts = openCounts(list);
     const loads = repLoads(list, now);
     return {
       timersPaused: cfg.timersPaused ?? null,
       // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
-        atLimit: TIERS.filter((t) => r.limits[t] > 0 && (counts[r.key]?.[t] ?? 0) >= r.limits[t]),
+        atLimit: TIERS.filter((t) => r.limits[t] > 0 && (limitCounts[r.key]?.[t] ?? 0) >= r.limits[t]),
         today: loads.today[r.key] ?? 0, month: loads.month[r.key] ?? 0,
         ...(r.dailyCap ? { dailyCap: r.dailyCap, todayCap: capToday(r.dailyCap, loads.day) } : {}),
         rows: cfg.rows.filter((x) => x.reps.includes(r.key)).map((x) => x.label) })),
