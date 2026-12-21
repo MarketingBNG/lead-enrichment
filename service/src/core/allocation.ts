@@ -51,6 +51,8 @@ export interface AllocRow {
   fewestThisMonth?: boolean;
   /** With fewestThisMonth: when the rep due next is at their daily cap, the lead goes to the fewest-this-month rep of this list instead. */
   overflow?: string[];
+  /** Reps' open-lead limits do not apply in this row (leads keep going to the row's reps however many they hold). */
+  noOpenLimit?: boolean;
 }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }
@@ -74,6 +76,12 @@ export interface AllocConfig {
    * Zoho Lead Owner set to the rep holding them; past leads are never touched. Only the Owner field is written.
    */
   zohoOwnerSync?: { from: string; by: string };
+  /** When allocation was switched off: on switch-on, timers that ran out meanwhile restart (nobody is moved for the time it was off). */
+  disabledAt?: string;
+  /** Allocation switches itself on at this time (the first sweep after it). */
+  enableAt?: string;
+  /** Only leads that became Ready at or after this time are given out; earlier ones stay where they are (with their CRM owner). */
+  newLeadsFrom?: string;
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
@@ -276,7 +284,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (r.status === "leave") return "leave";
     if (r.status === "meeting") return "meeting";
     const lim = r.limits[tier] ?? 0;
-    if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
+    if (!row.noOpenLimit && lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
     if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= capToday(r.dailyCap!, loads.day)) return "at_daily_cap";
     return null;
   };

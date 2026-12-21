@@ -103,7 +103,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   }
 
   api.get("/allocation/config", mgr, async () => loadConfig(deps));
-  api.put<{ Body: AllocConfig }>("/allocation/config", allDepartments, async (req) => withAllocLock(async () => {
+  api.put<{ Body: AllocConfig }>("/allocation/config", allDepartments, async (req) => withAllocLock(deps, async () => {
     const cur = await loadConfig(deps);
     // Saved by someone else (rules, or a rep's leave / meeting) since this page loaded: saving would undo it. Reload first.
     if (typeof req.body?.version === "number" && req.body.version !== (cur.version ?? 0)) {
@@ -116,6 +116,13 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
     const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    // Off: remember when. Kept until the first sweep after switch-on restarts the timers that ran out meanwhile (switched off before
+    // this was kept: every running timer that ran out restarts).
+    const disabledAt = cur.enabled && !next.enabled ? deps.clock.now().toISOString() : !cur.enabled ? (cur.disabledAt ?? "1970-01-01T00:00:00.000Z") : cur.disabledAt;
+    if (disabledAt) next.disabledAt = disabledAt; else delete next.disabledAt;
+    // Server-kept: "new leads only from" is never changed by a page save; a scheduled switch-on is kept only while allocation stays off.
+    if (cur.newLeadsFrom) next.newLeadsFrom = cur.newLeadsFrom; else delete next.newLeadsFrom;
+    if (cur.enableAt && !next.enabled) next.enableAt = cur.enableAt; else delete next.enableAt;
     const problem = configProblem(next);
     if (problem) {
       req.activity = { details: { refused: "invalid_config" } };
@@ -134,7 +141,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     if (self0 !== req.params.key && u.role !== "manager" && u.role !== "ops_admin") throw new HttpError(403, "forbidden");
     if (!STATUSES.includes(req.body?.status)) throw new HttpError(400, "invalid_status");
     if (self0 !== req.params.key) await repAllowed(req, req.params.key);
-    return withAllocLock(async () => {
+    return withAllocLock(deps, async () => {
       const cfg = await loadConfig(deps); // read inside the lock: nothing saved meanwhile is undone
       const r = cfg.reps.find((x) => x.key === req.params.key);
       if (!r) throw new HttpError(404, "unknown_rep");
