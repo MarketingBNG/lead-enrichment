@@ -420,6 +420,8 @@ export function openCounts(all: Assignment[], mode: "limit" | "all" = "limit"): 
  */
 export const noTimer = (a: Pick<Assignment, "assignedAt">, timersFrom?: string | null): boolean => !!timersFrom && a.assignedAt < timersFrom;
 
+/** Armed for this hand-out: armed at or after it was given to its current holder (a later hand-over needs arming again). */
+export const isArmed = (a: Pick<Assignment, "assignedAt" | "timerArmed">): boolean => !!a.timerArmed && a.timerArmed >= a.assignedAt;
 /** The departments of a rep (by rep key); empty when in none. */
 export type DeptOfRep = (repKey: string | null | undefined) => string[];
 /**
@@ -430,7 +432,7 @@ export type DeptOfRep = (repKey: string | null | undefined) => string[];
  */
 export function timerRuns(a: Pick<Assignment, "assignedAt" | "rep" | "timerArmed" | "timerSkip">, cfg: Pick<AllocConfig, "timersPaused" | "timersFrom" | "deptTimers">, deptOf: DeptOfRep): boolean {
   // A lead a department's timer was already running for keeps it when timers resume company-wide for new leads only.
-  if (!cfg.timersPaused) return !!a.timerArmed || !noTimer(a, cfg.timersFrom);
+  if (!cfg.timersPaused) return isArmed(a) || !noTimer(a, cfg.timersFrom);
   if (a.timerSkip && a.timerSkip === a.assignedAt) return false; // held from before it could be timed: none until it changes hands
   // In several departments: runs when any of them has timers on and the lead came after that switch-on.
   return deptOf(a.rep).some((d) => { const on = cfg.deptTimers?.[d]; return !!on && a.assignedAt >= on.from; });

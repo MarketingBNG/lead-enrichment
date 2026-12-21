@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timerRuns, timers,
+  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
   type AllocConfig, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
@@ -108,7 +108,7 @@ export function groupNotes(q: Note[]): Note[] {
 }
 const NOTIFY_WAIT_MS = 5_000;
 /** Department timers: a lead first seen running within this long of being given out is new and starts its timer; older ones never do. */
-const ARM_WINDOW_MS = 15 * 60_000;
+const ARM_WINDOW_MS = 60 * 60_000; // wide enough to ride out a deploy or a few failed sweeps
 /** How often the fallback (mirror not ready) may read the open leads live from Zoho. */
 const LIVE_CHECK_EVERY_MS = 15 * 60_000;
 const lastLiveCheck = new WeakMap<object, number>();
@@ -126,11 +126,7 @@ export function closedInCrm(deps: Pick<Deps, "config">, lead: Lead | ListedLead)
 }
 async function flush(deps: Deps, cfg: AllocConfig, q: Note[]) {
   // Department copies of managers' notes about one rep (read by that department's managers). Best effort: no board, no copies.
-  const doc = q.some((n) => !n.repKey && n.about) ? await loadDepartments(deps).catch(() => null) : null;
-  const deptsOfRep = (key: string): string[] => {
-    const email = cfg.reps.find((r) => r.key === key)?.email?.trim().toLowerCase();
-    return email && doc ? doc.departments.filter((d) => d.head === email || d.managers.includes(email) || d.members.includes(email)).map((d) => d.id) : [];
-  };
+  const deptsOfRep: DeptOfRep = q.some((n) => !n.repKey && n.about) ? await repDepartments(deps, cfg).catch(() => () => []) : () => [];
   const sends = q.flatMap((n) => {
     const rep = cfg.reps.find((r) => r.key === n.repKey);
     const to = rep?.email ?? rep?.zohoUserId ?? n.repKey ?? "managers";
@@ -461,13 +457,19 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     for (const a of Object.values(all)) {
       // No reminders or moves for a test lead, or a lead whose timer is not running (timers paused, held from before a resume, or its department's timers off).
       if (a.test) continue;
-      if (!timerRuns(a, lockedCfg, deptOf)) { if (a.timerArmed && lockedCfg.timersPaused) delete a.timerArmed; continue; }
+      // Not running now (timers paused, holder out of a timed department for a moment, a CRM read failed): the timer waits. An armed
+      // timer is kept (isArmed ties it to this hand-out), so a short board edit or outage never drops it.
+      if (!timerRuns(a, lockedCfg, deptOf)) continue;
       // Department timers: the first time this lead's timer runs, it starts fresh from now (a full timer, no instant reminder or move).
-      if (lockedCfg.timersPaused && !a.timerArmed) {
+      if (lockedCfg.timersPaused && !isArmed(a)) {
         if (!isOpen(a)) continue;
         // Only a lead given out just now is new to the department. One its holder already had (they joined the department later, or an
         // old-lead move kept its time) gets no timer until it changes hands: never a backlog of reminders and moves at once.
-        if (now.getTime() - Date.parse(a.assignedAt) > ARM_WINDOW_MS) { a.timerSkip = a.assignedAt; continue; }
+        if (now.getTime() - Date.parse(a.assignedAt) > ARM_WINDOW_MS) {
+          a.timerSkip = a.assignedAt;
+          deps.log.info({ leadId: a.leadId, rep: a.rep, assignedAt: a.assignedAt }, "allocation: department timer not started (lead was already held); none until it changes hands");
+          continue;
+        }
         const r = cfg.rows.find((x) => x.id === a.rowId) ?? null;
         const sameDay = a.slaDueAt === a.reassignAt;
         Object.assign(a, timers(r && sameDay ? { ...r, firstCallMin: 0, reassignMin: 0 } : r, now, cfg.workHours)); a.warned = {};
@@ -486,11 +488,12 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         // Department timers (company-wide paused): the lead moves only to someone in a department of the missed rep whose timers are on,
         // so it keeps a running timer; nobody there = manager queue. Company-wide timers: the row as it is.
         const timedDepts = lockedCfg.timersPaused ? deptOf(missed).filter((d) => lockedCfg.deptTimers?.[d]) : [];
-        const row = baseRow && timedDepts.length ? { ...baseRow, reps: baseRow.reps.filter((k) => deptOf(k).some((d) => timedDepts.includes(d))) } : baseRow;
+        const inTimed = (k: string) => deptOf(k).some((d) => timedDepts.includes(d));
+        const row = baseRow && timedDepts.length ? { ...baseRow, reps: baseRow.reps.filter(inTimed), ...(baseRow.overflow ? { overflow: baseRow.overflow.filter(inTimed) } : {}) } : baseRow;
         const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy, loads) : { rep: null, skipped: [] };
         if (pick.rep) addLoad(loads, pick.rep, row?.id ?? null);
         a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
-        if (a.timerArmed) a.timerArmed = now.toISOString(); // fresh timer from the move: still armed
+        if (timedDepts.length) a.timerArmed = now.toISOString(); // moved inside the timed department with a fresh timer: still armed
         a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
         const mins = row?.reassignMin;
         acts.push(pick.rep
@@ -621,14 +624,30 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string, o
   });
 }
 
-/** Rep key -> department id, for department call timers. No lookup at all while no department's timers are on. */
+/** Rep key -> department ids, for department call timers. No lookup at all while no department's timers are on. */
 export async function deptOfRepFor(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
   if (!cfg.timersPaused || !Object.keys(cfg.deptTimers ?? {}).length) return () => [];
+  return repDepartments(deps, cfg);
+}
+/** CRM users for matching reps by CRM id: cached 5 minutes; on a failed read the last good list (or none). */
+const CRM_USERS_TTL = 5 * 60_000;
+let crmUsersCache: { at: number; users: Awaited<ReturnType<Deps["crm"]["listUsers"]>> } | null = null;
+async function crmUsersCached(deps: Deps) {
+  const now = deps.clock.now().getTime();
+  if (crmUsersCache && now - crmUsersCache.at < CRM_USERS_TTL) return crmUsersCache.users;
+  try { crmUsersCache = { at: now, users: await deps.crm.listUsers() }; } catch { return crmUsersCache?.users ?? []; }
+  return crmUsersCache.users;
+}
+/** Tests: forget the cached CRM users. */
+export function resetRepDepartmentsCache(): void { crmUsersCache = null; }
+/** Rep key -> every department they are in (by email, or by CRM user id as dept-scope does). Used by timers and department alerts. */
+export async function repDepartments(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
   const doc = await loadDepartments(deps);
   const byEmail = new Map<string, string[]>();
   for (const d of doc.departments) for (const e of new Set([d.head, ...d.managers, ...d.members])) if (e) byEmail.set(e, [...(byEmail.get(e) ?? []), d.id]);
+  if (!byEmail.size) return () => [];
   // A rep is matched by email, or by their CRM user id (their allocation email may differ from their sign-in email), as dept-scope does.
-  const crmUsers = cfg.reps.some((r) => r.zohoUserId) ? await deps.crm.listUsers().catch(() => []) : [];
+  const crmUsers = cfg.reps.some((r) => r.zohoUserId) ? await crmUsersCached(deps) : [];
   const byZohoId = new Map<string, string[]>();
   for (const u of crmUsers) { const ds = u.email ? byEmail.get(u.email.trim().toLowerCase()) : undefined; if (ds) byZohoId.set(u.id, ds); }
   const byKey = new Map<string, string[]>(cfg.reps.map((r) => [r.key, [...new Set([...(r.email ? byEmail.get(r.email.trim().toLowerCase()) ?? [] : []), ...(r.zohoUserId ? byZohoId.get(r.zohoUserId) ?? [] : [])])]]));

@@ -77,6 +77,8 @@ describe("resume call timers for new leads only", () => {
     expect(all.NEW!.rep === null || inside.includes(all.NEW!.rep)).toBe(true); // ...but only to someone in the department (or the manager queue)
     expect(all.NEW!.rep).not.toBe(outside);
     expect(all.MOVED!.missedBy).toEqual([]); // outside the department: paused
+    // an armed timer survives a moment out of the department (a board edit or a failed read): not dropped, not skipped
+    expect(all.NEW!.timerSkip).toBeUndefined();
     // switching off, and a company-wide resume, clear it
     await setDeptTimers(t.deps, "d1", false, "Mgr");
     expect((await loadConfig(t.deps)).deptTimers).toBeUndefined();
@@ -100,8 +102,8 @@ describe("resume call timers for new leads only", () => {
     await allocateLead(t.deps, "NEW", { priority: "P1" }); // given out after the switch-on, but its holder is in no department yet
     const holder = (await loadAll(t.deps)).NEW!.rep!;
     await allocationSweep(t.deps);
-    t.clock.advance(60 * 60_000);
-    await board(keys); // an hour later everyone is placed in the department
+    t.clock.advance(2 * 60 * 60_000);
+    await board(keys); // two hours later everyone is placed in the department
     await allocationSweep(t.deps); // sees NEW as a held lead: no timer
     t.clock.advance(6 * 3_600_000);
     await allocationSweep(t.deps);
