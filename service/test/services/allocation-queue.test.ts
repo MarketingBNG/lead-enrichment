@@ -68,9 +68,12 @@ describe("Zoho calls and who gets the credit", () => {
     await allocateLead(t.deps, "L2", { priority: "P1" });
     const holder = (await loadAll(t.deps)).L1!.rep!;
     const other = DIRECT.find((k) => k !== holder)!;
+    // Live reps carry only an email: the caller is matched through the Zoho users list.
     const c = await loadConfig(t.deps);
-    for (const r of c.reps) if (r.key === other) r.zohoUserId = "Z_OTHER";
+    const rep = c.reps.find((r) => r.key === other)!;
+    rep.email = `${other}@x.com`; delete rep.zohoUserId;
     await saveConfig(t.deps, c);
+    t.crm.addUser({ id: "Z_OTHER", name: other, email: `${other.toUpperCase()}@x.com`, role: "salesperson" } as never);
     const at = "2026-11-24T05:10:00.000Z";
     await t.deps.stores.leadMirror!.upsertMany([
       { id: "L1", lastName: "Rao", converted: false, createdAt: "2026-11-24T04:00:00.000Z", modifiedAt: NOW, zohoCalls: { count: 1, first: at, last: at, lastBy: "Z_OTHER" } },

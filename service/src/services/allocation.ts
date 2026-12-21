@@ -339,10 +339,18 @@ function zohoCallFor(a: Pick<Assignment, "createdAt" | "assignedAt" | "log">, zc
   return { at: zc.first && Date.parse(zc.first) >= since ? zc.first : zc.last, last: zc.last, ...(zc.lastBy ? { by: zc.lastBy } : {}) };
 }
 /** A call logged in Zoho counts as the lead's first call: its timers stop and it is never moved for "no call". */
-function markCalledInZoho(deps: Deps, cfg: AllocConfig, a: Assignment, call: { at: string; last: string; by?: string }): void {
+/** Zoho user id -> rep key, matched by the rep's saved Zoho id or by email (reps usually have only an email). Former users too. */
+type CallerOf = (zohoUserId: string | undefined) => string | undefined;
+async function callerMap(deps: Deps, cfg: AllocConfig): Promise<CallerOf> {
+  const users = [...(deps.crm.usersAll ? await deps.crm.usersAll().catch(() => []) : []), ...(await deps.crm.listUsers().catch(() => []))];
+  const byId = new Map<string, string>();
+  for (const u of users) { const k = repKeyFor(cfg, { ...(u.email ? { email: u.email.trim() } : {}), zohoUserId: u.id }); if (k) byId.set(u.id, k); }
+  return (id) => (id ? byId.get(id) ?? repKeyFor(cfg, { zohoUserId: id }) ?? undefined : undefined);
+}
+function markCalledInZoho(deps: Deps, callerOf: CallerOf, a: Assignment, call: { at: string; last: string; by?: string }): void {
   // Credit the person Zoho says made the call, never simply whoever holds the lead (the CRM owner may call a lead Sales OS gave
   // someone else). Unknown caller: no one is credited.
-  const caller = (call.by && repKeyFor(cfg, { zohoUserId: call.by })) || undefined;
+  const caller = callerOf(call.by);
   // The holder still gets no credit for a call made before they were given the lead.
   const rep = caller && !(caller === a.rep && Date.parse(call.at) < Date.parse(a.assignedAt)) ? caller : undefined;
   a.firstCallAt = call.at;
@@ -432,6 +440,8 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   const pcfg = await pickable(deps, cfg);
+  let callers: Promise<CallerOf> | undefined;
+  const callerOf = () => (callers ??= callerMap(deps, cfg));
   // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho) and when each lead came in: read from the copy of Zoho, never live.
   // Every lead still waiting for a first call is checked, the ones in the manager queue too (nobody holds them, but they may already have been called).
   const { facts, ok: factsOk, callsCurrent } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt || zohoOnlyQueueCall(a))).map((a) => a.leadId));
@@ -458,7 +468,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       const call = a.firstCallAt || a.test ? null : zohoCallFor(a, f?.zohoCalls); // a test lead's calls come from the dialer (an old test's Zoho call must not count)
       if (call) {
         if (!a.rep) calledInQueue++;
-        markCalledInZoho(deps, cfg, a, call);
+        markCalledInZoho(deps, await callerOf(), a, call);
       }
       if (closedInCrmIds.has(a.leadId)) { a.closed = true; a.closedReason = "crm"; a.log.push(ev(deps, { kind: "tier_change", detail: closedInCrmIds.get(a.leadId)! })); acts.push(sys(a, "allocation.close", `Took lead out of the queue: ${closedInCrmIds.get(a.leadId)}`, { reason: "crm" })); continue; }
       if (a.test) continue; // a test lead: only a Zoho close (above) ends it, research and tier never move it
@@ -915,6 +925,8 @@ export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: strin
     cfgOut = cfg;
     if (opts.apply && !cfg.enabled) throw Object.assign(new Error("allocation_off"), { status: 409 });
     const pcfg = await pickable(deps, cfg);
+    let callers: Promise<CallerOf> | undefined;
+    const callerOf = () => (callers ??= callerMap(deps, cfg));
     const now = deps.clock.now();
     const out: QueueHandOut = { applied: opts.apply, callsChecked, waiting: 0, alreadyCalled: 0, handedOut: 0, stillWaiting: 0, capped: false, max: HAND_OUT_MAX, byRep: [], leads: [] };
     const queue = Object.values(all).filter(inQueue);
@@ -930,7 +942,7 @@ export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: strin
       const f = facts.get(a.leadId);
       if (opts.apply && !a.createdAt && f?.createdAt) { a.createdAt = f.createdAt; changed = true; }
       const call = zohoCallFor({ ...a, createdAt: a.createdAt ?? f?.createdAt }, f?.zohoCalls);
-      if (call) { out.alreadyCalled++; if (opts.apply) { markCalledInZoho(deps, cfg, a, call); changed = true; } continue; }
+      if (call) { out.alreadyCalled++; if (opts.apply) { markCalledInZoho(deps, await callerOf(), a, call); changed = true; } continue; }
       todo.push(a);
     }
     const TIER_RANK: Record<Tier, number> = { A: 0, B: 1, C: 2 };
@@ -1038,7 +1050,7 @@ export async function recordDialerCallDetailed(deps: Deps, c: DialerCallLog): Pr
     if (!a.firstCallAt || at < a.firstCallAt) a.firstCallAt = at;
     // An update to a known call, a call on a closed lead, or a call that arrives with its outcome never re-arms the prompt.
     if (isNew && !a.closed && !outcome) a.outcomePending = true;
-    if (isNew) a.log.push(ev(deps, { kind: "call", ...(a.rep ? { rep: a.rep } : {}), detail: `dialer${c.durationSec !== undefined ? `, ${c.durationSec}s` : ""}` }));
+    if (isNew) a.log.push(ev(deps, { kind: "call", ...(c.rep ?? a.rep ? { rep: (c.rep ?? a.rep)! } : {}), detail: `dialer${c.durationSec !== undefined ? `, ${c.durationSec}s` : ""}` }));
     if (outcome) {
       call.outcome = outcome;
       const newest = a.calls.every((x) => x === call || x.at <= call.at);
