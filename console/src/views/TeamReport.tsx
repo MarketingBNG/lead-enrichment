@@ -1,6 +1,7 @@
 "use client";
 /** Team report: Sales, Speed to lead, Pipeline and Research in one page (replaces Manager, Reports and Sales report). */
 import { useState } from "react";
+import { DepartmentPicker } from "../department";
 import { alloc } from "../allocation";
 import { navigate, useRoute } from "../router";
 import { PageHeader, useAsync } from "../ui";
@@ -21,7 +22,7 @@ export function TeamReportPage({ me }: { me: Me }) {
   const cfg = useAsync(() => alloc.config().catch(() => null), []);
   return (
     <section aria-labelledby="team-h">
-      <PageHeader id="team-h" title="Team report" />
+      <PageHeader id="team-h" title="Team report"><DepartmentPicker /></PageHeader>
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="mb-4">
           <TabsTrigger value="sales">Sales</TabsTrigger>

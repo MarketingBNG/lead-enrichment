@@ -23,8 +23,8 @@ import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
-import { repInScope, scopeOf } from "../../services/dept-scope.js";
-import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
+import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
@@ -140,9 +140,29 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return r;
   });
 
-  api.get("/allocation/board", mgr, async () => {
+  api.get<{ Querystring: { department?: string } }>("/allocation/board", mgr, async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
-    const list = Object.values(all);
+    const scope = await reportScope(deps, req, req.query.department);
+    const board = boardOf(cfg, Object.values(all));
+    if (scope.all) return board;
+    // Department: its people, the leads they hold, and queued leads whose CRM owner is in it.
+    const queued = board.managerQueue.map((a) => a.leadId);
+    const owners = new Map<string, string | undefined>();
+    for (let i = 0; i < queued.length; i += 50) {
+      const r = await deps.crm.listLeads({ ids: queued.slice(i, i + 50), limit: 50 }).catch(() => ({ items: [] as Array<{ id: string; ownerId?: string }> }));
+      for (const l of r.items) owners.set(l.id, l.ownerId);
+    }
+    const mine = (a: Assignment) => repInScope(scope, a.rep);
+    return {
+      ...board,
+      reps: board.reps.filter((r) => repInScope(scope, r.key)),
+      atRisk: board.atRisk.filter(mine), open: board.open.filter(mine),
+      managerQueue: board.managerQueue.filter((a) => leadInScope(scope, owners.get(a.leadId))),
+      overrides: board.overrides.filter((o) => mine(all[o.leadId]!)),
+      department: { id: scope.departmentId, name: scope.departmentName },
+    };
+  });
+  function boardOf(cfg: AllocConfig, list: Assignment[]) {
     const now = deps.clock.now();
     const counts = openCounts(list, "all");
     const limitCounts = openCounts(list);
@@ -161,7 +181,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
     };
-  });
+  }
 
   api.get("/allocation/mine", async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
@@ -256,10 +276,12 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return a;
   });
 
-  api.get<{ Querystring: { days?: string } }>("/allocation/report", mgr, async (req) => {
+  api.get<{ Querystring: { days?: string; department?: string } }>("/allocation/report", mgr, async (req) => {
     const days = Math.min(365, Math.max(1, parseInt(req.query.days ?? "30", 10) || 30));
     const since = new Date(deps.clock.now().getTime() - days * 86_400_000).toISOString();
-    const list = Object.values(await loadAll(deps)).filter((a) => !a.test); // test leads are not in the reports
+    const scope = await reportScope(deps, req, req.query.department);
+    // test leads are not in the reports; a department sees the leads its people were given
+    const list = Object.values(await loadAll(deps)).filter((a) => !a.test && (scope.all || repInScope(scope, a.rep)));
     const outcomes: Record<string, Record<string, number>> = {};
     for (const a of list) if (a.assignedAt >= since && a.outcome) { const k = `${a.rep ?? "-"}|${a.tier}`; (outcomes[k] ??= {})[a.outcome] = ((outcomes[k] ??= {})[a.outcome] ?? 0) + 1; }
     return { days, ...speedReport(list, since), outcomes: Object.entries(outcomes).map(([k, v]) => { const [rep, tier] = k.split("|"); return { rep, tier, ...v }; }) };

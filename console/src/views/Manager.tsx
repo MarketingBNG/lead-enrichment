@@ -1,3 +1,4 @@
+import { useDepartment } from "../department";
 import type React from "react";
 import { RefreshCw } from "lucide-react";
 import { api } from "../api";
@@ -90,7 +91,8 @@ const measuredNote = (m: { covered: number; of: number } | undefined) => (m && m
 const nf = (n: number) => n.toLocaleString("en-IN");
 
 export function ManagerPage({ embedded = false }: { embedded?: boolean } = {}) {
-  const o = useAsync(() => api.managerOverview(), []);
+  const dept = useDepartment();
+  const o = useAsync(() => api.managerOverview(), [dept]);
   const people = useAsync(() => Promise.all([api.leadOwners().catch(() => []), alloc.config().then((c) => c.reps).catch(() => [])]), []);
   const d = o.data;
   // Owner ids are Zoho user ids (or a rep key): show the person's name.

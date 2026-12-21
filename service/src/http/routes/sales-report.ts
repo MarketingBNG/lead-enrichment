@@ -9,15 +9,20 @@ import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import type { RecordRef } from "../../schemas/canonical.js";
 import { auditSource, user } from "./access.js";
+import { keyInScope, reportScope } from "../../services/dept-scope.js";
 import { setSpend, spendProblem, type SpendKind } from "../../services/ad-spend.js";
 import { currentMonthIst, monthBounds, ownerWorkload, salesReport, statusChanges } from "../../services/sales-report.js";
 
 export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
-  api.get<{ Querystring: { month?: string; fresh?: string } }>("/sales-report", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+  api.get<{ Querystring: { month?: string; fresh?: string; department?: string } }>("/sales-report", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
     const month = req.query.month ?? currentMonthIst(deps.clock.now());
     if (!monthBounds(month)) throw new HttpError(400, "invalid_month", { message: "Month must look like 2026-11." });
-    return salesReport(deps, month, req.query.fresh === "1");
+    const scope = await reportScope(deps, req, req.query.department);
+    const r = await salesReport(deps, month, req.query.fresh === "1");
+    if (scope.all) return r;
+    // Department: only its people in the rep ranking and skill matrix. Tiers, campaigns, sources and deals stay company-wide.
+    return { ...r, reps: r.reps.filter((x) => keyInScope(scope, x.rep)), department: { id: scope.departmentId, name: scope.departmentName } };
   });
   api.put<{ Body: { month?: unknown; kind?: unknown; key?: unknown; amount?: unknown } | undefined }>("/ad-spend", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
     const b = req.body ?? {};
@@ -40,7 +45,24 @@ export function registerSalesReport(api: FastifyInstance, ctx: RouteCtx): void {
     return { ok: true, month, kind, key, before: r.before, amount: r.after };
   });
   /** Open leads per owner from the lead mirror (managers and ops admins only). */
-  api.get<{ Querystring: { fresh?: string } }>("/owner-workload", { preHandler: requireRole("manager", "ops_admin") }, async (req) => ownerWorkload(deps, req.query.fresh === "1"));
+  api.get<{ Querystring: { fresh?: string; department?: string } }>("/owner-workload", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const scope = await reportScope(deps, req, req.query.department);
+    const w = await ownerWorkload(deps, req.query.fresh === "1");
+    if (scope.all) return w;
+    const rows = w.rows.filter((x) => keyInScope(scope, x.owner) || keyInScope(scope, x.zohoId));
+    const totals = rows.reduce((t, x) => ({ open: t.open + x.open, untouched: t.untouched + x.untouched, untouchedOver7d: t.untouchedOver7d + x.untouchedOver7d, calledUntouched: t.calledUntouched + x.calledUntouched, followUpsDue: t.followUpsDue + x.followUpsDue }),
+      { open: 0, untouched: 0, untouchedOver7d: 0, calledUntouched: 0, followUpsDue: 0 });
+    return { ...w, rows, totals, department: { id: scope.departmentId, name: scope.departmentName } };
+  });
   /** Lead status changes seen in Zoho, last N days (default 7, at most 92): per owner, per new status, and the latest ones. */
-  api.get<{ Querystring: { days?: string } }>("/status-changes", { preHandler: requireRole("manager", "ops_admin") }, async (req) => statusChanges(deps, Number(req.query.days ?? 7)));
+  api.get<{ Querystring: { days?: string; department?: string } }>("/status-changes", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const scope = await reportScope(deps, req, req.query.department);
+    const s = await statusChanges(deps, Number(req.query.days ?? 7));
+    if (scope.all) return s;
+    const byOwner = s.byOwner.filter((x) => keyInScope(scope, x.owner));
+    const byStatus = new Map<string, number>();
+    for (const o of byOwner) for (const [st, n] of Object.entries(o.toStatus)) byStatus.set(st, (byStatus.get(st) ?? 0) + n);
+    return { ...s, byOwner, total: byOwner.reduce((n, o) => n + o.changes, 0), byStatus: [...byStatus].map(([status, n]) => ({ status, n })).sort((a, b) => b.n - a.n),
+      recent: s.recent.filter((x) => keyInScope(scope, x.owner)), department: { id: scope.departmentId, name: scope.departmentName } };
+  });
 }

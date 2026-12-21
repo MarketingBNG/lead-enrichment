@@ -1,5 +1,6 @@
 /** Client + types for lead allocation, call timers and the dialer (service routes/allocation.ts). */
 import { request } from "./api";
+import { deptParam } from "./department";
 
 export type Tier = "A" | "B" | "C";
 export type RepStatus = "active" | "leave" | "meeting";
@@ -58,14 +59,14 @@ export const alloc = {
   config: () => request<AllocConfig>("GET", "/sapi/allocation/config"),
   saveConfig: (c: AllocConfig) => request<AllocConfig>("PUT", "/sapi/allocation/config", c),
   setStatus: (key: string, status: RepStatus) => request<Rep>("POST", `/sapi/allocation/reps/${enc(key)}/status`, { status }),
-  board: () => request<Board>("GET", "/sapi/allocation/board").then(notePaused),
+  board: () => request<Board>("GET", `/sapi/allocation/board${deptParam("?")}`).then(notePaused),
   mine: () => request<Mine>("GET", "/sapi/allocation/mine").then(notePaused),
   lead: (id: string) => request<Assignment | null>("GET", `/sapi/allocation/lead/${enc(id)}`).then(notePaused),
   assign: (id: string, rep: string, reason: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/assign`, { rep, reason }),
   call: (id: string) => request<{ status: string; dialUrl: string | null }>("POST", `/sapi/allocation/lead/${enc(id)}/call`),
   outcome: (id: string, outcome: CallOutcome, callbackAt?: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/outcome`, { outcome, ...(callbackAt ? { callbackAt } : {}) }),
   zohoOwner: (id: string) => request<Assignment>("POST", `/sapi/allocation/lead/${enc(id)}/zoho-owner`),
-  report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}`),
+  report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}${deptParam("&")}`),
   handOutPreview: () => request<QueueHandOut>("GET", "/sapi/allocation/queue/hand-out"),
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),

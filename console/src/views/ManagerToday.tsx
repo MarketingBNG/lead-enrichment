@@ -1,4 +1,5 @@
 "use client";
+import { DepartmentPicker, useDepartment } from "../department";
 /** Manager home: three tiles (each opens its list) and one "Act now" list with Reassign. Reads only; Zoho is never written. */
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Clock, Hourglass, RefreshCw, UserPlus } from "lucide-react";
@@ -64,7 +65,8 @@ const ago = (since: number, now: number) => {
 };
 
 export function ManagerTodayPage() {
-  const board = useAsync(() => alloc.board(), []);
+  const dept = useDepartment();
+  const board = useAsync(() => alloc.board(), [dept]);
   const cfg = useAsync(() => alloc.config().catch(() => null), []);
   const week = useMemo(() => istDay(new Date(Date.now() - 7 * 86_400_000)), []);
   const old = useAsync(() => api.leadCounts({ open: "1", status: "Untouched Lead", to: week }).then((r) => r.counts.all), [week]);
@@ -88,6 +90,7 @@ export function ManagerTodayPage() {
   return (
     <section aria-labelledby="today-h">
       <PageHeader id="today-h" title="Today">
+        <DepartmentPicker />
         <Button size="sm" variant="outline" onClick={reload} disabled={busy}><RefreshCw className={busy ? "animate-spin" : undefined} /> Refresh</Button>
       </PageHeader>
       {cfg.data?.enabled === false && <div className="mb-4"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}

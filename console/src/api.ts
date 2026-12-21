@@ -1,4 +1,5 @@
 /** Typed client for docs/api-contract.md. Calls go through the Next.js proxy at /sapi (see app/sapi/[...path]/route.ts). */
+import { deptParam } from "./department";
 import type {
   ActivityItem, ActivityPerson, AdminUser, DepartmentsBoard, DepartmentsDoc, DeptPlace, AlertChannelView, ApiKey, ApiLogRow, DialerLinkView, DigestPreview, DigestView, RevenueRulePreview, NewApiKeyInput, Role,
   Channel, DeadLetter, ManagerOverview, LlmKeysStatus, Me, OpsSummary, PreCallBrief, QueueItem,
@@ -148,7 +149,7 @@ export const api = {
   queue: () => request<{ items: QueueItem[] }>("GET", "/sapi/queue"),
   record: (type: string, id: string) => request<Record<string, unknown>>("GET", `/sapi/records/${enc(type)}/${enc(id)}`),
 
-  managerOverview: () => request<ManagerOverview>("GET", "/sapi/manager/overview"),
+  managerOverview: () => request<ManagerOverview>("GET", `/sapi/manager/overview${deptParam("?")}`),
   deadLetters: () => request<DeadLetter[]>("GET", "/sapi/ops/dead-letters"),
   replay: (id: string) => request<unknown>("POST", `/sapi/ops/dead-letters/${enc(id)}/replay`),
   llmKeys: () => request<LlmKeysStatus>("GET", "/sapi/ops/llm-keys"),

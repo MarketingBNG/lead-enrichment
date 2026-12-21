@@ -6,6 +6,7 @@ import type { CrmPort, ListLeadsResult } from "../../ports/index.js";
 import type { Deps } from "../../deps.js";
 import type { Lead, NextAction, Opportunity, RecordRef } from "../../schemas/canonical.js";
 import { requireRole } from "../auth.js";
+import { reportScope } from "../../services/dept-scope.js";
 import type { RouteCtx } from "../types.js";
 
 /**
@@ -55,7 +56,8 @@ export async function leadCountRows(deps: Deps): Promise<{ status: string | null
 
 export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
-  api.get("/manager/overview", { preHandler: requireRole("manager", "ops_admin") }, async () => {
+  api.get<{ Querystring: { department?: string } }>("/manager/overview", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const scope = await reportScope(deps, req, req.query.department);
     const [leads, opportunities] = await Promise.all([deps.crm.listActiveLeads(), deps.crm.listActiveOpportunities()]);
     const refs: RecordRef[] = [
       ...leads.map((l) => ({ type: "lead" as const, id: l.id })),
@@ -74,8 +76,14 @@ export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
     }
     // Real lead numbers from the lead mirror (Zoho leads). Without a ready mirror the page says so instead of showing zeros.
     if (deps.stores.leadMirror && (await mirrorReady(deps))) {
-      try { overview.leads = computeLeadSummary(await leadCountRows(deps), deps.config.enrichment.excludedStatuses); }
+      try { overview.leads = computeLeadSummary((await leadCountRows(deps)).filter((r) => scope.all || (!!r.ownerId && scope.ownerIds.has(r.ownerId))), deps.config.enrichment.excludedStatuses); }
       catch (e) { deps.log.warn({ err: String(e) }, "manager overview: lead summary failed"); }
+    }
+    if (!scope.all) {
+      // Department: its owners only (stale, overdue and lead numbers). The funnel stays company-wide.
+      const inDept = (r: { ownerId?: string }) => !!r.ownerId && scope.ownerIds.has(r.ownerId);
+      overview.stale = overview.stale.filter(inDept);
+      overview.overdue = overview.overdue.filter(inDept);
     }
     // Owner ids on this page are Zoho user ids: send their names so the page never shows a bare id.
     const ids = new Set<string>();
@@ -84,6 +92,6 @@ export function registerManager(api: FastifyInstance, ctx: RouteCtx): void {
     const users = ids.size ? await deps.crm.listUsers().catch(() => []) : [];
     const ownerNames: Record<string, string> = {};
     for (const u of users) if (ids.has(u.id) && (u.name || u.email)) ownerNames[u.id] = u.name || u.email!;
-    return { ...overview, ownerNames };
+    return { ...overview, ownerNames, ...(scope.all ? {} : { department: { id: scope.departmentId, name: scope.departmentName } }) };
   });
 }

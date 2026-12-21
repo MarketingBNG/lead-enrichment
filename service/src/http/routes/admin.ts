@@ -9,6 +9,7 @@ import { loadConfig, saveConfig } from "../../services/allocation.js";
 import { randomUUID } from "node:crypto";
 import { addDepartment, deleteDepartment, DeptError, placePerson, renameDepartment, type DeptPlace } from "../../core/departments.js";
 import { changeDepartments, loadDepartments } from "../../services/departments.js";
+import { scopeOf } from "../../services/dept-scope.js";
 
 const ROLES: AppRole[] = ["salesperson", "manager", "ops_admin"];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -43,6 +44,11 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
    * Departments board (organising only for now). GET = the board and everyone on the Users list;
    * changes: add, rename, delete a department, and place a person (head, manager, member, or no department).
    */
+  /** For the Department filter on reports: every department's name, and the signed-in manager's own (null = sees all, may pick). */
+  api.get("/departments", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
+    const [doc, scope] = await Promise.all([loadDepartments(deps), scopeOf(deps, req)]);
+    return { departments: doc.departments.map((d) => ({ id: d.id, name: d.name })), mine: scope.all ? null : { id: scope.departmentId, name: scope.departmentName } };
+  });
   const deptFail = (e: unknown): never => {
     if (e instanceof DeptError) throw new HttpError(e.code === "not_found" ? 404 : 400, e.message);
     throw e;

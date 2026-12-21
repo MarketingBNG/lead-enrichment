@@ -93,6 +93,38 @@ describe("department manager: only their department", () => {
   });
 });
 
+describe("reports by department (step 3)", () => {
+  it("a department manager's board and reports show only the department, whatever ?department= says", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const board = (await t.app.inject({ method: "GET", url: "/api/allocation/board?department=nope", cookies: mgr })).json();
+    expect(board.department.name).toBe("CFO 3");
+    expect(board.reps.map((r: { key: string }) => r.key)).toEqual(["r1"]);
+    expect(board.open.map((a: { leadId: string }) => a.leadId)).toEqual(["ALLOC1"]);
+    const sales = await t.app.inject({ method: "GET", url: "/api/sales-report", cookies: mgr });
+    expect(sales.statusCode).toBe(200);
+    for (const r of sales.json().reps as Array<{ rep: string }>) expect(["r1", "rep_1", "mgr_1"]).toContain(r.rep);
+    for (const url of ["/api/allocation/report", "/api/owner-workload", "/api/status-changes", "/api/manager/overview"]) {
+      const r = await t.app.inject({ method: "GET", url, cookies: mgr });
+      expect(r.statusCode, url).toBe(200);
+    }
+    const ov = (await t.app.inject({ method: "GET", url: "/api/manager/overview", cookies: mgr })).json();
+    for (const s of [...ov.stale, ...ov.overdue] as Array<{ ownerId?: string }>) expect(["rep_1", "mgr_1"]).toContain(s.ownerId);
+    expect((await t.app.inject({ method: "GET", url: "/api/departments", cookies: mgr })).json().mine.name).toBe("CFO 3");
+  });
+  it("an admin sees everything, or picks one department", async () => {
+    const t = await setup();
+    const all = (await t.app.inject({ method: "GET", url: "/api/allocation/board", cookies: t.ops })).json();
+    expect(all.reps.map((r: { key: string }) => r.key)).toEqual(expect.arrayContaining(["r1", "r2"]));
+    const list = (await t.app.inject({ method: "GET", url: "/api/departments", cookies: t.ops })).json();
+    expect(list.mine).toBeNull();
+    const id = list.departments[0].id;
+    const one = (await t.app.inject({ method: "GET", url: `/api/allocation/board?department=${id}`, cookies: t.ops })).json();
+    expect(one.reps.map((r: { key: string }) => r.key)).toEqual(["r1"]);
+    expect((await t.app.inject({ method: "GET", url: "/api/allocation/board?department=nope", cookies: t.ops })).statusCode).toBe(404);
+  });
+});
+
 describe("unchanged for everyone else", () => {
   it("a manager in no department, an admin and a salesperson keep what they had", async () => {
     const t = await setup({ placeManager: false });

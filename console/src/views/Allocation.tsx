@@ -1,6 +1,7 @@
 "use client";
 /** Allocation (managers): live board, reassign with a reason, the rules (rows, reps, limits, timers) and the speed reports. */
 import { useEffect, useId, useRef, useState } from "react";
+import { DepartmentPicker, useDepartment } from "../department";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
 import { alloc, OLD_RULE_LABEL, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
@@ -105,7 +106,8 @@ export function AllocationOff({ onRules }: { onRules?: () => void }) {
 
 /** Open leads per owner, from the copy of Zoho leads. Works with allocation on or off. */
 function WorkloadSection() {
-  const w = useAsync(() => salesReportApi.workload(), []);
+  const dept = useDepartment();
+  const w = useAsync(() => salesReportApi.workload(), [dept]);
   const cfg = useAsync(() => alloc.config().catch(() => null), []);
   const d = w.data;
   // The row key is a rep key (or a Zoho user id); the Leads page filters by Zoho user id. No owner = no filter to link to.
@@ -165,7 +167,8 @@ const DAYS_CHOICES: Array<[number, string]> = [[1, "Today and yesterday"], [7, "
 /** Zoho lead status changes the sync saw: per owner (to which status), and the latest changes. Read-only tracking. */
 function StatusChangesSection() {
   const [days, setDays] = useState(7);
-  const q = useAsync(() => salesReportApi.statusChanges(days), [days]);
+  const dept = useDepartment();
+  const q = useAsync(() => salesReportApi.statusChanges(days), [days, dept]);
   const d = q.data;
   const statuses = (d?.byStatus ?? []).slice(0, 5).map((s) => s.status);
   const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -605,7 +608,8 @@ const fmtWeek = (w: string) => { const d = new Date(`${w}T12:00:00`); return Num
 
 export function ReportsTab({ off, onRules }: { off: boolean; onRules: () => void }) {
   const [days, setDays] = useState(30);
-  const r = useAsync(() => alloc.report(days), [days]);
+  const dept = useDepartment();
+  const r = useAsync(() => alloc.report(days), [days, dept]);
   const cfg = useAsync(() => alloc.config(), []);
   const name = (k: string) => cfg.data?.reps.find((x) => x.key === k)?.name ?? capital(k);
   const d = r.data;
@@ -675,12 +679,13 @@ export function AllocationPage() {
   const route = useRoute();
   const [tab, setTab] = useState(route.query.get("tab") === "rules" ? "rules" : "board");
   const [dirty, setDirty] = useState(false);
-  const b = useAsync(() => alloc.board(), []);
+  const dept = useDepartment();
+  const b = useAsync(() => alloc.board(), [dept]);
   const cfg = useAsync(() => alloc.config(), []);
   const off = cfg.data?.enabled === false;
   return (
     <section aria-labelledby="alloc-h">
-      <PageHeader id="alloc-h" title="Allocation" />
+      <PageHeader id="alloc-h" title="Allocation"><DepartmentPicker /></PageHeader>
       <Tabs value={tab} onValueChange={setTab}>
         <div className="mb-4 flex items-center justify-between gap-2">
           <TabsList>

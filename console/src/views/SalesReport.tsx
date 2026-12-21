@@ -1,4 +1,5 @@
 "use client";
+import { useDepartment } from "../department";
 /** Sales report (managers): conversion by tier, rep ranking and a skill matrix for one month (India time). */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
@@ -256,7 +257,8 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
   const [month, setMonth] = useState(months[0]!.value);
   // Refresh asks the server for a fresh read once; a spend save or a month change reads the (cached) report again without forcing a full rebuild.
   const freshOnce = useRef(false);
-  const q = useAsync(() => { const f = freshOnce.current; freshOnce.current = false; return salesReportApi.get(month, f); }, [month]);
+  const dept = useDepartment();
+  const q = useAsync(() => { const f = freshOnce.current; freshOnce.current = false; return salesReportApi.get(month, f); }, [month, dept]);
   const refreshNow = () => { freshOnce.current = true; q.reload(); };
   const d = q.data;
   // Zoho hides converted leads until the mirror has copied them: with none copied, 0% would be wrong, so say so instead.
@@ -395,6 +397,7 @@ export function SalesReportPage({ embedded = false }: { embedded?: boolean } = {
 
               <Card className="p-4">
                 <h2 className="mb-2 text-lg font-semibold">Rep ranking</h2>
+                {d.department && <p className="mb-2 text-xs text-muted-foreground">Only people in {d.department.name}. Tiers, campaigns, sources and deals above are for all departments.</p>}
                 {d.allocationEnabled === false && <div className="mb-3"><AllocationOff onRules={() => navigate("/allocation", { tab: "rules" })} /></div>}
                 <ul className="grid gap-2 sm:grid-cols-2 lg:hidden">
                   {reps.sorted.map((r) => (

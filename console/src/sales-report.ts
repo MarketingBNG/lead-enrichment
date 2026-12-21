@@ -1,5 +1,6 @@
 /** Client + types for the Sales report (service routes/sales-report.ts). */
 import { request } from "./api";
+import { deptParam } from "./department";
 
 export type TierKey = "A" | "B" | "C" | "none";
 export const SERVICES = ["incorporation", "tax_accounting", "virtual_office", "compliance", "bank_account", "canada", "cfo", "other"] as const;
@@ -28,6 +29,8 @@ export type SpendKind = "campaign" | "source" | "utm";
 export interface SpendTotal { rows: number; spend: number; leads: number; converted: number; won: number; costPerLead: number | null; costPerDeal: number | null; costPerWon: number | null; returnX: number | null }
 export interface DealStageRow { stage: string; outcome: "won" | "lost" | "open"; deals: number; value: number }
 export interface SalesReport {
+  /** Set when the report is for one department: only its people are in reps. */
+  department?: { id: string; name: string };
   month: string; generatedAt: string; source: "mirror" | "zoho" | "none"; capped: boolean; conversionAvailable?: boolean; totalLeads: number;
   tiers: Array<{ tier: TierKey } & Cell>; tierFlag: string | null; allocationEnabled?: boolean; reps: RepRow[]; dealStages?: DealStageRow[]; wonValueAvailable?: boolean; reasons?: ReasonRow[]; campaigns?: SourceRow[]; sources?: SourceRow[]; utm?: SourceRow[]; spend?: { totals: Record<SpendKind, SpendTotal>; /** Names of the rows folded into each table's Other row. */ more?: Record<SpendKind, string[]> }; minLeads: number;
   hints: { deals: string; calls: string | null; tiers: string | null };
@@ -44,9 +47,9 @@ export interface StatusChanges {
   recent: Array<{ leadId: string; leadName: string | null; from: string | null; to: string | null; at: string; owner: string; ownerName: string }>;
 }
 export const salesReportApi = {
-  statusChanges: (days: number) => request<StatusChanges>("GET", `/sapi/status-changes?days=${days}`),
-  workload: (fresh = false) => request<OwnerWorkload>("GET", `/sapi/owner-workload${fresh ? "?fresh=1" : ""}`),
+  statusChanges: (days: number) => request<StatusChanges>("GET", `/sapi/status-changes?days=${days}${deptParam("&")}`),
+  workload: (fresh = false) => request<OwnerWorkload>("GET", `/sapi/owner-workload?${fresh ? "fresh=1" : ""}${deptParam("&")}`),
   /** Ad spend for one row of a table (amount null clears it). The report is read again with get(). */
   setSpend: (b: { month: string; kind: SpendKind; key: string; amount: number | null }) => request<{ ok: true; month: string; kind: SpendKind; key: string; before: number | null; amount: number | null }>("PUT", "/sapi/ad-spend", b),
-  get: (month: string, fresh = false) => request<SalesReport>("GET", `/sapi/sales-report?month=${encodeURIComponent(month)}${fresh ? "&fresh=1" : ""}`),
+  get: (month: string, fresh = false) => request<SalesReport>("GET", `/sapi/sales-report?month=${encodeURIComponent(month)}${fresh ? "&fresh=1" : ""}${deptParam("&")}`),
 };

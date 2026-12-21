@@ -9,7 +9,7 @@
 import type { FastifyRequest } from "fastify";
 import type { Deps } from "../deps.js";
 import { HttpError, type SessionUser } from "../http/types.js";
-import { departmentOf } from "../core/departments.js";
+import { departmentOf, type Department } from "../core/departments.js";
 import type { Assignment } from "../core/allocation.js";
 import { loadDepartments } from "./departments.js";
 import { loadConfig } from "./allocation.js";
@@ -45,15 +45,35 @@ export async function scopeForUser(deps: Deps, u: SessionUser): Promise<Scope> {
   if (!me) return { all: true };
   const place = departmentOf(doc, me);
   if (!place) return { all: true };
-  const d = place.department;
-  const emails = new Set([d.head, ...d.managers, ...d.members].filter((x): x is string => !!x));
-  emails.add(me);
-  const ownerIds = new Set<string>();
+  return build(deps, place.department, byEmail, [me], u.zohoUserId ? [u.zohoUserId] : []);
+}
+
+async function build(deps: Deps, d: Department, byEmail: Map<string, string>, extraEmails: string[] = [], extraOwnerIds: string[] = []): Promise<Scope> {
+  const emails = new Set([d.head, ...d.managers, ...d.members, ...extraEmails].filter((x): x is string => !!x));
+  const ownerIds = new Set<string>(extraOwnerIds);
   for (const e of emails) { const id = byEmail.get(e); if (id) ownerIds.add(id); }
-  if (u.zohoUserId) ownerIds.add(u.zohoUserId);
   const cfg = await loadConfig(deps);
   const repKeys = new Set(cfg.reps.filter((r) => (r.email && emails.has(r.email.trim().toLowerCase())) || (r.zohoUserId && ownerIds.has(r.zohoUserId))).map((r) => r.key));
   return { all: false, departmentId: d.id, departmentName: d.name, emails, ownerIds, repKeys };
+}
+
+/**
+ * Scope for a report: a department manager always gets their own department (the ?department= asked for is ignored);
+ * admins and managers in no department get the department they picked, or everything.
+ */
+export async function reportScope(deps: Deps, req: FastifyRequest, departmentId: string | undefined): Promise<Scope> {
+  const own = await scopeOf(deps, req);
+  if (!own.all || !departmentId) return own;
+  const d = (await loadDepartments(deps)).departments.find((x) => x.id === departmentId);
+  if (!d) throw new HttpError(404, "unknown_department", { message: "That department no longer exists. Refresh the page." });
+  let byEmail: Map<string, string>;
+  try { byEmail = await zohoIdsByEmail(deps); }
+  catch { throw new HttpError(503, "Could not read the CRM users list just now. Try again in a minute."); }
+  return build(deps, d, byEmail);
+}
+/** A report row keyed by an allocation rep key or a CRM owner id. */
+export function keyInScope(scope: Scope, key: string | null | undefined): boolean {
+  return scope.all || (!!key && (scope.repKeys.has(key) || scope.ownerIds.has(key)));
 }
 
 const memo = new WeakMap<FastifyRequest, Promise<Scope>>();
