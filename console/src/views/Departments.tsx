@@ -5,8 +5,9 @@
  * Only people who have signed in to Sales OS are listed. A manager placed in a department sees and manages only its leads and people.
  */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Crown, GripVertical, Pencil, Plus, Search, ShieldCheck, Trash2, UserCog, Users, X } from "lucide-react";
+import { ChevronDown, Crown, Timer, GripVertical, Pencil, Plus, Search, ShieldCheck, Trash2, UserCog, Users, X } from "lucide-react";
 import { api } from "../api";
+import { alloc } from "../allocation";
 import type { Department, DepartmentsBoard, DeptPlace } from "../types";
 import { ErrorBox, Loading, toastError, toastOk, useAsync } from "../ui";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -23,6 +24,7 @@ const PLACES = ["head", "manager", "member"] as const;
 
 export function DepartmentsBoard() {
   const b = useAsync(() => api.departments(), []);
+  const tb = useAsync(() => alloc.board(), []);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
@@ -38,6 +40,28 @@ export function DepartmentsBoard() {
     try { await f(); if (ok) toastOk(ok); b.reload(); return true; }
     catch (e) { toastError(e); return false; }
     finally { setBusy(false); }
+  };
+  // Per-department call timers (same switch as Allocation). Only possible while the company-wide timers are paused.
+  const flipTimers = async (x: Department, turnOn: boolean) => {
+    if (turnOn && !window.confirm(`Start call timers for ${x.name}, new leads only?
+
+Only leads given to ${x.name}'s people from now on get timers. Leads they already hold keep no timer. Every other department stays paused.`)) return;
+    setBusy(true);
+    try { await alloc.setDeptTimers(x.id, turnOn); toastOk(turnOn ? `Call timers on for ${x.name} (new leads)` : `Call timers paused for ${x.name}`); tb.reload(); }
+    catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(false); }
+  };
+  const TimerButton = ({ x }: { x: Department }) => {
+    if (!tb.data) return null;
+    const st = tb.data.deptTimers?.[x.id];
+    if (!tb.data.timersPaused) return <span className="inline-flex h-7 items-center gap-1 rounded-full bg-success/10 px-2 text-xs font-medium text-success" title="Call timers are running for every department (Allocation)"><Timer className="h-3.5 w-3.5" aria-hidden="true" />Timers on</span>;
+    return (
+      <button type="button" disabled={busy} onClick={() => void flipTimers(x, !st)} aria-pressed={!!st}
+        title={st ? `On for new leads since ${new Date(st.from).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} by ${st.by}. Click to pause.` : "Paused. Click to start timers for new leads."}
+        className={cn("inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs font-medium transition-colors disabled:opacity-50",
+          st ? "border-success/40 bg-success/10 text-success hover:bg-success/20" : "text-muted-foreground hover:bg-muted")}>
+        <Timer className="h-3.5 w-3.5" aria-hidden="true" />{st ? "Timers on" : "Timers paused"}
+      </button>
+    );
   };
   const place = (emails: string[], to: Target, mode: Mode, ok?: string) => run(() => api.placePerson(emails, to, mode), ok);
 
@@ -200,7 +224,8 @@ export function DepartmentsBoard() {
               ) : (
                 <>
                   <div className="min-w-0"><div className="truncate font-semibold">{x.name}</div><div className="text-xs text-muted-foreground">{[x.head, ...x.managers, ...x.members].filter(Boolean).length} people</div></div>
-                  <div className="flex shrink-0">
+                  <div className="flex shrink-0 items-center gap-1">
+                    <TimerButton x={x} />
                     <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`Rename ${x.name}`} onClick={() => setRenaming({ id: x.id, name: x.name })}><Pencil className="h-4 w-4" /></Button>
                     <Button size="icon" variant="ghost" className="h-8 w-8 text-destructive" aria-label={`Delete ${x.name}`} onClick={() => setDeleting(x)}><Trash2 className="h-4 w-4" /></Button>
                   </div>

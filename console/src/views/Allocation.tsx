@@ -351,30 +351,17 @@ function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<
   };
   const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const when = paused ? fmt(paused.at) : "";
-  // Per-department call timers: only while the company-wide timers are paused. A department manager sees just their own.
+  // Department call timers are switched on each department card on the Departments board (one place only).
   const depts = useDepartmentList();
-  const deptRows = depts ? (depts.mine ? (depts.mineAll?.length ? depts.mineAll : [depts.mine]) : depts.departments) : [];
   const companyWide = !depts?.mine; // a department manager cannot flip the company-wide switch (the server refuses it)
-  const flipDept = async (d: { id: string; name: string }, turnOn: boolean) => {
-    if (turnOn && !window.confirm(`Start call timers for ${d.name}, new leads only?\n\nOnly leads given to ${d.name}'s people from now on get timers. Leads they already hold keep no timer. Every other department stays paused.`)) return;
-    setBusy("timers");
-    try { await alloc.setDeptTimers(d.id, turnOn); toastOk(turnOn ? `Call timers on for ${d.name} (new leads)` : `Call timers paused for ${d.name}`); onDone(); }
-    catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(null); }
-  };
+  const onCount = Object.keys(deptTimers ?? {}).length;
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
         <Toggle on={!paused} label={companyWide ? "Call timers (every department)" : "Call timers (every department, admins only)"} detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null || !companyWide} onFlip={() => void flipTimers()} />
       </div>
-      {paused && deptRows.length > 0 && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {deptRows.map((d) => {
-            const st = deptTimers?.[d.id];
-            return <Toggle key={d.id} on={!!st} label={`Call timers: ${d.name}`} detail={st ? `On for new leads since ${fmt(st.from)} by ${st.by}` : "Paused"} busy={busy !== null} onFlip={() => void flipDept(d, !st)} />;
-          })}
-        </div>
-      )}
+      {paused && <p className="text-xs text-muted-foreground">Department call timers: {onCount ? `on for ${onCount} department${onCount === 1 ? "" : "s"}` : "all paused"}. Switch them on each department card in Departments.</p>}
     </div>
   );
 }
