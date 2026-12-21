@@ -689,7 +689,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
           <div className="min-w-0 flex-1">
             <Title className="text-2xl font-bold leading-tight">{leadName(lead)}</Title>
             <Desc className={[lead.title, lead.company].some(Boolean) ? "mt-1 text-base text-foreground/80" : "sr-only"}>{[lead.title, lead.company].filter(Boolean).join(" · ") || "No title or company yet"}</Desc>
-            <p className="mt-1 text-sm text-muted-foreground">{[(lead.createdAt ?? row?.createdAt) ? `Added ${fmtDay(lead.createdAt ?? row?.createdAt)}` : "", (row?.ownerName ?? lead.ownerName) ? `Owner: ${row?.ownerName ?? lead.ownerName}` : ""].filter(Boolean).join(" · ")}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{[(lead.createdAt ?? row?.createdAt) ? `Added ${fmtDay(lead.createdAt ?? row?.createdAt)}` : "", (row?.ownerName ?? lead.ownerName) ? `Owner: ${row?.ownerName ?? lead.ownerName}` : "", row?.assignment?.rep && !row.assignment.closed && row.assignment.rep !== (row?.ownerName ?? lead.ownerName) ? `With: ${row.assignment.rep}` : ""].filter(Boolean).join(" · ")}</p>
           </div>
           {!inline && <Button size="sm" variant="outline" className="shrink-0" asChild><a href={fullPage} target="_blank" rel="noopener"><ExternalLink />Full details</a></Button>}
         </div>

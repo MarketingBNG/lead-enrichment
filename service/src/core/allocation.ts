@@ -399,7 +399,7 @@ export function normalizeDialNumber(raw: string | null | undefined): string {
 export const isOpen = (a: Assignment) => !a.closed && !a.firstCallAt && !!a.rep;
 /** Already called in Zoho before anyone was given it (nobody's call: no rep on it, and earlier than the time it was given out). Not in a person's speed or SLA numbers. */
 export const calledBeforeGiven = (a: Pick<Assignment, "firstCallAt" | "assignedAt" | "calls">): boolean =>
-  !!a.firstCallAt && a.firstCallAt < a.assignedAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && !c.rep);
+  !!a.firstCallAt && a.firstCallAt < a.assignedAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && c.at < a.assignedAt); // by time, not by name: a Zoho call now names who made it
 /** Reason logged when "Reset to CRM owners" hands a lead back to its CRM owner. */
 export const OWNER_RESET_REASON = "Reset to the CRM owner";
 /** The rep holds this lead only because of the reset to CRM owners (no hand-out, move or override since). */

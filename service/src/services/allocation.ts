@@ -318,7 +318,7 @@ async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<str
   return { facts: out, ok, callsCurrent };
 }
 /** Marked called only by a Zoho call summary while nobody held it (no Sales OS or dialer call, no rep). */
-const zohoOnlyQueueCall = (a: Assignment) => !a.rep && !a.closed && !!a.firstCallAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && !c.rep);
+const zohoOnlyQueueCall = (a: Assignment) => !a.rep && !a.closed && !!a.firstCallAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho");
 
 /**
  * From when a call logged in Zoho counts for an assignment: from when the lead came in (its created time; the time it was given out
@@ -350,9 +350,8 @@ async function callerMap(deps: Deps, cfg: AllocConfig): Promise<CallerOf> {
 function markCalledInZoho(deps: Deps, callerOf: CallerOf, a: Assignment, call: { at: string; last: string; by?: string }): void {
   // Credit the person Zoho says made the call, never simply whoever holds the lead (the CRM owner may call a lead Sales OS gave
   // someone else). Unknown caller: no one is credited.
-  const caller = callerOf(call.by);
-  // The holder still gets no credit for a call made before they were given the lead.
-  const rep = caller && !(caller === a.rep && Date.parse(call.at) < Date.parse(a.assignedAt)) ? caller : undefined;
+  // Named even when made before the lead was given out; speed numbers leave such calls out by time (calledBeforeGiven).
+  const rep = callerOf(call.by);
   a.firstCallAt = call.at;
   a.calls.push({ id: `zoho:${call.last}`, at: call.at, ...(rep ? { rep } : {}), source: "zoho" });
   a.log.push(ev(deps, { kind: "call", ...(rep ? { rep } : {}), detail: "Call logged in Zoho" }));
@@ -1188,7 +1187,7 @@ export async function repairZohoCallers(deps: Deps, apply: boolean): Promise<{ a
       out.checked++;
       if (!zc.lastBy) { out.unknown++; continue; }
       const caller = callerOf(zc.lastBy);
-      const right = caller && !(caller === a.rep && Date.parse(c.at) < Date.parse(a.assignedAt)) ? caller : undefined;
+      const right = caller;
       if ((c.rep ?? undefined) === right) continue;
       out.wrong++;
       if (out.samples.length < 30) out.samples.push({ leadId: id, ...(a.leadName ? { leadName: a.leadName } : {}), was: c.rep ?? null, now: right ?? null });
