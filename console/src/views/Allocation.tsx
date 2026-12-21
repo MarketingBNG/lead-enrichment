@@ -218,6 +218,45 @@ function StatusChangesSection() {
 
 const OFF_EMPTY = "Nothing here, because allocation is off. Leads are not being assigned to people.";
 
+/** Give each queued lead to the person who owns it in the CRM: preview first, then one click. Sales OS only. */
+function ToOwnersPanel({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const p = useAsync(() => (open ? alloc.toOwnersPreview() : Promise.resolve(null)), [open]);
+  const d = p.data;
+  const left = d ? d.notARep.reduce((n, x) => n + x.count, 0) + d.notInCopy : 0;
+  const go = async () => {
+    setBusy(true);
+    try {
+      const r = await alloc.toOwners();
+      toastOk(`Gave ${r.moved} lead${r.moved === 1 ? "" : "s"} to their Zoho owners`, left ? `${left} stay in the queue (owner not in the People list).` : undefined);
+      onDone(); setOpen(false);
+    } catch (e) { toastError(e, "Could not give the queue to the owners"); } finally { setBusy(false); }
+  };
+  if (!open) return <Button size="sm" variant="outline" className="mb-2" onClick={() => setOpen(true)}>Give to Zoho owners…</Button>;
+  return (
+    <Card className="mb-3 flex basis-full flex-col gap-3 p-3" role="region" aria-label="Give the queue to Zoho owners">
+      <p className="text-sm">Each waiting lead goes to the person who owns it in Zoho, if they are in the People list. Leads owned by anyone else stay in the queue. Changes Sales OS only: <strong>Zoho is not changed</strong>. These leads do not count toward anyone's open-lead limit.</p>
+      <ErrorBox error={p.error} onRetry={p.reload} />
+      {p.loading && !d ? <Loading label="Checking owners" rows={2} /> : d && (
+        <>
+          <p className="text-sm tabular-nums" role="status"><span className="font-medium">{d.moved} to give out</span>{left ? ` · ${left} stay in the queue` : ""}</p>
+          {d.moves.length > 0 && (
+            <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3" aria-label="Who gets how many">
+              {d.moves.map((m) => <li key={m.to} className="flex items-baseline justify-between gap-2 rounded-md border px-2.5 py-1.5 text-sm"><span className="font-medium">{m.to}</span><span className="tabular-nums text-muted-foreground">{m.count}</span></li>)}
+            </ul>
+          )}
+          {d.notARep.length > 0 && <p className="text-xs text-muted-foreground">Staying in the queue: {d.notARep.map((x) => `${x.owner} ${x.count}`).join(", ")}.</p>}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={busy || p.loading || !d || d.moved === 0} onClick={() => void go()}>{busy ? "Giving out…" : d ? `Give ${d.moved} to owners` : "Give to owners"}</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>Close</Button>
+      </div>
+    </Card>
+  );
+}
+
 /** Hand out the manager queue: see what would happen first (nothing changes), then one click. Sales OS only; Zoho owners are not touched. */
 function HandOutPanel({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState(false);
@@ -238,7 +277,7 @@ function HandOutPanel({ onDone }: { onDone: () => void }) {
   };
   if (!open) return <Button ref={openBtn} size="sm" variant="outline" className="mb-2" onClick={() => setOpen(true)}>Give out the queue…</Button>;
   return (
-    <Card className="mb-3 flex flex-col gap-3 p-3" role="region" aria-label="Give out the manager queue">
+    <Card className="mb-3 flex basis-full flex-col gap-3 p-3" role="region" aria-label="Give out the manager queue">
       <p className="text-sm">This gives the waiting leads to people by the usual rules (their row, fewest leads this month, open limits, daily caps, leave). Earlier misses are ignored. Tier A goes first, newest first. Each lead is due by the end of the working day. It changes who calls the lead in Sales OS only: <strong>Zoho owners are not changed</strong>.</p>
       <ErrorBox error={p.error} onRetry={p.reload} />
       {p.loading && !d ? <Loading label="Checking the queue" rows={2} /> : d && (
@@ -351,7 +390,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
               ))}
             </div>
           </section>
-          <section><h2 className="mb-2 text-lg font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{!off && (b.data?.managerQueue.length ?? 0) > 0 && <HandOutPanel onDone={b.reload} />}{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
+          <section><h2 className="mb-2 text-lg font-semibold">Needs a person to assign <span className="font-normal text-muted-foreground">({b.data?.managerQueue.length ?? 0})</span></h2>{!off && (b.data?.managerQueue.length ?? 0) > 0 && <div className="flex flex-wrap items-start gap-2 [&>*]:min-w-0"><ToOwnersPanel onDone={b.reload} /><HandOutPanel onDone={b.reload} /></div>}{list(b.data?.managerQueue ?? [], off ? OFF_EMPTY : "Nothing waiting. Leads come here when everyone in their row is busy.", "needs a person")}</section>
           <section><h2 className="mb-2 text-lg font-semibold">Call time running out <span className="font-normal text-muted-foreground">({b.data?.atRisk.length ?? 0})</span></h2>{list(b.data?.atRisk ?? [], off ? OFF_EMPTY : "No lead is close to missing its call time.", "at risk")}</section>
           <section><h2 className="mb-2 text-lg font-semibold">All open leads <span className="font-normal text-muted-foreground">({b.data?.open.length ?? 0})</span></h2>{list(b.data?.open ?? [], off ? OFF_EMPTY : "No open leads.", "all open")}</section>
         </>

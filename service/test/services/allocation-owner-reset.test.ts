@@ -40,4 +40,24 @@ describe("reset every open lead to its CRM owner", () => {
     expect(all.L1!.log.at(-1)).toMatchObject({ kind: "override", reason: "Reset to the CRM owner" });
     expect((await resetToCrmOwners(t.deps, { apply: false, by: "Ops" })).moved).toBe(0);
   });
+  it("queueOnly: only queued, never-called leads go to their owner; held, called and non-rep-owned leads stay", async () => {
+    const t = await setup();
+    const all = await loadAll(t.deps);
+    all.L1!.rep = null; // queued, owner is a rep
+    all.L2!.rep = null; all.L2!.firstCallAt = "2026-12-11T04:30:00.000Z"; // queued but already called: not in scope
+    all.L3!.rep = null; // queued, owner is not a rep: stays queued
+    await t.deps.stores.kv.set("alloc:assignments", JSON.stringify(all));
+    const p = await resetToCrmOwners(t.deps, { apply: false, by: "Ops", queueOnly: true });
+    expect(p).toMatchObject({ open: 2, moved: 1 });
+    expect(p.notARep).toEqual([{ owner: "Maya Manager", count: 1 }]);
+    await resetToCrmOwners(t.deps, { apply: true, by: "Ops", queueOnly: true });
+    const after = await loadAll(t.deps);
+    expect(after.L1!.rep).toBe("sadhana");
+    expect(after.L1!.log.at(-1)).toMatchObject({ kind: "override", reason: "Reset to the CRM owner" });
+    expect(after.L2!.rep).toBeNull();
+    expect(after.L3!.rep).toBeNull();
+    // a lead someone holds is never touched in queue-only mode
+    after.L1!.rep = "prateek"; await t.deps.stores.kv.set("alloc:assignments", JSON.stringify(after));
+    expect((await resetToCrmOwners(t.deps, { apply: false, by: "Ops", queueOnly: true })).moved).toBe(0);
+  });
 });

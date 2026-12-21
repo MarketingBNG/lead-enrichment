@@ -591,10 +591,12 @@ export interface OwnerReset {
  * Sales OS rep stays where it is (listed). Leads nobody has called get a same-day timer (end of the working day) so nobody is moved at once.
  * Logged on each lead as an override. apply=false only counts.
  */
-export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: string }): Promise<OwnerReset> {
+export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: string; queueOnly?: boolean }): Promise<OwnerReset> {
   if (!deps.stores.leadMirror || !(await mirrorReady(deps).catch(() => false))) throw Object.assign(new Error("crm_copy_not_ready"), { status: 503 });
   const [cfg, all0, users] = await Promise.all([loadConfig(deps), loadAll(deps), deps.crm.listUsers().catch(() => [])]);
-  const ids = Object.values(all0).filter((a) => !a.closed && !a.test).map((a) => a.leadId);
+  // queueOnly: just the manager queue (nobody holds it, never called); everything else is left alone.
+  const inScope = (a: Assignment) => !a.closed && !a.test && (!opts.queueOnly || (!a.rep && !a.firstCallAt));
+  const ids = Object.values(all0).filter(inScope).map((a) => a.leadId);
   const owner = new Map<string, string | undefined>();
   for (let i = 0; i < ids.length; i += 50) {
     const r = await deps.stores.leadMirror.query({ ids: ids.slice(i, i + 50), limit: 50 });
@@ -621,7 +623,7 @@ export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: s
     moves.clear(); moved = 0;
     for (const [id, key] of plan) {
       const a = all[id];
-      if (!a || a.closed || a.test || a.rep === key) continue;
+      if (!a || !inScope(a) || a.rep === key) continue;
       const k = `${repName(cfg, a.rep)} ${repName(cfg, key)}`; moves.set(k, (moves.get(k) ?? 0) + 1); moved++;
     }
   };
@@ -633,7 +635,7 @@ export async function resetToCrmOwners(deps: Deps, opts: { apply: boolean; by: s
       const now = deps.clock.now();
       for (const [id, key] of plan) {
         const a = all[id];
-        if (!a || a.closed || a.test || a.rep === key) continue;
+        if (!a || !inScope(a) || a.rep === key) continue;
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         a.log.push(ev(deps, { kind: "override", rep: key, by: opts.by, reason: OWNER_RESET_REASON, detail: `${repName(cfg, a.rep)} → ${repName(cfg, key)}` }));
         a.rep = key; delete a.zohoOwnerSynced; a.overrides++; a.assignedAt = now.toISOString(); a.warned = {};

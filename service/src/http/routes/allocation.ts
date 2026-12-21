@@ -256,6 +256,16 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
   api.get("/allocation/reset-to-crm-owners", mgr, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));
   api.post("/allocation/reset-to-crm-owners", { preHandler: requireRole("ops_admin") }, async (req) => resetToCrmOwners(deps, { apply: true, by: by(req) }).catch(fail));
+  /**
+   * Only the manager queue: each queued lead goes to the person who owns it in the CRM (Sales OS only; Zoho is not changed).
+   * Owners who are not Sales OS reps keep their leads in the queue. GET = what would change, POST = do it (managers).
+   */
+  api.get("/allocation/queue/to-crm-owners", mgr, async () => resetToCrmOwners(deps, { apply: false, by: "", queueOnly: true }).catch(fail));
+  api.post("/allocation/queue/to-crm-owners", mgr, async (req) => {
+    const r = await resetToCrmOwners(deps, { apply: true, by: by(req), queueOnly: true }).catch(fail);
+    req.activity = { details: { moved: r.moved, notARep: r.notARep.map((x) => `${x.owner} ${x.count}`).join(", "), byRep: r.moves.map((m) => `${m.to} ${m.count}`).join(", ") } };
+    return r;
+  });
   /** A test lead given straight to a tester (dialer tests): see assignTestLead. */
   api.post<{ Body: { leadId: string; rep: string } }>("/allocation/test-lead", { preHandler: requireRole("ops_admin") }, async (req) =>
     assignTestLead(deps, String(req.body?.leadId ?? ""), String(req.body?.rep ?? ""), by(req)).catch(fail));

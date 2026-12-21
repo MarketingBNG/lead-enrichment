@@ -34,6 +34,13 @@ export interface Board {
   timersPaused?: { at: string; by: string } | null;
 }
 /** What handing out the manager queue does (GET = preview, POST = done). Sales OS only: no Zoho owner changes. */
+/** Queued leads given to their CRM owner (mirrors OwnerReset in the service). */
+export interface QueueToOwners {
+  applied: boolean; open: number; unchanged: number; moved: number;
+  moves: Array<{ from: string; to: string; count: number }>;
+  notARep: Array<{ owner: string; count: number }>;
+  notInCopy: number;
+}
 export interface QueueHandOut {
   applied: boolean; callsChecked: boolean; waiting: number; alreadyCalled: number; handedOut: number; stillWaiting: number; capped: boolean; max: number;
   byRep: Array<{ rep: string; name: string; A: number; B: number; C: number; total: number }>;
@@ -61,6 +68,8 @@ export const alloc = {
   report: (days = 30) => request<Report>("GET", `/sapi/allocation/report?days=${days}`),
   handOutPreview: () => request<QueueHandOut>("GET", "/sapi/allocation/queue/hand-out"),
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
+  toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),
+  toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
   setTimersPaused: (paused: boolean) => request<{ paused: boolean; at: string | null; restarted: number }>("POST", "/sapi/allocation/timers", { paused }),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
   oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
