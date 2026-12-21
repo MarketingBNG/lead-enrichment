@@ -104,10 +104,14 @@ export function scopeOf(deps: Deps, req: FastifyRequest): Promise<Scope> {
 }
 
 /** A lead is in scope when its CRM owner is in the department, or Sales OS allocated it (open) to someone in it. */
-export function leadInScope(scope: Scope, ownerId: string | null | undefined, alloc?: Pick<Assignment, "rep" | "closed"> | null): boolean {
+export function leadInScope(scope: Scope, ownerId: string | null | undefined, alloc?: (Pick<Assignment, "rep" | "closed"> & { missedBy?: string[] }) | null): boolean {
   if (scope.all) return true;
   if (ownerId && scope.ownerIds.has(ownerId)) return true;
-  return !!alloc && !alloc.closed && !!alloc.rep && scope.repKeys.has(alloc.rep);
+  if (!alloc || alloc.closed) return false;
+  if (alloc.rep) return scope.repKeys.has(alloc.rep);
+  // In the manager queue because a rep missed it: the department of the rep who missed it last can see and assign it.
+  const last = alloc.missedBy?.[alloc.missedBy.length - 1];
+  return !!last && scope.repKeys.has(last);
 }
 export function repInScope(scope: Scope, repKey: string | null | undefined): boolean {
   return scope.all || (!!repKey && scope.repKeys.has(repKey));

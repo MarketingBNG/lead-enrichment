@@ -336,7 +336,7 @@ function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, onDone }: { 
     if (!cfg.data) return;
     if (on && !window.confirm("Turn allocation off? New leads will not be given to anyone until it is turned on again.")) return;
     setBusy("alloc");
-    try { await alloc.saveConfig({ ...cfg.data, enabled: !on }); toastOk(on ? "Allocation off" : "Allocation on"); cfg.reload(); onDone(); }
+    try { await alloc.saveConfig({ ...(await alloc.config()), enabled: !on }); toastOk(on ? "Allocation off" : "Allocation on"); cfg.reload(); onDone(); }
     catch (e) { toastError(e, "Could not change allocation"); } finally { setBusy(null); }
   };
   const flipTimers = async () => {

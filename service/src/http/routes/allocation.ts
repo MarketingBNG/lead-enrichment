@@ -29,7 +29,7 @@ import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
-import { deptOfRepFor, setCallback, setDeptTimers, setZohoOwnerSync } from "../../services/allocation.js";
+import { deptOfRepFor, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
 import { loadDepartments } from "../../services/departments.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
@@ -103,8 +103,13 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   }
 
   api.get("/allocation/config", mgr, async () => loadConfig(deps));
-  api.put<{ Body: AllocConfig }>("/allocation/config", allDepartments, async (req) => {
+  api.put<{ Body: AllocConfig }>("/allocation/config", allDepartments, async (req) => withAllocLock(async () => {
     const cur = await loadConfig(deps);
+    // Saved by someone else (rules, or a rep's leave / meeting) since this page loaded: saving would undo it. Reload first.
+    if (typeof req.body?.version === "number" && req.body.version !== (cur.version ?? 0)) {
+      req.activity = { details: { refused: "stale_config" } };
+      throw new HttpError(409, "stale_config", { message: "The allocation rules or a rep's status changed since this page was opened. Reload the page, then make your change again." });
+    }
     // A page opened before the rules were upgraded to a newer plan would put the old rows back: refuse, the manager reloads first.
     if ((req.body?.planVersion ?? 0) < (cur.planVersion ?? 0)) {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
@@ -121,22 +126,25 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const changed = allocationConfigChanges(cur, next);
     req.activity = changed.length ? { details: { changed } } : { label: "Saved allocation rules (no change)", details: { changed: [] } };
     return next;
-  });
+  }));
 
   api.post<{ Params: { key: string }; Body: { status: RepStatus } }>("/allocation/reps/:key/status", async (req) => {
-    const cfg = await loadConfig(deps);
     const u = user(req);
-    const self = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
-    if (self !== req.params.key && u.role !== "manager" && u.role !== "ops_admin") throw new HttpError(403, "forbidden");
+    const self0 = repKeyFor(await loadConfig(deps), { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
+    if (self0 !== req.params.key && u.role !== "manager" && u.role !== "ops_admin") throw new HttpError(403, "forbidden");
     if (!STATUSES.includes(req.body?.status)) throw new HttpError(400, "invalid_status");
-    if (self !== req.params.key) await repAllowed(req, req.params.key);
-    const r = cfg.reps.find((x) => x.key === req.params.key);
-    if (!r) throw new HttpError(404, "unknown_rep");
-    const was = r.status;
-    r.status = req.body.status;
-    await saveConfig(deps, cfg);
-    req.activity = { details: { status: r.status, was } };
-    return r;
+    if (self0 !== req.params.key) await repAllowed(req, req.params.key);
+    return withAllocLock(async () => {
+      const cfg = await loadConfig(deps); // read inside the lock: nothing saved meanwhile is undone
+      const r = cfg.reps.find((x) => x.key === req.params.key);
+      if (!r) throw new HttpError(404, "unknown_rep");
+      const was = r.status;
+      r.status = req.body.status;
+      cfg.version = (cfg.version ?? 0) + 1; // an open Rules page saved after this is refused instead of undoing it
+      await saveConfig(deps, cfg);
+      req.activity = { details: { status: r.status, was } };
+      return r;
+    });
   });
 
   api.get<{ Querystring: { department?: string } }>("/allocation/board", mgr, async (req) => {
@@ -162,7 +170,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       ...board,
       reps: board.reps.filter((r) => repInScope(scope, r.key)),
       atRisk: board.atRisk.filter(mine), open: board.open.filter(mine),
-      managerQueue: board.managerQueue.filter((a) => leadInScope(scope, owners.get(a.leadId))),
+      managerQueue: board.managerQueue.filter((a) => leadInScope(scope, owners.get(a.leadId), a)),
       overrides: board.overrides.filter((o) => mine(all[o.leadId]!)),
       department: { id: scope.departmentId, name: scope.departmentName },
     };
@@ -189,7 +197,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       atRisk: list.filter((a) => isOpen(a) && !a.test && runs(a) && (slaAction(a, now, cfg.workHours, null) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       // Nobody holds it, not closed, and not already called (a call logged in Zoho takes a lead off the queue).
       managerQueue: list.filter((a) => !a.rep && !a.closed && !a.firstCallAt),
-      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)).map(tagNoTimer(cfg, deptOf)),
+      open: list.filter(isOpen).sort((a, b) => Number(!runs(a)) - Number(!runs(b)) || a.reassignAt.localeCompare(b.reassignAt)).map(tagNoTimer(cfg, deptOf)), // running timers first
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
     };
   }

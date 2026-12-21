@@ -30,6 +30,9 @@ const AUTO_WINDOW_MS = 2 * 86_400_000;
 let chain: Promise<unknown> = Promise.resolve();
 /** Ready leads that passed before the auto-assign window: checked once per process, never auto-assigned. */
 const tooOld = new Set<string>();
+/** Cleared every so often: a lead re-researched or approved since gets a fresh Ready time and must be seen again. */
+let tooOldSince = 0;
+const TOO_OLD_RECHECK_MS = 30 * 60_000;
 /** Same rule as the Leads list: the newest finished row decides (a running/failed re-research does not). */
 export const effective = (rows: ResearchRecord[] = []) => rows.find((x) => x.status !== "requested" && x.status !== "failed" && x.gate) ?? rows[0];
 /** One writer at a time (single service instance): read-modify-write of the kv blobs. */
@@ -38,6 +41,8 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   chain = run.catch(() => undefined);
   return run;
 }
+/** For routes that read-change-save the allocation config: the same lock, so a lead being given out never saves an older copy over theirs. */
+export const withAllocLock = locked;
 
 export async function loadConfig(deps: Deps): Promise<AllocConfig> {
   const raw = await deps.stores.kv.get(CFG_KEY);
@@ -88,7 +93,10 @@ export interface Note {
   about?: string | null;
   /** Notes of one sweep with the same group and person are sent as one message when there are more than GROUP_OVER (`many` words it). */
   group?: string; many?: (n: number) => string;
+  /** A call deadline, added to the message only when this lead's timer really runs (not while timers are paused or its department's are off). */
+  due?: { a: Assignment; text: string };
 }
+const callWithin = (row: { firstCallMin?: number } | null | undefined) => ` Call within ${row?.firstCallMin ? `${row.firstCallMin} min` : "today"}.`;
 /** More than this many same-kind notes to one person in one sweep become one message (a hand-out of 300 leads shares one deadline). */
 const GROUP_OVER = 3;
 export function groupNotes(q: Note[]): Note[] {
@@ -96,7 +104,7 @@ export function groupNotes(q: Note[]): Note[] {
   const groups = new Map<string, Note[]>();
   for (const n of q) {
     if (!n.group || !n.many) { out.push(n); continue; }
-    const k = `${n.group}|${n.repKey ?? ""}`;
+    const k = `${n.group}|${n.repKey ?? ""}|${n.about ?? ""}`; // per rep it is about, so each department's managers still get their copy
     const g = groups.get(k);
     if (g) g.push(n); else groups.set(k, [n]);
   }
@@ -126,7 +134,8 @@ export function closedInCrm(deps: Pick<Deps, "config">, lead: Lead | ListedLead)
 }
 async function flush(deps: Deps, cfg: AllocConfig, q: Note[]) {
   // Department copies of managers' notes about one rep (read by that department's managers). Best effort: no board, no copies.
-  const deptsOfRep: DeptOfRep = q.some((n) => !n.repKey && n.about) ? await repDepartments(deps, cfg).catch(() => () => []) : () => [];
+  const deptsOfRep: DeptOfRep = q.some((n) => (!n.repKey && n.about) || n.due) ? await repDepartments(deps, cfg).catch(() => () => []) : () => [];
+  q = q.map(({ due, ...n }) => (due && timerRuns(due.a, cfg, deptsOfRep) ? { ...n, msg: n.msg + due.text } : n));
   const sends = q.flatMap((n) => {
     const rep = cfg.reps.find((r) => r.key === n.repKey);
     const to = rep?.email ?? rep?.zohoUserId ?? n.repKey ?? "managers";
@@ -156,7 +165,10 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const prevRep = a.rep;
   a.log.push(ev(deps, { kind: "tier_change", detail: `${from} → ${tier}`, ...(tierReason ? { reason: tierReason } : {}) }));
   a.tier = tier; if (tierReason) a.tierReason = tierReason;
-  if (a.closed || a.firstCallAt) return;
+  if (a.closed || a.firstCallAt || a.outcome) return; // worked (a call or an outcome): only relabelled
+  // Placed by a person (a manager's override, a rep's hand-over, the reset to CRM owners, an old-lead move): only relabelled, never taken back.
+  const lastPlace = [...a.log].reverse().find((e) => e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue");
+  if (lastPlace?.kind === "override") return;
   const row = rowFor(cfg, tier, a.leadType);
   if (!row || row.id === a.rowId) return;
   const counts = openCounts(Object.values(all).filter((x) => x !== a)); // every OTHER open lead under its own tier
@@ -172,7 +184,7 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   acts.push(pick.rep
     ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (tier ${from} to ${tier})`, { from: prevRep ?? null, to: pick.rep, row: row.id, tier })
     : sys(a, "allocation.queue", `No one free for tier ${tier} lead: sent to manager queue`, { from: prevRep ?? null, row: row.id, tier, skipped: pick.skipped }));
-  if (pick.rep) q.push({ repKey: pick.rep, msg: `Tier ${tier} lead moved to you: ${a.leadName} (was Tier ${from}). Call within ${row.firstCallMin ? `${row.firstCallMin} min` : "today"}.`, leadId: a.leadId });
+  if (pick.rep) q.push({ repKey: pick.rep, msg: `Tier ${tier} lead moved to you: ${a.leadName} (was Tier ${from}).`, leadId: a.leadId, due: { a, text: callWithin(row) } });
   else q.push({ repKey: null, msg: `Tier ${tier} lead ${a.leadName} has nobody free in "${row.label}". Assign it in Allocation.`, leadId: a.leadId });
 }
 
@@ -221,7 +233,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
         acts.push(pick.rep
           ? sys(cur, "allocation.assign", `Assigned lead to ${repName(cfg, pick.rep)} (ready again)`, { rep: pick.rep, row: row?.id ?? null, tier })
           : sys(cur, "allocation.queue", `No one free for tier ${tier} lead (ready again): sent to manager queue`, { row: row?.id ?? null, tier, skipped: pick.skipped }));
-        if (pick.rep) q.push({ repKey: pick.rep, leadId, msg: `Tier ${tier} lead ready again: ${cur.leadName}${cur.company ? `, ${cur.company}` : ""}. Call within ${row?.firstCallMin ? `${row.firstCallMin} min` : "today"}.` });
+        if (pick.rep) q.push({ repKey: pick.rep, leadId, msg: `Tier ${tier} lead ready again: ${cur.leadName}${cur.company ? `, ${cur.company}` : ""}.`, due: { a: cur, text: callWithin(row) } });
         else q.push({ repKey: null, leadId, msg: `Tier ${tier} lead ${cur.leadName} has nobody free in "${row?.label ?? "no row"}". Assign it in Allocation.` });
       }
       await saveAll(deps, all);
@@ -242,14 +254,15 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     };
     if (cur) a.log = [...cur.log, ...a.log];
     all[leadId] = a;
-    await Promise.all([saveAll(deps, all), saveConfig(deps, cfg)]);
+    // The config is saved only when the round-robin cursor moved: re-saving the copy read here could undo a change made meanwhile.
+    await Promise.all([saveAll(deps, all), ...(row && pick.cursor !== undefined ? [saveConfig(deps, cfg)] : [])]);
     const contact = [lead.phone, lead.email].filter(Boolean).join(" · ");
     acts.push(pick.rep
       ? sys(a, "allocation.assign", `Assigned new lead to ${repName(cfg, pick.rep)}`, { rep: pick.rep, row: row?.id ?? null, tier })
       : sys(a, "allocation.queue", `No one free for new tier ${tier} lead: sent to manager queue`, { row: row?.id ?? null, tier, skipped: pick.skipped }));
     if (pick.rep) {
       const why = a.tierReason ? ` (${a.tierReason})` : "";
-      q.push({ repKey: pick.rep, leadId, msg: `New Tier ${tier} lead: ${a.leadName}${a.company ? `, ${a.company}` : ""}${why}. ${contact}. Call within ${row?.firstCallMin ? `${row.firstCallMin} min` : "today"}.` });
+      q.push({ repKey: pick.rep, leadId, msg: `New Tier ${tier} lead: ${a.leadName}${a.company ? `, ${a.company}` : ""}${why}. ${contact}.`, due: { a, text: callWithin(row) } });
     } else {
       q.push({ repKey: null, leadId, msg: `Tier ${tier} lead ${a.leadName} has nobody free in "${row?.label ?? "no row"}": ${pick.skipped.map((s) => `${repName(cfg, s.rep)} ${WHY[s.why]}`).join(", ")}. Assign it in Allocation.` });
     }
@@ -395,6 +408,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   if (!cfg.enabled) return out;
   const cutoff = deps.clock.now().getTime() - AUTO_WINDOW_MS;
   const all0 = await loadAll(deps);
+  if (deps.clock.now().getTime() - tooOldSince > TOO_OLD_RECHECK_MS) { tooOld.clear(); tooOldSince = deps.clock.now().getTime(); }
   // Every lead whose current state is Ready (researched, form-only or approved), not yet assigned and not known-old.
   const fresh = (await deps.stores.research.leadIdsByGate({ gate: "pass" })).filter((id) => (!all0[id] || (all0[id]!.closed && all0[id]!.closedReason === "not_ready")) && !tooOld.has(id));
   for (let i = 0; i < fresh.length; i += 200) {
@@ -943,7 +957,7 @@ export async function handOutQueue(deps: Deps, opts: { apply: boolean; by: strin
     out.byRep = [...per.entries()].map(([rep, p]) => ({ rep, name: repName(cfg, rep), A: p.A, B: p.B, C: p.C, total: p.total })).sort((x, y) => y.total - x.total || x.name.localeCompare(y.name));
     if (opts.apply) {
       if (changed) await saveAll(deps, all);
-      for (const r of out.byRep) notes.push({ repKey: r.rep, leadId: per.get(r.rep)!.first, msg: `${r.total} older leads handed to you from the manager queue (${(["A", "B", "C"] as const).filter((t) => r[t]).map((t) => `Tier ${t}: ${r[t]}`).join(", ")}). Open your queue and call Tier A first. Due by the end of the working day.` });
+      for (const r of out.byRep) notes.push({ repKey: r.rep, leadId: per.get(r.rep)!.first, msg: `${r.total} older leads handed to you from the manager queue (${(["A", "B", "C"] as const).filter((t) => r[t]).map((t) => `Tier ${t}: ${r[t]}`).join(", ")}). Open your queue and call Tier A first.`, due: { a: all[per.get(r.rep)!.first]!, text: " Due by the end of the working day." } });
     }
     return out;
   });

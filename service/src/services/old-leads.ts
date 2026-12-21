@@ -218,7 +218,7 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
           lastContactAt: latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), zLast, ...sales), // a call logged or edited is not contact
           called: !!zLast || sales.some((s) => Date.parse(s) >= since),
           followUpAt: l.followUpAt, ownerRep: repForOwner(cfg.reps, users, l.ownerId)?.key ?? null,
-          allocated: !!a && !a.closed && isOpen(a),
+          allocated: !!a && !a.closed && (isOpen(a) || (!a.rep && !a.firstCallAt)), // in the manager queue: given out from there, never by an old-lead move
         } });
       }
       // Oldest first: Dead / Lost by when marked, Untouched by age, Follow-up by last contact.

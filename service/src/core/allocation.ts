@@ -224,6 +224,8 @@ export function repLoads(all: Assignment[], now: Date): RepLoads {
     const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>();
     for (const e of a.log) {
       if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;
+      // Not a lead given out: handed back to its CRM owner, an old-lead move, or a dialer test lead.
+      if (e.kind === "override" && (e.reason === OWNER_RESET_REASON || e.by === "Old-lead move" || e.reason === "Test lead")) continue;
       const ms = Date.parse(e.at);
       if (!Number.isFinite(ms)) continue;
       const d = istIso(ms).slice(0, 10);

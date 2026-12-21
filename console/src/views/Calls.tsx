@@ -26,7 +26,10 @@ export function useNewLeadAlerts(open: Assignment[] | undefined) {
     if (!open) return;
     const ids = new Set(open.map((a) => a.leadId));
     if (seen.current && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const a of open) if (!seen.current.has(a.leadId)) {
+      const fresh = open.filter((a) => !seen.current!.has(a.leadId));
+      // Many at once (a hand-out or reset): one alert, not one per lead.
+      if (fresh.length > 3) { try { new Notification(`${fresh.length} new leads in your queue`, { body: "Open Today to call them.", tag: "new-leads" }); } catch { /* not supported */ } }
+      else for (const a of fresh) {
         try { new Notification(`New Tier ${a.tier} lead: ${a.leadName ?? a.leadId}${a.formOnly ? " (research skipped)" : ""}`, { body: `${a.company ?? ""}${a.formOnly ? ` · ${SKIP_TITLE}` : ""}${a.tierReason ? ` · ${a.tierReason}` : ""}`, tag: a.leadId }); } catch { /* not supported */ }
       }
     }
@@ -108,7 +111,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
           <span className="font-semibold">{x.rep ? `With ${x.repName ?? x.rep}` : x.firstCallAt ? "Already called, nobody holds it" : "Waiting for a manager"}</span>
           <span className="text-muted-foreground"> · {x.row ?? "no rule"} · since {fmtDate(x.assignedAt)}</span>
           <div className="text-xs text-muted-foreground">
-            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Moves to next rep · {t.text}</span> : null}
+            {x.firstCallAt ? `First call ${fmtDate(x.firstCallAt)}` : x.closed ? "Out of the call queue" : x.rep ? <span className={cn(t.late && "font-semibold text-destructive")}>Moves to next rep · {t.text}</span> : null}
             {x.outcome && ` · Last outcome: ${OUTCOME_LABEL[x.outcome]}`}{x.callbackAt && ` (call back ${fmtDate(x.callbackAt)})`}
           </div>
         </div>
