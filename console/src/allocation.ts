@@ -37,6 +37,10 @@ export interface Board {
   timersPaused?: { at: string; by: string } | null;
   /** Timers resumed for new leads only since then (leads held before keep no timer). */
   timersFrom?: string | null;
+  /** Departments running their own call timers (new leads only) while the company-wide timers are paused. */
+  deptTimers?: Record<string, { from: string; by: string }>;
+  /** Set when the board is narrowed to one department. */
+  department?: { id: string; name: string };
 }
 /** What handing out the manager queue does (GET = preview, POST = done). Sales OS only: no Zoho owner changes. */
 /** Queued leads given to their CRM owner (mirrors OwnerReset in the service). */
@@ -75,6 +79,7 @@ export const alloc = {
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),
   toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
+  setDeptTimers: (departmentId: string, on: boolean) => request<{ deptTimers: Record<string, { from: string; by: string }> }>("POST", "/sapi/allocation/timers/department", { departmentId, on }),
   setTimersPaused: (paused: boolean, newOnly = false) => request<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }>("POST", "/sapi/allocation/timers", { paused, ...(newOnly ? { newOnly: true } : {}) }),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
   oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
@@ -89,8 +94,8 @@ export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leav
 let timersPausedNow = false;
 const notePaused = <T,>(v: T): T => { const p = (v as { timersPaused?: unknown } | null)?.timersPaused; if (p !== undefined) timersPausedNow = !!p; return v; };
 export function timeLeft(iso: string, now: number, noTimer = false): { text: string; late: boolean; urgent: boolean } {
-  if (noTimer) return { text: "No timer", late: false, urgent: false };
-  if (timersPausedNow) return { text: "Timer paused", late: false, urgent: false };
+  // The server marks every lead whose timer is not running (noTimer). A lead with a running timer (e.g. its department's timers are on) counts down.
+  if (noTimer) return { text: timersPausedNow ? "Timer paused" : "No timer", late: false, urgent: false };
   const ms = Date.parse(iso) - now;
   const m = Math.floor(Math.abs(ms) / 60_000), s = Math.floor((Math.abs(ms) % 60_000) / 1000);
   const t = m >= 90 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s).padStart(2, "0")}`;

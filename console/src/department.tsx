@@ -26,6 +26,11 @@ export const deptParam = (sep: "?" | "&"): string => (current ? `${sep}departmen
 interface DeptList { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null }
 const loadList = () => request<DeptList>("GET", "/sapi/departments");
 
+/** Departments the person may pick, and their own (null when in none). */
+export function useDepartmentList(): { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null } | undefined {
+  return useAsync(loadList, []).data;
+}
+
 let mineOnce: Promise<boolean> | null = null;
 /**
  * True for a manager placed in a department (company-wide actions are hidden for them); false for everyone else, and while loading.

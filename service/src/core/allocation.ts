@@ -64,6 +64,11 @@ export interface AllocConfig {
   timersPaused?: { at: string; by: string };
   /** Set when timers were resumed for new leads only: leads given out before this time have no timer (see noTimer). */
   timersFrom?: string;
+  /**
+   * Call timers switched on for one department while the company-wide timers are paused (department id -> since when, by whom).
+   * New leads only: a lead runs a timer when its holder is in the department and got it at or after `from`. Cleared by a company-wide resume.
+   */
+  deptTimers?: Record<string, { from: string; by: string }>;
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
@@ -407,6 +412,23 @@ export function openCounts(all: Assignment[], mode: "limit" | "all" = "limit"): 
  * until it changes hands (handed out, moved, reassigned: those set assignedAt to now).
  */
 export const noTimer = (a: Pick<Assignment, "assignedAt">, timersFrom?: string | null): boolean => !!timersFrom && a.assignedAt < timersFrom;
+
+/** The department of a rep (by rep key), or null. */
+export type DeptOfRep = (repKey: string | null | undefined) => string | null;
+/**
+ * Whether this lead's call timer runs (reminders and moves).
+ * - Company-wide timers running: every lead, except ones held from before a "new leads only" resume (noTimer).
+ * - Company-wide timers paused: only a lead whose holder is in a department with its own timers on (cfg.deptTimers),
+ *   given to them at or after that department's switch-on time.
+ */
+export function timerRuns(a: Pick<Assignment, "assignedAt" | "rep">, cfg: Pick<AllocConfig, "timersPaused" | "timersFrom" | "deptTimers">, deptOf: DeptOfRep): boolean {
+  if (!cfg.timersPaused) return !noTimer(a, cfg.timersFrom);
+  const d = deptOf(a.rep);
+  const on = d ? cfg.deptTimers?.[d] : undefined;
+  return !!on && a.assignedAt >= on.from;
+}
+/** True while any lead could run a timer: company-wide timers running, or at least one department's switched on. */
+export const anyTimersOn = (cfg: Pick<AllocConfig, "timersPaused" | "deptTimers">): boolean => !cfg.timersPaused || Object.keys(cfg.deptTimers ?? {}).length > 0;
 
 /** What the sweep must do for one assignment right now. */
 export function slaAction(a: Assignment, now: Date, hours?: WorkHours | null, timersFrom?: string | null): "none" | "warn_rep" | "warn_manager" | "reassign" {

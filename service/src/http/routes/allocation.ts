@@ -22,14 +22,15 @@ import { requireRole } from "../auth.js";
 import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { assertAllDepartments, loadOwnedRecord, user } from "./access.js";
+import { assertAllDepartments, loadOwnedRecord, user, viaApiKey } from "./access.js";
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
-import { capToday, isOpen, noTimer, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { anyTimersOn, capToday, isOpen, openCounts, timerRuns, type DeptOfRep, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
-import { setCallback } from "../../services/allocation.js";
+import { deptOfRepFor, setCallback, setDeptTimers } from "../../services/allocation.js";
+import { loadDepartments } from "../../services/departments.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
 const OUTCOMES: CallOutcome[] = ["connected", "no_answer", "callback", "not_fit", "wrong_number"];
@@ -109,7 +110,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
-    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
     const problem = configProblem(next);
     if (problem) {
       req.activity = { details: { refused: "invalid_config" } };
@@ -141,7 +142,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.get<{ Querystring: { department?: string } }>("/allocation/board", mgr, async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const scope = await reportScope(deps, req, req.query.department);
-    const board = boardOf(cfg, Object.values(all));
+    const board = boardOf(cfg, Object.values(all), await deptOfRepFor(deps, cfg));
     if (scope.all) return board;
     // Department: its people, the leads they hold, and queued leads whose CRM owner is in it.
     const queued = board.managerQueue.map((a) => a.leadId);
@@ -166,40 +167,60 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       department: { id: scope.departmentId, name: scope.departmentName },
     };
   });
-  function boardOf(cfg: AllocConfig, list: Assignment[]) {
+  function boardOf(cfg: AllocConfig, list: Assignment[], deptOf: DeptOfRep) {
     const now = deps.clock.now();
     const counts = openCounts(list, "all");
     const limitCounts = openCounts(list);
     const loads = repLoads(list, now);
+    const runs = (a: Assignment) => timerRuns(a, cfg, deptOf);
     return {
       timersPaused: cfg.timersPaused ?? null,
       timersFrom: cfg.timersFrom ?? null,
+      /** Departments with their own call timers on while the company-wide timers are paused. */
+      deptTimers: cfg.deptTimers ?? {},
       // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
         atLimit: TIERS.filter((t) => r.limits[t] > 0 && (limitCounts[r.key]?.[t] ?? 0) >= r.limits[t]),
         today: loads.today[r.key] ?? 0, month: loads.month[r.key] ?? 0,
         ...(r.dailyCap ? { dailyCap: r.dailyCap, todayCap: capToday(r.dailyCap, loads.day) } : {}),
         rows: cfg.rows.filter((x) => x.reps.includes(r.key)).map((x) => x.label) })),
-      atRisk: cfg.timersPaused ? [] : list.filter((a) => isOpen(a) && !a.test && (slaAction(a, now, cfg.workHours, cfg.timersFrom) !== "none" || ((a.warned.rep || a.warned.manager) && !noTimer(a, cfg.timersFrom)))).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      atRisk: list.filter((a) => isOpen(a) && !a.test && runs(a) && (slaAction(a, now, cfg.workHours, null) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       // Nobody holds it, not closed, and not already called (a call logged in Zoho takes a lead off the queue).
       managerQueue: list.filter((a) => !a.rep && !a.closed && !a.firstCallAt),
-      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)).map(tagNoTimer(cfg)),
+      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)).map(tagNoTimer(cfg, deptOf)),
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
     };
   }
 
-  /** Leads given out before timers were resumed for new leads only: no countdown on screen (noTimer: true). */
-  const tagNoTimer = (cfg: AllocConfig) => <A extends Assignment>(a: A): A & { noTimer?: true } => (isOpen(a) && noTimer(a, cfg.timersFrom) ? { ...a, noTimer: true as const } : a);
+  /** An open lead whose call timer is not running (timers paused, held from before a resume, or its department's timers off): noTimer: true. */
+  const tagNoTimer = (cfg: AllocConfig, deptOf: DeptOfRep) => <A extends Assignment>(a: A): A & { noTimer?: true } => (isOpen(a) && !timerRuns(a, cfg, deptOf) ? { ...a, noTimer: true as const } : a);
+  /**
+   * For other apps (the dialer): a lead with no timer also has no deadlines, the same as while timers are paused, so an app that
+   * only reads slaDueAt / reassignAt shows no countdown, no "late" and no reminder for it.
+   */
+  const forApp = (req: FastifyRequest) => <A extends Assignment & { noTimer?: true }>(a: A): A =>
+    (a.noTimer && viaApiKey(req) ? { ...a, slaDueAt: null, reassignAt: null } as unknown as A : a);
+  /**
+   * "Timers paused" as one app or person should read it. Another app (the dialer) blanks every countdown when it reads true, so it gets
+   * true only while no timer runs anywhere (per-lead blanks via forApp cover the rest). In the console: whether this rep's own timers are off.
+   */
+  const timersPausedFor = (req: FastifyRequest, cfg: AllocConfig, deptOf: DeptOfRep, repKey: string | null | undefined): boolean => {
+    if (viaApiKey(req)) return !anyTimersOn(cfg);
+    if (!cfg.timersPaused) return false;
+    const d = deptOf(repKey);
+    return !(d && cfg.deptTimers?.[d]);
+  };
   api.get("/allocation/mine", async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const u = user(req);
     const key = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
     if (!key) return { rep: null, status: null, open: [], callbacks: [], outcomePending: [] };
     const mine = Object.values(all).filter((a) => a.rep === key && !a.closed);
+    const deptOf = await deptOfRepFor(deps, cfg);
     return {
-      rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null, timersPaused: !!cfg.timersPaused,
+      rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null, timersPaused: timersPausedFor(req, cfg, deptOf, key),
       // Soonest deadline first; leads with the same deadline (a hand-out gives them all one) Tier A first.
-      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)).map(tagNoTimer(cfg)),
+      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)).map(tagNoTimer(cfg, deptOf)).map(forApp(req)),
       outcomePending: mine.filter((a) => a.outcomePending),
       callbacks: mine.filter((a) => a.outcome === "callback" && a.callbackAt).sort((a, b) => a.callbackAt!.localeCompare(b.callbackAt!)),
     };
@@ -209,7 +230,8 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }); // reps only see their own leads
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[req.params.id];
-    return a ? { ...tagNoTimer(cfg)(a), repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null, timersPaused: !!cfg.timersPaused } : null;
+    const deptOf = await deptOfRepFor(deps, cfg);
+    return a ? { ...forApp(req)(tagNoTimer(cfg, deptOf)(a)), repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null, timersPaused: timersPausedFor(req, cfg, deptOf, a.rep) } : null;
   });
 
   api.post<{ Params: { id: string }; Body: { rep: string; reason: string } }>("/allocation/lead/:id/assign", mgr, async (req) => {
@@ -302,6 +324,24 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const r = await setTimersPaused(deps, req.body.paused, by(req), { newOnly: req.body.newOnly === true });
     if (!r.paused) req.activity = { label: req.body.newOnly === true ? "Resumed call timers for new leads only" : "Resumed every call timer", details: { restarted: r.restarted, withoutTimer: r.withoutTimer } };
     return r;
+  });
+  /**
+   * One department's call timers, while the company-wide timers are paused: {departmentId, on}. On = new leads only (leads its people
+   * already hold keep no timer). Admins and managers in no department: any department; a department manager: their own only.
+   */
+  api.post<{ Body: { departmentId?: unknown; on?: unknown } }>("/allocation/timers/department", mgr, async (req) => {
+    const id = req.body?.departmentId, on = req.body?.on;
+    if (typeof id !== "string" || !id || typeof on !== "boolean") throw new HttpError(400, "invalid", { message: "Send departmentId and on (true or false)" });
+    const d = (await loadDepartments(deps)).departments.find((x) => x.id === id);
+    if (!d) throw new HttpError(404, "unknown_department", { message: "That department no longer exists. Refresh the page." });
+    const s = await scopeOf(deps, req);
+    if (!s.all && s.departmentId !== id) throw new HttpError(403, "forbidden", { message: `You can switch timers only for your own department (${s.departmentName}).` });
+    const r = await setDeptTimers(deps, id, on, by(req)).catch((e: { status?: number; message?: string }) => {
+      if (e?.message === "timers_running") throw new HttpError(409, "timers_running", { message: "Call timers already run for every department. Pause them first to run them for one department." });
+      throw e;
+    });
+    req.activity = { label: on ? `Started call timers for ${d.name} (new leads only)` : `Paused call timers for ${d.name}`, details: { departmentId: id } };
+    return { deptTimers: r };
   });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
   api.get("/allocation/reset-to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));

@@ -1,7 +1,7 @@
 "use client";
 /** Allocation (managers): live board, reassign with a reason, the rules (rows, reps, limits, timers) and the speed reports. */
 import { useEffect, useId, useRef, useState } from "react";
-import { DepartmentPicker, useDepartment } from "../department";
+import { DepartmentPicker, useDepartment, useDepartmentList } from "../department";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { salesReportApi } from "../sales-report";
 import { alloc, OLD_RULE_LABEL, SKIP_LABEL, STATUS_LABEL, timeLeft, type AllocConfig, type Assignment, type Board, type RepStatus, type Tier } from "../allocation";
@@ -329,7 +329,7 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
 }
 
 /** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
-function Switches({ cfg, paused, timersFrom, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; onDone: () => void }) {
+function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; onDone: () => void }) {
   const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
   const on = cfg.data?.enabled !== false;
   const flipAlloc = async () => {
@@ -349,11 +349,32 @@ function Switches({ cfg, paused, timersFrom, onDone }: { cfg: Async<AllocConfig>
       onDone();
     } catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(null); }
   };
-  const when = paused ? new Date(paused.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const when = paused ? fmt(paused.at) : "";
+  // Per-department call timers: only while the company-wide timers are paused. A department manager sees just their own.
+  const depts = useDepartmentList();
+  const deptRows = depts ? (depts.mine ? [depts.mine] : depts.departments) : [];
+  const companyWide = !depts?.mine; // a department manager cannot flip the company-wide switch (the server refuses it)
+  const flipDept = async (d: { id: string; name: string }, turnOn: boolean) => {
+    if (turnOn && !window.confirm(`Start call timers for ${d.name}, new leads only?\n\nOnly leads given to ${d.name}'s people from now on get timers. Leads they already hold keep no timer. Every other department stays paused.`)) return;
+    setBusy("timers");
+    try { await alloc.setDeptTimers(d.id, turnOn); toastOk(turnOn ? `Call timers on for ${d.name} (new leads)` : `Call timers paused for ${d.name}`); onDone(); }
+    catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(null); }
+  };
   return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-      <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
-      <Toggle on={!paused} label="Call timers" detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null} onFlip={() => void flipTimers()} />
+    <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
+        <Toggle on={!paused} label={companyWide ? "Call timers (every department)" : "Call timers (every department, admins only)"} detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null || !companyWide} onFlip={() => void flipTimers()} />
+      </div>
+      {paused && deptRows.length > 0 && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {deptRows.map((d) => {
+            const st = deptTimers?.[d.id];
+            return <Toggle key={d.id} on={!!st} label={`Call timers: ${d.name}`} detail={st ? `On for new leads since ${fmt(st.from)} by ${st.by}` : "Paused"} busy={busy !== null} onFlip={() => void flipDept(d, !st)} />;
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -366,7 +387,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
-      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} onDone={b.reload} />
+      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} onDone={b.reload} />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

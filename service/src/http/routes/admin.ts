@@ -41,7 +41,7 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   api.get("/admin/users", admin, async () => listUsers());
 
   /**
-   * Departments board (a manager placed in one sees only it: services/dept-scope.ts). GET = the board and everyone on the Users list;
+   * Departments board (a manager placed in one sees only it: services/dept-scope.ts). GET = the board and everyone who has signed in (plus anyone already placed);
    * changes: add, rename, delete a department, and place a person (head, manager, member, or no department).
    */
   /** For the Department filter on reports: every department's name, and the signed-in manager's own (null = sees all, may pick). */
@@ -54,17 +54,9 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
     throw e;
   };
   api.get("/admin/departments", admin, async () => {
-    const [doc, people, cfg, zoho, removed] = await Promise.all([loadDepartments(deps), listUsers(), loadConfig(deps), deps.crm.listUsers().catch(() => []), removedUsers(deps)]);
-    // Everyone who could own or be given leads: signed-in users, allocation reps and active CRM users (by email), so a rep who
-    // never signed in can still be placed. Removed people are left out.
-    const out = new Map(people.map((p) => [p.email, { email: p.email, name: p.name, role: p.role }]));
-    const allowed = allowedDomains(deps);
-    const extra = [...cfg.reps.map((r) => ({ email: r.email, name: r.name })), ...zoho.filter((u) => u.active !== false).map((u) => ({ email: u.email, name: u.name }))];
-    for (const x of extra) {
-      const email = x.email?.trim().toLowerCase();
-      if (!email || out.has(email) || removed.has(email) || !allowed.includes(email.split("@")[1] ?? "")) continue;
-      out.set(email, { email, name: x.name ?? null, role: (await resolveRole(deps, email)).role });
-    }
+    const [doc, people] = await Promise.all([loadDepartments(deps), listUsers()]);
+    // Only people who have signed in to Sales OS (the Users list with a last sign-in), not every CRM user.
+    const out = new Map(people.filter((p) => p.lastSeenAt).map((p) => [p.email, { email: p.email, name: p.name, role: p.role }]));
     // Someone already on the board stays visible even if they are no longer in any list.
     for (const d of doc.departments) for (const e of [d.head, ...d.managers, ...d.members]) if (e && !out.has(e)) out.set(e, { email: e, name: null, role: (await resolveRole(deps, e)).role });
     return { ...doc, people: [...out.values()].sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email)) };

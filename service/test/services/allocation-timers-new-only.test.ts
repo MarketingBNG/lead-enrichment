@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noTimer, slaAction } from "../../src/core/allocation.js";
-import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setTimersPaused } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused } from "../../src/services/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
@@ -47,6 +47,40 @@ describe("resume call timers for new leads only", () => {
     const r = await setTimersPaused(t.deps, false, "Mgr");
     expect(r.restarted).toBe(1);
     expect((await loadConfig(t.deps)).timersFrom).toBeUndefined();
+  });
+  it("department timers: only new leads of people in a switched-on department run a timer; everyone else stays paused", async () => {
+    const t = await setup();
+    const cfg0 = await loadConfig(t.deps);
+    // every rep gets an email; the first rep is outside the department, the rest are in it
+    cfg0.reps = cfg0.reps.map((r) => ({ ...r, email: `${r.key}@example.com` }));
+    await saveConfig(t.deps, cfg0);
+    const [outside, ...inside] = cfg0.reps.map((r) => r.key);
+    await t.deps.stores.kv.set("org:departments", JSON.stringify({ version: 1, departments: [{ id: "d1", name: "CFO 3", head: null, managers: [], members: inside.map((k) => `${k}@example.com`) }] }));
+    await allocateLead(t.deps, "OLD", { priority: "P1" });
+    await setTimersPaused(t.deps, true, "Mgr");
+    await expect(setDeptTimers(t.deps, "d1", true, "Mgr")).resolves.toHaveProperty("d1");
+    t.clock.advance(60_000);
+    // after the switch-on: NEW goes to someone in the department, MOVED to the one outside it
+    await allocateLead(t.deps, "NEW", { priority: "P1" });
+    await overrideAssignment(t.deps, "NEW", inside[0]!, "Mgr", "dept test");
+    await allocateLead(t.deps, "MOVED", { priority: "P1" });
+    await overrideAssignment(t.deps, "MOVED", outside!, "Mgr", "dept test");
+    const oldRep = (await loadAll(t.deps)).OLD!.rep;
+    t.clock.advance(6 * 3_600_000);
+    await allocationSweep(t.deps);
+    const all = await loadAll(t.deps);
+    expect(all.OLD!.rep).toBe(oldRep); // held from before: no timer
+    expect(all.OLD!.missedBy).toEqual([]);
+    expect(all.NEW!.missedBy).toContain(inside[0]); // the department's new lead: timer ran, moved on
+    expect(all.MOVED!.missedBy).toEqual([]); // outside the department: paused
+    // switching off, and a company-wide resume, clear it
+    await setDeptTimers(t.deps, "d1", false, "Mgr");
+    expect((await loadConfig(t.deps)).deptTimers).toBeUndefined();
+    await setDeptTimers(t.deps, "d1", true, "Mgr");
+    await setTimersPaused(t.deps, false, "Mgr", { newOnly: true });
+    expect((await loadConfig(t.deps)).deptTimers).toBeUndefined();
+    // only while the company-wide timers are paused
+    await expect(setDeptTimers(t.deps, "d1", true, "Mgr")).rejects.toThrow("timers_running");
   });
   it("noTimer / slaAction rule", () => {
     const a = { leadId: "x", tier: "A", rep: "r", assignedAt: "2026-12-01T00:00:00.000Z", slaStartAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-01T00:05:00.000Z", reassignAt: "2026-12-01T00:30:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] } as never;

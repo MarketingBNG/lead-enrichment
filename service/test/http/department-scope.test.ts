@@ -164,6 +164,31 @@ describe("department manager: routes outside the per-lead hook (review findings)
     expect((await t.app.inject({ method: "GET", url: "/api/leads/IN1", headers: as("mgr1@example.com") })).statusCode).toBe(200);
     // the key acting for nobody (the app itself) is not narrowed
     expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", headers: { "x-api-key": key } })).statusCode).toBe(200);
+    // timers resumed for new leads only: the dialer gets no deadlines for a lead held from before (no countdown, no "late")
+    const cfg = await loadConfig(t.deps);
+    await saveConfig(t.deps, { ...cfg, timersFrom: "2026-12-10T00:00:00.000Z" });
+    const mine = (await t.app.inject({ method: "GET", url: "/api/allocation/mine", headers: as("rep1@example.com") })).json();
+    const held = (mine.open as Array<{ leadId: string; noTimer?: boolean; slaDueAt: string | null; reassignAt: string | null }>).find((a) => a.leadId === "ALLOC1")!;
+    expect(held).toMatchObject({ noTimer: true, slaDueAt: null, reassignAt: null });
+  });
+});
+
+describe("department call timers", () => {
+  it("a department manager switches only their own department, only while company-wide timers are paused; the board shows it", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const other = (await t.app.inject({ method: "POST", url: "/api/admin/departments", cookies: t.ops, payload: { name: "Other" } })).json().departments.find((d: { name: string }) => d.name === "Other").id as string;
+    const mine = (await t.app.inject({ method: "GET", url: "/api/departments", cookies: mgr })).json().mine.id as string;
+    const flip = (cookies: Record<string, string>, departmentId: string, on: boolean) => t.app.inject({ method: "POST", url: "/api/allocation/timers/department", cookies, payload: { departmentId, on } });
+    expect((await flip(t.ops, mine, true)).statusCode).toBe(409); // timers run company-wide: nothing to switch
+    expect((await t.app.inject({ method: "POST", url: "/api/allocation/timers", cookies: t.ops, payload: { paused: true } })).statusCode).toBe(200);
+    expect((await flip(mgr, other, true)).statusCode).toBe(403);
+    expect((await flip(mgr, mine, true)).statusCode).toBe(200);
+    expect((await flip(t.ops, other, true)).statusCode).toBe(200);
+    const board = (await t.app.inject({ method: "GET", url: "/api/allocation/board", cookies: t.ops })).json();
+    expect(Object.keys(board.deptTimers).sort()).toEqual([mine, other].sort());
+    expect(board.timersPaused).toBeTruthy(); // the company-wide switch stays paused
+    expect((await flip(mgr, "nope", true)).statusCode).toBe(404);
   });
 });
 

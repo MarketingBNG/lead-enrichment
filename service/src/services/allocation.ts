@@ -6,10 +6,11 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timers,
-  type AllocConfig, type AllocEvent, type Assignment, type CallOutcome, type Tier,
+  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, timerRuns, timers,
+  type AllocConfig, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
+import { loadDepartments } from "./departments.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
 import { CALL_SUMMARY_VERSION, mirrorReady, readMirrorState } from "./lead-mirror.js";
@@ -411,8 +412,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
     const lockedCfg = await loadConfig(deps); // read inside the lock: a pause or resume made while this sweep was reading Zoho counts
-    const paused = !!lockedCfg.timersPaused;
-    const timersFrom = lockedCfg.timersFrom ?? null;
+    const deptOf = await deptOfRepFor(deps, lockedCfg);
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
@@ -443,8 +443,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const counts = openCounts(Object.values(all));
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
-      if (a.test || paused) continue; // no reminders or moves for a test lead, or while a manager has paused the timers
-      const act = slaAction(a, now, cfg.workHours, timersFrom);
+      // No reminders or moves for a test lead, or a lead whose timer is not running (timers paused, held from before a resume, or its department's timers off).
+      if (a.test || !timerRuns(a, lockedCfg, deptOf)) continue;
+      const act = slaAction(a, now, cfg.workHours, null);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
       else if (act === "reassign") {
@@ -561,6 +562,7 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string, o
       const withoutTimer = Object.values(all).filter((a) => !a.closed && !a.firstCallAt && !a.test && !!a.rep).length;
       cfg.timersFrom = now.toISOString();
       delete cfg.timersPaused;
+      delete cfg.deptTimers; // company-wide now: the department switches no longer apply
       await saveConfig(deps, cfg);
       return { paused: false, at: null, restarted: 0, withoutTimer };
     }
@@ -578,9 +580,37 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string, o
       }
       await saveAll(deps, all);
       delete cfg.timersPaused;
+      delete cfg.deptTimers;
       await saveConfig(deps, cfg);
     }
     return { paused: false, at: null, restarted, withoutTimer: 0 };
+  });
+}
+
+/** Rep key -> department id, for department call timers. No lookup at all while no department's timers are on. */
+export async function deptOfRepFor(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
+  if (!cfg.timersPaused || !Object.keys(cfg.deptTimers ?? {}).length) return () => null;
+  const doc = await loadDepartments(deps);
+  const byEmail = new Map<string, string>();
+  for (const d of doc.departments) for (const e of [d.head, ...d.managers, ...d.members]) if (e) byEmail.set(e, d.id);
+  const byKey = new Map(cfg.reps.map((r) => [r.key, r.email ? byEmail.get(r.email.trim().toLowerCase()) ?? null : null] as const));
+  return (k) => (k ? byKey.get(k) ?? null : null);
+}
+
+/**
+ * Switch call timers on or off for one department while the company-wide timers are paused. On = new leads only: leads its people
+ * already hold keep no timer until they change hands. Returns the department's switches after the change.
+ */
+export async function setDeptTimers(deps: Deps, departmentId: string, on: boolean, by: string): Promise<Record<string, { from: string; by: string }>> {
+  return locked(async () => {
+    const cfg = await loadConfig(deps);
+    if (!cfg.timersPaused) throw Object.assign(new Error("timers_running"), { status: 409 });
+    const next = { ...(cfg.deptTimers ?? {}) };
+    if (on) next[departmentId] ??= { from: deps.clock.now().toISOString(), by };
+    else delete next[departmentId];
+    if (Object.keys(next).length) cfg.deptTimers = next; else delete cfg.deptTimers;
+    await saveConfig(deps, cfg);
+    return next;
   });
 }
 
