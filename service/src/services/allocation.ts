@@ -510,6 +510,8 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   if (calledInQueue) deps.log.info({ calledInQueue }, "allocation: leads in the manager queue that were already called in Zoho are off the queue");
   logActs(deps, acts);
   await flush(deps, cfg, groupNotes(q));
+  const sync = await zohoOwnerSyncPass(deps).catch((err) => { deps.log.warn({ err: String(err) }, "allocation: Zoho owner sync pass failed"); return null; });
+  if (sync?.written || sync?.failed) deps.log.info(sync, "allocation: Zoho owner sync");
   return out;
 }
 
@@ -669,6 +671,59 @@ export async function setDeptTimers(deps: Deps, departmentId: string, on: boolea
     await saveConfig(deps, cfg);
     return next;
   });
+}
+
+/** Switch Zoho owner sync on (from now: only leads given out from now on) or off. */
+export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Promise<AllocConfig["zohoOwnerSync"] | null> {
+  return locked(async () => {
+    const cfg = await loadConfig(deps);
+    if (on) cfg.zohoOwnerSync ??= { from: deps.clock.now().toISOString(), by };
+    else delete cfg.zohoOwnerSync;
+    await saveConfig(deps, cfg);
+    return cfg.zohoOwnerSync ?? null;
+  });
+}
+
+const OWNER_SYNC_PER_SWEEP = 25;
+/**
+ * Zoho owner sync (each sweep, when switched on): a lead given out at or after the switch-on, whose call timer runs, gets its Zoho
+ * Lead Owner set to the rep holding it. Never a lead held from before (no timer, or given out earlier). At most 25 writes a sweep;
+ * a failed write is tried again next sweep. Only the Owner field is written.
+ */
+export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; failed: number }> {
+  const cfg = await loadConfig(deps);
+  const s = cfg.zohoOwnerSync;
+  if (!s || !deps.crm.writeLeadOwner) return { written: 0, failed: 0 };
+  const [all, deptOf, users] = await Promise.all([loadAll(deps), deptOfRepFor(deps, cfg), crmUsersCached(deps)]);
+  const zidOf = (key: string): string | undefined => {
+    const r = cfg.reps.find((x) => x.key === key);
+    if (r?.zohoUserId) return r.zohoUserId;
+    const email = r?.email?.trim().toLowerCase();
+    return email ? users.find((u) => u.active !== false && u.email?.trim().toLowerCase() === email)?.id : undefined;
+  };
+  const due = Object.values(all)
+    .filter((a) => !a.closed && !a.test && !!a.rep && a.assignedAt >= s.from && timerRuns(a, cfg, deptOf) && (!cfg.timersPaused || isArmed(a)))
+    .map((a) => ({ a, zid: zidOf(a.rep!) }))
+    .filter((x): x is { a: Assignment; zid: string } => !!x.zid && x.a.zohoOwnerSynced !== x.zid)
+    .slice(0, OWNER_SYNC_PER_SWEEP);
+  const done: Array<{ leadId: string; rep: string; zid: string }> = [];
+  let failed = 0;
+  for (const { a, zid } of due) {
+    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); }
+    catch (err) { failed++; deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again next sweep)"); }
+  }
+  if (done.length) {
+    await locked(async () => {
+      const fresh = await loadAll(deps);
+      for (const d of done) {
+        const x = fresh[d.leadId];
+        if (!x || x.rep !== d.rep) continue; // moved meanwhile: the next sweep writes the new holder
+        x.zohoOwnerSynced = d.zid; x.log.push(ev(deps, { kind: "zoho_sync", by: "owner sync", detail: d.zid }));
+      }
+      await saveAll(deps, fresh);
+    });
+  }
+  return { written: done.length, failed };
 }
 
 /** What a reset to the CRM owners would do (or did). */

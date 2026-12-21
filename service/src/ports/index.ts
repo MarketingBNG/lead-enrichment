@@ -142,6 +142,8 @@ export interface CrmPort {
   userNamesAll?(): Promise<Map<string, string>>;
   /** Every CRM user with their email, disabled and deleted ones included (active: false). Optional. */
   usersAll?(): Promise<CrmUser[]>;
+  /** Write only a lead's Owner to the CRM itself (allowed even when the CRM is otherwise read-only). Optional. */
+  writeLeadOwner?(id: string, ownerId: string): Promise<void>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
   /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */

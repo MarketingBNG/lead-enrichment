@@ -29,7 +29,7 @@ import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
-import { deptOfRepFor, setCallback, setDeptTimers } from "../../services/allocation.js";
+import { deptOfRepFor, setCallback, setDeptTimers, setZohoOwnerSync } from "../../services/allocation.js";
 import { loadDepartments } from "../../services/departments.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
@@ -110,7 +110,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
-    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
     const problem = configProblem(next);
     if (problem) {
       req.activity = { details: { refused: "invalid_config" } };
@@ -178,6 +178,8 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       timersFrom: cfg.timersFrom ?? null,
       /** Departments with their own call timers on while the company-wide timers are paused. */
       deptTimers: cfg.deptTimers ?? {},
+      /** Zoho owner sync: on since `from` (only leads given out from then, with a running timer), or null when off. */
+      zohoOwnerSync: cfg.zohoOwnerSync ?? null,
       // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
         atLimit: TIERS.filter((t) => r.limits[t] > 0 && (limitCounts[r.key]?.[t] ?? 0) >= r.limits[t]),
@@ -344,6 +346,17 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     });
     req.activity = { label: on ? `Started call timers for ${d.name} (new leads only)` : `Paused call timers for ${d.name}`, details: { departmentId: id } };
     return { deptTimers: r };
+  });
+  /**
+   * Zoho owner sync on/off: {on}. On = from now, leads given out with a running call timer get their Zoho Lead Owner set to the rep.
+   * Past leads are never changed. Every department at once, so admins and managers in no department only.
+   */
+  api.post<{ Body: { on?: unknown } }>("/allocation/zoho-owner-sync", allDepartments, async (req) => {
+    if (typeof req.body?.on !== "boolean") throw new HttpError(400, "invalid", { message: "on must be true or false" });
+    if (req.body.on && !deps.crm.writeLeadOwner) throw new HttpError(409, "not_supported", { message: "This CRM connection cannot change lead owners." });
+    const r = await setZohoOwnerSync(deps, req.body.on, by(req));
+    req.activity = { label: req.body.on ? "Started Zoho owner sync (new leads with a timer)" : "Paused Zoho owner sync", details: null };
+    return { zohoOwnerSync: r };
   });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
   api.get("/allocation/reset-to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));

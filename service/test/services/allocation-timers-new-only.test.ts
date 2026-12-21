@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noTimer, slaAction } from "../../src/core/allocation.js";
-import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused, setZohoOwnerSync } from "../../src/services/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
@@ -111,6 +111,30 @@ describe("resume call timers for new leads only", () => {
     expect(a.rep).toBe(holder);
     expect(a.missedBy).toEqual([]);
     expect(a.timerSkip).toBe(a.assignedAt);
+  });
+  it("Zoho owner sync: only a lead given out after the switch-on with a running timer gets its Zoho owner; old leads never", async () => {
+    const t = await setup();
+    const cfg0 = await loadConfig(t.deps);
+    cfg0.reps = cfg0.reps.map((r) => ({ ...r, email: `${r.key}@example.com`, zohoUserId: `9000${cfg0.reps.indexOf(r)}` }));
+    await saveConfig(t.deps, cfg0);
+    await t.deps.stores.kv.set("org:departments", JSON.stringify({ version: 1, departments: [{ id: "d1", name: "CFO 3", head: null, managers: [], members: cfg0.reps.map((r) => r.email) }] }));
+    await allocateLead(t.deps, "OLD", { priority: "P1" }); // held before anything is switched on
+    t.clock.advance(60_000);
+    await setTimersPaused(t.deps, true, "Mgr");
+    await setDeptTimers(t.deps, "d1", true, "Mgr");
+    await setZohoOwnerSync(t.deps, true, "Mgr");
+    t.clock.advance(60_000);
+    await allocateLead(t.deps, "NEW", { priority: "P1" });
+    await allocationSweep(t.deps); // arms NEW
+    await allocationSweep(t.deps); // writes its owner
+    const all = await loadAll(t.deps);
+    const zidOf = (key: string) => cfg0.reps.find((r) => r.key === key)!.zohoUserId;
+    expect(t.crm.ownerWrites).toEqual([{ id: "NEW", ownerId: zidOf(all.NEW!.rep!) }]);
+    expect(all.NEW!.zohoOwnerSynced).toBe(zidOf(all.NEW!.rep!));
+    await allocationSweep(t.deps);
+    expect(t.crm.ownerWrites).toHaveLength(1); // written once
+    await setZohoOwnerSync(t.deps, false, "Mgr");
+    expect((await loadConfig(t.deps)).zohoOwnerSync).toBeUndefined();
   });
   it("noTimer / slaAction rule", () => {
     const a = { leadId: "x", tier: "A", rep: "r", assignedAt: "2026-12-01T00:00:00.000Z", slaStartAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-01T00:05:00.000Z", reassignAt: "2026-12-01T00:30:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] } as never;

@@ -329,7 +329,7 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
 }
 
 /** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
-function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; onDone: () => void }) {
+function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; ownerSync?: { from: string; by: string } | null; onDone: () => void }) {
   const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
   const on = cfg.data?.enabled !== false;
   const flipAlloc = async () => {
@@ -355,11 +355,21 @@ function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<
   const depts = useDepartmentList();
   const companyWide = !depts?.mine; // a department manager cannot flip the company-wide switch (the server refuses it)
   const onCount = Object.keys(deptTimers ?? {}).length;
+  const flipSync = async () => {
+    const turnOn = !ownerSync;
+    if (turnOn && !window.confirm("Turn on Zoho owner sync?\n\nFrom now on, when Sales OS gives out a lead that has a running call timer, that lead's Owner in Zoho is set to the rep holding it (and updated if it moves). Only the Owner is written; no Zoho workflows run on it.\n\nLeads given out before now are never changed in Zoho.")) return;
+    setBusy("timers");
+    try { await alloc.setZohoOwnerSync(turnOn); toastOk(turnOn ? "Zoho owner sync on (new leads with a timer)" : "Zoho owner sync off"); onDone(); }
+    catch (e) { toastError(e, "Could not change Zoho owner sync"); } finally { setBusy(null); }
+  };
   return (
     <div className="flex flex-col gap-2">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
         <Toggle on={!paused} label={companyWide ? "Call timers (every department)" : "Call timers (every department, admins only)"} detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null || !companyWide} onFlip={() => void flipTimers()} />
+        <Toggle on={!!ownerSync} label={companyWide ? "Zoho owner sync" : "Zoho owner sync (admins only)"}
+          detail={ownerSync ? `On since ${fmt(ownerSync.from)} by ${ownerSync.by}: new leads with a timer get their Zoho owner set` : "Off: Zoho owners are not changed"}
+          busy={busy !== null || !companyWide} onFlip={() => void flipSync()} />
       </div>
       {paused && <p className="text-xs text-muted-foreground">Department call timers: {onCount ? `on for ${onCount} department${onCount === 1 ? "" : "s"}` : "all paused"}. Switch them on each department card in Departments.</p>}
     </div>
@@ -374,7 +384,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
-      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} onDone={b.reload} />
+      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} ownerSync={b.data?.zohoOwnerSync} onDone={b.reload} />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

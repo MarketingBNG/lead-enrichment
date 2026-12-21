@@ -82,6 +82,8 @@ export const SPEND_ROUTES: ReadonlyArray<{ method: string; url: string; free?: (
   // Approving an outreach draft can send the email.
   { method: "POST", url: "/api/reviews/:id/approve" },
   { method: "POST", url: "/api/allocation/lead/:id/zoho-owner" },
+  // Turning Zoho owner sync on writes Zoho owners from then on; turning it off is free.
+  { method: "POST", url: "/api/allocation/zoho-owner-sync", free: (req) => bodyOf(req).on === false },
   { method: "POST", url: "/api/leads/:id/status" },
   { method: "POST", url: "/api/ops/dead-letters/:id/replay" },
 ];

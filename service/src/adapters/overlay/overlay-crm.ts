@@ -234,6 +234,14 @@ export class OverlayCrm implements CrmPort {
   }
 
   listUsers(): Promise<CrmUser[]> { return this.inner.listUsers(); }
+  /** Zoho owner sync: the Owner goes to the real CRM (the only write that does), and the local copy is patched to match. */
+  async writeLeadOwner(id: string, ownerId: string): Promise<void> {
+    if (!this.inner.writeLeadOwner) throw new Error("This CRM cannot take an owner change");
+    await this.inner.writeLeadOwner(id, ownerId);
+    this.patchCache = null;
+    await this.store.patch("lead", id, { ownerId, modifiedAt: this.nowIso() });
+    this.patchCache = null;
+  }
   usersAll(): Promise<CrmUser[]> { return this.inner.usersAll ? this.inner.usersAll() : Promise.resolve([]); }
   userNamesAll(): Promise<Map<string, string>> { return this.inner.userNamesAll ? this.inner.userNamesAll() : Promise.resolve(new Map()); }
 

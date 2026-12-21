@@ -69,6 +69,11 @@ export interface AllocConfig {
    * New leads only: a lead runs a timer when its holder is in the department and got it at or after `from`. Cleared by a company-wide resume.
    */
   deptTimers?: Record<string, { from: string; by: string }>;
+  /**
+   * Zoho owner sync, switched on in Allocation (absent = off). Only leads given out at or after `from` whose call timer runs get their
+   * Zoho Lead Owner set to the rep holding them; past leads are never touched. Only the Owner field is written.
+   */
+  zohoOwnerSync?: { from: string; by: string };
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }

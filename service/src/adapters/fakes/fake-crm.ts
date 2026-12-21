@@ -157,6 +157,15 @@ export class FakeCrm implements CrmPort {
     return clone(created);
   }
 
+  /** Owner writes (Zoho owner sync), recorded for tests. */
+  ownerWrites: Array<{ id: string; ownerId: string }> = [];
+  async writeLeadOwner(id: string, ownerId: string): Promise<void> {
+    this.enter("writeLeadOwner", [id, ownerId]);
+    const cur = this.leads.get(id);
+    if (!cur) throw new Error(`lead ${id} not found`);
+    this.leads.set(id, { ...cur, ownerId, modifiedAt: this.nowIso() } as Lead);
+    this.ownerWrites.push({ id, ownerId });
+  }
   async updateLead(id: string, patch: LeadPatch): Promise<Lead> {
     this.enter("updateLead", [id, patch]);
     const cur = this.leads.get(id);

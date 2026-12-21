@@ -39,6 +39,8 @@ export interface Board {
   timersFrom?: string | null;
   /** Departments running their own call timers (new leads only) while the company-wide timers are paused. */
   deptTimers?: Record<string, { from: string; by: string }>;
+  /** Zoho owner sync: on since `from` (new leads with a timer only), or null when off. */
+  zohoOwnerSync?: { from: string; by: string } | null;
   /** Set when the board is narrowed to one department. */
   department?: { id: string; name: string };
 }
@@ -79,6 +81,7 @@ export const alloc = {
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),
   toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
+  setZohoOwnerSync: (on: boolean) => request<{ zohoOwnerSync: { from: string; by: string } | null }>("POST", "/sapi/allocation/zoho-owner-sync", { on }),
   setDeptTimers: (departmentId: string, on: boolean) => request<{ deptTimers: Record<string, { from: string; by: string }> }>("POST", "/sapi/allocation/timers/department", { departmentId, on }),
   setTimersPaused: (paused: boolean, newOnly = false) => request<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }>("POST", "/sapi/allocation/timers", { paused, ...(newOnly ? { newOnly: true } : {}) }),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),

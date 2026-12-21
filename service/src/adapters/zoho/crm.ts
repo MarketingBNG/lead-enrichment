@@ -870,6 +870,16 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       return { id: String(firstResult(res, "upsert Conversation").details.id) };
     },
   };
+  /**
+   * The one write allowed even when Zoho is otherwise read-only: a Lead's Owner, and nothing else (Sales OS's Zoho owner sync, switched
+   * on in Allocation). trigger: [] = no Zoho workflow, approval or blueprint fires on this update.
+   * https://www.zoho.com/crm/developer/docs/api/v8/update-specific-record.html
+   */
+  crm.writeLeadOwner = async (id: string, ownerId: string): Promise<void> => {
+    if (!/^\d+$/.test(id) || !/^\d+$/.test(ownerId)) throw new ZohoValidationError("writeLeadOwner: lead and owner must be Zoho ids", 400);
+    const res = await rawHttp.request<WriteResponse>({ method: "PUT", path: `/${M.lead}/${encodeURIComponent(id)}`, body: { data: [{ [req(lf, "ownerId")]: { id: ownerId } }], trigger: [] } });
+    firstResult(res, `update ${M.lead}/${id} Owner`);
+  };
   if (readOnly) {
     // Sales OS never writes Zoho in this mode, so no Zoho record carries Sales_OS_Managed=true (and the field may
     // not exist). "Managed" records live in the local overlay (OverlayCrm), so these lists are empty here.
