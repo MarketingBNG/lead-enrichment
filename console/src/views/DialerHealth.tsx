@@ -15,6 +15,7 @@ interface DialerHealth {
   callLogs: { calls: number; lastAt: string | null };
   outcomes: { calls: number; lastAt: string | null };
   refused: { total: number; rateLimited: number; people: Array<{ who: string; calls: number }>; other: Array<{ status: number; method: string; route: string; calls: number }> };
+  notLeads?: number;
   pendingOutcomes: number;
   warnings: string[];
 }
@@ -68,14 +69,14 @@ export function DialerHealthCard({ reloadKey = "" }: { /** Changes when the sett
             <>
               <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <Stat label="Lead requests from the dialer" value={h.asked.calls.toLocaleString()} note={`${h.asked.people} ${h.asked.people === 1 ? "person" : "people"}, ${last(h.asked.lastAt)}`} />
-                <Stat label="Call logs received" value={h.callLogs.calls.toLocaleString()} note={last(h.callLogs.lastAt)} />
+                <Stat label="Call logs received" value={h.callLogs.calls.toLocaleString()} note={h.notLeads ? `${last(h.callLogs.lastAt)}; ${h.notLeads.toLocaleString()} calls to numbers that are not Sales OS leads were skipped` : last(h.callLogs.lastAt)} />
                 <Stat label="Outcomes received" value={h.outcomes.calls.toLocaleString()} note={last(h.outcomes.lastAt)} />
                 <Stat label="Requests refused or failed" value={h.refused.total.toLocaleString()}
                   note={h.refused.rateLimited ? `${h.refused.rateLimited} blocked for too many requests a minute` : "none blocked for too many requests"} />
               </div>
               <p className="text-xs text-muted-foreground">
                 Key{h.keys.length === 1 ? "" : "s"}: {h.keys.join(", ")}.{" "}
-                {h.refused.other.length > 0 ? `Other refusals: ${h.refused.other.map((o) => `${o.calls} refused with code ${o.status} on ${o.method} ${o.route}`).join("; ")}. ` : ""}
+                {h.refused.other.length > 0 ? `Other refusals: ${h.refused.other.map(refusalText).join("; ")}. ` : ""}
                 {h.pendingOutcomes > 0 ? `${h.pendingOutcomes} ${h.pendingOutcomes === 1 ? "lead has" : "leads have"} a dialer call and no outcome yet. ` : ""}
                 {h.link.lastSend ? `Last update sent to the dialer: ${ago(h.link.lastSend.at, now)} (${h.link.lastSend.event}, ${h.link.lastSend.ok ? "accepted" : h.link.lastSend.status || "no answer"}).` : "No update has been sent to the dialer yet."}
               </p>
@@ -85,4 +86,12 @@ export function DialerHealthCard({ reloadKey = "" }: { /** Changes when the sett
       )}
     </section>
   );
+}
+
+/** A refusal in plain words where we know what it means; otherwise the code and route. */
+function refusalText(o: { status: number; method: string; route: string; calls: number }): string {
+  if (o.route.endsWith("/handover") && o.status === 400) return `${o.calls} lead hand-overs to someone who is not a rep in Sales OS`;
+  if (o.route.endsWith("/outcome") && o.status === 403) return `${o.calls} outcomes for a lead another rep holds`;
+  if (o.route.endsWith("/outcome") && o.status === 409) return `${o.calls} outcomes sent twice`;
+  return `${o.calls} refused with code ${o.status} on ${o.method} ${o.route}`;
 }

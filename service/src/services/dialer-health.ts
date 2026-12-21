@@ -32,6 +32,8 @@ export interface DialerHealth {
    * refused (email not allowed in Sales OS, or removed). other: the rest, by status and route (e.g. 403 "lead is allocated to another rep").
    */
   refused: { total: number; rateLimited: number; people: Array<{ who: string; calls: number }>; other: Array<{ status: number; method: string; route: string; calls: number }> };
+  /** Call logs for numbers that are not a lead allocated in Sales OS (personal calls, old contacts): turned away on purpose, not a fault. */
+  notLeads: number;
   /** Open leads that have a dialer call but no outcome yet. */
   pendingOutcomes: number;
   warnings: string[];
@@ -46,7 +48,7 @@ export async function dialerHealth(deps: Deps): Promise<DialerHealth> {
   const out: DialerHealth = {
     status: "off", keys: keys.map((k) => k.name), hours: DIALER_HEALTH_HOURS, link: { enabled: link.enabled && !!link.url && !!link.token, lastSend },
     asked: { people: 0, calls: 0, lastAt: null }, callLogs: { calls: 0, lastAt: null }, outcomes: { calls: 0, lastAt: null },
-    refused: { total: 0, rateLimited: 0, people: [], other: [] }, pendingOutcomes: 0, warnings: [],
+    refused: { total: 0, rateLimited: 0, people: [], other: [] }, notLeads: 0, pendingOutcomes: 0, warnings: [],
   };
   if (!store || !keys.length) { out.warnings.push("No dialer key yet. In Admin → API keys, create one with \"Can act for any person\" and give it to the dialer."); return out; }
 
@@ -57,7 +59,8 @@ export async function dialerHealth(deps: Deps): Promise<DialerHealth> {
   const refusedBy = new Map<string, number>();
   const otherBy = new Map<string, { status: number; method: string; route: string; calls: number }>();
   for (const g of groups) {
-    if (g.status >= 400) {
+    if (g.status === 404 && g.method === "POST" && g.route === ROUTE_CALL_LOG) out.notLeads += g.calls;
+    else if (g.status >= 400) {
       out.refused.total += g.calls;
       if (g.status === 429) out.refused.rateLimited += g.calls;
       // A person the dialer asked for and Sales OS refused: the email is not allowed (or removed). Any other refusal has another cause.
@@ -89,7 +92,8 @@ export async function dialerHealth(deps: Deps): Promise<DialerHealth> {
   if (quiet > DIALER_SILENT_WORK_MINUTES) {
     w.push(out.asked.lastAt ? `The dialer has not asked for leads for ${Math.round(quiet)} working minutes.` : `The dialer has not asked for leads in the last ${DIALER_HEALTH_HOURS} hours.`);
   }
-  if (out.refused.rateLimited) w.push(`${out.refused.rateLimited} calls from the dialer were refused for going over the calls-a-minute limit.`);
+  // A few calls over the limit are normal (the dialer waits and asks again); warn only when it is more than 1 in 100 lead requests.
+  if (out.refused.rateLimited > Math.max(10, out.asked.calls / 100)) w.push(`${out.refused.rateLimited} calls from the dialer were refused for going over the calls-a-minute limit.`);
   for (const p of out.refused.people) {
     w.push(p.who === "unknown" ? `${p.calls} calls with no person named were refused.`
       : `${p.who} was refused ${p.calls} times: that email is not allowed in Sales OS, or the person was removed. Add them, or have the dialer skip them.`);

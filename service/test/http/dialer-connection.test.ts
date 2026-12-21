@@ -352,6 +352,7 @@ describe("GET /api/admin/dialer-link/health", () => {
     await t.as(k, "stranger@gmail.com"); await t.as(k, "stranger@gmail.com"); // domain not allowed: 403
     await t.app.inject({ method: "POST", url: "/webhooks/dialer", headers: { "x-api-key": k }, payload: { phone: "1234567890", callId: "c1", rep: "r1", durationSec: 30 } });
     await t.log({ phone: "1234567890", callId: "c2", rep: "r1", durationSec: 5 }); // with the secret, not the key: not counted
+    await t.app.inject({ method: "POST", url: "/webhooks/dialer", headers: { "x-api-key": k }, payload: { phone: "9999999999", callId: "c3", rep: "r1", durationSec: 9 } }); // not a lead: skipped, not refused
 
     const h = await t.health();
     expect(h.status).toBe("check");
@@ -362,8 +363,8 @@ describe("GET /api/admin/dialer-link/health", () => {
     expect(h.callLogs.calls).toBe(1);
     expect(h.outcomes.calls).toBe(1);
     expect(h.refused).toEqual({ total: 3, rateLimited: 1, people: [{ who: "stranger@gmail.com", calls: 2 }], other: [] });
-    expect(h.warnings).toEqual([
-      "1 calls from the dialer were refused for going over the calls-a-minute limit.",
+    expect(h.notLeads).toBe(1);
+    expect(h.warnings).toEqual([ // one call over the limit is normal: no warning
       "stranger@gmail.com was refused 2 times: that email is not allowed in Sales OS, or the person was removed. Add them, or have the dialer skip them.",
     ]);
   });
