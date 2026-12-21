@@ -303,7 +303,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const a = await syncZohoOwner(deps, req.params.id, by(req)).catch(fail);
     // Activity log: with Zoho read-only the owner is saved in Sales OS only.
     const name = (await loadConfig(deps)).reps.find((r) => r.key === a.rep)?.name ?? a.rep ?? null;
-    const reached = deps.crm.readOnly !== true;
+    const reached = !!deps.crm.writeLeadOwner || deps.crm.readOnly !== true;
     req.activity = { details: { owner: name, zoho: reached ? "written to Zoho" : "saved in Sales OS only (Zoho is read-only)" } };
     return a;
   });

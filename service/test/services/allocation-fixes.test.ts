@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateLead, allocationSweep, loadAll, loadConfig, recordDialerCall, saveConfig, setOutcome, startCall, syncZohoOwner } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, loadAll, loadConfig, recordDialerCall, saveConfig, setOutcome, setZohoOwnerSync, startCall, syncZohoOwner } from "../../src/services/allocation.js";
 import { setRemoved } from "../../src/http/auth.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -92,13 +92,16 @@ describe("removed user and Zoho owner (#12 #16)", () => {
     await setRemoved(t.deps, "s@x.com", true);
     expect((await allocateLead(t.deps, "L1", { priority: "P1" }))!.rep).toBe("nafis");
   });
-  it("Owner sync refuses an ambiguous name and matches by email", async () => {
+  it("Owner sync matches by email only (never by name) and refuses two Zoho users with one email", async () => {
     const t = await setup();
+    await setZohoOwnerSync(t.deps, true, "m"); // a real Zoho write needs the sync on and a lead given out after it
     await allocateLead(t.deps, "L1", { priority: "P1" });
-    t.crm.listUsers = async () => [{ id: "u1", name: "Sadhana Sharma", email: "a@x.com", active: true }, { id: "u2", name: "Sadhana Verma", email: "b@x.com", active: true }] as never;
-    await expect(syncZohoOwner(t.deps, "L1", "m")).rejects.toThrow("zoho_user_not_found"); // prefix is no longer enough
     t.crm.listUsers = async () => [{ id: "u1", name: "Sadhana", email: "a@x.com", active: true }, { id: "u2", name: "Sadhana", email: "b@x.com", active: true }] as never;
+    await expect(syncZohoOwner(t.deps, "L1", "m")).rejects.toThrow("zoho_user_not_found"); // a matching name is not enough
+    const c0 = await loadConfig(t.deps); c0.reps.find((r) => r.key === "sadhana")!.email = "a@x.com"; await saveConfig(t.deps, c0);
+    t.crm.listUsers = async () => [{ id: "u1", name: "S", email: "a@x.com", active: true }, { id: "u3", name: "S2", email: "a@x.com", active: true }] as never;
     await expect(syncZohoOwner(t.deps, "L1", "m")).rejects.toThrow("zoho_user_ambiguous");
+    t.crm.listUsers = async () => [{ id: "u1", name: "Sadhana", email: "a@x.com", active: true }, { id: "u2", name: "Sadhana", email: "b@x.com", active: true }] as never;
     const c = await loadConfig(t.deps); c.reps.find((r) => r.key === "sadhana")!.email = "b@x.com"; await saveConfig(t.deps, c);
     expect((await syncZohoOwner(t.deps, "L1", "m")).zohoOwnerSynced).toBe("u2");
   });

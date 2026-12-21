@@ -459,7 +459,8 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (a.test) continue;
       // An outcome is recorded (connected, callback, no answer...): the lead was worked, so it is never moved for "no call",
       // even when no call was logged for it.
-      if (a.outcome) continue;
+      // (Only an outcome from this hand-out: an older holder's outcome does not stop the new holder's timer.)
+      if (a.outcome && a.log.some((e) => e.kind === "outcome" && e.at >= a.assignedAt)) continue;
       // Not running now (timers paused, holder out of a timed department for a moment, a CRM read failed): the timer waits. An armed
       // timer is kept (isArmed ties it to this hand-out), so a short board edit or outage never drops it.
       if (!timerRuns(a, lockedCfg, deptOf)) continue;
@@ -687,6 +688,16 @@ export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Pro
   });
 }
 
+/**
+ * May this lead's Zoho owner be written? Sync on; the lead was FIRST given out (its first log entry) at or after the switch-on, and
+ * this hand-out too; open, not a test; its call timer runs (department mode: armed). A lead held from before (a past lead) never
+ * qualifies, even when a manager moves it, hands it out from the queue or resets it after the switch-on.
+ */
+export function ownerSyncEligible(a: Assignment, cfg: AllocConfig, deptOf: DeptOfRep, s: { from: string }): boolean {
+  const firstGiven = a.log[0]?.at ?? a.assignedAt;
+  return !a.closed && !a.test && !!a.rep && firstGiven >= s.from && a.assignedAt >= s.from
+    && timerRuns(a, cfg, deptOf) && (!cfg.timersPaused || isArmed(a));
+}
 const OWNER_SYNC_PER_SWEEP = 25;
 const OWNER_SYNC_RETRY_MS = 30 * 60_000;
 /** Leads whose owner write failed (in memory: a restart just tries them again). */
@@ -708,19 +719,25 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
     const email = r?.email?.trim().toLowerCase();
     return email ? users.find((u) => u.active !== false && u.email?.trim().toLowerCase() === email)?.id : undefined;
   };
+  const failKey = (leadId: string, zid: string) => `${leadId}|${zid}`; // a move to a new holder is a new try
   const due = Object.values(all)
-    .filter((a) => !a.closed && !a.test && !!a.rep && a.assignedAt >= s.from && timerRuns(a, cfg, deptOf) && (!cfg.timersPaused || isArmed(a)))
+    .filter((a) => ownerSyncEligible(a, cfg, deptOf, s))
     .map((a) => ({ a, zid: zidOf(a.rep!) }))
     .filter((x): x is { a: Assignment; zid: string } => !!x.zid && x.a.zohoOwnerSynced !== x.zid)
     // A lead that failed lately waits 30 minutes, and fewest failures go first: one lead Zoho keeps refusing never blocks the rest.
-    .filter((x) => { const f = ownerSyncFails.get(x.a.leadId); return !f || now - f.at > OWNER_SYNC_RETRY_MS; })
-    .sort((x, y) => (ownerSyncFails.get(x.a.leadId)?.n ?? 0) - (ownerSyncFails.get(y.a.leadId)?.n ?? 0))
+    .filter((x) => { const f = ownerSyncFails.get(failKey(x.a.leadId, x.zid)); return !f || now - f.at > OWNER_SYNC_RETRY_MS; })
+    .sort((x, y) => (ownerSyncFails.get(failKey(x.a.leadId, x.zid))?.n ?? 0) - (ownerSyncFails.get(failKey(y.a.leadId, y.zid))?.n ?? 0))
     .slice(0, OWNER_SYNC_PER_SWEEP);
   const done: Array<{ leadId: string; rep: string; zid: string }> = [];
   let failed = 0;
   for (const { a, zid } of due) {
-    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); ownerSyncFails.delete(a.leadId); }
-    catch (err) { failed++; ownerSyncFails.set(a.leadId, { at: now, n: (ownerSyncFails.get(a.leadId)?.n ?? 0) + 1 }); deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again next sweep)"); }
+    const k = failKey(a.leadId, zid);
+    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); ownerSyncFails.delete(k); }
+    catch (err) {
+      failed++; ownerSyncFails.set(k, { at: now, n: (ownerSyncFails.get(k)?.n ?? 0) + 1 });
+      deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again later)");
+      break; // Zoho slow or refusing: stop this pass so the minute sweep is never held up
+    }
   }
   if (done.length) {
     await locked(async () => {
@@ -1092,19 +1109,23 @@ export async function syncZohoOwner(deps: Deps, leadId: string, by: string): Pro
   if (!a?.rep) throw Object.assign(new Error("not_assigned"), { status: 404 });
   let zid = cfg.reps.find((r) => r.key === a.rep)?.zohoUserId;
   if (!zid) {
+    // By email only (a name match could pick a different person's Zoho user).
     const rp = cfg.reps.find((r) => r.key === a.rep);
-    const name = repName(cfg, a.rep).toLowerCase().replace(/\s+sir$/, "").trim();
     const users = (await deps.crm.listUsers()).filter((u) => u.active !== false);
-    const byEmail = rp?.email ? users.filter((u) => u.email?.toLowerCase() === rp.email!.toLowerCase()) : [];
-    const byName = users.filter((u) => (u.name ?? "").toLowerCase().replace(/\s+sir$/, "").trim() === name);
-    const m = byEmail.length ? byEmail : byName;
+    const m = rp?.email ? users.filter((u) => u.email?.toLowerCase() === rp.email!.toLowerCase()) : [];
     if (m.length > 1) throw Object.assign(new Error("zoho_user_ambiguous"), { status: 409 });
     zid = m[0]?.id;
   }
   if (!zid) throw Object.assign(new Error("zoho_user_not_found"), { status: 409 });
-  // The real Zoho write (allowed even when Zoho is otherwise read-only); a CRM without it gets the old local update.
-  if (deps.crm.writeLeadOwner) await deps.crm.writeLeadOwner(leadId, zid);
-  else await deps.crm.updateLead(leadId, { ownerId: zid } as never);
+  if (deps.crm.writeLeadOwner) {
+    // A real Zoho write: the same rule as the automatic sync (switched on, a lead first given out after that, with a running timer).
+    // Past leads are never changed in Zoho, by hand or automatically.
+    const deptOf = await deptOfRepFor(deps, cfg);
+    if (!cfg.zohoOwnerSync || !ownerSyncEligible(a, cfg, deptOf, cfg.zohoOwnerSync)) {
+      throw Object.assign(new Error("not_eligible"), { status: 409 });
+    }
+    await deps.crm.writeLeadOwner(leadId, zid);
+  } else await deps.crm.updateLead(leadId, { ownerId: zid } as never);
   return locked(async () => {
     const fresh = await loadAll(deps);
     const x = fresh[leadId]!;

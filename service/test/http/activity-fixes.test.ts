@@ -4,7 +4,7 @@ import { buildServer } from "../../src/http/server.js";
 import type { HttpServices } from "../../src/http/types.js";
 import { SESSION_COOKIE } from "../../src/http/session.js";
 import { FAILED_VERBS, ROUTE_LABELS, failedLabel, isSecretKey, logActivity, safeDetails } from "../../src/services/activity.js";
-import { allocateLead, loadConfig, saveConfig } from "../../src/services/allocation.js";
+import { allocateLead, loadConfig, saveConfig, setZohoOwnerSync } from "../../src/services/allocation.js";
 import type { ActivityEntry } from "../../src/ports/index.js";
 
 async function setup(services: Partial<HttpServices> = {}) {
@@ -191,6 +191,8 @@ describe("activity log: owner sync", () => {
     const [f] = await t.rows(1, "allocation.zoho_owner");
     expect(f).toMatchObject({ ok: false, label: "Could not set a lead's owner" });
     expect((f!.details as { error: string }).error).toBe("not_assigned");
+    await setZohoOwnerSync(t.deps, true, "m"); // a real Zoho write needs the sync on and a lead given out after it
+    cfg.zohoOwnerSync = (await loadConfig(t.deps)).zohoOwnerSync; // keep it when this test saves its copy below
     const a = await allocateLead(t.deps, "L1", { priority: "P1" });
     const rep = cfg.reps.find((r) => r.key === a?.rep)!;
     rep.email = "b@x.com";
@@ -200,7 +202,7 @@ describe("activity log: owner sync", () => {
     expect((await t.app.inject({ method: "POST", url: "/api/allocation/lead/L1/zoho-owner", cookies: t.mgr })).statusCode).toBe(200);
     const ok = (await t.rows(2, "allocation.zoho_owner")).find((x) => x.ok)!;
     expect(ok.label).toBe("Set a lead's owner");
-    expect(ok.details).toMatchObject({ owner: (await loadConfig(t.deps)).reps.find((r) => r.email === "b@x.com")!.name, zoho: expect.stringContaining("Sales OS only") });
+    expect(ok.details).toMatchObject({ owner: (await loadConfig(t.deps)).reps.find((r) => r.email === "b@x.com")!.name, zoho: "written to Zoho" }); // the owner write reaches Zoho even when the rest of Zoho is read-only
   });
 });
 

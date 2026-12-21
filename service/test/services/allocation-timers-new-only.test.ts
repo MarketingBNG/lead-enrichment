@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noTimer, slaAction, timers } from "../../src/core/allocation.js";
-import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused, setZohoOwnerSync } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setDeptTimers, setTimersPaused, setZohoOwnerSync, syncZohoOwner } from "../../src/services/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
@@ -133,6 +133,13 @@ describe("resume call timers for new leads only", () => {
     expect(all.NEW!.zohoOwnerSynced).toBe(zidOf(all.NEW!.rep!));
     await allocationSweep(t.deps);
     expect(t.crm.ownerWrites).toHaveLength(1); // written once
+    // a past lead moved by a manager after the switch-on is still a past lead: never written, and the manual button refuses it
+    const other = cfg0.reps.find((r) => r.key !== all.OLD!.rep)!.key;
+    await overrideAssignment(t.deps, "OLD", other, "Mgr", "covering");
+    await allocationSweep(t.deps);
+    await allocationSweep(t.deps);
+    expect(t.crm.ownerWrites.map((w) => w.id)).toEqual(["NEW"]);
+    await expect(syncZohoOwner(t.deps, "OLD", "Mgr")).rejects.toThrow("not_eligible");
     await setZohoOwnerSync(t.deps, false, "Mgr");
     expect((await loadConfig(t.deps)).zohoOwnerSync).toBeUndefined();
   });
