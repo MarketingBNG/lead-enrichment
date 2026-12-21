@@ -218,6 +218,7 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/allocation/timers/department": { action: "allocation.timers", label: "Changed one department's call timers", dyn: (b) => ({ label: b.on === true ? "Started a department's call timers (new leads only)" : "Paused a department's call timers" }) },
   "POST /api/allocation/timers": { action: "allocation.timers", label: "Paused or resumed the call timers", dyn: (b) => ({ label: b.paused === true ? "Paused all call timers" : "Resumed all call timers" }) },
   "POST /api/allocation/reset-to-crm-owners": { action: "allocation.owner_reset", label: "Reset leads to their CRM owners" },
+  "POST /api/allocation/repair-zoho-callers": { action: "allocation.zoho_callers_repaired", label: "Reset Zoho calls to the person who made them" },
   "POST /api/allocation/queue/to-crm-owners": { action: "allocation.queue_to_owners", label: "Gave the manager queue to its CRM owners" },
   "POST /api/allocation/test-lead": { action: "allocation.test_lead", label: "Gave a test lead to a tester" },
   "POST /api/allocation/queue/hand-out": { action: "allocation.hand_out", label: "Gave out the manager queue" },
