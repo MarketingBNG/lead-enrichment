@@ -457,6 +457,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     for (const a of Object.values(all)) {
       // No reminders or moves for a test lead, or a lead whose timer is not running (timers paused, held from before a resume, or its department's timers off).
       if (a.test) continue;
+      // An outcome is recorded (connected, callback, no answer...): the lead was worked, so it is never moved for "no call",
+      // even when no call was logged for it.
+      if (a.outcome) continue;
       // Not running now (timers paused, holder out of a timed department for a moment, a CRM read failed): the timer waits. An armed
       // timer is kept (isArmed ties it to this hand-out), so a short board edit or outage never drops it.
       if (!timerRuns(a, lockedCfg, deptOf)) continue;
@@ -685,6 +688,9 @@ export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Pro
 }
 
 const OWNER_SYNC_PER_SWEEP = 25;
+const OWNER_SYNC_RETRY_MS = 30 * 60_000;
+/** Leads whose owner write failed (in memory: a restart just tries them again). */
+const ownerSyncFails = new Map<string, { at: number; n: number }>();
 /**
  * Zoho owner sync (each sweep, when switched on): a lead given out at or after the switch-on, whose call timer runs, gets its Zoho
  * Lead Owner set to the rep holding it. Never a lead held from before (no timer, or given out earlier). At most 25 writes a sweep;
@@ -694,6 +700,7 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
   const cfg = await loadConfig(deps);
   const s = cfg.zohoOwnerSync;
   if (!s || !deps.crm.writeLeadOwner) return { written: 0, failed: 0 };
+  const now = deps.clock.now().getTime();
   const [all, deptOf, users] = await Promise.all([loadAll(deps), deptOfRepFor(deps, cfg), crmUsersCached(deps)]);
   const zidOf = (key: string): string | undefined => {
     const r = cfg.reps.find((x) => x.key === key);
@@ -705,12 +712,15 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
     .filter((a) => !a.closed && !a.test && !!a.rep && a.assignedAt >= s.from && timerRuns(a, cfg, deptOf) && (!cfg.timersPaused || isArmed(a)))
     .map((a) => ({ a, zid: zidOf(a.rep!) }))
     .filter((x): x is { a: Assignment; zid: string } => !!x.zid && x.a.zohoOwnerSynced !== x.zid)
+    // A lead that failed lately waits 30 minutes, and fewest failures go first: one lead Zoho keeps refusing never blocks the rest.
+    .filter((x) => { const f = ownerSyncFails.get(x.a.leadId); return !f || now - f.at > OWNER_SYNC_RETRY_MS; })
+    .sort((x, y) => (ownerSyncFails.get(x.a.leadId)?.n ?? 0) - (ownerSyncFails.get(y.a.leadId)?.n ?? 0))
     .slice(0, OWNER_SYNC_PER_SWEEP);
   const done: Array<{ leadId: string; rep: string; zid: string }> = [];
   let failed = 0;
   for (const { a, zid } of due) {
-    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); }
-    catch (err) { failed++; deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again next sweep)"); }
+    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); ownerSyncFails.delete(a.leadId); }
+    catch (err) { failed++; ownerSyncFails.set(a.leadId, { at: now, n: (ownerSyncFails.get(a.leadId)?.n ?? 0) + 1 }); deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again next sweep)"); }
   }
   if (done.length) {
     await locked(async () => {
@@ -1092,7 +1102,9 @@ export async function syncZohoOwner(deps: Deps, leadId: string, by: string): Pro
     zid = m[0]?.id;
   }
   if (!zid) throw Object.assign(new Error("zoho_user_not_found"), { status: 409 });
-  await deps.crm.updateLead(leadId, { ownerId: zid } as never);
+  // The real Zoho write (allowed even when Zoho is otherwise read-only); a CRM without it gets the old local update.
+  if (deps.crm.writeLeadOwner) await deps.crm.writeLeadOwner(leadId, zid);
+  else await deps.crm.updateLead(leadId, { ownerId: zid } as never);
   return locked(async () => {
     const fresh = await loadAll(deps);
     const x = fresh[leadId]!;
