@@ -129,8 +129,8 @@ describe("in-app notifications", () => {
     expect(recipientKey("  Asha@Example.COM ")).toBe("asha@example.com");
     expect(recipientKey("863422000000346001")).toBe("863422000000346001");
     expect(recipientsFor({ id: "a@x.com", email: "A@x.com", zohoUserId: "z1", role: "salesperson" })).toEqual(["a@x.com", "z1"]);
-    expect(recipientsFor({ id: "a@x.com", email: "a@x.com", role: "manager" })).toEqual(["a@x.com", "managers"]);
-    expect(recipientsFor({ id: "o@x.com", email: "o@x.com", role: "ops_admin" })).toEqual(["o@x.com", "managers", "ops"]);
+    expect(recipientsFor({ id: "a@x.com", email: "a@x.com", role: "manager" })).toEqual(["a@x.com", "managers", "all-managers"]);
+    expect(recipientsFor({ id: "o@x.com", email: "o@x.com", role: "ops_admin" })).toEqual(["o@x.com", "managers", "all-managers", "ops"]);
     expect(recipientsFor({ id: "api:k1", role: "salesperson" })).toEqual([]);
   });
 

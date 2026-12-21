@@ -94,8 +94,9 @@ export const api = {
   addDepartment: (name: string) => request<DepartmentsDoc>("POST", "/sapi/admin/departments", { name }),
   renameDepartment: (id: string, name: string) => request<DepartmentsDoc>("PATCH", `/sapi/admin/departments/${enc(id)}`, { name }),
   deleteDepartment: (id: string) => request<DepartmentsDoc>("DELETE", `/sapi/admin/departments/${enc(id)}`),
-  placePerson: (email: string, to: { departmentId: string; as: DeptPlace } | null) =>
-    request<DepartmentsDoc>("POST", "/sapi/admin/departments/place", { email, ...(to ? { departmentId: to.departmentId, as: to.as } : { departmentId: null }) }),
+  /** mode: "move" (leave other departments), "add" (keep them too), "remove" (leave to.departmentId only; to = null: every department). */
+  placePerson: (emails: string | string[], to: { departmentId: string; as: DeptPlace } | null, mode: "move" | "add" | "remove" = "move") =>
+    request<DepartmentsDoc>("POST", "/sapi/admin/departments/place", { emails: Array.isArray(emails) ? emails : [emails], mode, ...(to ? { departmentId: to.departmentId, as: to.as } : { departmentId: null }) }),
   apiKeys: () => request<ApiKey[]>("GET", "/sapi/admin/api-keys"),
   /** The returned `key` is shown once and cannot be fetched again. */
   createApiKey: (b: NewApiKeyInput) => request<ApiKey & { key: string }>("POST", "/sapi/admin/api-keys", b),

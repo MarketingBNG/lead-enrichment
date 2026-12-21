@@ -16,8 +16,10 @@ export function registerNotifications(api: FastifyInstance, ctx: RouteCtx): void
   const recipients = async (req: FastifyRequest): Promise<string[]> => {
     const who = recipientsFor(req.user!);
     if (req.user!.role !== "manager") return who;
-    const all = await scopeOf(deps, req).then((s) => s.all, () => false);
-    return all ? who : who.filter((r) => r !== "managers");
+    const s = await scopeOf(deps, req).catch(() => null);
+    if (s?.all) return who;
+    // Their own departments' alerts instead of every department's.
+    return [...who.filter((r) => r !== "managers"), ...(s ? s.departmentIds.map((id) => `dept:${id}`) : [])];
   };
 
   /** Newest first, with how many are unread (newer than the last time the person opened the bell). */

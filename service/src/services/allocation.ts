@@ -84,6 +84,8 @@ const logActs = (deps: Deps, acts: ActivityInput[]) => { if (acts.length) void l
 /** Notifications are queued inside the lock and sent after it is released and the state is saved, so a stalled webhook never blocks Call / Outcome. */
 export interface Note {
   repKey: string | null; msg: string; leadId: string;
+  /** A managers' note about one rep: also sent to that rep's departments ("dept:<id>"), which their department managers read. */
+  about?: string | null;
   /** Notes of one sweep with the same group and person are sent as one message when there are more than GROUP_OVER (`many` words it). */
   group?: string; many?: (n: number) => string;
 }
@@ -100,11 +102,13 @@ export function groupNotes(q: Note[]): Note[] {
   }
   for (const list of groups.values()) {
     if (list.length <= GROUP_OVER) out.push(...list);
-    else out.push({ repKey: list[0]!.repKey, leadId: list[0]!.leadId, msg: list[0]!.many!(list.length) });
+    else out.push({ repKey: list[0]!.repKey, leadId: list[0]!.leadId, msg: list[0]!.many!(list.length), ...(list.every((n) => n.about === list[0]!.about) ? { about: list[0]!.about ?? null } : {}) });
   }
   return out;
 }
 const NOTIFY_WAIT_MS = 5_000;
+/** Department timers: a lead first seen running within this long of being given out is new and starts its timer; older ones never do. */
+const ARM_WINDOW_MS = 15 * 60_000;
 /** How often the fallback (mirror not ready) may read the open leads live from Zoho. */
 const LIVE_CHECK_EVERY_MS = 15 * 60_000;
 const lastLiveCheck = new WeakMap<object, number>();
@@ -121,12 +125,22 @@ export function closedInCrm(deps: Pick<Deps, "config">, lead: Lead | ListedLead)
   return raw !== undefined && deps.config.enrichment.excludedStatuses.includes(raw);
 }
 async function flush(deps: Deps, cfg: AllocConfig, q: Note[]) {
-  await Promise.all(q.map(async ({ repKey, msg, leadId }) => {
+  // Department copies of managers' notes about one rep (read by that department's managers). Best effort: no board, no copies.
+  const doc = q.some((n) => !n.repKey && n.about) ? await loadDepartments(deps).catch(() => null) : null;
+  const deptsOfRep = (key: string): string[] => {
+    const email = cfg.reps.find((r) => r.key === key)?.email?.trim().toLowerCase();
+    return email && doc ? doc.departments.filter((d) => d.head === email || d.managers.includes(email) || d.members.includes(email)).map((d) => d.id) : [];
+  };
+  const sends = q.flatMap((n) => {
+    const rep = cfg.reps.find((r) => r.key === n.repKey);
+    const to = rep?.email ?? rep?.zohoUserId ?? n.repKey ?? "managers";
+    return [{ ...n, to }, ...(!n.repKey && n.about ? deptsOfRep(n.about).map((id) => ({ ...n, to: `dept:${id}` })) : [])];
+  });
+  await Promise.all(sends.map(async ({ to, msg, leadId }) => {
     const link = `${deps.env.CONSOLE_BASE_URL}/leads?lead=${encodeURIComponent(leadId)}`;
-    const rep = cfg.reps.find((r) => r.key === repKey);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const wait = new Promise<void>((res) => { timer = setTimeout(res, NOTIFY_WAIT_MS); });
-    try { await Promise.race([Promise.resolve(deps.notifier.notify(rep?.email ?? rep?.zohoUserId ?? repKey ?? "managers", msg, link)).then(() => undefined, () => undefined), wait]); }
+    try { await Promise.race([Promise.resolve(deps.notifier.notify(to, msg, link)).then(() => undefined, () => undefined), wait]); }
     finally { clearTimeout(timer); }
   }));
 }
@@ -155,7 +169,9 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const lim = r?.limits[tier] ?? 0;
   const keep = !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
   const pick = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
-  a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+  // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
+  // switch-on must not gain a timer just because its tier changed).
+  a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
   a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), rowId: row.id, skipped: pick.skipped, reason: `tier ${from} → ${tier}` }));
   acts.push(pick.rep
     ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (tier ${from} to ${tier})`, { from: prevRep ?? null, to: pick.rep, row: row.id, tier })
@@ -444,26 +460,44 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
       // No reminders or moves for a test lead, or a lead whose timer is not running (timers paused, held from before a resume, or its department's timers off).
-      if (a.test || !timerRuns(a, lockedCfg, deptOf)) continue;
+      if (a.test) continue;
+      if (!timerRuns(a, lockedCfg, deptOf)) { if (a.timerArmed && lockedCfg.timersPaused) delete a.timerArmed; continue; }
+      // Department timers: the first time this lead's timer runs, it starts fresh from now (a full timer, no instant reminder or move).
+      if (lockedCfg.timersPaused && !a.timerArmed) {
+        if (!isOpen(a)) continue;
+        // Only a lead given out just now is new to the department. One its holder already had (they joined the department later, or an
+        // old-lead move kept its time) gets no timer until it changes hands: never a backlog of reminders and moves at once.
+        if (now.getTime() - Date.parse(a.assignedAt) > ARM_WINDOW_MS) { a.timerSkip = a.assignedAt; continue; }
+        const r = cfg.rows.find((x) => x.id === a.rowId) ?? null;
+        const sameDay = a.slaDueAt === a.reassignAt;
+        Object.assign(a, timers(r && sameDay ? { ...r, firstCallMin: 0, reassignMin: 0 } : r, now, cfg.workHours)); a.warned = {};
+        a.timerArmed = now.toISOString();
+        continue;
+      }
       const act = slaAction(a, now, cfg.workHours, null);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
-      else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
+      else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, about: a.rep, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
       else if (act === "reassign") {
         const missed = a.rep!;
         a.missedBy.push(missed);
         a.log.push(ev(deps, { kind: "miss", rep: missed }));
         if (!fromOwnerReset(a)) counts[missed] && counts[missed]![a.tier]--; // a reset lead was never in the limit count
-        const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
+        const baseRow = cfg.rows.find((r) => r.id === a.rowId) ?? null;
+        // Department timers (company-wide paused): the lead moves only to someone in a department of the missed rep whose timers are on,
+        // so it keeps a running timer; nobody there = manager queue. Company-wide timers: the row as it is.
+        const timedDepts = lockedCfg.timersPaused ? deptOf(missed).filter((d) => lockedCfg.deptTimers?.[d]) : [];
+        const row = baseRow && timedDepts.length ? { ...baseRow, reps: baseRow.reps.filter((k) => deptOf(k).some((d) => timedDepts.includes(d))) } : baseRow;
         const pick = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy, loads) : { rep: null, skipped: [] };
         if (pick.rep) addLoad(loads, pick.rep, row?.id ?? null);
         a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+        if (a.timerArmed) a.timerArmed = now.toISOString(); // fresh timer from the move: still armed
         a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
         const mins = row?.reassignMin;
         acts.push(pick.rep
           ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (${mins ? `not called within ${mins} min` : "not called the same day"})`, { from: missed, to: pick.rep, row: row?.id ?? null, tier: a.tier })
           : sys(a, "allocation.queue", `Lead sent to manager queue: nobody left in the row after ${repName(cfg, missed)} missed it`, { from: missed, row: row?.id ?? null, tier: a.tier, skipped: pick.skipped }));
         if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.`, group: "moved", many: (n) => `${n} leads were reassigned to you. Open your queue and call now.` }); }
-        else q.push({ repKey: null, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.`, group: "queue", many: (n) => `${n} leads have nobody left in their row. Open Allocation and give them out.` });
+        else q.push({ repKey: null, about: missed, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.`, group: "queue", many: (n) => `${n} leads have nobody left in their row. Open Allocation and give them out.` });
         out.reassigned++;
       }
     }
@@ -589,12 +623,16 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string, o
 
 /** Rep key -> department id, for department call timers. No lookup at all while no department's timers are on. */
 export async function deptOfRepFor(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
-  if (!cfg.timersPaused || !Object.keys(cfg.deptTimers ?? {}).length) return () => null;
+  if (!cfg.timersPaused || !Object.keys(cfg.deptTimers ?? {}).length) return () => [];
   const doc = await loadDepartments(deps);
-  const byEmail = new Map<string, string>();
-  for (const d of doc.departments) for (const e of [d.head, ...d.managers, ...d.members]) if (e) byEmail.set(e, d.id);
-  const byKey = new Map(cfg.reps.map((r) => [r.key, r.email ? byEmail.get(r.email.trim().toLowerCase()) ?? null : null] as const));
-  return (k) => (k ? byKey.get(k) ?? null : null);
+  const byEmail = new Map<string, string[]>();
+  for (const d of doc.departments) for (const e of new Set([d.head, ...d.managers, ...d.members])) if (e) byEmail.set(e, [...(byEmail.get(e) ?? []), d.id]);
+  // A rep is matched by email, or by their CRM user id (their allocation email may differ from their sign-in email), as dept-scope does.
+  const crmUsers = cfg.reps.some((r) => r.zohoUserId) ? await deps.crm.listUsers().catch(() => []) : [];
+  const byZohoId = new Map<string, string[]>();
+  for (const u of crmUsers) { const ds = u.email ? byEmail.get(u.email.trim().toLowerCase()) : undefined; if (ds) byZohoId.set(u.id, ds); }
+  const byKey = new Map<string, string[]>(cfg.reps.map((r) => [r.key, [...new Set([...(r.email ? byEmail.get(r.email.trim().toLowerCase()) ?? [] : []), ...(r.zohoUserId ? byZohoId.get(r.zohoUserId) ?? [] : [])])]]));
+  return (k) => (k ? byKey.get(k) ?? [] : []);
 }
 
 /**

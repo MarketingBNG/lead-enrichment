@@ -234,6 +234,7 @@ export class OverlayCrm implements CrmPort {
   }
 
   listUsers(): Promise<CrmUser[]> { return this.inner.listUsers(); }
+  usersAll(): Promise<CrmUser[]> { return this.inner.usersAll ? this.inner.usersAll() : Promise.resolve([]); }
   userNamesAll(): Promise<Map<string, string>> { return this.inner.userNamesAll ? this.inner.userNamesAll() : Promise.resolve(new Map()); }
 
   /** Pages straight from the inner CRM (Zoho-native filters), with local patches applied to each item. */

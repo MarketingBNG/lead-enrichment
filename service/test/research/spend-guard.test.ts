@@ -71,7 +71,7 @@ describe("spendGuardCheck", () => {
     t.spend.usd = 108; // 72%
     expect(await spendGuardCheck(t.deps)).toMatchObject({ level: 70, warned: true, pct: 72 });
     expect(t.notifier.notifications).toHaveLength(1);
-    expect(t.notifier.notifications[0]).toMatchObject({ userId: "managers" });
+    expect(t.notifier.notifications[0]).toMatchObject({ userId: "all-managers" });
     expect(t.notifier.notifications[0]!.message).toContain("72% of this month's limit");
     expect(t.notifier.notifications[0]!.link).toContain("/team-report?tab=research");
 

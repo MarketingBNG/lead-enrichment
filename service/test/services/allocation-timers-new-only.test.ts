@@ -66,12 +66,16 @@ describe("resume call timers for new leads only", () => {
     await allocateLead(t.deps, "MOVED", { priority: "P1" });
     await overrideAssignment(t.deps, "MOVED", outside!, "Mgr", "dept test");
     const oldRep = (await loadAll(t.deps)).OLD!.rep;
+    await allocationSweep(t.deps); // the minute sweep: arms the new department lead (a fresh timer from now), nothing moves yet
+    expect((await loadAll(t.deps)).NEW!.timerArmed).toBeTruthy();
     t.clock.advance(6 * 3_600_000);
     await allocationSweep(t.deps);
     const all = await loadAll(t.deps);
     expect(all.OLD!.rep).toBe(oldRep); // held from before: no timer
     expect(all.OLD!.missedBy).toEqual([]);
     expect(all.NEW!.missedBy).toContain(inside[0]); // the department's new lead: timer ran, moved on
+    expect(all.NEW!.rep === null || inside.includes(all.NEW!.rep)).toBe(true); // ...but only to someone in the department (or the manager queue)
+    expect(all.NEW!.rep).not.toBe(outside);
     expect(all.MOVED!.missedBy).toEqual([]); // outside the department: paused
     // switching off, and a company-wide resume, clear it
     await setDeptTimers(t.deps, "d1", false, "Mgr");
@@ -81,6 +85,30 @@ describe("resume call timers for new leads only", () => {
     expect((await loadConfig(t.deps)).deptTimers).toBeUndefined();
     // only while the company-wide timers are paused
     await expect(setDeptTimers(t.deps, "d1", true, "Mgr")).rejects.toThrow("timers_running");
+  });
+  it("department timers: someone placed in the department later never has their backlog reminded or moved; a tier change does not start a timer", async () => {
+    const t = await setup();
+    const cfg0 = await loadConfig(t.deps);
+    cfg0.reps = cfg0.reps.map((r) => ({ ...r, email: `${r.key}@example.com` }));
+    await saveConfig(t.deps, cfg0);
+    const keys = cfg0.reps.map((r) => r.key);
+    const board = (members: string[]) => t.deps.stores.kv.set("org:departments", JSON.stringify({ version: 1, departments: [{ id: "d1", name: "CFO 3", head: null, managers: [], members: members.map((k) => `${k}@example.com`) }] }));
+    await board([]); // nobody in it yet
+    await setTimersPaused(t.deps, true, "Mgr");
+    await setDeptTimers(t.deps, "d1", true, "Mgr");
+    t.clock.advance(60_000);
+    await allocateLead(t.deps, "NEW", { priority: "P1" }); // given out after the switch-on, but its holder is in no department yet
+    const holder = (await loadAll(t.deps)).NEW!.rep!;
+    await allocationSweep(t.deps);
+    t.clock.advance(60 * 60_000);
+    await board(keys); // an hour later everyone is placed in the department
+    await allocationSweep(t.deps); // sees NEW as a held lead: no timer
+    t.clock.advance(6 * 3_600_000);
+    await allocationSweep(t.deps);
+    const a = (await loadAll(t.deps)).NEW!;
+    expect(a.rep).toBe(holder);
+    expect(a.missedBy).toEqual([]);
+    expect(a.timerSkip).toBe(a.assignedAt);
   });
   it("noTimer / slaAction rule", () => {
     const a = { leadId: "x", tier: "A", rep: "r", assignedAt: "2026-12-01T00:00:00.000Z", slaStartAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-01T00:05:00.000Z", reassignAt: "2026-12-01T00:30:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] } as never;

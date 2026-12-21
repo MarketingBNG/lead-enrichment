@@ -173,6 +173,36 @@ describe("department manager: routes outside the per-lead hook (review findings)
   });
 });
 
+describe("departments board: several at once, several departments", () => {
+  it("moves many people in one call; 'add' keeps a person in two departments and their scope covers both; 'remove' takes them out of one", async () => {
+    const t = await setup();
+    const other = (await t.app.inject({ method: "POST", url: "/api/admin/departments", cookies: t.ops, payload: { name: "Other" } })).json().departments.find((d: { name: string }) => d.name === "Other").id as string;
+    // rep2 (owner of OUT1) goes to Other; then mgr1 is ALSO added to Other as manager
+    const bulk = await t.app.inject({ method: "POST", url: "/api/admin/departments/place", cookies: t.ops, payload: { emails: ["rep2@example.com", "x@example.com"], departmentId: other, as: "member" } });
+    expect(bulk.statusCode).toBe(200);
+    expect(bulk.json().departments.find((d: { id: string }) => d.id === other).members).toEqual(["rep2@example.com", "x@example.com"]);
+    const add = await t.app.inject({ method: "POST", url: "/api/admin/departments/place", cookies: t.ops, payload: { email: "mgr1@example.com", departmentId: other, as: "manager", mode: "add" } });
+    const ds = add.json().departments as Array<{ id: string; head: string | null; managers: string[] }>;
+    expect(ds.find((d) => d.id !== other)!.head).toBe("mgr1@example.com"); // still head of CFO 3
+    expect(ds.find((d) => d.id === other)!.managers).toEqual(["mgr1@example.com"]);
+    const mgr = await t.login("mgr_1");
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: mgr })).statusCode).toBe(200); // Other's lead, now in scope
+    expect((await t.app.inject({ method: "GET", url: "/api/departments", cookies: mgr })).json().mineAll).toHaveLength(2);
+    // out of Other only: back to CFO 3 alone
+    await t.app.inject({ method: "POST", url: "/api/admin/departments/place", cookies: t.ops, payload: { email: "mgr1@example.com", departmentId: other, mode: "remove" } });
+    resetScopeCache();
+    const mgr2 = await t.login("mgr_1");
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: mgr2 })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/IN1", cookies: mgr2 })).statusCode).toBe(200);
+  });
+  it("lists only people who have signed in", async () => {
+    const t = await setup();
+    const people = (await t.app.inject({ method: "GET", url: "/api/admin/departments", cookies: t.ops })).json().people as Array<{ email: string }>;
+    // rep2@example.com is an allocation rep who never signed in and is on no department
+    expect(people.map((p) => p.email)).not.toContain("rep2@example.com");
+  });
+});
+
 describe("department call timers", () => {
   it("a department manager switches only their own department, only while company-wide timers are paused; the board shows it", async () => {
     const t = await setup();

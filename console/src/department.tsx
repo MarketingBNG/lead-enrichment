@@ -23,11 +23,11 @@ export function useDepartment(): string {
 /** "&department=<id>" or "?department=<id>" (or "" for all). */
 export const deptParam = (sep: "?" | "&"): string => (current ? `${sep}department=${encodeURIComponent(current)}` : "");
 
-interface DeptList { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null }
+interface DeptList { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null; mineAll?: Array<{ id: string; name: string }> }
 const loadList = () => request<DeptList>("GET", "/sapi/departments");
 
 /** Departments the person may pick, and their own (null when in none). */
-export function useDepartmentList(): { departments: Array<{ id: string; name: string }>; mine: { id: string; name: string } | null } | undefined {
+export function useDepartmentList(): DeptList | undefined {
   return useAsync(loadList, []).data;
 }
 
@@ -51,17 +51,20 @@ export function DepartmentPicker({ className = "" }: { className?: string }) {
   const value = useDepartment();
   const data = d.data;
   if (!data) return null;
-  if (data.mine) return <span className={`inline-flex h-9 items-center gap-1.5 rounded-md border bg-muted/40 px-3 text-sm ${className}`}><Building2 className="h-4 w-4" aria-hidden="true" />{data.mine.name}</span>;
-  if (!data.departments.length) return null;
-  // A remembered department that was deleted: fall back to all.
-  if (value && !data.departments.some((x) => x.id === value)) setTimeout(() => setDepartment(""), 0);
+  const own = data.mineAll ?? [];
+  // A manager in one department: just its name. In several: pick among their own ("All" = all of theirs).
+  if (data.mine && own.length < 2) return <span className={`inline-flex h-9 items-center gap-1.5 rounded-md border bg-muted/40 px-3 text-sm ${className}`}><Building2 className="h-4 w-4" aria-hidden="true" />{data.mine.name}</span>;
+  const list = data.mine ? own : data.departments;
+  if (!list.length) return null;
+  // A remembered department that was deleted (or is not theirs): fall back to all.
+  if (value && !list.some((x) => x.id === value)) setTimeout(() => setDepartment(""), 0);
   return (
     <label className={`inline-flex items-center gap-1.5 text-sm ${className}`}>
       <Building2 className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
       <span className="sr-only">Department</span>
-      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={data.departments.some((x) => x.id === value) ? value : ""} onChange={(e) => setDepartment(e.target.value)} aria-label="Department">
-        <option value="">All departments</option>
-        {data.departments.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={list.some((x) => x.id === value) ? value : ""} onChange={(e) => setDepartment(e.target.value)} aria-label="Department">
+        <option value="">{data.mine ? "All my departments" : "All departments"}</option>
+        {list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
       </select>
     </label>
   );

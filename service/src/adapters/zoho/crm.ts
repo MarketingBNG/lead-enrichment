@@ -306,16 +306,23 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   }
 
   /** GET /users?type=AllUsers: names for every user, including disabled and deleted ones. Read only. */
-  async function userNamesAll(): Promise<Map<string, string>> {
-    const out = new Map<string, string>();
+  async function usersAllRaw(): Promise<Array<{ id: string; full_name?: string; email?: string; status?: string }>> {
+    const out: Array<{ id: string; full_name?: string; email?: string; status?: string }> = [];
     for (let page = 1; page < 100; page++) {
-      const res = await http.request<{ users?: { id: string; full_name?: string; email?: string }[]; info?: { more_records?: boolean } }>(
+      const res = await http.request<{ users?: { id: string; full_name?: string; email?: string; status?: string }[]; info?: { more_records?: boolean } }>(
         { method: "GET", path: "/users", query: { type: "AllUsers", page, per_page: 200 } },
       );
-      for (const u of res?.users ?? []) out.set(String(u.id), u.full_name || u.email || "");
+      out.push(...(res?.users ?? []));
       if (!res?.info?.more_records) break;
     }
     return out;
+  }
+  async function userNamesAll(): Promise<Map<string, string>> {
+    return new Map((await usersAllRaw()).map((u) => [String(u.id), u.full_name || u.email || ""]));
+  }
+  /** GET /users?type=AllUsers: every user with their email, including disabled and deleted ones (active: false). Read only. */
+  async function usersAll(): Promise<CrmUser[]> {
+    return (await usersAllRaw()).map((u) => ({ id: String(u.id), name: u.full_name || u.email || "", ...(u.email ? { email: u.email } : {}), active: u.status === "active" })) as CrmUser[];
   }
 
   function seModule(linked: RecordRef): Record<string, unknown> {
@@ -793,6 +800,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
 
     listUsers,
     userNamesAll,
+    usersAll,
 
     /**
      * Read-only paged lead listing via COQL (POST /coql is a read). Selects only the READ_KEYS fields that exist in

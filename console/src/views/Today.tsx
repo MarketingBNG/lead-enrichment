@@ -321,7 +321,7 @@ export function TodayPage() {
               <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
                 <h2 className="text-lg font-semibold">New leads</h2>
                 <Badge tone="info">{shown.length}</Badge>
-                <span className="text-sm text-muted-foreground">{mine?.timersPaused ? "Newest first. Call timers are paused" : "Newest first. Call before the timer runs out"}</span>
+                <span className="text-sm text-muted-foreground">{mine?.timersPaused ? "Newest first. Call timers are paused" : "Newest first. Leads with a timer: call before it runs out"}</span>
               </div>
               <div role="group" aria-label="Show new leads that came in" className="mb-2 flex flex-wrap items-center gap-2">
                 {FRESH_RANGES.map((r) => (

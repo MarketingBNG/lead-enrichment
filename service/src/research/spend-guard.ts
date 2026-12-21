@@ -152,6 +152,6 @@ export async function spendGuardCheck(deps: Deps): Promise<{ level: WarnLevel; w
   await logActivity(deps, { actorType: "system", actorId: "spend-guard", actorName: "Sales OS", action: "research.spend_warning", label: msg,
     details: { level: s.level, aiUsd: s.aiUsd, budgetUsd: s.budgetUsd, researchCalls: s.researchCalls, researchCap: s.researchCap, projectedUsd: s.projectedUsd } });
   // One message to the alert channel (not one per person: the webhook posts to a single channel).
-  await (async () => deps.notifier.notify("managers", msg, `${deps.env.CONSOLE_BASE_URL}/team-report?tab=research`))().catch(() => undefined);
+  await (async () => deps.notifier.notify("all-managers", msg, `${deps.env.CONSOLE_BASE_URL}/team-report?tab=research`))().catch(() => undefined);
   return { level: s.level, warned: true, aiUsd: s.aiUsd, pct };
 }

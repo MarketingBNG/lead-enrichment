@@ -95,7 +95,7 @@ let timersPausedNow = false;
 const notePaused = <T,>(v: T): T => { const p = (v as { timersPaused?: unknown } | null)?.timersPaused; if (p !== undefined) timersPausedNow = !!p; return v; };
 export function timeLeft(iso: string, now: number, noTimer = false): { text: string; late: boolean; urgent: boolean } {
   // The server marks every lead whose timer is not running (noTimer). A lead with a running timer (e.g. its department's timers are on) counts down.
-  if (noTimer) return { text: timersPausedNow ? "Timer paused" : "No timer", late: false, urgent: false };
+  if (noTimer) return { text: "No timer", late: false, urgent: false };
   const ms = Date.parse(iso) - now;
   const m = Math.floor(Math.abs(ms) / 60_000), s = Math.floor((Math.abs(ms) % 60_000) / 1000);
   const t = m >= 90 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}:${String(s).padStart(2, "0")}`;

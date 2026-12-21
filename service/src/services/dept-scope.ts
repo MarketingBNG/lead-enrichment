@@ -10,14 +10,15 @@
 import type { FastifyRequest } from "fastify";
 import type { Deps } from "../deps.js";
 import { HttpError, type SessionUser } from "../http/types.js";
-import { departmentOf, type Department } from "../core/departments.js";
+import { departmentOf, departmentsOf, type Department } from "../core/departments.js";
 import type { Assignment } from "../core/allocation.js";
 import { loadDepartments } from "./departments.js";
 import { loadConfig } from "./allocation.js";
 
 export type Scope =
   | { all: true }
-  | { all: false; departmentId: string; departmentName: string; emails: Set<string>; ownerIds: Set<string>; repKeys: Set<string> };
+  /** departmentId / departmentName: the first (or the one picked); departmentIds: every department in this scope (a person may be in several). */
+  | { all: false; departmentId: string; departmentName: string; departmentIds: string[]; emails: Set<string>; ownerIds: Set<string>; repKeys: Set<string> };
 
 const USERS_TTL = 5 * 60_000;
 let usersCache: { at: number; byEmail: Map<string, string> } | null = null;
@@ -25,7 +26,10 @@ async function zohoIdsByEmail(deps: Deps): Promise<Map<string, string>> {
   const now = deps.clock.now().getTime();
   if (usersCache && now - usersCache.at < USERS_TTL) return usersCache.byEmail;
   const users = await deps.crm.listUsers(); // throws: callers fail closed
-  const byEmail = new Map(users.filter((u) => u.email).map((u) => [u.email!.trim().toLowerCase(), u.id]));
+  // People who left (disabled or deleted in the CRM) still own leads: their ids come from the all-users list (best effort), so a
+  // department keeps seeing and reassigning its former members' leads. Active users win when an email appears twice.
+  const former = deps.crm.usersAll ? await deps.crm.usersAll().catch(() => []) : [];
+  const byEmail = new Map([...former, ...users].filter((u) => u.email).map((u) => [u.email!.trim().toLowerCase(), u.id] as const));
   usersCache = { at: now, byEmail };
   return byEmail;
 }
@@ -48,13 +52,14 @@ export async function scopeForUser(deps: Deps, u: SessionUser): Promise<Scope> {
   // A session without an email (dev sign-in) is matched by its CRM user id.
   const me = u.email?.trim().toLowerCase() || [...byEmail].find(([, id]) => id === (u.zohoUserId ?? u.id))?.[0];
   if (!me) return { all: true };
-  const place = departmentOf(doc, me);
-  if (!place) return { all: true };
-  return build(deps, place.department, byEmail, [me], u.zohoUserId ? [u.zohoUserId] : []);
+  const places = departmentsOf(doc, me);
+  if (!places.length) return { all: true };
+  // In several departments: all of them together.
+  return build(deps, places.map((p) => p.department), byEmail, [me], u.zohoUserId ? [u.zohoUserId] : []);
 }
 
-async function build(deps: Deps, d: Department, byEmail: Map<string, string>, extraEmails: string[] = [], extraOwnerIds: string[] = []): Promise<Scope> {
-  const emails = new Set([d.head, ...d.managers, ...d.members, ...extraEmails].filter((x): x is string => !!x));
+async function build(deps: Deps, ds: Department[], byEmail: Map<string, string>, extraEmails: string[] = [], extraOwnerIds: string[] = []): Promise<Scope> {
+  const emails = new Set([...ds.flatMap((d) => [d.head, ...d.managers, ...d.members]), ...extraEmails].filter((x): x is string => !!x));
   const ownerIds = new Set<string>(extraOwnerIds);
   for (const e of emails) { const id = byEmail.get(e); if (id) ownerIds.add(id); }
   const cfg = await loadConfig(deps);
@@ -62,7 +67,7 @@ async function build(deps: Deps, d: Department, byEmail: Map<string, string>, ex
   // A rep matched by email also brings their own CRM id (their Zoho email may differ from their sign-in email).
   for (const r of reps) if (r.zohoUserId) ownerIds.add(r.zohoUserId);
   const repKeys = new Set(reps.map((r) => r.key));
-  return { all: false, departmentId: d.id, departmentName: d.name, emails, ownerIds, repKeys };
+  return { all: false, departmentId: ds[0]!.id, departmentName: ds.map((d) => d.name).join(", "), departmentIds: ds.map((d) => d.id), emails, ownerIds, repKeys };
 }
 
 /**
@@ -71,13 +76,15 @@ async function build(deps: Deps, d: Department, byEmail: Map<string, string>, ex
  */
 export async function reportScope(deps: Deps, req: FastifyRequest, departmentId: string | undefined): Promise<Scope> {
   const own = await scopeOf(deps, req);
-  if (!own.all || !departmentId) return own;
+  if (!departmentId) return own;
+  // A manager in several departments may narrow to one of their own; any other pick is ignored for them.
+  if (!own.all && (own.departmentIds.length < 2 || !own.departmentIds.includes(departmentId))) return own;
   const d = (await loadDepartments(deps)).departments.find((x) => x.id === departmentId);
   if (!d) throw new HttpError(404, "unknown_department", { message: "That department no longer exists. Refresh the page." });
   let byEmail: Map<string, string>;
   try { byEmail = await zohoIdsByEmail(deps); }
   catch { throw new HttpError(503, "Could not read the CRM users list just now. Try again in a minute."); }
-  return build(deps, d, byEmail);
+  return build(deps, [d], byEmail);
 }
 /** A report row keyed by an allocation rep key or a CRM owner id. */
 export function keyInScope(scope: Scope, key: string | null | undefined): boolean {

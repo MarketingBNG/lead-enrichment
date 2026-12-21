@@ -207,8 +207,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   const timersPausedFor = (req: FastifyRequest, cfg: AllocConfig, deptOf: DeptOfRep, repKey: string | null | undefined): boolean => {
     if (viaApiKey(req)) return !anyTimersOn(cfg);
     if (!cfg.timersPaused) return false;
-    const d = deptOf(repKey);
-    return !(d && cfg.deptTimers?.[d]);
+    return !deptOf(repKey).some((d) => cfg.deptTimers?.[d]);
   };
   api.get("/allocation/mine", async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
@@ -220,7 +219,9 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return {
       rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null, timersPaused: timersPausedFor(req, cfg, deptOf, key),
       // Soonest deadline first; leads with the same deadline (a hand-out gives them all one) Tier A first.
-      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)).map(tagNoTimer(cfg, deptOf)).map(forApp(req)),
+      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)).map(tagNoTimer(cfg, deptOf))
+        .sort((a, b) => Number(!!a.noTimer) - Number(!!b.noTimer)) // leads with a running timer first (stable: deadline order kept)
+        .map(forApp(req)),
       outcomePending: mine.filter((a) => a.outcomePending),
       callbacks: mine.filter((a) => a.outcome === "callback" && a.callbackAt).sort((a, b) => a.callbackAt!.localeCompare(b.callbackAt!)),
     };
@@ -332,10 +333,11 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Body: { departmentId?: unknown; on?: unknown } }>("/allocation/timers/department", mgr, async (req) => {
     const id = req.body?.departmentId, on = req.body?.on;
     if (typeof id !== "string" || !id || typeof on !== "boolean") throw new HttpError(400, "invalid", { message: "Send departmentId and on (true or false)" });
-    const d = (await loadDepartments(deps)).departments.find((x) => x.id === id);
-    if (!d) throw new HttpError(404, "unknown_department", { message: "That department no longer exists. Refresh the page." });
     const s = await scopeOf(deps, req);
-    if (!s.all && s.departmentId !== id) throw new HttpError(403, "forbidden", { message: `You can switch timers only for your own department (${s.departmentName}).` });
+    // A deleted department's switch can still be turned off (by an admin or a manager in no department).
+    const d = (await loadDepartments(deps)).departments.find((x) => x.id === id) ?? (!on && s.all ? { id, name: "a deleted department" } : null);
+    if (!d) throw new HttpError(404, "unknown_department", { message: "That department no longer exists. Refresh the page." });
+    if (!s.all && !s.departmentIds.includes(id)) throw new HttpError(403, "forbidden", { message: `You can switch timers only for your own department (${s.departmentName}).` });
     const r = await setDeptTimers(deps, id, on, by(req)).catch((e: { status?: number; message?: string }) => {
       if (e?.message === "timers_running") throw new HttpError(409, "timers_running", { message: "Call timers already run for every department. Pause them first to run them for one department." });
       throw e;

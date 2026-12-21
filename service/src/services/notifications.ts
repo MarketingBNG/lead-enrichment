@@ -33,7 +33,9 @@ export function recipientsFor(u: { id: string; email?: string; zohoUserId?: stri
   if (u.email) out.add(recipientKey(u.email));
   if (u.zohoUserId) out.add(u.zohoUserId);
   if (!u.email && !u.id.startsWith("api:")) out.add(recipientKey(u.id));
-  if (u.role === "manager" || u.role === "ops_admin") out.add("managers");
+  // "managers": lead and rep alerts across every department; "all-managers": company-wide news that names no lead (spend warnings),
+  // read by department managers too. A department manager reads "dept:<id>" instead of "managers" (routes/notifications.ts).
+  if (u.role === "manager" || u.role === "ops_admin") { out.add("managers"); out.add("all-managers"); }
   if (u.role === "ops_admin") out.add("ops");
   out.delete("");
   return [...out];
@@ -68,6 +70,8 @@ export function inAppNotifier(deps: () => InAppDeps, next: Notifier): Notifier {
       } catch (err) {
         try { deps().log.warn({ err: String(err), userId }, "in-app notification not stored"); } catch { /* ignore */ }
       }
+      // A department copy ("dept:<id>") is for the bell only: the chat webhook already got the original.
+      if (String(userId).startsWith("dept:")) return;
       await Promise.resolve(next.notify(userId, message, link)).catch(() => undefined);
     },
   };

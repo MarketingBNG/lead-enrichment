@@ -9,6 +9,7 @@ import { loadConfig, saveConfig } from "../../services/allocation.js";
 import { randomUUID } from "node:crypto";
 import { addDepartment, deleteDepartment, DeptError, placePerson, renameDepartment, type DeptPlace } from "../../core/departments.js";
 import { changeDepartments, loadDepartments } from "../../services/departments.js";
+import { setDeptTimers } from "../../services/allocation.js";
 import { scopeOf } from "../../services/dept-scope.js";
 
 const ROLES: AppRole[] = ["salesperson", "manager", "ops_admin"];
@@ -47,7 +48,13 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   /** For the Department filter on reports: every department's name, and the signed-in manager's own (null = sees all, may pick). */
   api.get("/departments", { preHandler: requireRole("manager", "ops_admin") }, async (req) => {
     const [doc, scope] = await Promise.all([loadDepartments(deps), scopeOf(deps, req)]);
-    return { departments: doc.departments.map((d) => ({ id: d.id, name: d.name })), mine: scope.all ? null : { id: scope.departmentId, name: scope.departmentName } };
+    const names = new Map(doc.departments.map((d) => [d.id, d.name]));
+    // mine: the first of the manager's departments (null = sees all); mineAll: every one of theirs (they may narrow to one).
+    return {
+      departments: doc.departments.map((d) => ({ id: d.id, name: d.name })),
+      mine: scope.all ? null : { id: scope.departmentId, name: names.get(scope.departmentId) ?? scope.departmentName },
+      mineAll: scope.all ? [] : scope.departmentIds.map((id) => ({ id, name: names.get(id) ?? id })),
+    };
   });
   const deptFail = (e: unknown): never => {
     if (e instanceof DeptError) throw new HttpError(e.code === "not_found" ? 404 : 400, e.message);
@@ -76,18 +83,28 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
   api.delete<{ Params: { id: string } }>("/admin/departments/:id", admin, async (req) => {
     const name = (await loadDepartments(deps)).departments.find((d) => d.id === req.params.id)?.name ?? "a department";
     const doc = await changeDepartments(deps, (d) => deleteDepartment(d, req.params.id)).catch(deptFail);
+    // Its call-timer switch goes with it (no switch left on for a department that no longer exists).
+    await setDeptTimers(deps, req.params.id, false, "system").catch(() => undefined);
     req.activity = { label: `Deleted department ${name}`, details: null };
     return doc;
   });
-  api.post<{ Body: { email?: unknown; departmentId?: unknown; as?: unknown } }>("/admin/departments/place", admin, async (req) => {
-    const email = String(req.body?.email ?? "").trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) throw new HttpError(400, "That is not a valid email address.");
+  /**
+   * Place people: {email} or {emails: [...]} (up to 200, one change), departmentId (null = No department), as, and mode:
+   * "move" (default: leave other departments), "add" (keep other departments too), "remove" (leave departmentId only; null = all).
+   */
+  api.post<{ Body: { email?: unknown; emails?: unknown; departmentId?: unknown; as?: unknown; mode?: unknown } }>("/admin/departments/place", admin, async (req) => {
+    const raw = Array.isArray(req.body?.emails) ? req.body.emails : [req.body?.email];
+    const emails = [...new Set(raw.map((e) => String(e ?? "").trim().toLowerCase()))];
+    if (!emails.length || emails.length > 200 || emails.some((e) => !EMAIL_RE.test(e))) throw new HttpError(400, "Send one to 200 valid email addresses.");
+    const mode = req.body?.mode === "add" || req.body?.mode === "remove" ? req.body.mode : "move";
     const id = req.body?.departmentId;
     const as = String(req.body?.as ?? "member") as DeptPlace;
     const to = typeof id === "string" && id ? { departmentId: id, as } : null;
-    const doc = await changeDepartments(deps, (d) => placePerson(d, email, to)).catch(deptFail);
-    const where = to ? `${doc.departments.find((d) => d.id === to.departmentId)?.name ?? "a department"} as ${as}` : "No department";
-    req.activity = { label: `Moved ${email} to ${where}`, details: null };
+    const doc = await changeDepartments(deps, (d) => emails.reduce((acc, e) => placePerson(acc, e, to, mode), d)).catch(deptFail);
+    const name = to ? doc.departments.find((d) => d.id === to.departmentId)?.name ?? "a department" : null;
+    const who = emails.length === 1 ? emails[0] : `${emails.length} people`;
+    const label = mode === "remove" ? `Took ${who} out of ${name ?? "every department"}` : mode === "add" ? `Added ${who} to ${name} as ${as}` : `Moved ${who} to ${name ? `${name} as ${as}` : "No department"}`;
+    req.activity = { label, details: emails.length > 1 ? { emails } : null };
     return doc;
   });
 

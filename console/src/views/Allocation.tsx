@@ -341,7 +341,7 @@ function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<
   };
   const flipTimers = async () => {
     // Resuming is for new leads only: the leads people already hold keep no timer (they would all be moved at the end of the day).
-    if (paused && !window.confirm("Start call timers for new leads only?\n\nLeads people already hold keep no timer: no reminders and they are never moved, until a manager moves them or they are handed out again. Only leads given out from now on get timers.")) return;
+    if (paused && !window.confirm("Start call timers for new leads only?\n\nLeads people already hold keep no timer: no reminders and they are never moved, until a manager moves them or they are handed out again. Only leads given out from now on get timers." + (deptTimers && Object.keys(deptTimers).length ? "\n\nThe department switches end (every department runs now). Leads a department's timer is already running for keep their timer." : ""))) return;
     setBusy("timers");
     try {
       const r = await alloc.setTimersPaused(!paused, true);
@@ -353,7 +353,7 @@ function Switches({ cfg, paused, timersFrom, deptTimers, onDone }: { cfg: Async<
   const when = paused ? fmt(paused.at) : "";
   // Per-department call timers: only while the company-wide timers are paused. A department manager sees just their own.
   const depts = useDepartmentList();
-  const deptRows = depts ? (depts.mine ? [depts.mine] : depts.departments) : [];
+  const deptRows = depts ? (depts.mine ? (depts.mineAll?.length ? depts.mineAll : [depts.mine]) : depts.departments) : [];
   const companyWide = !depts?.mine; // a department manager cannot flip the company-wide switch (the server refuses it)
   const flipDept = async (d: { id: string; name: string }, turnOn: boolean) => {
     if (turnOn && !window.confirm(`Start call timers for ${d.name}, new leads only?\n\nOnly leads given to ${d.name}'s people from now on get timers. Leads they already hold keep no timer. Every other department stays paused.`)) return;
