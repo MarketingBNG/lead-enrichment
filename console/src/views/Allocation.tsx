@@ -75,7 +75,7 @@ function BoardList({ rows, empty, name, now, reps, onDone, section }: { rows: As
     <Table className={lgTable}>
       <TableHeader><TableRow>{h("lead", "Lead", "lg:w-[28%]")}{h("tier", "Tier", "lg:w-24")}{h("with", "Assigned to", "lg:w-[22%]")}{h("moves", "Moves to next rep", "lg:w-28")}<TableHead>Reassign</TableHead></TableRow></TableHeader>
       <TableBody>{s.sorted.map((a) => {
-        const t = timeLeft(a.reassignAt, now);
+        const t = timeLeft(a.reassignAt, now, a.noTimer);
         const last = [...a.log].reverse().find((e) => e.skipped?.length);
         return (
           <TableRow key={a.leadId} className={lgRow}>
@@ -329,7 +329,7 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
 }
 
 /** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
-function Switches({ cfg, paused, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; onDone: () => void }) {
+function Switches({ cfg, paused, timersFrom, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; onDone: () => void }) {
   const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
   const on = cfg.data?.enabled !== false;
   const flipAlloc = async () => {
@@ -340,10 +340,12 @@ function Switches({ cfg, paused, onDone }: { cfg: Async<AllocConfig>; paused: { 
     catch (e) { toastError(e, "Could not change allocation"); } finally { setBusy(null); }
   };
   const flipTimers = async () => {
+    // Resuming is for new leads only: the leads people already hold keep no timer (they would all be moved at the end of the day).
+    if (paused && !window.confirm("Start call timers for new leads only?\n\nLeads people already hold keep no timer: no reminders and they are never moved, until a manager moves them or they are handed out again. Only leads given out from now on get timers.")) return;
     setBusy("timers");
     try {
-      const r = await alloc.setTimersPaused(!paused);
-      toastOk(r.paused ? "Call timers paused" : "Call timers running", r.paused ? undefined : `${r.restarted} waiting lead${r.restarted === 1 ? "" : "s"} got a fresh timer.`);
+      const r = await alloc.setTimersPaused(!paused, true);
+      toastOk(r.paused ? "Call timers paused" : "Call timers running for new leads", r.paused ? undefined : `${r.withoutTimer} lead${r.withoutTimer === 1 ? "" : "s"} already held keep no timer.`);
       onDone();
     } catch (e) { toastError(e, "Could not change the call timers"); } finally { setBusy(null); }
   };
@@ -351,7 +353,7 @@ function Switches({ cfg, paused, onDone }: { cfg: Async<AllocConfig>; paused: { 
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
-      <Toggle on={!paused} label="Call timers" detail={paused ? `Paused since ${when} by ${paused.by}` : "Running: reminders and moves are on"} busy={busy !== null} onFlip={() => void flipTimers()} />
+      <Toggle on={!paused} label="Call timers" detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null} onFlip={() => void flipTimers()} />
     </div>
   );
 }
@@ -364,7 +366,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
-      <Switches cfg={cfg} paused={b.data?.timersPaused} onDone={b.reload} />
+      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} onDone={b.reload} />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

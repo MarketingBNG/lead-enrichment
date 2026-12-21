@@ -24,7 +24,7 @@ import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
-import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
+import { capToday, isOpen, noTimer, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
@@ -111,7 +111,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
-    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
     const problem = configProblem(next);
     if (problem) {
       req.activity = { details: { refused: "invalid_config" } };
@@ -169,20 +169,23 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const loads = repLoads(list, now);
     return {
       timersPaused: cfg.timersPaused ?? null,
+      timersFrom: cfg.timersFrom ?? null,
       // today = new leads given today (India day); todayCap = the daily cap's allowance for today (4.5 alternates 4 and 5).
       reps: cfg.reps.map((r) => ({ key: r.key, name: r.name, status: r.status, open: counts[r.key] ?? { A: 0, B: 0, C: 0 }, limits: r.limits,
         atLimit: TIERS.filter((t) => r.limits[t] > 0 && (limitCounts[r.key]?.[t] ?? 0) >= r.limits[t]),
         today: loads.today[r.key] ?? 0, month: loads.month[r.key] ?? 0,
         ...(r.dailyCap ? { dailyCap: r.dailyCap, todayCap: capToday(r.dailyCap, loads.day) } : {}),
         rows: cfg.rows.filter((x) => x.reps.includes(r.key)).map((x) => x.label) })),
-      atRisk: cfg.timersPaused ? [] : list.filter((a) => isOpen(a) && !a.test && (slaAction(a, now, cfg.workHours) !== "none" || a.warned.rep || a.warned.manager)).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      atRisk: cfg.timersPaused ? [] : list.filter((a) => isOpen(a) && !a.test && (slaAction(a, now, cfg.workHours, cfg.timersFrom) !== "none" || ((a.warned.rep || a.warned.manager) && !noTimer(a, cfg.timersFrom)))).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
       // Nobody holds it, not closed, and not already called (a call logged in Zoho takes a lead off the queue).
       managerQueue: list.filter((a) => !a.rep && !a.closed && !a.firstCallAt),
-      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)),
+      open: list.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt)).map(tagNoTimer(cfg)),
       overrides: list.filter((a) => a.overrides > 0).map((a) => ({ leadId: a.leadId, leadName: a.leadName, overrides: a.log.filter((e) => e.kind === "override") })),
     };
   }
 
+  /** Leads given out before timers were resumed for new leads only: no countdown on screen (noTimer: true). */
+  const tagNoTimer = (cfg: AllocConfig) => <A extends Assignment>(a: A): A & { noTimer?: true } => (isOpen(a) && noTimer(a, cfg.timersFrom) ? { ...a, noTimer: true as const } : a);
   api.get("/allocation/mine", async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const u = user(req);
@@ -192,7 +195,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     return {
       rep: key, status: cfg.reps.find((r) => r.key === key)?.status ?? null, timersPaused: !!cfg.timersPaused,
       // Soonest deadline first; leads with the same deadline (a hand-out gives them all one) Tier A first.
-      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)),
+      open: mine.filter(isOpen).sort((a, b) => a.reassignAt.localeCompare(b.reassignAt) || a.tier.localeCompare(b.tier)).map(tagNoTimer(cfg)),
       outcomePending: mine.filter((a) => a.outcomePending),
       callbacks: mine.filter((a) => a.outcome === "callback" && a.callbackAt).sort((a, b) => a.callbackAt!.localeCompare(b.callbackAt!)),
     };
@@ -202,7 +205,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     await loadOwnedRecord(deps, req, { type: "lead", id: req.params.id }); // reps only see their own leads
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const a = all[req.params.id];
-    return a ? { ...a, repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null, timersPaused: !!cfg.timersPaused } : null;
+    return a ? { ...tagNoTimer(cfg)(a), repName: cfg.reps.find((r) => r.key === a.rep)?.name ?? null, row: cfg.rows.find((r) => r.id === a.rowId)?.label ?? null, timersPaused: !!cfg.timersPaused } : null;
   });
 
   api.post<{ Params: { id: string }; Body: { rep: string; reason: string } }>("/allocation/lead/:id/assign", mgr, async (req) => {
@@ -289,9 +292,12 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
   /** Pause ({paused: true}) or resume ({paused: false}) every call timer; resuming restarts waiting leads' timers from now. */
-  api.post<{ Body: { paused?: unknown } }>("/allocation/timers", allDepartments, async (req) => {
+  /** {paused: true} pauses. {paused: false, newOnly: true} resumes for new leads only (leads already held keep no timer); {paused: false} restarts every timer. */
+  api.post<{ Body: { paused?: unknown; newOnly?: unknown } }>("/allocation/timers", allDepartments, async (req) => {
     if (typeof req.body?.paused !== "boolean") throw new HttpError(400, "invalid", { message: "paused must be true or false" });
-    return setTimersPaused(deps, req.body.paused, by(req));
+    const r = await setTimersPaused(deps, req.body.paused, by(req), { newOnly: req.body.newOnly === true });
+    if (!r.paused) req.activity = { label: req.body.newOnly === true ? "Resumed call timers for new leads only" : "Resumed every call timer", details: { restarted: r.restarted, withoutTimer: r.withoutTimer } };
+    return r;
   });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
   api.get("/allocation/reset-to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));

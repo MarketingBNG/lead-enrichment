@@ -99,7 +99,7 @@ export function AssignmentCard({ leadId, canManage = false }: { leadId: string; 
   const x = a.data;
   if (!x) return a.error ? <ErrorBox error={a.error} /> : null;
   const name = (k?: string | null) => reps.data?.find((r) => r.key === k)?.name ?? (k === x.rep ? x.repName : null) ?? k ?? "manager queue";
-  const t = timeLeft(x.reassignAt, now);
+  const t = timeLeft(x.reassignAt, now, x.noTimer);
   const sync = async () => { try { await alloc.zohoOwner(leadId); toastOk("Owner set in Zoho"); a.reload(); } catch (e) { toastError(e, "Could not set the Zoho owner"); } };
   return (
     <Card className="mt-3 flex flex-col gap-2 p-3 text-sm">

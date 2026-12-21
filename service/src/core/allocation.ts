@@ -62,6 +62,8 @@ export interface AllocConfig {
   oldLeads?: Partial<import("./old-leads.js").OldLeadRules>;
   /** Call timers paused by a manager (POST /allocation/timers): no reminders or moves until resumed; resuming restarts every waiting lead's timers. */
   timersPaused?: { at: string; by: string };
+  /** Set when timers were resumed for new leads only: leads given out before this time have no timer (see noTimer). */
+  timersFrom?: string;
 }
 
 export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
@@ -400,9 +402,15 @@ export function openCounts(all: Assignment[], mode: "limit" | "all" = "limit"): 
   return out;
 }
 
+/**
+ * Timers resumed for new leads only (cfg.timersFrom): a lead given to its holder before that moment has no timer
+ * until it changes hands (handed out, moved, reassigned: those set assignedAt to now).
+ */
+export const noTimer = (a: Pick<Assignment, "assignedAt">, timersFrom?: string | null): boolean => !!timersFrom && a.assignedAt < timersFrom;
+
 /** What the sweep must do for one assignment right now. */
-export function slaAction(a: Assignment, now: Date, hours?: WorkHours | null): "none" | "warn_rep" | "warn_manager" | "reassign" {
-  if (!isOpen(a)) return "none";
+export function slaAction(a: Assignment, now: Date, hours?: WorkHours | null, timersFrom?: string | null): "none" | "warn_rep" | "warn_manager" | "reassign" {
+  if (!isOpen(a) || noTimer(a, timersFrom)) return "none";
   const t0 = Date.parse(a.slaStartAt ?? a.assignedAt), t1 = Date.parse(a.reassignAt), t = now.getTime();
   if (t >= t1) return "reassign";
   const frac = validWorkHours(hours) ? workMinutesBetween(t0, t, hours) / Math.max(1 / 60, workMinutesBetween(t0, t1, hours)) : (t - t0) / Math.max(1, t1 - t0);

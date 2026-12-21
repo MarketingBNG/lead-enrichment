@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { noTimer, slaAction } from "../../src/core/allocation.js";
+import { allocateLead, allocationSweep, loadAll, loadConfig, overrideAssignment, saveConfig, setTimersPaused } from "../../src/services/allocation.js";
+import { previousAllocConfig } from "../helpers/previous-alloc.js";
+import { makeTestDeps } from "../helpers/deps.js";
+
+const setup = async () => {
+  const t = makeTestDeps({ now: "2026-11-24T05:00:00.000Z" }); // 10:30 IST, a Tuesday
+  for (const id of ["OLD", "NEW", "MOVED"]) t.crm.addLead({ id, firstName: id, lastName: "X", company: "Acme", leadSource: "Calendly", phone: "+919800000000" });
+  await saveConfig(t.deps, { ...previousAllocConfig(), enabled: true });
+  return t;
+};
+
+describe("resume call timers for new leads only", () => {
+  it("leads held before the resume are never moved; leads given out after it are", async () => {
+    const t = await setup();
+    await allocateLead(t.deps, "OLD", { priority: "P1" });
+    await allocateLead(t.deps, "MOVED", { priority: "P1" });
+    await setTimersPaused(t.deps, true, "Mgr");
+    t.clock.advance(60 * 60_000);
+    const r = await setTimersPaused(t.deps, false, "Mgr", { newOnly: true });
+    expect(r).toMatchObject({ paused: false, restarted: 0, withoutTimer: 2 });
+    const cfg = await loadConfig(t.deps);
+    expect(cfg.timersPaused).toBeUndefined();
+    expect(cfg.timersFrom).toBe(t.clock.now().toISOString());
+    const oldRep = (await loadAll(t.deps)).OLD!.rep;
+    const sentBefore = t.notifier.notifications.length;
+    t.clock.advance(60_000);
+    await allocateLead(t.deps, "NEW", { priority: "P1" });
+    // a manager moves MOVED: it changes hands after the resume, so it gets a timer again
+    await overrideAssignment(t.deps, "MOVED", "nafis", "Mgr", "covering");
+    t.clock.advance(6 * 3_600_000); // well past every timer, same working day
+    await allocationSweep(t.deps);
+    const all = await loadAll(t.deps);
+    expect(all.OLD!.rep).toBe(oldRep); // no timer: stays with its holder
+    expect(all.OLD!.missedBy).toEqual([]);
+    expect(all.NEW!.missedBy.length).toBeGreaterThan(0); // new lead: missed and moved on
+    expect(all.MOVED!.missedBy).toContain("nafis");
+    expect(t.notifier.notifications.slice(sentBefore).some((n) => n.message.includes("OLD X"))).toBe(false); // no reminder for the old lead after the resume
+  });
+  it("resuming without newOnly restarts every timer and clears timersFrom", async () => {
+    const t = await setup();
+    await allocateLead(t.deps, "OLD", { priority: "P1" });
+    await setTimersPaused(t.deps, true, "Mgr");
+    await setTimersPaused(t.deps, false, "Mgr", { newOnly: true });
+    await setTimersPaused(t.deps, true, "Mgr");
+    const r = await setTimersPaused(t.deps, false, "Mgr");
+    expect(r.restarted).toBe(1);
+    expect((await loadConfig(t.deps)).timersFrom).toBeUndefined();
+  });
+  it("noTimer / slaAction rule", () => {
+    const a = { leadId: "x", tier: "A", rep: "r", assignedAt: "2026-12-01T00:00:00.000Z", slaStartAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-01T00:05:00.000Z", reassignAt: "2026-12-01T00:30:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] } as never;
+    expect(noTimer(a, "2026-12-02T00:00:00.000Z")).toBe(true);
+    expect(noTimer(a, null)).toBe(false);
+    expect(slaAction(a, new Date("2026-12-03T00:00:00.000Z"), null, "2026-12-02T00:00:00.000Z")).toBe("none");
+    expect(slaAction(a, new Date("2026-12-03T00:00:00.000Z"), null, null)).toBe("reassign");
+  });
+});

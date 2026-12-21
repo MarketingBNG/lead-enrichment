@@ -410,7 +410,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   await locked(async () => {
     const all = await loadAll(deps);
     const before = JSON.stringify(all);
-    const paused = !!(await loadConfig(deps)).timersPaused; // read inside the lock: a pause made while this sweep was reading Zoho counts
+    const lockedCfg = await loadConfig(deps); // read inside the lock: a pause or resume made while this sweep was reading Zoho counts
+    const paused = !!lockedCfg.timersPaused;
+    const timersFrom = lockedCfg.timersFrom ?? null;
     const now = deps.clock.now();
     for (const a of Object.values(all)) {
       if (a.closed) continue;
@@ -442,7 +444,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     const loads = repLoads(Object.values(all), now);
     for (const a of Object.values(all)) {
       if (a.test || paused) continue; // no reminders or moves for a test lead, or while a manager has paused the timers
-      const act = slaAction(a, now, cfg.workHours);
+      const act = slaAction(a, now, cfg.workHours, timersFrom);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
       else if (act === "reassign") {
@@ -544,16 +546,26 @@ export async function handOverLead(deps: Deps, leadId: string, to: string, from:
  * Pause or resume every lead's call timer. Paused: no reminders or moves (new leads are still given out). Resuming restarts the timers of every
  * open lead nobody has called yet from now, in working hours, so nobody is warned or moved for the paused time. Returns the leads restarted.
  */
-export async function setTimersPaused(deps: Deps, paused: boolean, by: string): Promise<{ paused: boolean; at: string | null; restarted: number }> {
+export async function setTimersPaused(deps: Deps, paused: boolean, by: string, opts: { newOnly?: boolean } = {}): Promise<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }> {
   return locked(async () => {
     const cfg = await loadConfig(deps);
     const now = deps.clock.now();
     if (paused) {
       if (!cfg.timersPaused) { cfg.timersPaused = { at: now.toISOString(), by }; await saveConfig(deps, cfg); }
-      return { paused: true, at: cfg.timersPaused.at, restarted: 0 };
+      return { paused: true, at: cfg.timersPaused.at, restarted: 0, withoutTimer: 0 };
     }
     let restarted = 0;
+    if (cfg.timersPaused && opts.newOnly) {
+      // New leads only: every lead someone already holds keeps no timer (no reminder, never moved) until it changes hands.
+      const all = await loadAll(deps);
+      const withoutTimer = Object.values(all).filter((a) => !a.closed && !a.firstCallAt && !a.test && !!a.rep).length;
+      cfg.timersFrom = now.toISOString();
+      delete cfg.timersPaused;
+      await saveConfig(deps, cfg);
+      return { paused: false, at: null, restarted: 0, withoutTimer };
+    }
     if (cfg.timersPaused) {
+      delete cfg.timersFrom;
       const all = await loadAll(deps);
       for (const a of Object.values(all)) {
         if (a.closed || a.firstCallAt || a.test || !a.rep) continue;
@@ -568,7 +580,7 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string): 
       delete cfg.timersPaused;
       await saveConfig(deps, cfg);
     }
-    return { paused: false, at: null, restarted };
+    return { paused: false, at: null, restarted, withoutTimer: 0 };
   });
 }
 

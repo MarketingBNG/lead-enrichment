@@ -121,7 +121,7 @@ export function inFreshRange(a: Pick<Assignment, "createdAt" | "assignedAt">, ra
 
 /** A lead just given to this rep: tier, time left to first call, one Call button. */
 function NewRow({ a, now, onCalled }: { a: Assignment; now: number; onCalled: () => void }) {
-  const first = timeLeft(a.slaDueAt, now);
+  const first = timeLeft(a.slaDueAt, now, a.noTimer);
   return (
     <Card className={cn("flex flex-col gap-3 border-l-4 p-3 sm:flex-row sm:items-center sm:justify-between", first.late ? "border-l-destructive" : "border-l-primary")}>
       <div className="min-w-0">

@@ -21,6 +21,8 @@ export interface OldLeadsPreview {
 export const OLD_RULE_LABEL: Record<OldRule, string> = { untouched: "Untouched, not called in 24 hours", dead: "Dead lead", lost: "Lead lost", followup: "Follow-up, no contact for 90+ days" };
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }
 export interface Assignment {
+  /** Given out before timers were resumed for new leads only: no timer (no countdown, never moved). */
+  noTimer?: boolean;
   leadId: string; leadName?: string; company?: string; tier: Tier; tierReason?: string; formOnly?: boolean; leadType: string; rowId: string | null; rep: string | null;
   createdAt?: string; assignedAt: string; slaDueAt: string; reassignAt: string; firstCallAt?: string; outcomePending?: boolean; outcome?: CallOutcome;
   callbackAt?: string; closed?: boolean; missedBy: string[]; overrides: number; zohoOwnerSynced?: string; log: AllocEvent[];
@@ -33,6 +35,8 @@ export interface Board {
   overrides: Array<{ leadId: string; leadName?: string; overrides: AllocEvent[] }>;
   /** Call timers paused by a manager: no reminders or moves until resumed. */
   timersPaused?: { at: string; by: string } | null;
+  /** Timers resumed for new leads only since then (leads held before keep no timer). */
+  timersFrom?: string | null;
 }
 /** What handing out the manager queue does (GET = preview, POST = done). Sales OS only: no Zoho owner changes. */
 /** Queued leads given to their CRM owner (mirrors OwnerReset in the service). */
@@ -71,7 +75,7 @@ export const alloc = {
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),
   toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
-  setTimersPaused: (paused: boolean) => request<{ paused: boolean; at: string | null; restarted: number }>("POST", "/sapi/allocation/timers", { paused }),
+  setTimersPaused: (paused: boolean, newOnly = false) => request<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }>("POST", "/sapi/allocation/timers", { paused, ...(newOnly ? { newOnly: true } : {}) }),
   oldLeads: () => request<OldLeadsPreview>("GET", "/sapi/allocation/old-leads"),
   oldLeadsMine: () => request<OldMove[]>("GET", "/sapi/allocation/old-leads/mine"),
 };
@@ -84,7 +88,8 @@ export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leav
 /** Set from the last board / own-list / lead read: while a manager has paused the call timers, countdowns say so instead of running out. */
 let timersPausedNow = false;
 const notePaused = <T,>(v: T): T => { const p = (v as { timersPaused?: unknown } | null)?.timersPaused; if (p !== undefined) timersPausedNow = !!p; return v; };
-export function timeLeft(iso: string, now: number): { text: string; late: boolean; urgent: boolean } {
+export function timeLeft(iso: string, now: number, noTimer = false): { text: string; late: boolean; urgent: boolean } {
+  if (noTimer) return { text: "No timer", late: false, urgent: false };
   if (timersPausedNow) return { text: "Timer paused", late: false, urgent: false };
   const ms = Date.parse(iso) - now;
   const m = Math.floor(Math.abs(ms) / 60_000), s = Math.floor((Math.abs(ms) % 60_000) / 1000);

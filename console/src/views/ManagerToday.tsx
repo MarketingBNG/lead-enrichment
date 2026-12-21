@@ -52,7 +52,7 @@ function actItems(b: Board, now: number): Item[] {
   for (const a of b.atRisk) {
     if (seen.has(a.leadId)) continue;
     seen.add(a.leadId);
-    const t = timeLeft(a.reassignAt, now);
+    const t = timeLeft(a.reassignAt, now, a.noTimer);
     out.push({ a, why: t.late ? "Call time passed" : "Close to missing its call time", late: t.late, since: Date.parse(a.createdAt ?? a.assignedAt) });
   }
   return out.sort((x, y) => (y.since || 0) - (x.since || 0));
