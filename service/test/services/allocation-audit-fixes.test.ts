@@ -102,6 +102,15 @@ describe("allocation audit fixes (21 Dec 2026)", () => {
     expect(all.L2?.rep).toBeTruthy();
   });
 
+  it("a row with noOpenLimit ignores reps' open-lead limits", async () => {
+    const { pickRep, defaultAllocConfig } = await import("../../src/core/allocation.js");
+    const cfg = defaultAllocConfig();
+    const row = cfg.rows.find((r) => r.id === "b_meta")!;
+    const full = Object.fromEntries(row.reps.map((k) => [k, { A: 0, B: 99, C: 0 }]));
+    expect(pickRep(cfg, row, "B", full).rep).toBeNull();
+    expect(pickRep(cfg, { ...row, noOpenLimit: true }, "B", full).rep).toBeTruthy();
+  });
+
   it("a department manager sees a queued lead their rep missed", () => {
     const scope = { all: false, ownerIds: new Set<string>(), repKeys: new Set(["r1"]) } as unknown as Scope;
     expect(leadInScope(scope, "admin", { rep: null, closed: false, missedBy: ["r1"] })).toBe(true);

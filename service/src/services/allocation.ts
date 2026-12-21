@@ -200,7 +200,7 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const now = deps.clock.now();
   const r = a.rep ? cfg.reps.find((x) => x.key === a.rep) : undefined;
   const lim = r?.limits[tier] ?? 0;
-  const keep = !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
+  const keep = !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(!row.noOpenLimit && lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
   const pick = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
   // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
   // switch-on must not gain a timer just because its tier changed).

@@ -51,6 +51,8 @@ export interface AllocRow {
   fewestThisMonth?: boolean;
   /** With fewestThisMonth: when the rep due next is at their daily cap, the lead goes to the fewest-this-month rep of this list instead. */
   overflow?: string[];
+  /** Reps' open-lead limits do not apply in this row (leads keep going to the row's reps however many they hold). */
+  noOpenLimit?: boolean;
 }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }
@@ -282,7 +284,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (r.status === "leave") return "leave";
     if (r.status === "meeting") return "meeting";
     const lim = r.limits[tier] ?? 0;
-    if (lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
+    if (!row.noOpenLimit && lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
     if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= capToday(r.dailyCap!, loads.day)) return "at_daily_cap";
     return null;
   };
