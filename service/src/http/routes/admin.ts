@@ -48,8 +48,20 @@ export function registerAdmin(api: FastifyInstance, ctx: RouteCtx): void {
     throw e;
   };
   api.get("/admin/departments", admin, async () => {
-    const [doc, people] = await Promise.all([loadDepartments(deps), listUsers()]);
-    return { ...doc, people: people.map((p) => ({ email: p.email, name: p.name, role: p.role })) };
+    const [doc, people, cfg, zoho, removed] = await Promise.all([loadDepartments(deps), listUsers(), loadConfig(deps), deps.crm.listUsers().catch(() => []), removedUsers(deps)]);
+    // Everyone who could own or be given leads: signed-in users, allocation reps and active CRM users (by email), so a rep who
+    // never signed in can still be placed. Removed people are left out.
+    const out = new Map(people.map((p) => [p.email, { email: p.email, name: p.name, role: p.role }]));
+    const allowed = allowedDomains(deps);
+    const extra = [...cfg.reps.map((r) => ({ email: r.email, name: r.name })), ...zoho.filter((u) => u.active !== false).map((u) => ({ email: u.email, name: u.name }))];
+    for (const x of extra) {
+      const email = x.email?.trim().toLowerCase();
+      if (!email || out.has(email) || removed.has(email) || !allowed.includes(email.split("@")[1] ?? "")) continue;
+      out.set(email, { email, name: x.name ?? null, role: (await resolveRole(deps, email)).role });
+    }
+    // Someone already on the board stays visible even if they are no longer in any list.
+    for (const d of doc.departments) for (const e of [d.head, ...d.managers, ...d.members]) if (e && !out.has(e)) out.set(e, { email: e, name: null, role: (await resolveRole(deps, e)).role });
+    return { ...doc, people: [...out.values()].sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email)) };
   });
   api.post<{ Body: { name?: unknown } }>("/admin/departments", admin, async (req) => {
     const name = String(req.body?.name ?? "");

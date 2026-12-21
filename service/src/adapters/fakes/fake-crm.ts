@@ -366,6 +366,7 @@ export class FakeCrm implements CrmPort {
       && (!this.hideConverted || opts.onlyConverted || !l.converted)
       && (!opts.leadSource || (opts.leadSource === "-" ? !l.leadSource : l.leadSource === opts.leadSource))
       && (!opts.ownerId || l.ownerId === opts.ownerId)
+      && (!opts.ownerIds || (!!l.ownerId && opts.ownerIds.includes(l.ownerId)))
       && (!opts.ids || opts.ids.includes(l.id))
       && (!opts.createdAfter || Date.parse(created(l)) > Date.parse(opts.createdAfter))
       && (!opts.createdBefore || Date.parse(created(l)) < Date.parse(opts.createdBefore))

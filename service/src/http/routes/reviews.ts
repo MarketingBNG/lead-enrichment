@@ -4,7 +4,8 @@ import { ReviewKind, ReviewStatus, type ReviewItem } from "../../schemas/review.
 import type { Deps } from "../../deps.js";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
-import { assertReviewAccess, isSalesperson, loadRecord, ownerKey, user } from "./access.js";
+import { assertReviewAccess, assertReviewScope, isSalesperson, loadRecord, ownerKey, user } from "./access.js";
+import { scopeOf } from "../../services/dept-scope.js";
 
 /**
  * policy.transcripts.viewerRoles (§13): transcript-derived content (call summary, action items,
@@ -47,7 +48,9 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const mine = q.mine === "1" || q.mine === "true";
     const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
     // Newest first, so fresh drafts and proposals are never hidden behind an old backlog; page with limit + offset.
-    const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, limit, offset, newestFirst: true });
+    const scope = await scopeOf(deps, req);
+    const assigneeIds = !assigneeId && !scope.all ? [...scope.ownerIds] : undefined; // department manager: their department's items
+    const items = await deps.stores.reviews.list({ kind: kind?.data, status: status.data, assigneeId, ...(assigneeIds ? { assigneeIds } : {}), limit, offset, newestFirst: true });
     return items.map((i) => redactTranscript(deps, user(req).role, i));
   });
 
@@ -58,7 +61,9 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     if (!status.success) throw new HttpError(400, "invalid status");
     const mine = q.mine === "1" || q.mine === "true";
     const assigneeId = isSalesperson(req) || mine ? ownerKey(user(req)) : undefined;
-    const byKind = await deps.stores.reviews.countByKind({ status: status.data, assigneeId });
+    const scope = await scopeOf(deps, req);
+    const assigneeIds = !assigneeId && !scope.all ? [...scope.ownerIds] : undefined;
+    const byKind = await deps.stores.reviews.countByKind({ status: status.data, assigneeId, ...(assigneeIds ? { assigneeIds } : {}) });
     const total = (m: Record<string, number | undefined>) => Object.values(m).reduce<number>((a, n) => a + (n ?? 0), 0);
     // `mine` / `mineByKind`: only items assigned to the viewer (what the menu badge should show).
     const mineByKind = assigneeId ? byKind : await deps.stores.reviews.countByKind({ status: status.data, assigneeId: ownerKey(user(req)) });
@@ -77,6 +82,7 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const item = await deps.stores.reviews.get(req.params.id);
     if (!item) throw new HttpError(404, "not_found");
     assertReviewAccess(req, item);
+    await assertReviewScope(deps, req, item);
     const [record, audit] = await Promise.all([
       loadRecord(deps, item.record).catch((e: unknown) => {
         deps.log.warn({ reviewId: item.id, err: e instanceof Error ? e.message : String(e) }, "review record load failed");
@@ -91,6 +97,7 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const item = await deps.stores.reviews.get(req.params.id);
     if (!item) throw new HttpError(404, "not_found");
     assertReviewAccess(req, item);
+    await assertReviewScope(deps, req, item);
     const b = req.body ?? {};
     if (b.edits !== undefined && (typeof b.edits !== "object" || b.edits === null || Array.isArray(b.edits))) throw new HttpError(400, "edits must be an object");
     if (b.note !== undefined && typeof b.note !== "string") throw new HttpError(400, "note must be a string");
@@ -110,6 +117,7 @@ export function registerReviews(api: FastifyInstance, ctx: RouteCtx): void {
     const item = await deps.stores.reviews.get(req.params.id);
     if (!item) throw new HttpError(404, "not_found");
     assertReviewAccess(req, item);
+    await assertReviewScope(deps, req, item);
     const note = req.body?.note;
     if (note !== undefined && typeof note !== "string") throw new HttpError(400, "note must be a string");
     const svc = await ctx.services();

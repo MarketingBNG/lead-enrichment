@@ -117,6 +117,7 @@ export async function mirrorList(deps: Pick<Deps, "stores" | "crm">, q: LeadMirr
   const r = await deps.stores.leadMirror!.query(q);
   if (!deps.crm.applyLeadPatches) return r;
   let items = await deps.crm.applyLeadPatches(r.items, patches);
+  if (q.ownerIds && patches?.size) { const set = new Set(q.ownerIds); items = items.filter((l) => !!l.ownerId && set.has(l.ownerId)); }
   if (q.ownerId && patches?.size) {
     // A reassignment saved locally (Zoho read-only) is not in the copy's owner column: filter on the patched owner instead.
     items = items.filter((l) => l.ownerId === q.ownerId);

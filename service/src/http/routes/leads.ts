@@ -26,6 +26,7 @@ import type { CrmUser } from "../../schemas/canonical.js";
 import { removedUsers, resolveRole } from "../auth.js";
 import { closedInCrm, loadAll as loadAllocations, loadConfig as loadAllocConfig } from "../../services/allocation.js";
 import { assignedLeadIds, auditSource, isSalesperson, loadOwnedRecord, ownerKey, user } from "./access.js";
+import { leadInScope, scopeOf } from "../../services/dept-scope.js";
 import { activeEnrichers, enqueueEnrichment, isExcluded, utcDay } from "../../enrichment/orchestrator.js";
 import { getEnrichedProfile, hasContact } from "../../enrichment/profile.js";
 import { FEEDBACK_PARTS, type EnrichmentRecord, type FeedbackPart, type ResearchRecord } from "../../ports/index.js";
@@ -195,7 +196,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Managers and admins see every lead, so they can filter by every Zoho owner who has leads (named from the Zoho users list).
     const mirror = deps.stores.leadMirror;
     if (!isSalesperson(req) && mirror) {
-      const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v));
+      const scope = await scopeOf(deps, req);
+      // A department manager can filter only by owners in the department.
+      const ids = new Set((await mirror.statusOwnerCounts().catch(() => [])).map((r) => r.ownerId).filter((v): v is string => !!v && (scope.all || scope.ownerIds.has(v))));
       if (ids.size) {
         // Owners of older leads may be disabled or deleted in Zoho: name them from the all-users list (cached 10 minutes).
         const missing = [...ids].some((id) => !map.has(id));
@@ -243,6 +246,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const mine = ownerKey(user(req));
       const assigned = new Set(await assignedLeadIds(deps, req));
       found = found.filter((l) => l.ownerId === mine || assigned.has(l.id));
+    } else {
+      const scope = await scopeOf(deps, req);
+      if (!scope.all) { const allocs = await loadAllocations(deps); found = found.filter((l) => leadInScope(scope, l.ownerId, allocs[l.id])); }
     }
     const ids = found.map((l) => l.id);
     const [allocs, cfg, rhist, facts, names] = await Promise.all([
@@ -277,6 +283,12 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     if (!Array.isArray(raw) || raw.length === 0 || raw.some((x) => typeof x !== "string" || !x.trim() || x.length > 100)) throw new HttpError(400, "invalid", { message: "Pick at least one lead" });
     const ids = [...new Set((raw as string[]).map((x) => x.trim()))];
     if (ids.length > BULK_MAX) throw new HttpError(400, "too_many", { message: `Pick at most ${BULK_MAX} leads at a time` });
+    const bulkScope = await scopeOf(deps, req);
+    if (!bulkScope.all) {
+      const allocs = await loadAllocations(deps);
+      const owners = await Promise.all(ids.map((id) => deps.crm.getLead(id).then((l) => l?.ownerId).catch(() => undefined)));
+      if (ids.some((id, i) => !leadInScope(bulkScope, owners[i], allocs[id]))) throw new HttpError(403, "forbidden", { message: `Some of these leads are not in your department (${bulkScope.departmentName}).` });
+    }
     const by = user(req).id;
     // Admins only: research past the daily on-demand limit (e.g. re-running leads that failed while the API had no credit).
     const overrideCap = req.body?.overrideCap === true;
@@ -341,11 +353,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const to = dayIst(q.to, 86_400_000);
     // Lead mirror (local copy of the Zoho leads) when its first full load is done and it is fresh; else Zoho live, as before.
     const useMirror = await mirrorReady(deps);
+    const scope = isSalesperson(req) ? ({ all: true } as const) : await scopeOf(deps, req);
     const base = {
       ...(q.search ? { search: String(q.search).slice(0, 100) } : {}),
       ...(q.status ? { status: String(q.status) } : {}),
       ...(q.zsource ? { leadSource: String(q.zsource).slice(0, 200) } : {}),
-      ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) } : q.owner ? { ownerId: String(q.owner) } : {}),
+      ...(isSalesperson(req) ? { ownerId: ownerKey(user(req)) }
+        // Department manager: only owners in the department; an ?owner= outside it matches nothing.
+        : !scope.all ? { ownerIds: q.owner ? (scope.ownerIds.has(String(q.owner)) ? [String(q.owner)] : []) : [...scope.ownerIds] }
+        : q.owner ? { ownerId: String(q.owner) } : {}),
       ...(from ? { createdAfter: from } : {}),
       ...(to ? { createdBefore: to } : {}),
       // The mirror also holds converted leads (for the sales report); the Leads page hides them, like live Zoho does.
@@ -358,10 +374,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const patches = useMirror ? await deps.crm.leadPatchSnapshot?.() : undefined;
     const listOwned = (o: LeadMirrorQuery): Promise<ListLeadsResult> => (useMirror ? mirrorList(deps, o, patches) : deps.crm.listLeads(o as ListLeadsOptions));
     // A rep also sees leads Sales OS assigned to them while Zoho still names another owner (the same leads My calls shows).
-    const assignedExtra: ListedLead[] = isSalesperson(req) ? await (async () => {
-      const ids = await assignedLeadIds(deps, req).catch(() => [] as string[]);
+    // A department manager also sees leads Sales OS allocated to people in the department while Zoho names someone outside it.
+    const scopedAlloc = !scope.all && !q.owner;
+    const assignedExtra: ListedLead[] = isSalesperson(req) || scopedAlloc ? await (async () => {
+      const ids = scopedAlloc && !scope.all
+        ? Object.values(await loadAllocations(deps)).filter((a) => !a.closed && !!a.rep && scope.repKeys.has(a.rep)).map((a) => a.leadId)
+        : await assignedLeadIds(deps, req).catch(() => [] as string[]);
       if (!ids.length) return [] as ListedLead[];
       const mine = ownerKey(user(req));
+      const ownedHere = (ownerId: string | undefined) => (scope.all ? ownerId === mine : !!ownerId && scope.ownerIds.has(ownerId));
       let found: Array<ListedLead | null> = [];
       if (useMirror) {
         // One read of the local copy (patches applied) instead of one live Zoho read per assigned lead.
@@ -377,7 +398,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       } else {
         found = (await Promise.all(ids.map((id) => deps.crm.getLead(id).catch(() => null)))) as unknown as Array<ListedLead | null>;
       }
-      return found.filter((l): l is ListedLead => !!l && l.ownerId !== mine);
+      return found.filter((l): l is ListedLead => !!l && !ownedHere(l.ownerId));
     })() : [];
     const listLeads = async (o: LeadMirrorQuery): Promise<ListLeadsResult> => {
       if (!assignedExtra.length) return listOwned(o);
@@ -888,6 +909,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const mine = ownerKey(user(req));
       const assigned = new Set(await assignedLeadIds(deps, req).catch(() => [] as string[]));
       canSee = (l) => l.ownerId === mine || assigned.has(l.id);
+    } else {
+      const scope = await scopeOf(deps, req);
+      if (!scope.all) { const allocs = await loadAllocations(deps); canSee = (l) => leadInScope(scope, l.ownerId, allocs[l.id]); }
     }
     const related = await findRelatedLeads(deps, { id: req.params.id, email: l0.email, phone: l0.phone },
       { ownerNames: new Map([...(await allUserNames()), ...(await ownerNames())]), ...(canSee ? { canSee } : {}) });

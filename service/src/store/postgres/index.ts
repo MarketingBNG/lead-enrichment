@@ -184,7 +184,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
       },
       async list(f) {
         const r = await db.review_items.findMany({
-          where: { ...(f.kind ? { kind: f.kind } : {}), ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : {}) },
+          where: { ...(f.kind ? { kind: f.kind } : {}), ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : f.assigneeIds ? { assignee_id: { in: f.assigneeIds } } : {}) },
           orderBy: { seq: f.newestFirst ? "desc" : "asc" }, take: f.limit ?? DEFAULT_LIMIT, ...(f.offset ? { skip: f.offset } : {}),
         });
         return r.map(toReview);
@@ -205,7 +205,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
       async countByKind(f) {
         const g = await db.review_items.groupBy({
           by: ["kind"], _count: { _all: true },
-          where: { ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : {}) },
+          where: { ...(f.status ? { status: f.status } : {}), ...(f.assigneeId ? { assignee_id: f.assigneeId } : f.assigneeIds ? { assignee_id: { in: f.assigneeIds } } : {}) },
         });
         return Object.fromEntries(g.map((x) => [x.kind, x._count._all]));
       },

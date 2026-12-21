@@ -117,7 +117,8 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         const all = [...reviews.values()]
           .filter((r) => (f.kind === undefined || r.kind === f.kind)
             && (f.status === undefined || r.status === f.status)
-            && (f.assigneeId === undefined || r.assigneeId === f.assigneeId));
+            && (f.assigneeId === undefined || r.assigneeId === f.assigneeId)
+            && (f.assigneeIds === undefined || (!!r.assigneeId && f.assigneeIds.includes(r.assigneeId))));
         if (f.newestFirst) all.reverse();
         const off = f.offset ?? 0;
         return all
@@ -142,6 +143,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         const out: Record<string, number> = {};
         for (const r of reviews.values()) {
           if ((f.status !== undefined && r.status !== f.status) || (f.assigneeId !== undefined && r.assigneeId !== f.assigneeId)) continue;
+          if (f.assigneeIds !== undefined && !(r.assigneeId && f.assigneeIds.includes(r.assigneeId))) continue;
           out[r.kind] = (out[r.kind] ?? 0) + 1;
         }
         return out;

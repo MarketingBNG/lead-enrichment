@@ -23,6 +23,7 @@ import { apiKeyFrom, checkApiKey } from "../api-key-auth.js";
 import { allocationConfigChanges } from "../../services/activity.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { loadOwnedRecord, user } from "./access.js";
+import { repInScope, scopeOf } from "../../services/dept-scope.js";
 import { capToday, isOpen, openCounts, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
@@ -79,6 +80,20 @@ function configProblem(c: unknown): string | null {
 export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
   const mgr = { preHandler: requireRole("manager", "ops_admin") };
+  /** Managers placed in a department: actions that change every department (rules, timers, the queue) are for admins and managers in no department. */
+  const allDepartments = { preHandler: [requireRole("manager", "ops_admin"), async (req: FastifyRequest) => {
+    const s = await scopeOf(deps, req);
+    if (!s.all) throw new HttpError(403, "forbidden", { message: `This changes every department, not just ${s.departmentName}. Ask an admin.` });
+  }] };
+  /** A department manager may only give leads to, or change, people in their department. */
+  async function repAllowed(req: FastifyRequest, repKeyOrEmail: string): Promise<void> {
+    const s = await scopeOf(deps, req);
+    if (s.all) return;
+    const cfg = await loadConfig(deps);
+    const k = repKeyOrEmail.trim().toLowerCase();
+    const r = cfg.reps.find((x) => x.key === repKeyOrEmail || x.email?.trim().toLowerCase() === k);
+    if (!r || !repInScope(s, r.key)) throw new HttpError(403, "forbidden", { message: `That person is not in your department (${s.departmentName}).` });
+  }
 
   /** Once Sales OS has allocated a lead to a rep, only that rep (or a manager / ops admin) may call it or set its outcome: the Zoho owner alone may not. */
   async function onlyAllocatedRep(req: FastifyRequest, leadId: string, key: string | null): Promise<void> {
@@ -89,7 +104,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   }
 
   api.get("/allocation/config", mgr, async () => loadConfig(deps));
-  api.put<{ Body: AllocConfig }>("/allocation/config", mgr, async (req) => {
+  api.put<{ Body: AllocConfig }>("/allocation/config", allDepartments, async (req) => {
     const cur = await loadConfig(deps);
     // A page opened before the rules were upgraded to a newer plan would put the old rows back: refuse, the manager reloads first.
     if ((req.body?.planVersion ?? 0) < (cur.planVersion ?? 0)) {
@@ -115,6 +130,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const self = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
     if (self !== req.params.key && u.role !== "manager" && u.role !== "ops_admin") throw new HttpError(403, "forbidden");
     if (!STATUSES.includes(req.body?.status)) throw new HttpError(400, "invalid_status");
+    if (self !== req.params.key) await repAllowed(req, req.params.key);
     const r = cfg.reps.find((x) => x.key === req.params.key);
     if (!r) throw new HttpError(404, "unknown_rep");
     const was = r.status;
@@ -172,6 +188,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Params: { id: string }; Body: { rep: string; reason: string } }>("/allocation/lead/:id/assign", mgr, async (req) => {
     const reason = String(req.body?.reason ?? "").trim();
     if (reason.length < 3) throw new HttpError(400, "reason_required", { message: "Say why you are reassigning this lead." });
+    await repAllowed(req, String(req.body?.rep ?? ""));
     return overrideAssignment(deps, req.params.id, String(req.body?.rep ?? ""), by(req), reason.slice(0, 500)).catch(fail);
   });
 
@@ -190,6 +207,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const self = repKeyFor(cfg, { ...(u.email ? { email: u.email } : {}), ...(u.zohoUserId ? { zohoUserId: u.zohoUserId } : {}) });
     const boss = u.role === "manager" || u.role === "ops_admin";
     if (!boss && !self) throw new HttpError(403, "not_your_lead", { message: "Only the rep holding this lead, or a manager, can pass it on." });
+    if (boss) await repAllowed(req, to);
     return handOverLead(deps, req.params.id, to, boss ? null : self, by(req), reason.slice(0, 500)).catch(fail);
   });
 
@@ -249,19 +267,19 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));
   /** Pause ({paused: true}) or resume ({paused: false}) every call timer; resuming restarts waiting leads' timers from now. */
-  api.post<{ Body: { paused?: unknown } }>("/allocation/timers", mgr, async (req) => {
+  api.post<{ Body: { paused?: unknown } }>("/allocation/timers", allDepartments, async (req) => {
     if (typeof req.body?.paused !== "boolean") throw new HttpError(400, "invalid", { message: "paused must be true or false" });
     return setTimersPaused(deps, req.body.paused, by(req));
   });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
-  api.get("/allocation/reset-to-crm-owners", mgr, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));
+  api.get("/allocation/reset-to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "" }).catch(fail));
   api.post("/allocation/reset-to-crm-owners", { preHandler: requireRole("ops_admin") }, async (req) => resetToCrmOwners(deps, { apply: true, by: by(req) }).catch(fail));
   /**
    * Only the manager queue: each queued lead goes to the person who owns it in the CRM (Sales OS only; Zoho is not changed).
    * Owners who are not Sales OS reps keep their leads in the queue. GET = what would change, POST = do it (managers).
    */
-  api.get("/allocation/queue/to-crm-owners", mgr, async () => resetToCrmOwners(deps, { apply: false, by: "", queueOnly: true }).catch(fail));
-  api.post("/allocation/queue/to-crm-owners", mgr, async (req) => {
+  api.get("/allocation/queue/to-crm-owners", allDepartments, async () => resetToCrmOwners(deps, { apply: false, by: "", queueOnly: true }).catch(fail));
+  api.post("/allocation/queue/to-crm-owners", allDepartments, async (req) => {
     const r = await resetToCrmOwners(deps, { apply: true, by: by(req), queueOnly: true }).catch(fail);
     req.activity = { details: { moved: r.moved, notARep: r.notARep.map((x) => `${x.owner} ${x.count}`).join(", "), byRep: r.moves.map((m) => `${m.to} ${m.count}`).join(", ") } };
     return r;
@@ -274,11 +292,11 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
    * The manager queue (leads nobody in their row could take). GET = what a hand-out would do, nothing is changed. POST = do it: people get the
    * leads by the usual rules (earlier misses ignored), up to 300 at a time; leads already called in Zoho leave the queue. Sales OS only: no Zoho owner is written.
    */
-  api.get("/allocation/queue/hand-out", mgr, async (req) => {
+  api.get("/allocation/queue/hand-out", allDepartments, async (req) => {
     const { leads: _leads, ...preview } = await handOutQueue(deps, { apply: false, by: by(req) });
     return preview;
   });
-  api.post("/allocation/queue/hand-out", mgr, async (req) => {
+  api.post("/allocation/queue/hand-out", allDepartments, async (req) => {
     const { leads, ...done } = await handOutQueue(deps, { apply: true, by: by(req) }).catch((e: unknown) => {
       const code = (e as Error).message;
       if (code === "allocation_off") throw new HttpError(409, code, { message: "Allocation is off. Turn it on in Rules first." });
@@ -294,7 +312,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   });
 
   /** Old-lead moves: what would move now (nothing is changed or read from Zoho), the receiving people, and the latest moves. */
-  api.get("/allocation/old-leads", mgr, async () => oldLeadsPass(deps, false));
+  api.get("/allocation/old-leads", allDepartments, async () => oldLeadsPass(deps, false));
   /** Run the old-lead moves now (they also run after the lead sync, every 10 minutes, when switched on). */
   api.post("/allocation/old-leads/run", { preHandler: requireRole("ops_admin") }, async () => runOldLeadsNow(deps));
   /** Old leads moved to the signed-in rep in the last 14 days (their Today page). */

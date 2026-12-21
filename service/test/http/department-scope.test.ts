@@ -1,0 +1,117 @@
+/**
+ * Lasting check (departments, step 2): a manager placed in a department must not reach another department's leads through any route,
+ * while managers in no department, admins and salespeople keep exactly what they had.
+ */
+import { beforeEach, describe, expect, it } from "vitest";
+import { setupEnrichment } from "../enrichment/helpers.js";
+import { buildServer } from "../../src/http/server.js";
+import type { HttpServices } from "../../src/http/types.js";
+import { SESSION_COOKIE } from "../../src/http/session.js";
+import { loadConfig, saveConfig } from "../../src/services/allocation.js";
+import { resetScopeCache } from "../../src/services/dept-scope.js";
+
+beforeEach(() => resetScopeCache());
+
+async function setup(opts: { placeManager?: boolean } = { placeManager: true }) {
+  const t = setupEnrichment();
+  t.crm.addLead({ id: "IN1", firstName: "In", lastName: "Dept", company: "Alpha", ownerId: "rep_1", phone: "+919811111111" } as never);
+  t.crm.addLead({ id: "OUT1", firstName: "Out", lastName: "Side", company: "Beta", ownerId: "rep_2", phone: "+919822222222" } as never);
+  t.crm.addLead({ id: "ALLOC1", firstName: "Given", lastName: "ToDept", company: "Gamma", ownerId: "rep_2", phone: "+919833333333" } as never);
+  // Sales OS allocated ALLOC1 to a rep in the department (rep1@example.com) while Zoho still names rep_2.
+  const cfg = await loadConfig(t.deps);
+  cfg.reps.push({ key: "r1", name: "Rep One", email: "rep1@example.com", status: "active", limits: { A: 0, B: 0, C: 0 } } as never);
+  cfg.reps.push({ key: "r2", name: "Rep Two", email: "rep2@example.com", status: "active", limits: { A: 0, B: 0, C: 0 } } as never);
+  await saveConfig(t.deps, cfg);
+  await t.deps.stores.kv.set("alloc:assignments", JSON.stringify({
+    ALLOC1: { leadId: "ALLOC1", tier: "B", leadType: "meta", rowId: "b_meta", rep: "r1", assignedAt: "2026-12-01T00:00:00.000Z", slaDueAt: "2026-12-02T00:00:00.000Z", reassignAt: "2026-12-02T00:00:00.000Z", missedBy: [], warned: {}, overrides: 0, calls: [], log: [] },
+  }));
+  const r1 = await t.deps.stores.reviews.create({ kind: "lead_quality", record: { type: "lead", id: "IN1" }, assigneeId: "rep_1", title: "in", payload: {}, idempotencyKey: "rv-in" } as never);
+  const r2 = await t.deps.stores.reviews.create({ kind: "lead_quality", record: { type: "lead", id: "OUT1" }, assigneeId: "rep_2", title: "out", payload: {}, idempotencyKey: "rv-out" } as never);
+  const app = buildServer(t.deps, { dispatcher: t.dispatcher, services: {} as HttpServices });
+  const login = async (userId: string) => {
+    const r = await app.inject({ method: "POST", url: "/auth/dev-login", payload: { userId } });
+    return { [SESSION_COOKIE]: r.cookies.find((c) => c.name === SESSION_COOKIE)!.value };
+  };
+  const ops = await login("ops_1");
+  const add = await app.inject({ method: "POST", url: "/api/admin/departments", cookies: ops, payload: { name: "CFO 3" } });
+  const dept = add.json().departments[0].id as string;
+  const place = (email: string, as: string) => app.inject({ method: "POST", url: "/api/admin/departments/place", cookies: ops, payload: { email, departmentId: dept, as } });
+  if (opts.placeManager) await place("mgr1@example.com", "head");
+  await place("rep1@example.com", "member");
+  return { ...t, app, login, ops, r1, r2 };
+}
+const ids = (r: { json: () => { items: Array<{ id: string }> } }) => r.json().items.map((l) => l.id).sort();
+
+describe("department manager: only their department", () => {
+  it("lead list, owner filter and counts show only the department's leads (owned or allocated to it)", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const all = await t.app.inject({ method: "GET", url: "/api/leads?gate=all&range=all", cookies: mgr });
+    expect(all.statusCode).toBe(200);
+    const got = ids(all);
+    expect(got).toContain("IN1");
+    expect(got).toContain("ALLOC1");
+    expect(got).not.toContain("OUT1");
+    // an owner outside the department matches nothing (no way around the scope)
+    expect(ids(await t.app.inject({ method: "GET", url: "/api/leads?owner=rep_2", cookies: mgr }))).toEqual([]);
+    const owners = (await t.app.inject({ method: "GET", url: "/api/leads/owners", cookies: mgr })).json() as Array<{ id: string }>;
+    expect(owners.map((o) => o.id)).not.toContain("rep_2");
+  });
+  it("one lead or record by id: out of department is 403 on every route shape; in department works", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    for (const url of ["/api/leads/OUT1", "/api/leads/OUT1/status-history", "/api/leads/OUT1/calls", "/api/records/lead/OUT1", "/api/allocation/lead/OUT1", "/api/leads/OUT1/activity", "/api/briefs/lead/OUT1"]) {
+      expect((await t.app.inject({ method: "GET", url, cookies: mgr })).statusCode, url).toBe(403);
+    }
+    for (const [method, url] of [["POST", "/api/leads/OUT1/status"], ["POST", "/api/leads/OUT1/snooze"], ["POST", "/api/leads/OUT1/research"]] as const) {
+      expect((await t.app.inject({ method, url, cookies: mgr, payload: {} })).statusCode, url).toBe(403);
+    }
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/IN1", cookies: mgr })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: "GET", url: "/api/leads/ALLOC1", cookies: mgr })).statusCode).toBe(200);
+    const bulk = await t.app.inject({ method: "POST", url: "/api/leads/bulk", cookies: mgr, payload: { ids: ["IN1", "OUT1"], action: "research" } });
+    expect(bulk.statusCode).toBe(403);
+  });
+  it("reviews: list, counts and items only for the department", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const list = (await t.app.inject({ method: "GET", url: "/api/reviews", cookies: mgr })).json() as Array<{ id: string }>;
+    expect(list.map((i) => i.id)).toEqual([t.r1.id]);
+    expect((await t.app.inject({ method: "GET", url: "/api/reviews/count", cookies: mgr })).json().count).toBe(1);
+    expect((await t.app.inject({ method: "GET", url: `/api/reviews/${t.r2.id}`, cookies: mgr })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: `/api/reviews/${t.r1.id}`, cookies: mgr })).statusCode).toBe(200);
+  });
+  it("allocation: only people in the department; every-department actions are refused", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    const toOut = await t.app.inject({ method: "POST", url: "/api/allocation/lead/ALLOC1/assign", cookies: mgr, payload: { rep: "r2", reason: "test move" } });
+    expect(toOut.statusCode).toBe(403);
+    expect((await t.app.inject({ method: "POST", url: "/api/allocation/reps/r2/status", cookies: mgr, payload: { status: "leave" } })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "POST", url: "/api/allocation/reps/r1/status", cookies: mgr, payload: { status: "meeting" } })).statusCode).toBe(200);
+    for (const [method, url] of [["POST", "/api/allocation/timers"], ["GET", "/api/allocation/queue/hand-out"], ["POST", "/api/allocation/queue/hand-out"], ["GET", "/api/allocation/queue/to-crm-owners"], ["PUT", "/api/allocation/config"]] as const) {
+      expect((await t.app.inject({ method, url, cookies: mgr, payload: { paused: true } })).statusCode, url).toBe(403);
+    }
+  });
+});
+
+describe("unchanged for everyone else", () => {
+  it("a manager in no department, an admin and a salesperson keep what they had", async () => {
+    const t = await setup({ placeManager: false });
+    for (const who of ["mgr_1", "ops_1"]) {
+      const c = await t.login(who);
+      const got = ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=all&range=all", cookies: c }));
+      expect(got, who).toEqual(expect.arrayContaining(["IN1", "OUT1", "ALLOC1"]));
+      expect((await t.app.inject({ method: "GET", url: "/api/leads/OUT1", cookies: c })).statusCode, who).toBe(200);
+    }
+    const rep = await t.login("rep_1");
+    const repGot = ids(await t.app.inject({ method: "GET", url: "/api/leads?gate=all&range=all", cookies: rep }));
+    expect(repGot).toContain("IN1");
+    expect(repGot).not.toContain("OUT1");
+  });
+  it("a department manager is refused, not shown everything, when the CRM users list cannot be read", async () => {
+    const t = await setup();
+    const mgr = await t.login("mgr_1");
+    t.crm.listUsers = async () => { throw new Error("zoho down"); };
+    resetScopeCache();
+    expect((await t.app.inject({ method: "GET", url: "/api/leads", cookies: mgr })).statusCode).toBe(503);
+  });
+});

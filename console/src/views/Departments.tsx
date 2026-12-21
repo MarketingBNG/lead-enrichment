@@ -60,6 +60,7 @@ export function DepartmentsBoard() {
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium" title={p.name ?? p.email}>{p.name ?? p.email.split("@")[0]}{p.role === "ops_admin" && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(admin)</span>}</div>
         <div className="truncate text-xs text-muted-foreground" title={p.email}>{p.email}</div>
+        {at && at.as !== "member" && p.role === "salesperson" && <div className="text-xs text-warning" title="Their role is Salesperson, so they see only their own leads. Make them a Manager in People to see the department.">Salesperson role: sees own leads only</div>}
       </div>
       <select aria-label={`Move ${p.name ?? p.email} to`} disabled={busy} value="" onChange={(e) => { const o = options.find((x) => x.key === e.target.value); if (o && o.key !== targetKey(at)) move(p.email, o.to); }}
         className="h-8 w-28 shrink-0 rounded-md border bg-background px-2 text-xs text-foreground">
@@ -79,7 +80,7 @@ export function DepartmentsBoard() {
   return (
     <section aria-labelledby="dept-h" className="mb-8">
       <h2 id="dept-h" className="mb-1 text-lg font-semibold tracking-tight">Departments</h2>
-      <p className="mb-3 text-sm text-muted-foreground">Group people into departments with a head, managers and members. Drag a person onto a section, or use "Move to…". For now this only organises people: it does not change what anyone can see or do.</p>
+      <p className="mb-3 text-sm text-muted-foreground">Group people into departments with a head, managers and members. Drag a person onto a section, or use "Move to…". A manager placed in a department sees and manages only that department's leads and people. Managers in no department and admins see everything.</p>
       <form className="mb-4 flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run(() => api.addDepartment(name), `Added ${name.trim()}`).then((ok) => ok && setName("")); }}>
         <Input aria-label="New department name" placeholder="New department, e.g. CFO 3" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         <Button type="submit" disabled={busy || !name.trim()}><Plus /> Add</Button>

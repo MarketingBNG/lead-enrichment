@@ -94,6 +94,8 @@ export interface ListLeadsOptions {
   /** Exact raw Zoho Lead_Source value ("-" = leads with no source). */
   leadSource?: string;
   ownerId?: string;
+  /** Only leads owned by one of these owner ids (an empty list matches nothing). Department scope for managers. */
+  ownerIds?: string[];
   /** Only these lead ids (at most 50). */
   ids?: string[];
   /** ISO datetime: only leads created strictly after this. */
@@ -327,12 +329,13 @@ export interface ReviewStore {
   create(item: Omit<ReviewItem, "id" | "createdAt" | "status">): Promise<ReviewItem>;
   get(id: string): Promise<ReviewItem | null>;
   /** Oldest first by default; `newestFirst` reverses it. `offset` skips rows in that order (paging). */
-  list(filter: { kind?: ReviewKind; status?: ReviewStatus; assigneeId?: string; limit?: number; offset?: number; newestFirst?: boolean }): Promise<ReviewItem[]>;
+  /** assigneeIds: only items assigned to one of these (an empty list matches nothing); department scope for managers. */
+  list(filter: { kind?: ReviewKind; status?: ReviewStatus; assigneeId?: string; assigneeIds?: string[]; limit?: number; offset?: number; newestFirst?: boolean }): Promise<ReviewItem[]>;
   /** Compare-and-set from pending; returns null if not pending (prevents double approval). */
   decide(id: string, d: { status: "approved" | "rejected"; by: string; note?: string; edits?: Record<string, unknown> }): Promise<ReviewItem | null>;
   supersede(id: string): Promise<void>;
   /** Exact number of items per kind for the filter (no row limit): the nav badge and the tab counts. */
-  countByKind(filter: { status?: ReviewStatus; assigneeId?: string }): Promise<Partial<Record<ReviewKind, number>>>;
+  countByKind(filter: { status?: ReviewStatus; assigneeId?: string; assigneeIds?: string[] }): Promise<Partial<Record<ReviewKind, number>>>;
   /**
    * Bulk "dismiss all unlinked": rejects every PENDING "Unlinked call" item that has no candidate record, in one step.
    * Items with candidates (an existing contact the call might belong to) are left for a person to look at. Returns how many.

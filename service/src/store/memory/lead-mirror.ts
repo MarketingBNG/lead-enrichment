@@ -15,6 +15,7 @@ function matches(lead: ListedLead, c: MirrorColumns, o: LeadMirrorQuery, s: stri
     && (!o.onlyConverted || c.converted)
     && (!o.leadSource || (o.leadSource === "-" ? !lead.leadSource : lead.leadSource === o.leadSource))
     && (!o.ownerId || c.ownerId === o.ownerId)
+    && (!o.ownerIds || (c.ownerId !== null && o.ownerIds.includes(c.ownerId)))
     && (!o.ids || o.ids.includes(c.id))
     && (!o.dealIds || (typeof lead.dealId === "string" && o.dealIds.includes(lead.dealId)))
     && (!o.createdAfter || (c.createdAt !== null && c.createdAt > t(o.createdAfter)))

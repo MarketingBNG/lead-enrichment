@@ -7,6 +7,7 @@ import type { Deps } from "../deps.js";
 import type { Dispatcher } from "../bus/dispatcher.js";
 import { registerAuth, registerMe } from "./auth.js";
 import { captureErrorCode, logApiCall, requireAuthOrApiKey } from "./api-key-auth.js";
+import { departmentScopeHook } from "./routes/access.js";
 import { registerApiKeys } from "./routes/api-keys.js";
 import { registerDialerLink } from "./routes/dialer-link.js";
 import { registerSpending } from "./routes/spending.js";
@@ -104,6 +105,8 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
   app.register(async (api) => {
     // The console's signed headers, or an API key from another app (see api-key-auth.ts).
     api.addHook("preHandler", requireAuthOrApiKey(deps));
+    // Departments: a manager placed in a department reaches only its leads and records (see services/dept-scope.ts).
+    api.addHook("preHandler", departmentScopeHook(deps));
     // Activity log: every write by a person or API key, and "Opened Sales OS" (see services/activity.ts).
     api.addHook("onResponse", activityHook(deps));
     api.addHook("onRoute", (r) => { for (const m of Array.isArray(r.method) ? r.method : [r.method]) API_ROUTES.add(`${m} ${r.url}`); });

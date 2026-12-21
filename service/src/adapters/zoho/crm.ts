@@ -818,6 +818,10 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       }
       if (o.leadSource && lf.leadSource) where.push(o.leadSource === "-" ? `${lf.leadSource} is null` : `${lf.leadSource} = ${coqlStr(o.leadSource)}`);
       if (o.ownerId && lf.ownerId) where.push(`${lf.ownerId} = ${coqlStr(o.ownerId)}`);
+      if (o.ownerIds) {
+        if (!o.ownerIds.length || !lf.ownerId) return { items: [], nextCursor: null };
+        where.push(`${lf.ownerId} in (${o.ownerIds.slice(0, 50).map(coqlStr).join(", ")})`);
+      }
       if (o.ids) where.push(o.ids.length ? `id in (${o.ids.slice(0, 50).map(coqlStr).join(", ")})` : "id is null");
       if (o.createdAfter) where.push(`Created_Time > ${coqlStr(toZohoDateTime(o.createdAfter))}`);
       if (o.createdBefore) where.push(`Created_Time < ${coqlStr(toZohoDateTime(o.createdBefore))}`);

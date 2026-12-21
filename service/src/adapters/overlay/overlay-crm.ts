@@ -241,6 +241,8 @@ export class OverlayCrm implements CrmPort {
     const r = await this.inner.listLeads(opts);
     let items = await Promise.all(r.items.map(async (l) =>
       this.mergeRecord<ListedLead>(l as unknown as Record<string, unknown>, await this.store.getRecord("lead", l.id))));
+    // Department scope: a lead reassigned locally is filtered on its patched owner (no first-page additions for a set of owners).
+    if (opts.ownerIds) { const set = new Set(opts.ownerIds); items = items.filter((l) => !!l.ownerId && set.has(l.ownerId)); }
     if (opts.ownerId) {
       // A reassignment saved locally is not in Zoho's owner filter: drop leads moved away, add leads moved here (first page, no other filters).
       items = items.filter((l) => l.ownerId === opts.ownerId);
