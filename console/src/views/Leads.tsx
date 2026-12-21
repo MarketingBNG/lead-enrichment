@@ -683,7 +683,7 @@ function LeadPanel({ id, row, usage, onChanged, inline = false, canManage = fals
   const lead = { ...d.data.lead, research: d.data.lead.research ?? row?.research };
   const fullPage = href(`/leads/${id}`, { tab: "research" });
   return (
-    <div className={inline ? undefined : "min-h-0 flex-1 overflow-y-auto overscroll-contain"}>
+    <div className={inline ? undefined : "min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-color:hsl(var(--muted-foreground)/0.35)_transparent] [scrollbar-width:thin]"}>
       <div className="border-b p-6">
         <div className="flex items-start gap-3 pr-8">
           <div className="min-w-0 flex-1">

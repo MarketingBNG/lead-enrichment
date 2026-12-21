@@ -8,6 +8,7 @@ import { leadName, reasonTitle, tierOf, uniqReasons } from "./Leads";
 import { researchSkip, SKIP_SHORT } from "../researchState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 /** Held leads nobody has decided on yet. Approve = ready to call (no paid lookup until Enrich); Reject = stays held, leaves this list. */
 export function HeldPage() {
@@ -46,28 +47,32 @@ export function HeldPage() {
         {Object.keys(done).length > 0 && ` Done this session: ${Object.values(done).filter((d) => d === "approve").length} approved, ${Object.values(done).filter((d) => d === "reject").length} rejected.`}
       </p>
       {counts.size > 0 && (
-        <div className="mb-3 flex flex-wrap gap-2">
-          <span className="self-center text-xs text-muted-foreground">On this page:</span>
-          <Button size="sm" variant={reason === null ? "default" : "outline"} onClick={() => setReason(null)}>All ({items.length})</Button>
-          {[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => (
-            <Button key={r} size="sm" variant={reason === r ? "default" : "outline"} onClick={() => setReason(r)}>{reasonTitle(r)} ({n})</Button>
+        <div role="group" aria-label="Filter by reason" className="mb-4 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs text-muted-foreground">On this page:</span>
+          {([[null, "All", items.length], ...[...counts.entries()].sort((a, b) => b[1] - a[1]).map(([r, n]) => [r, reasonTitle(r), n] as const)] as const).map(([r, label, n]) => (
+            <button key={r ?? "all"} type="button" aria-pressed={reason === r} onClick={() => setReason(r)}
+              className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                reason === r ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent")}>
+              {label}
+              <span className={cn("rounded-full px-1.5 text-xs tabular-nums", reason === r ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground")}>{n}</span>
+            </button>
           ))}
         </div>
       )}
       {page.error ? <ErrorBox error={page.error} onRetry={page.reload} /> : page.loading && !page.data ? <Loading /> : !shown.length ? (
         <Empty>No held leads waiting for a decision{reason ? " with this reason" : ""}.</Empty>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {shown.map((l) => (
-            <Card key={l.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
+            <Card key={l.id} className="flex flex-col gap-3 border-l-4 border-l-amber-500 p-3 transition-colors hover:bg-accent/30 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <a className="font-medium hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
+                  <a className="font-semibold hover:underline" href={href(`/leads/${l.id}`)}>{leadName(l)}</a>
                   {tierOf(l.research?.priority) && <Badge>Tier {tierOf(l.research?.priority)}</Badge>}
                   {researchSkip(l.research) && <span title={`No AI research was run: ${researchSkip(l.research)!.reason}.`}><Badge tone="warn" className="whitespace-normal">{SKIP_SHORT}</Badge></span>}
                 </div>
                 <div className="break-words text-sm text-muted-foreground">{[l.company || "No company", l.title].filter(Boolean).join(" · ")}</div>
-                <div className="mt-1 flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   {uniqReasons(l.research?.reasons).map((r) => <Badge key={r} tone="warn" className="whitespace-normal">{reasonTitle(r)}</Badge>)}
                 </div>
               </div>
