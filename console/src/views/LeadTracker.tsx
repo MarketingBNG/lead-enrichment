@@ -12,6 +12,8 @@ import { Badge, Empty, ErrorBox, Loading, useAsync, type Tone } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogDescription, DialogTitle, SidePanelContent } from "@/components/ui/dialog";
+import { LeadCallsCard } from "./LeadCalls";
+import { ActivityCard } from "./LeadDetail";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const UNKNOWN = <span className="text-muted-foreground italic">Unknown</span>;
@@ -52,6 +54,7 @@ export function LeadTrackerTab() {
               {rows.length ? <LeadsTable rows={rows} onOpen={setOpen} /> : <Empty>No leads in this period.</Empty>}
             </CardContent>
           </Card>
+          <p className="text-sm text-muted-foreground">Average time to first call, calls in time and conversions per salesperson are in the <b>Sales</b> and <b>Speed to lead</b> tabs; follow-ups due per owner are in <b>Pipeline</b>.</p>
           <Gaps gaps={r.data.gaps} />
         </>
       )}
@@ -74,10 +77,8 @@ function RepCards({ reps, selected, onSelect }: { reps: TrackerRep[]; selected: 
           <div className="flex items-baseline justify-between"><span className="font-semibold">{p.name}</span><span className="text-sm text-muted-foreground">{p.leads} leads</span></div>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
             <Stat label="Called" value={`${p.called}/${p.leads}`} warn={p.notCalled > 0} />
-            <Stat label="Avg to 1st call" value={mins(p.avgMinutesToFirstCall) ?? "—"} />
             <Stat label="Email after call" value={`${p.leadsWithEmailAfterCall}`} />
             <Stat label="WhatsApp marked" value={`${p.whatsappsMarked}`} />
-            <Stat label="Follow-ups open" value={`${p.followUpsOpen}`} />
             <Stat label="Quoted" value={p.quoted ? `${p.quoted} · ${money(p.quotedValue)}` : "0"} />
           </dl>
           <div className="mt-3 flex flex-wrap gap-1">
@@ -170,16 +171,13 @@ function LeadFlow({ id }: { id: string }) {
         <Row k="Client category (Zoho)">{a.clientCategory ?? a.segment ?? UNKNOWN}</Row>
       </Section>
 
-      <Section title={`Calls${t.calls ? ` (${t.calls.length})` : ""}`}>
-        {t.calls === null ? UNKNOWN : !t.calls.length ? NONE : (
-          <ul className="space-y-2">{t.calls.map((c, i) => (
-            <li key={i} className="border-b pb-2 text-sm last:border-0">
-              <div className="flex flex-wrap justify-between gap-2"><span><b>{c.direction ?? "Call"}</b>{c.by ? ` · ${c.by}` : ""}{c.durationSec !== null ? ` · ${Math.round(c.durationSec / 60)} min` : ""}{c.result ? ` · ${c.result}` : ""}</span><span className="text-xs text-muted-foreground">{when(c.at)} · {c.source}</span></div>
-              {c.notes && <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{c.notes}</p>}
-              {c.recordingUrl && /^https?:\/\//.test(c.recordingUrl) && <a href={c.recordingUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-primary underline">Recording</a>}
-            </li>))}</ul>
-        )}
-      </Section>
+      {/* Zoho call log (with notes and recordings) is the lead page's existing card; only calls Zoho has not logged are added below. */}
+      <LeadCallsCard id={t.id} />
+      {!!t.calls?.some((c) => c.source !== "zoho") && (
+        <Section title="Calls reported by the dialer, not yet in Zoho">
+          <ul className="space-y-1 text-sm">{t.calls.filter((c) => c.source !== "zoho").map((c, i) => <li key={i}>{when(c.at)} · {c.by ?? "Unknown caller"}{c.result ? ` · ${c.result}` : ""} <span className="text-xs text-muted-foreground">({c.source})</span></li>)}</ul>
+        </Section>
+      )}
 
       <Section title="Email, WhatsApp and follow-ups">
         <Row k="Email after call">{t.emailAfterCall ? `${mins(t.emailAfterCall.minutesAfterCall)} after the first call (${when(t.emailAfterCall.at)})` : t.firstCall ? (t.messages === null ? UNKNOWN : NONE) : "No call yet"}</Row>
@@ -205,11 +203,7 @@ function LeadFlow({ id }: { id: string }) {
         {t.status.outcome && <Row k="Call outcome picked">{t.status.outcome}</Row>}
       </Section>
 
-      <Section title="Salesperson actions in Sales OS">
-        {t.actions === null ? UNKNOWN : !t.actions.length ? NONE : (
-          <ul className="space-y-1 text-sm">{t.actions.slice(0, 30).map((x, i) => <li key={i}><span className="text-xs text-muted-foreground">{when(x.at)}</span> · {x.who}: {x.what}{x.ok ? "" : " (failed)"}</li>)}</ul>
-        )}
-      </Section>
+      <ActivityCard id={t.id} />
 
       {!!t.unknowns.length && (
         <Section title="Missing or unknown">

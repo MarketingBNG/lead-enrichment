@@ -11,7 +11,7 @@
  *   "none recorded" never means "not sent".
  * - Meeting notes: Fireflies meetings Sales OS linked to the lead (conversation store; summary, action items, transcript link).
  * - Class / tier and ability to pay: allocation tier or the research gate; research revenue estimate; budget signal from Fireflies.
- * - Salesperson actions in Sales OS: the activity log.
+ * - Salesperson actions in Sales OS: not repeated here; the console reuses the lead page's Activity card (GET /activity?lead=).
  *
  * Every value is either a fact with its source or null with a reason in `unknowns`. Nothing is guessed.
  */
@@ -42,7 +42,6 @@ export interface TrackedCall {
 }
 export interface TrackedMessage { at: string; channel: MessageChannel; by: string | null; subject: string | null; outcome: string | null; source: "zoho_or_sales_os" }
 export interface TrackedMeeting { at: string; title: string | null; summary: string; actionItems: string[]; transcriptUrl: string | null; budgetSignal: string | null }
-export interface TrackedAction { at: string; who: string; what: string; ok: boolean }
 
 export interface LeadTrack {
   id: string; name: string; company: string | null;
@@ -65,7 +64,6 @@ export interface LeadTrack {
   followUps: { count: number; openTaskDue: string | null } | null;
   meetings: TrackedMeeting[] | null;
   notes: Array<{ at: string; title: string; body: string }>;
-  actions: TrackedAction[] | null;
   quote: { amount: number; stage: string | null } | null;
   status: { raw: string | null; group: StatusGroup | null; converted: boolean; dealStage: string | null; outcome: string | null };
   flow: FlowStep[];
@@ -80,9 +78,10 @@ export interface TrackerRow {
   quote: number | null; status: string | null; group: StatusGroup | null; converted: boolean;
 }
 export interface TrackerRep {
-  key: string; name: string; leads: number; called: number; notCalled: number; avgMinutesToFirstCall: number | null;
-  emailsMarked: number; leadsWithEmailAfterCall: number; whatsappsMarked: number; followUpsOpen: number;
-  quoted: number; quotedValue: number; converted: number; byGroup: Partial<Record<StatusGroup, number>>;
+  /** Average time to first call, follow-ups due and conversion per rep are already in the Sales, Speed to lead and Allocation reports. */
+  key: string; name: string; leads: number; called: number; notCalled: number;
+  emailsMarked: number; leadsWithEmailAfterCall: number; whatsappsMarked: number;
+  quoted: number; quotedValue: number; byGroup: Partial<Record<StatusGroup, number>>;
 }
 export interface TrackerOverview {
   available: boolean; generatedAt: string; days: number; from: string; capped: boolean;
@@ -176,14 +175,6 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
   const notes = deps.stores.overlay ? (await deps.stores.overlay.notesFor({ type: "lead", id }).catch(() => []))
     .map((n) => ({ at: n.createdAt, title: n.title, body: n.body })).reverse() : [];
 
-  // Salesperson actions in Sales OS (activity log): changes only, never page views.
-  let actions: TrackedAction[] | null = null;
-  if (deps.stores.activity) {
-    const r = await deps.stores.activity.list({ lead: id, limit: 100 }).catch(() => null);
-    actions = r ? r.items.filter((e) => e.actorType !== "webhook").map((e) => ({ at: e.at, who: e.actorName ?? e.actorId, what: e.label, ok: e.ok })) : null;
-    if (!r) unknowns.push("Actions: the Sales OS activity log could not be read just now.");
-  } else unknowns.push("Actions: the Sales OS activity log is not available on this server.");
-
   // Class / tier and ability to pay.
   const research = (await deps.stores.research.forLead(id, 5).catch(() => [])).find((r) => r.status === "done" || r.gate);
   const gateTier = tierOfPriority(research?.gate?.priority);
@@ -231,7 +222,7 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
     emailAfterCall: emailAfter && first ? { at: emailAfter.at, minutesAfterCall: minutesBetween(first.at, emailAfter.at) } : null,
     whatsapp: wa ? { count: wa.length, last: wa[0]?.at ?? null } : null,
     followUps: followUpsCount === null && !openTaskDue ? null : { count: followUpsCount ?? 0, openTaskDue },
-    meetings, notes, actions, quote,
+    meetings, notes, quote,
     status: { raw, group: statusGroup(raw), converted: lead.converted, dealStage: lead.deal?.stage ?? null, outcome: alloc?.outcome ?? null },
     flow, unknowns,
   };
@@ -312,23 +303,19 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
     };
   });
 
-  const byRep = new Map<string, TrackerRep & { _mins: number[] }>();
+  const byRep = new Map<string, TrackerRep>();
   for (const r of rows) {
     let x = byRep.get(r.ownerKey);
-    if (!x) byRep.set(r.ownerKey, x = { key: r.ownerKey, name: r.ownerName, leads: 0, called: 0, notCalled: 0, avgMinutesToFirstCall: null, emailsMarked: 0,
-      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, followUpsOpen: 0, quoted: 0, quotedValue: 0, converted: 0, byGroup: {}, _mins: [] });
+    if (!x) byRep.set(r.ownerKey, x = { key: r.ownerKey, name: r.ownerName, leads: 0, called: 0, notCalled: 0, emailsMarked: 0,
+      leadsWithEmailAfterCall: 0, whatsappsMarked: 0, quoted: 0, quotedValue: 0, byGroup: {} });
     x.leads++;
     if (r.called) x.called++; else x.notCalled++;
-    if (r.minutesToFirstCall !== null) x._mins.push(r.minutesToFirstCall);
     x.emailsMarked += r.emails; x.whatsappsMarked += r.whatsapps;
     if (r.minutesCallToEmail !== null) x.leadsWithEmailAfterCall++;
-    if (r.followUpDue) x.followUpsOpen++;
     if (r.quote !== null) { x.quoted++; x.quotedValue += r.quote; }
-    if (r.converted) x.converted++;
     const g = r.group ?? "other";
     x.byGroup[g] = (x.byGroup[g] ?? 0) + 1;
   }
-  const reps = [...byRep.values()].map(({ _mins, ...x }) => ({ ...x, avgMinutesToFirstCall: _mins.length ? Math.round(_mins.reduce((a, b) => a + b, 0) / _mins.length) : null }))
-    .sort((a, b) => b.leads - a.leads);
+  const reps = [...byRep.values()].sort((a, b) => b.leads - a.leads);
   return { available: true, capped, reps, leads: rows, ...base };
 }

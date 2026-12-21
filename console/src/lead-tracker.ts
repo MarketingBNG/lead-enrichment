@@ -14,7 +14,7 @@ export interface LeadTrack {
   calls: TrackedCall[] | null; firstCall: { at: string; by: string | null } | null; messages: TrackedMessage[] | null;
   emailAfterCall: { at: string; minutesAfterCall: number } | null; whatsapp: { count: number; last: string | null } | null;
   followUps: { count: number; openTaskDue: string | null } | null; meetings: TrackedMeeting[] | null;
-  notes: Array<{ at: string; title: string; body: string }>; actions: Array<{ at: string; who: string; what: string; ok: boolean }> | null;
+  notes: Array<{ at: string; title: string; body: string }>;
   quote: { amount: number; stage: string | null } | null;
   status: { raw: string | null; group: string | null; converted: boolean; dealStage: string | null; outcome: string | null };
   flow: FlowStep[]; unknowns: string[];
@@ -26,9 +26,9 @@ export interface TrackerRow {
   quote: number | null; status: string | null; group: string | null; converted: boolean;
 }
 export interface TrackerRep {
-  key: string; name: string; leads: number; called: number; notCalled: number; avgMinutesToFirstCall: number | null;
-  emailsMarked: number; leadsWithEmailAfterCall: number; whatsappsMarked: number; followUpsOpen: number;
-  quoted: number; quotedValue: number; converted: number; byGroup: Record<string, number>;
+  key: string; name: string; leads: number; called: number; notCalled: number;
+  emailsMarked: number; leadsWithEmailAfterCall: number; whatsappsMarked: number;
+  quoted: number; quotedValue: number; byGroup: Record<string, number>;
 }
 export interface TrackerOverview {
   available: boolean; generatedAt: string; days: number; from: string; capped: boolean; reps: TrackerRep[]; leads: TrackerRow[]; gaps: string[];

@@ -5,6 +5,27 @@ API: `GET /api/lead-tracker?days=7|30|90` (per salesperson + per lead) and `GET 
 
 Read-only. It sends nothing, writes nothing to Zoho / the dialer / Fireflies / WhatsApp, and needs no new credentials or settings.
 
+## Already in Sales OS (reused, not rebuilt)
+
+| Requested | Existing feature |
+|---|---|
+| Calls per lead with notes, result, recording (dialer -> Zoho) | Lead page `LeadCallsCard` (`GET /leads/:id/calls`); the tracker panel embeds it. |
+| Salesperson actions per lead | Lead page `ActivityCard` (`GET /activity?lead=`); embedded in the panel. |
+| Avg time to first call, calls in time, misses per rep | Team report → Speed to lead, and Sales (`/sales-report`). |
+| Conversions / won value per rep | Team report → Sales. |
+| Open leads, untouched, follow-ups due per owner | Team report → Pipeline / Allocation workload (`/owner-workload`). |
+| Status history | Lead page `StatusHistoryCard`. |
+| Fireflies -> discovery facts review | `call.completed` handler + Reviews queue. |
+| Marking email / WhatsApp sent | Outreach "mark sent" (`/outreach/:id/mark-sent`). |
+
+## Added (missing before)
+
+- One flow per lead: assigned -> called -> email after call (with delay) -> follow-ups / WhatsApp -> Fireflies meeting -> quote -> status, each step done / none recorded / unknown with its source.
+- Dialer-reported calls not yet in the Zoho log (shown only when Zoho lacks them).
+- Fireflies meeting notes per lead (new optional `conversations.forRecord`; meetings were stored but could not be listed by lead).
+- Class and ability-to-pay facts together (allocation tier / research gate, research revenue with basis, Fireflies budget signal, Zoho category).
+- Per-salesperson counts that did not exist: leads called vs not, leads with an email after the call, WhatsApp / email marked sent, quotes and quoted value, status mix; per-lead table.
+
 ## Where each fact comes from
 
 | Shown | Source (existing integration) |

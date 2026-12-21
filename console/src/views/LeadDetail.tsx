@@ -99,7 +99,7 @@ function StatusHistoryCard({ id, version }: { id: string; version?: string }) {
 }
 
 /** Everything done on this lead (people, API keys, Sales OS, webhooks) plus Zoho status changes. Managers and ops admins only; hidden on 403. */
-function ActivityCard({ id }: { id: string }) {
+export function ActivityCard({ id }: { id: string }) {
   const a = useAsync(() => api.activity.forLead(id, 100), [id]);
   const [all, setAll] = useState(false);
   if (a.error instanceof ApiError && a.error.status === 403) return null;
