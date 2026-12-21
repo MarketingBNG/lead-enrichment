@@ -203,6 +203,10 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
         return clone(rec);
       },
       async byProviderRef(ref) { const c = conversations.get(ref); return c ? clone(c) : null; },
+      async forRecord(ref, limit) {
+        return [...conversations.values()].filter((c) => c.linked?.type === ref.type && c.linked.id === ref.id)
+          .sort((a, b) => b.meetingTime.localeCompare(a.meetingTime)).slice(0, limit).map(clone);
+      },
     },
 
     overlay: createMemoryOverlayStore(clock),

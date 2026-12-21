@@ -264,6 +264,10 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
         const r = await db.conversations.findUnique({ where: { provider_ref: ref } });
         return r ? toConversation(r) : null;
       },
+      async forRecord(ref, limit) {
+        const r = await db.conversations.findMany({ where: { linked_type: ref.type, linked_id: ref.id }, orderBy: { meeting_time: "desc" }, take: limit });
+        return r.map(toConversation);
+      },
     },
 
     overlay: createPgOverlayStore(db, clock),

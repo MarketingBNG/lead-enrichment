@@ -372,6 +372,8 @@ export interface ConversationRecord {
 export interface ConversationStore {
   upsert(c: Omit<ConversationRecord, "createdAt">): Promise<ConversationRecord>;
   byProviderRef(ref: string): Promise<ConversationRecord | null>;
+  /** Conversations (Fireflies meetings) linked to one record, newest meeting first. Optional so custom stores stay valid. */
+  forRecord?(ref: RecordRef, limit: number): Promise<ConversationRecord[]>;
 }
 
 export interface KvStore {

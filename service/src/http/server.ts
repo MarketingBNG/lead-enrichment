@@ -1,6 +1,7 @@
 /** Fastify 5 server for the Sales OS API (docs/api-contract.md). */
 import { registerAllocation, registerDialerWebhook } from "./routes/allocation.js";
 import { registerSalesReport } from "./routes/sales-report.js";
+import { registerLeadTracker } from "./routes/lead-tracker.js";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import type { Deps } from "../deps.js";
@@ -130,6 +131,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerAlerts(api, ctx);
     registerAllocation(api, ctx);
     registerSalesReport(api, ctx);
+    registerLeadTracker(api, ctx);
     registerActivity(api, ctx);
     registerNotifications(api, ctx);
   }, { prefix: "/api" });
