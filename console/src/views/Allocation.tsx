@@ -556,14 +556,18 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
                   {fe && <Err>{fe}</Err>}
                 </TableCell>
                 <TableCell data-label="Move after (min)" className={cn(mdCell, "self-end")}>
-                  <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} reassign minutes`} aria-invalid={!!(me || oe)} value={numText(`${r.id}.move`, r.reassignMin)} onChange={(e) => setNum(`${r.id}.move`, e.target.value, (d, n) => { d.rows[i]!.reassignMin = n; })} />
+                  <Input className="h-8 w-full md:w-20" inputMode="numeric" disabled={!!r.noReassign} aria-label={`${r.label} reassign minutes`} aria-invalid={!!(me || oe)} value={numText(`${r.id}.move`, r.reassignMin)} onChange={(e) => setNum(`${r.id}.move`, e.target.value, (d, n) => { d.rows[i]!.reassignMin = n; })} />
                   {me ? <Err>{me}</Err> : oe ? <Err>{oe}</Err> : null}
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <Checkbox id={`never-move-${r.id}`} checked={!!r.noReassign} onCheckedChange={(v) => upd((d) => { if (v === true) d.rows[i]!.noReassign = true; else delete d.rows[i]!.noReassign; })} />
+                    <Label htmlFor={`never-move-${r.id}`} className="whitespace-nowrap text-xs font-normal text-muted-foreground">Never move<span className="sr-only"> leads of {r.label}</span></Label>
+                  </div>
                 </TableCell>
               </TableRow>
             );
           })}</TableBody>
         </Table>
-        <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day. Never move = the lead stays with the person it was given to, with no call timer or reminders.</p>
       </section>
       <OldLeadsSection draft={draft} upd={upd} />
       <section className="rounded-xl border bg-card p-4 shadow-sm">

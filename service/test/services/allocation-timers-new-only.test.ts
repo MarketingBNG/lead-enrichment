@@ -38,6 +38,36 @@ describe("resume call timers for new leads only", () => {
     expect(all.MOVED!.missedBy).toContain("nafis");
     expect(t.notifier.notifications.slice(sentBefore).some((n) => n.message.includes("OLD X"))).toBe(false); // no reminder for the old lead after the resume
   });
+  it("a row set to never move: the lead stays with its holder with no reminder, company-wide and with department timers; other rows still move", async () => {
+    for (const dept of [false, true]) {
+      const t = await setup();
+      t.crm.addLead({ id: "LI", firstName: "LI", lastName: "X", company: "Acme", leadSource: "Incorporation LinkdIn", phone: "+919800000001" });
+      const cfg = await loadConfig(t.deps);
+      cfg.reps = cfg.reps.map((r) => ({ ...r, email: `${r.key}@example.com` }));
+      const li = cfg.rows.filter((r) => r.types.includes("linkedin"));
+      expect(li.length).toBeGreaterThan(0);
+      li.forEach((r) => { r.noReassign = true; });
+      await saveConfig(t.deps, cfg);
+      if (dept) {
+        await t.deps.stores.kv.set("org:departments", JSON.stringify({ version: 1, departments: [{ id: "d1", name: "CFO 3", head: null, managers: [], members: cfg.reps.map((r) => r.email) }] }));
+        await setTimersPaused(t.deps, true, "Mgr");
+        await setDeptTimers(t.deps, "d1", true, "Mgr");
+        t.clock.advance(1000);
+      }
+      await allocateLead(t.deps, "LI", { priority: "P1" });
+      await allocateLead(t.deps, "NEW", { priority: "P1" });
+      const first = (await loadAll(t.deps)).LI!;
+      expect(li.map((r) => r.id)).toContain(first.rowId);
+      await allocationSweep(t.deps); // starts department timers
+      const sent = t.notifier.notifications.length;
+      for (let i = 0; i < 4; i++) { t.clock.advance(65 * 60_000); await allocationSweep(t.deps); }
+      const all = await loadAll(t.deps);
+      expect(all.LI!.rep).toBe(first.rep);
+      expect(all.LI!.missedBy).toEqual([]);
+      expect(all.NEW!.missedBy.length).toBeGreaterThan(0);
+      expect(t.notifier.notifications.slice(sent).some((n) => n.message.includes("LI X"))).toBe(false);
+    }
+  });
   it("resuming without newOnly restarts every timer and clears timersFrom", async () => {
     const t = await setup();
     await allocateLead(t.deps, "OLD", { priority: "P1" });

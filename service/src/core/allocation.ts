@@ -53,6 +53,8 @@ export interface AllocRow {
   overflow?: string[];
   /** Reps' open-lead limits do not apply in this row (leads keep going to the row's reps however many they hold). */
   noOpenLimit?: boolean;
+  /** Leads of this row stay with the person they were given to: no call timer, so no reminder and never moved for "no call". */
+  noReassign?: boolean;
 }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }
@@ -441,11 +443,13 @@ export const isArmed = (a: Pick<Assignment, "assignedAt" | "timerArmed">): boole
 export type DeptOfRep = (repKey: string | null | undefined) => string[];
 /**
  * Whether this lead's call timer runs (reminders and moves).
+ * - A lead of a row set to never move (noReassign): no timer at all.
  * - Company-wide timers running: every lead, except ones held from before a "new leads only" resume (noTimer).
  * - Company-wide timers paused: only a lead whose holder is in a department with its own timers on (cfg.deptTimers),
  *   given to them at or after that department's switch-on time.
  */
-export function timerRuns(a: Pick<Assignment, "assignedAt" | "rep" | "timerArmed" | "timerSkip">, cfg: Pick<AllocConfig, "timersPaused" | "timersFrom" | "deptTimers">, deptOf: DeptOfRep): boolean {
+export function timerRuns(a: Pick<Assignment, "assignedAt" | "rep" | "timerArmed" | "timerSkip"> & Partial<Pick<Assignment, "rowId">>, cfg: Pick<AllocConfig, "timersPaused" | "timersFrom" | "deptTimers"> & Partial<Pick<AllocConfig, "rows">>, deptOf: DeptOfRep): boolean {
+  if (a.rowId && cfg.rows?.some((r) => r.id === a.rowId && r.noReassign)) return false;
   // A lead a department's timer was already running for keeps it when timers resume company-wide for new leads only.
   if (!cfg.timersPaused) return isArmed(a) || !noTimer(a, cfg.timersFrom);
   if (a.timerSkip && a.timerSkip === a.assignedAt) return false; // held from before it could be timed: none until it changes hands
