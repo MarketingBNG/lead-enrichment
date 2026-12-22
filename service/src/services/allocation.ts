@@ -795,10 +795,11 @@ export async function setDeptTimers(deps: Deps, departmentId: string, on: boolea
 }
 
 /** Switch Zoho owner sync on (from now: only leads given out from now on) or off. */
-export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Promise<AllocConfig["zohoOwnerSync"] | null> {
+export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string, from?: string): Promise<AllocConfig["zohoOwnerSync"] | null> {
   return locked(deps, async () => {
     const cfg = await loadConfig(deps);
-    if (on) cfg.zohoOwnerSync ??= { from: deps.clock.now().toISOString(), by };
+    if (on && from) cfg.zohoOwnerSync = { from, by }; // an earlier start (e.g. today's office open): leads first given out since then sync too
+    else if (on) cfg.zohoOwnerSync ??= { from: deps.clock.now().toISOString(), by };
     else delete cfg.zohoOwnerSync;
     await saveConfig(deps, cfg);
     return cfg.zohoOwnerSync ?? null;
@@ -811,9 +812,9 @@ export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string): Pro
  * qualifies, even when a manager moves it, hands it out from the queue or resets it after the switch-on.
  */
 export function ownerSyncEligible(a: Assignment, cfg: AllocConfig, deptOf: DeptOfRep, s: { from: string }): boolean {
-  const firstGiven = a.log[0]?.at ?? a.assignedAt;
-  return !a.closed && !a.test && !!a.rep && firstGiven >= s.from && a.assignedAt >= s.from
-    && timerRuns(a, cfg, deptOf) && (!cfg.timersPaused || isArmed(a));
+  // Zoho owner follows the allocation: whoever holds the lead now, when it was given to them at or after the sync start.
+  void cfg; void deptOf;
+  return !a.closed && !a.test && !!a.rep && a.assignedAt >= s.from;
 }
 const OWNER_SYNC_PER_SWEEP = 25;
 const OWNER_SYNC_RETRY_MS = 30 * 60_000;

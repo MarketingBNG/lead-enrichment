@@ -366,10 +366,19 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
    * Zoho owner sync on/off: {on}. On = from now, leads given out with a running call timer get their Zoho Lead Owner set to the rep.
    * Past leads are never changed. Every department at once, so admins and managers in no department only.
    */
-  api.post<{ Body: { on?: unknown } }>("/allocation/zoho-owner-sync", allDepartments, async (req) => {
+  api.post<{ Body: { on?: unknown; from?: unknown } }>("/allocation/zoho-owner-sync", allDepartments, async (req) => {
     if (typeof req.body?.on !== "boolean") throw new HttpError(400, "invalid", { message: "on must be true or false" });
+    // Optional earlier start (ISO time, within the last 7 days, not in the future): leads first given out since then sync too.
+    const fromRaw = req.body.from;
+    let from: string | undefined;
+    if (fromRaw !== undefined) {
+      const t = typeof fromRaw === "string" ? Date.parse(fromRaw) : NaN;
+      const now = deps.clock.now().getTime();
+      if (!req.body.on || !Number.isFinite(t) || t > now || now - t > 7 * 86_400_000) throw new HttpError(400, "invalid", { message: "from must be a time in the last 7 days, with on: true" });
+      from = new Date(t).toISOString();
+    }
     if (req.body.on && !deps.crm.writeLeadOwner) throw new HttpError(409, "not_supported", { message: "This CRM connection cannot change lead owners." });
-    const r = await setZohoOwnerSync(deps, req.body.on, by(req));
+    const r = await setZohoOwnerSync(deps, req.body.on, by(req), from);
     req.activity = { label: req.body.on ? "Started Zoho owner sync (new leads with a timer)" : "Paused Zoho owner sync", details: null };
     return { zohoOwnerSync: r };
   });

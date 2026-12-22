@@ -112,7 +112,7 @@ describe("resume call timers for new leads only", () => {
     expect(a.missedBy).toEqual([]);
     expect(a.timerSkip).toBe(a.assignedAt);
   });
-  it("Zoho owner sync: only a lead given out after the switch-on with a running timer gets its Zoho owner; old leads never", async () => {
+  it("Zoho owner sync: Zoho owner follows the current holder of a lead given out (or moved) after the sync start", async () => {
     const t = await setup();
     const cfg0 = await loadConfig(t.deps);
     cfg0.reps = cfg0.reps.map((r) => ({ ...r, email: `${r.key}@example.com`, zohoUserId: `9000${cfg0.reps.indexOf(r)}` }));
@@ -133,13 +133,12 @@ describe("resume call timers for new leads only", () => {
     expect(all.NEW!.zohoOwnerSynced).toBe(zidOf(all.NEW!.rep!));
     await allocationSweep(t.deps);
     expect(t.crm.ownerWrites).toHaveLength(1); // written once
-    // a past lead moved by a manager after the switch-on is still a past lead: never written, and the manual button refuses it
+    // a lead held from before, moved after the switch-on: Zoho follows the new holder
     const other = cfg0.reps.find((r) => r.key !== all.OLD!.rep)!.key;
     await overrideAssignment(t.deps, "OLD", other, "Mgr", "covering");
     await allocationSweep(t.deps);
-    await allocationSweep(t.deps);
-    expect(t.crm.ownerWrites.map((w) => w.id)).toEqual(["NEW"]);
-    await expect(syncZohoOwner(t.deps, "OLD", "Mgr")).rejects.toThrow("not_eligible");
+    expect(t.crm.ownerWrites.map((w) => w.id)).toEqual(["NEW", "OLD"]);
+    expect(t.crm.ownerWrites[1]!.ownerId).toBe(zidOf(other));
     await setZohoOwnerSync(t.deps, false, "Mgr");
     expect((await loadConfig(t.deps)).zohoOwnerSync).toBeUndefined();
   });
