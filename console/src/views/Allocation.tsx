@@ -572,6 +572,10 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
           })}</TableBody>
         </Table>
         <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day. Never move = the lead stays with the person it was given to, with no call timer or reminders. Keep Zoho owner = a new lead stays with the person who already owns it in Zoho; if that person is on leave or not in any row, it is given out as usual.</p>
+        {Object.entries(draft.standIns ?? {}).map(([k, s]) => {
+          const nm = (x: string) => draft.reps.find((p) => p.key === x)?.name ?? x;
+          return <p key={k} className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">{nm(k)}'s share of new leads</span> goes to {s.to.map(nm).join(" and ")}{s.to.length > 1 ? " equally" : ""} from {new Date(`${s.from}T00:00:00+05:30`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" })}.</p>;
+        })}
       </section>
       <OldLeadsSection draft={draft} upd={upd} />
       <section className="rounded-xl border bg-card p-4 shadow-sm">

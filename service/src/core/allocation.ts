@@ -82,6 +82,12 @@ export interface AllocConfig {
   zohoOwnerSync?: { from: string; by: string };
   /** Departments (ids) whose people's leads never get their Zoho owner written. Kept while the sync is off, so switching it on again keeps it. */
   zohoOwnerSyncSkipDepts?: string[];
+  /**
+   * Stand-ins (rep key -> who takes their share of new leads, from which India day, YYYY-MM-DD). The rows stay as they are: the person's
+   * turns, month count and daily cap still decide when a lead is theirs, then it goes to the stand-in with the fewest of their leads this
+   * month. Works while the person is on leave. One step only (a stand-in's own stand-ins are not followed).
+   */
+  standIns?: Record<string, { to: string[]; from: string }>;
   /** When allocation was switched off: on switch-on, timers that ran out meanwhile restart (nobody is moved for the time it was off). */
   disabledAt?: string;
   /** Allocation switches itself on at this time (the first sweep after it). */
@@ -100,6 +106,8 @@ export interface AllocEvent {
   by?: string;
   reason?: string;
   detail?: string;
+  /** The person whose share this lead came from, when `rep` got it as their stand-in. */
+  via?: string;
 }
 export interface Assignment {
   /**
@@ -226,16 +234,18 @@ export function leadTypeOf(f: LeadFacts): LeadType {
  * moved to them after a miss, tier move, manager override), once per lead and rep: a lead moved away after a miss still counts for
  * the rep who missed it, so ignoring leads never makes a rep look less loaded.
  */
-export interface RepLoads { month: Record<string, number>; today: Record<string, number>; byRow: Record<string, Record<string, number>>; day: string }
+export interface RepLoads { month: Record<string, number>; today: Record<string, number>; byRow: Record<string, Record<string, number>>; day: string;
+  /** Leads per share today (a stand-in's lead counts for the person they stand in for, as in byRow), and per share who got them this month. */
+  shareToday?: Record<string, number>; byVia?: Record<string, Record<string, number>> }
 const istIso = (t: number) => new Date(t + 330 * 60_000).toISOString();
 export function repLoads(all: Assignment[], now: Date): RepLoads {
   const day = istIso(now.getTime()).slice(0, 10), month = day.slice(0, 7);
-  const out: RepLoads = { month: {}, today: {}, byRow: {}, day };
+  const out: RepLoads = { month: {}, today: {}, byRow: {}, day, shareToday: {}, byVia: {} };
   // An assignment last given before this India month started has no event in it: skipped without reading its log.
   const monthStart = new Date(Date.parse(`${month}-01T00:00:00+05:30`)).toISOString();
   for (const a of all) {
     if (a.assignedAt < monthStart && !a.log.some((e) => e.at >= monthStart)) continue;
-    const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>();
+    const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>(), shareToday = new Set<string>(), viaSeen = new Set<string>();
     for (const e of a.log) {
       if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;
       // Not a lead given out: handed back to its CRM owner, a bulk move, an old-lead move, or a dialer test lead.
@@ -246,18 +256,31 @@ export function repLoads(all: Assignment[], now: Date): RepLoads {
       if (d.slice(0, 7) !== month) continue;
       const row = e.rowId ?? a.rowId ?? "";
       if (!repMonth.has(e.rep)) { repMonth.add(e.rep); out.month[e.rep] = (out.month[e.rep] ?? 0) + 1; }
-      if (row && !repRow.has(`${e.rep}|${row}`)) { repRow.add(`${e.rep}|${row}`); (out.byRow[row] ??= {})[e.rep] = (out.byRow[row]![e.rep] ?? 0) + 1; }
+      const share = e.via ?? e.rep;
+      if (row && !repRow.has(`${share}|${row}`)) { repRow.add(`${share}|${row}`); (out.byRow[row] ??= {})[share] = (out.byRow[row]![share] ?? 0) + 1; }
+      if (e.via && !viaSeen.has(`${e.via}|${e.rep}`)) { viaSeen.add(`${e.via}|${e.rep}`); (out.byVia![e.via] ??= {})[e.rep] = (out.byVia![e.via]![e.rep] ?? 0) + 1; }
+      if (d === day && !shareToday.has(share)) { shareToday.add(share); out.shareToday![share] = (out.shareToday![share] ?? 0) + 1; }
       if (d === day && !repToday.has(e.rep)) { repToday.add(e.rep); out.today[e.rep] = (out.today[e.rep] ?? 0) + 1; }
     }
   }
   return out;
 }
 /** Record one more lead given to `rep` in `rowId` (callers that pick several leads in one pass). */
-export function addLoad(loads: RepLoads, rep: string, rowId: string | null): void {
+export function addLoad(loads: RepLoads, rep: string, rowId: string | null, via?: string): void {
   loads.month[rep] = (loads.month[rep] ?? 0) + 1;
   loads.today[rep] = (loads.today[rep] ?? 0) + 1;
-  if (rowId) (loads.byRow[rowId] ??= {})[rep] = (loads.byRow[rowId]![rep] ?? 0) + 1;
+  const share = via ?? rep;
+  if (rowId) (loads.byRow[rowId] ??= {})[share] = (loads.byRow[rowId]![share] ?? 0) + 1;
+  const st = (loads.shareToday ??= {}); st[share] = (st[share] ?? 0) + 1;
+  if (via) { const v = ((loads.byVia ??= {})[via] ??= {}); v[rep] = (v[rep] ?? 0) + 1; }
 }
+/** Who takes this person's share on that India day; null = themselves. */
+export function standInsOf(cfg: Pick<AllocConfig, "standIns">, key: string, istDay: string | undefined): string[] | null {
+  const s = cfg.standIns?.[key];
+  return s?.to.length && istDay && istDay >= s.from ? s.to : null;
+}
+/** The India day of a time (YYYY-MM-DD). */
+export const istDayOf = (t: Date): string => istIso(t.getTime()).slice(0, 10);
 /**
  * Leads allowed today under a daily cap. A whole cap is used as is; a fractional one alternates so the month averages it
  * (4.5 = 4 on the 1st, 5 on the 2nd, 4 on the 3rd ...: about 117 in 26 working days).
@@ -280,10 +303,11 @@ export function rowFor(cfg: AllocConfig, tier: Tier, type: LeadType): AllocRow |
  * reps (fewest first).
  */
 export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Record<string, Record<Tier, number>>, exclude: string[] = [], loads?: RepLoads):
-  { rep: string | null; skipped: Skip[]; cursor?: number } {
+  { rep: string | null; skipped: Skip[]; cursor?: number; via?: string } {
   const skipped: Skip[] = [];
   const reps = new Map(cfg.reps.map((r) => [r.key, r]));
-  const why = (key: string): Skip["why"] | null => {
+  /** Why this person cannot take a lead themselves (their daily cap is checked per share, in `why`). */
+  const personal = (key: string): Skip["why"] | null => {
     const r = reps.get(key);
     if (!r) return "unknown_rep";
     if (exclude.includes(key)) return "missed";
@@ -291,9 +315,24 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (r.status === "meeting") return "meeting";
     const lim = r.limits[tier] ?? 0;
     if (!row.noOpenLimit && lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
-    if (loads && (r.dailyCap ?? 0) > 0 && (loads.today[key] ?? 0) >= capToday(r.dailyCap!, loads.day)) return "at_daily_cap";
     return null;
   };
+  /** Who gets a lead of this person's share: themselves, or the free stand-in with the fewest of their leads this month. */
+  const taker = (key: string): string | null => {
+    const to = standInsOf(cfg, key, loads?.day);
+    if (!to) return key;
+    const got = loads?.byVia?.[key] ?? {};
+    return [...new Set(to)].filter((k) => !personal(k)).map((k, i) => ({ k, i })).sort((x, y) => (got[x.k] ?? 0) - (got[y.k] ?? 0) || x.i - y.i)[0]?.k ?? null;
+  };
+  const why = (key: string): Skip["why"] | null => {
+    const to = standInsOf(cfg, key, loads?.day);
+    if (!to) { const w = personal(key); if (w) return w; }
+    else if (!taker(key)) return personal(to[0]!);
+    const r = reps.get(key);
+    if (loads && (r?.dailyCap ?? 0) > 0 && ((loads.shareToday ?? loads.today)[key] ?? 0) >= capToday(r!.dailyCap!, loads.day)) return "at_daily_cap";
+    return null;
+  };
+  const give = (key: string): { rep: string; via?: string } => { const t = taker(key)!; return t === key ? { rep: key } : { rep: t, via: key }; };
   if (row.fewestThisMonth && loads) {
     const counts = loads.byRow[row.id] ?? {};
     const share = (k: string) => Math.max(1, row.reps.filter((x) => x === k).length);
@@ -302,14 +341,14 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     for (const key of byFewest(row.reps)) {
       if (skipped.some((s) => s.rep === key)) continue;
       const w = why(key);
-      if (!w) return { rep: key, skipped };
+      if (!w) return { ...give(key), skipped };
       skipped.push({ rep: key, why: w });
       if (w === "at_daily_cap" && row.overflow?.length) {
         // The capped rep's lead goes to the overflow reps (e.g. Prateek and Ravi), fewest first.
         for (const o of byFewest(row.overflow)) {
           if (skipped.some((s) => s.rep === o)) continue;
           const wo = why(o);
-          if (!wo) return { rep: o, skipped };
+          if (!wo) return { ...give(o), skipped };
           skipped.push({ rep: o, why: wo });
         }
       }
@@ -324,7 +363,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (skipped.some((s) => s.rep === key)) continue;
     const w = why(key);
     if (w) { skipped.push({ rep: key, why: w }); continue; }
-    return { rep: key, skipped, ...(row.roundRobin ? { cursor: (idx + 1) % n } : {}) };
+    return { ...give(key), skipped, ...(row.roundRobin ? { cursor: (idx + 1) % n } : {}) };
   }
   return { rep: null, skipped };
 }

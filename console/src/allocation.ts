@@ -8,7 +8,7 @@ export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "
 export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number>; /** Most new leads a day; 4.5 = at most 5. */ dailyCap?: number }
 export interface AllocRow { id: string; label: string; tiers: Tier[]; types: string[]; reps: string[]; firstCallMin: number; reassignMin: number; roundRobin?: boolean; fewestThisMonth?: boolean; overflow?: string[]; /** Leads stay with the person they were given to: no call timer. */ noReassign?: boolean; /** New leads stay with their CRM owner. */ keepCrmOwner?: boolean }
 export interface OldLeadRules { enabled: boolean; since: string; untouchedHours: number; closedHours: number; closedTo: string; followUpDays: number; followUpPerDay: number; followUpTo: [string, string]; secondRoundDays: number }
-export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; oldLeads?: Partial<OldLeadRules> }
+export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; /** Who takes a person's share of new leads, from which India day. */ standIns?: Record<string, { to: string[]; from: string }>; oldLeads?: Partial<OldLeadRules> }
 export type OldRule = "untouched" | "dead" | "lost" | "followup";
 export interface OldMove { rule: OldRule; round: number; from: string | null; to: string; toRep: string; at: string; leadName?: string; leadId: string }
 export interface OldLeadsPreview {

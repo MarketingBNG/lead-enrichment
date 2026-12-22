@@ -485,7 +485,7 @@ export function webhookActivityHook(deps: ActivityDeps) {
 // ---------------------------------------------------------------- allocation rules: what a save changed
 interface CfgRep { key: string; name?: string; email?: string; zohoUserId?: string; status?: string; limits?: Record<string, number>; dailyCap?: number }
 interface CfgRow { id: string; label?: string; tiers?: string[]; types?: string[]; reps?: string[]; firstCallMin?: number; reassignMin?: number; roundRobin?: boolean; fewestThisMonth?: boolean; noReassign?: boolean; keepCrmOwner?: boolean; overflow?: string[] }
-interface Cfg { enabled?: boolean; reps?: CfgRep[]; rows?: CfgRow[]; workHours?: unknown; oldLeads?: Record<string, unknown> }
+interface Cfg { enabled?: boolean; reps?: CfgRep[]; rows?: CfgRow[]; workHours?: unknown; standIns?: Record<string, { to?: string[]; from?: string }>; oldLeads?: Record<string, unknown> }
 
 const show = (v: unknown): string => (v === undefined || v === null || v === "" ? "none" : Array.isArray(v) ? (v.length ? v.join(", ") : "none") : typeof v === "object" ? cut(JSON.stringify(v), 80) : String(v));
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -526,6 +526,10 @@ export function allocationConfigChanges(before: unknown, after: unknown): string
       if (!!o.keepCrmOwner !== !!r.keepCrmOwner) out.push(`${n}: ${r.keepCrmOwner ? "new leads stay with their Zoho owner" : "new leads no longer stay with their Zoho owner"}`);
     }
     for (const [id, r] of aRows) if (!bRows.has(id)) out.push(`Removed row ${r.label || id}`);
+    for (const k of new Set([...Object.keys(a.standIns ?? {}), ...Object.keys(b.standIns ?? {})])) {
+      const o = a.standIns?.[k], n = b.standIns?.[k], nm = (x: string) => bReps.get(x)?.name ?? x;
+      if (!same(o, n)) out.push(n ? `${nm(k)}: new leads go to ${(n.to ?? []).map(nm).join(", ")} from ${show(n.from)}` : `${nm(k)}: no stand-in any more`);
+    }
     if (!same(a.workHours, b.workHours)) out.push(`Work hours ${show(a.workHours)} -> ${show(b.workHours)}`);
     const ao = a.oldLeads ?? {}, bo = b.oldLeads ?? {};
     for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) {

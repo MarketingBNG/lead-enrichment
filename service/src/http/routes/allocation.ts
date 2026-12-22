@@ -59,6 +59,14 @@ function configProblem(c: unknown): string | null {
     if (!TIERS.every((t) => Number.isFinite(r.limits?.[t]) && r.limits[t] >= 0)) return `${who}: limits must be 0 or more.`;
     if (r.dailyCap !== undefined && r.dailyCap !== null && !(Number.isFinite(r.dailyCap) && r.dailyCap >= 0)) return `${who}: the daily cap must be 0 (no cap) or more.`;
   }
+  if (x.standIns !== undefined) {
+    if (!x.standIns || typeof x.standIns !== "object" || Array.isArray(x.standIns)) return "Stand-ins are incomplete: reload the page and try again.";
+    for (const [k, s] of Object.entries(x.standIns)) {
+      if (!keys.has(k)) return `Stand-ins: "${k}" is not in People.`;
+      if (!Array.isArray(s?.to) || !s.to.length || s.to.some((t) => !keys.has(t) || t === k)) return `Stand-ins for "${k}": name other people from People.`;
+      if (typeof s.from !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s.from) || !Number.isFinite(Date.parse(s.from))) return `Stand-ins for "${k}": the start date must look like 2026-11-01.`;
+    }
+  }
   if (x.oldLeads) {
     const o = x.oldLeads;
     if (o.since !== undefined && !(typeof o.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.since) && Number.isFinite(Date.parse(o.since)))) return "Old leads: the start date must look like 2026-11-01.";
@@ -266,7 +274,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   /**
    * The rep holding the lead passes it to another rep, e.g. a dialer where that number already belongs to someone else (the dialer's key
    * acting as the holder). Body {rep: key or email, reason}. 200 = the assignment; 400 unknown_rep / reason_required; 403 not_your_lead;
-   * 404 not_assigned; 409 closed. Managers may pass any lead. Sending it again changes nothing.
+   * 404 not_assigned; 409 closed, or moved_by_manager (an API key cannot pass on a lead a manager moved in bulk). Managers may pass any lead. Sending it again changes nothing.
    */
   api.post<{ Params: { id: string }; Body: { rep?: unknown; reason?: unknown } }>("/allocation/lead/:id/handover", async (req) => {
     const reason = String(req.body?.reason ?? "").trim();
@@ -279,7 +287,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const boss = u.role === "manager" || u.role === "ops_admin";
     if (!boss && !self) throw new HttpError(403, "not_your_lead", { message: "Only the rep holding this lead, or a manager, can pass it on." });
     if (boss) await repAllowed(req, to);
-    return handOverLead(deps, req.params.id, to, boss ? null : self, by(req), reason.slice(0, 500)).catch(fail);
+    return handOverLead(deps, req.params.id, to, boss ? null : self, by(req), reason.slice(0, 500), viaApiKey(req)).catch(fail);
   });
 
   api.post<{ Params: { id: string } }>("/allocation/lead/:id/call", async (req, reply) => {
