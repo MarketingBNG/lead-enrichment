@@ -55,6 +55,8 @@ export interface AllocRow {
   noOpenLimit?: boolean;
   /** Leads of this row stay with the person they were given to: no call timer, so no reminder and never moved for "no call". */
   noReassign?: boolean;
+  /** A new lead stays with its CRM owner when that person is in any row and not on leave (limits do not apply); otherwise picked as usual. */
+  keepCrmOwner?: boolean;
 }
 /** Working time (IST) in which the call timers run. days: 0 = Sunday ... 6 = Saturday; hours are decimal hours of the day (10 = 10:00, 19 = 19:00). */
 export interface WorkHours { days: number[]; startHour: number; endHour: number }

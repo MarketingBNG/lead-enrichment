@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
   defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
-  type AllocConfig, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
+  type AllocConfig, type AllocRow, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
 import { loadDepartments } from "./departments.js";
@@ -200,11 +200,13 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const now = deps.clock.now();
   const r = a.rep ? cfg.reps.find((x) => x.key === a.rep) : undefined;
   const lim = r?.limits[tier] ?? 0;
-  const keep = !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(!row.noOpenLimit && lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
+  // Between two rows that keep the CRM owner, the holder stays whatever the tier (unless on leave).
+  const stays = !!r && !!row.keepCrmOwner && !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner && r.status !== "leave" && !a.missedBy.includes(r.key);
+  const keep = stays || !!r && row.reps.includes(r.key) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(!row.noOpenLimit && lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
   const pick = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
   // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
   // switch-on must not gain a timer just because its tier changed).
-  a.rowId = row.id; a.rep = pick.rep; delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+  a.rowId = row.id; a.rep = pick.rep; if (!keep) delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
   a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), rowId: row.id, skipped: pick.skipped, reason: `tier ${from} → ${tier}` }));
   acts.push(pick.rep
     ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (tier ${from} to ${tier})`, { from: prevRep ?? null, to: pick.rep, row: row.id, tier })
@@ -212,6 +214,14 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   if (pick.rep) q.push({ repKey: pick.rep, msg: `Tier ${tier} lead moved to you: ${a.leadName} (was Tier ${from}).`, leadId: a.leadId, due: { a, text: callWithin(row) } });
   else q.push({ repKey: null, msg: `Tier ${tier} lead ${a.leadName} has nobody free in "${row.label}". Assign it in Allocation.`, leadId: a.leadId });
 }
+
+const KEPT_OWNER = "Kept the CRM owner";
+/** Rows set to keep the CRM owner: the rep who owns the lead in the CRM, when they are in any row and not on leave; else null (pick as usual). */
+const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, owner: string | undefined, missedBy: string[] = []): string | null => {
+  if (!row?.keepCrmOwner || !owner || missedBy.includes(owner)) return null;
+  const r = cfg.reps.find((x) => x.key === owner);
+  return r && r.status !== "leave" && cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner)) ? owner : null;
+};
 
 /** Assign a Ready lead (idempotent: an open assignment is kept; a tier change is logged). */
 export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }, formOnly = false): Promise<Assignment | null> {
@@ -236,6 +246,9 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   }
   // When the lead came in: Zoho's single-lead read does not carry it, the copy of Zoho does (calls logged before the lead was given out count from it).
   const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
+  // The CRM owner as a rep, for rows that keep it (read before the lock: it may ask the CRM for its users).
+  const cfg0 = await loadConfig(deps);
+  const owner = lead.ownerId && cfg0.rows.some((r) => r.keepCrmOwner) ? (await callerMap(deps, cfg0))(lead.ownerId) : undefined;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;
@@ -260,10 +273,11 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       cur.tier = tier; if (gate.tierReason) cur.tierReason = gate.tierReason; if (formOnly) cur.formOnly = true;
       cur.log.push(ev(deps, { kind: "reopened", detail: "Ready again" }));
       if (!cur.firstCallAt) {
-        const pick = row ? pickRep(pcfg, row, tier, others, cur.missedBy, repLoads(Object.values(all).filter((x) => x !== cur), deps.clock.now())) : { rep: null, skipped: [] };
+        const kept = crmOwnerRep(pcfg, row, owner, cur.missedBy);
+        const pick = kept ? { rep: kept, skipped: [] } : row ? pickRep(pcfg, row, tier, others, cur.missedBy, repLoads(Object.values(all).filter((x) => x !== cur), deps.clock.now())) : { rep: null, skipped: [] };
         const now = deps.clock.now();
-        cur.rowId = row?.id ?? null; cur.rep = pick.rep; delete cur.zohoOwnerSynced; cur.assignedAt = now.toISOString(); Object.assign(cur, timers(row, now, cfg.workHours)); cur.warned = {};
-        cur.log.push(ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped }));
+        cur.rowId = row?.id ?? null; cur.rep = pick.rep; if (kept) cur.zohoOwnerSynced = lead.ownerId!; else delete cur.zohoOwnerSynced; cur.assignedAt = now.toISOString(); Object.assign(cur, timers(row, now, cfg.workHours)); cur.warned = {};
+        cur.log.push(ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, ...(kept ? { reason: KEPT_OWNER } : {}) }));
         acts.push(pick.rep
           ? sys(cur, "allocation.assign", `Assigned lead to ${repName(cfg, pick.rep)} (ready again)`, { rep: pick.rep, row: row?.id ?? null, tier })
           : sys(cur, "allocation.queue", `No one free for tier ${tier} lead (ready again): sent to manager queue`, { row: row?.id ?? null, tier, skipped: pick.skipped }));
@@ -276,7 +290,8 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     const form = parseLeadForm(lead);
     const type = leadTypeOf({ tier, source: lead.leadSource ?? form.source, services: form.services, text: `${lead.servicesRequired ?? ""} ${lead.description ?? ""} ${form.services.join(" ")}` });
     const row = rowFor(cfg, tier, type);
-    const pick = row ? pickRep(pcfg, row, tier, openCounts(Object.values(all)), [], repLoads(Object.values(all), deps.clock.now())) : { rep: null, skipped: [] };
+    const kept = crmOwnerRep(pcfg, row, owner);
+    const pick: ReturnType<typeof pickRep> = kept ? { rep: kept, skipped: [] } : row ? pickRep(pcfg, row, tier, openCounts(Object.values(all)), [], repLoads(Object.values(all), deps.clock.now())) : { rep: null, skipped: [] };
     if (row && pick.cursor !== undefined) cfg.cursor[row.id] = pick.cursor;
     const now = deps.clock.now();
     const a: Assignment = {
@@ -284,7 +299,8 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       tier, ...(gate.tierReason ? { tierReason: gate.tierReason } : {}), ...(formOnly ? { formOnly: true } : {}), leadType: type, rowId: row?.id ?? null, rep: pick.rep,
       ...(createdAt ? { createdAt } : {}),
       assignedAt: now.toISOString(), ...timers(row, now, cfg.workHours), missedBy: [], warned: {}, overrides: 0, calls: [],
-      log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped })],
+      ...(kept ? { zohoOwnerSynced: lead.ownerId! } : {}), // already the CRM owner: the owner sync has nothing to write
+      log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, ...(kept ? { reason: KEPT_OWNER } : {}) })],
     };
     if (cur) a.log = [...cur.log, ...a.log];
     all[leadId] = a;

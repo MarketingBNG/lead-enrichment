@@ -550,6 +550,10 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
                     aria-label={`${r.label} people`} aria-invalid={!!ne} placeholder="Names, comma-separated" value={nameText(r)}
                     onChange={(e) => { const v = e.target.value.replace(/\n/g, " "); setNames((x) => ({ ...x, [r.id]: v })); upd((d) => { d.rows[i]!.reps = v.split(",").map((s) => s.trim()).filter(Boolean).map((n) => lookup(n)?.key ?? n.toLowerCase().replace(/\s+/g, "")); }); }} />
                   {ne && <Err>{ne}</Err>}
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <Checkbox id={`keep-owner-${r.id}`} checked={!!r.keepCrmOwner} onCheckedChange={(v) => upd((d) => { if (v === true) d.rows[i]!.keepCrmOwner = true; else delete d.rows[i]!.keepCrmOwner; })} />
+                    <Label htmlFor={`keep-owner-${r.id}`} className="text-xs font-normal text-muted-foreground">Keep Zoho owner<span className="sr-only"> for {r.label}</span></Label>
+                  </div>
                 </TableCell>
                 <TableCell data-label="First call (min)" className={cn(mdCell, "self-end")}>
                   <Input className="h-8 w-full md:w-20" inputMode="numeric" aria-label={`${r.label} first call minutes`} aria-invalid={!!fe} value={numText(`${r.id}.first`, r.firstCallMin)} onChange={(e) => setNum(`${r.id}.first`, e.target.value, (d, n) => { d.rows[i]!.firstCallMin = n; })} />
@@ -567,7 +571,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
             );
           })}</TableBody>
         </Table>
-        <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day. Never move = the lead stays with the person it was given to, with no call timer or reminders.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Minutes count only inside working hours (Mon–Sat, 10 am–7 pm India time), so a lead that comes in at night starts its clock at 10 am. 0 and 0 = by the end of the working day. Never move = the lead stays with the person it was given to, with no call timer or reminders. Keep Zoho owner = a new lead stays with the person who already owns it in Zoho; if that person is on leave or not in any row, it is given out as usual.</p>
       </section>
       <OldLeadsSection draft={draft} upd={upd} />
       <section className="rounded-xl border bg-card p-4 shadow-sm">

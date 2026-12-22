@@ -482,7 +482,7 @@ export function webhookActivityHook(deps: ActivityDeps) {
 
 // ---------------------------------------------------------------- allocation rules: what a save changed
 interface CfgRep { key: string; name?: string; email?: string; zohoUserId?: string; status?: string; limits?: Record<string, number>; dailyCap?: number }
-interface CfgRow { id: string; label?: string; tiers?: string[]; types?: string[]; reps?: string[]; firstCallMin?: number; reassignMin?: number; roundRobin?: boolean; fewestThisMonth?: boolean; noReassign?: boolean; overflow?: string[] }
+interface CfgRow { id: string; label?: string; tiers?: string[]; types?: string[]; reps?: string[]; firstCallMin?: number; reassignMin?: number; roundRobin?: boolean; fewestThisMonth?: boolean; noReassign?: boolean; keepCrmOwner?: boolean; overflow?: string[] }
 interface Cfg { enabled?: boolean; reps?: CfgRep[]; rows?: CfgRow[]; workHours?: unknown; oldLeads?: Record<string, unknown> }
 
 const show = (v: unknown): string => (v === undefined || v === null || v === "" ? "none" : Array.isArray(v) ? (v.length ? v.join(", ") : "none") : typeof v === "object" ? cut(JSON.stringify(v), 80) : String(v));
@@ -521,6 +521,7 @@ export function allocationConfigChanges(before: unknown, after: unknown): string
       if (!!o.roundRobin !== !!r.roundRobin) out.push(`${n}: equal turns ${r.roundRobin ? "on" : "off"}`);
       if (!!o.fewestThisMonth !== !!r.fewestThisMonth) out.push(`${n}: fewest this month ${r.fewestThisMonth ? "on" : "off"}`);
       if (!!o.noReassign !== !!r.noReassign) out.push(`${n}: ${r.noReassign ? "leads never move to the next person" : "leads move to the next person again"}`);
+      if (!!o.keepCrmOwner !== !!r.keepCrmOwner) out.push(`${n}: ${r.keepCrmOwner ? "new leads stay with their Zoho owner" : "new leads no longer stay with their Zoho owner"}`);
     }
     for (const [id, r] of aRows) if (!bRows.has(id)) out.push(`Removed row ${r.label || id}`);
     if (!same(a.workHours, b.workHours)) out.push(`Work hours ${show(a.workHours)} -> ${show(b.workHours)}`);
