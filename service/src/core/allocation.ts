@@ -80,6 +80,8 @@ export interface AllocConfig {
    * Zoho Lead Owner set to the rep holding them; past leads are never touched. Only the Owner field is written.
    */
   zohoOwnerSync?: { from: string; by: string };
+  /** Departments (ids) whose people's leads never get their Zoho owner written. Kept while the sync is off, so switching it on again keeps it. */
+  zohoOwnerSyncSkipDepts?: string[];
   /** When allocation was switched off: on switch-on, timers that ran out meanwhile restart (nobody is moved for the time it was off). */
   disabledAt?: string;
   /** Allocation switches itself on at this time (the first sweep after it). */
@@ -236,8 +238,8 @@ export function repLoads(all: Assignment[], now: Date): RepLoads {
     const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>();
     for (const e of a.log) {
       if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;
-      // Not a lead given out: handed back to its CRM owner, an old-lead move, or a dialer test lead.
-      if (e.kind === "override" && (e.reason === OWNER_RESET_REASON || e.by === "Old-lead move" || e.reason === "Test lead")) continue;
+      // Not a lead given out: handed back to its CRM owner, a bulk move, an old-lead move, or a dialer test lead.
+      if (e.kind === "override" && (e.reason === OWNER_RESET_REASON || e.reason === BULK_MOVE_REASON || e.by === "Old-lead move" || e.reason === "Test lead")) continue;
       const ms = Date.parse(e.at);
       if (!Number.isFinite(ms)) continue;
       const d = istIso(ms).slice(0, 10);
@@ -414,12 +416,14 @@ export const calledBeforeGiven = (a: Pick<Assignment, "firstCallAt" | "assignedA
   !!a.firstCallAt && a.firstCallAt < a.assignedAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho" && c.at < a.assignedAt); // by time, not by name: a Zoho call now names who made it
 /** Reason logged when "Reset to CRM owners" hands a lead back to its CRM owner. */
 export const OWNER_RESET_REASON = "Reset to the CRM owner";
-/** The rep holds this lead only because of the reset to CRM owners (no hand-out, move or override since). */
+/** Reason logged when a manager moves one person's held leads to others in one go (moveHeldLeads). Not new leads: outside limits and lead counts. */
+export const BULK_MOVE_REASON = "Held leads moved to another person";
+/** The rep holds this lead only because of the reset to CRM owners or a bulk move of held leads (no hand-out, move or override since). */
 export function fromOwnerReset(a: Pick<Assignment, "rep" | "log">): boolean {
   for (let i = a.log.length - 1; i >= 0; i--) {
     const e = a.log[i]!;
     if (e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue")
-      return e.kind === "override" && e.reason === OWNER_RESET_REASON && e.rep === a.rep;
+      return e.kind === "override" && (e.reason === OWNER_RESET_REASON || e.reason === BULK_MOVE_REASON) && e.rep === a.rep;
   }
   return false;
 }

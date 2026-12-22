@@ -221,6 +221,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/allocation/repair-zoho-callers": { action: "allocation.zoho_callers_repaired", label: "Reset Zoho calls to the person who made them" },
   "POST /api/allocation/queue/to-crm-owners": { action: "allocation.queue_to_owners", label: "Gave the manager queue to its CRM owners" },
   "POST /api/allocation/test-lead": { action: "allocation.test_lead", label: "Gave a test lead to a tester" },
+  "POST /api/allocation/zoho-owner-sync/skip": { action: "allocation.owner_sync_skip", label: "Changed the departments left out of the Zoho owner sync" },
+  "POST /api/allocation/move-held": { action: "allocation.move_held", label: "Moved held leads to other people" },
   "POST /api/allocation/queue/hand-out": { action: "allocation.hand_out", label: "Gave out the manager queue" },
   "POST /api/allocation/old-leads/run": { action: "oldleads.run", label: "Ran the old-lead moves now" },
 

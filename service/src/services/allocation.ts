@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
+  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, BULK_MOVE_REASON, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
   type AllocConfig, type AllocRow, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
 import { tierOfPriority } from "../core/gate.js";
@@ -829,8 +829,26 @@ export async function setZohoOwnerSync(deps: Deps, on: boolean, by: string, from
  */
 export function ownerSyncEligible(a: Assignment, cfg: AllocConfig, deptOf: DeptOfRep, s: { from: string }): boolean {
   // Zoho owner follows the allocation: whoever holds the lead now, when it was given to them at or after the sync start.
-  void cfg; void deptOf;
+  // Never for a holder in a department left out of the sync.
+  if (cfg.zohoOwnerSyncSkipDepts?.length && deptOf(a.rep).some((d) => cfg.zohoOwnerSyncSkipDepts!.includes(d))) return false;
   return !a.closed && !a.test && !!a.rep && a.assignedAt >= s.from;
+}
+/** Rep -> departments for the owner sync. Departments that cannot be read throw: no owner is written rather than a left-out department's. */
+async function ownerSyncDepts(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
+  if (!cfg.zohoOwnerSyncSkipDepts?.length) return () => [];
+  if ((await loadDepartments(deps)).unreadable) throw new Error("departments_unreadable");
+  return repDepartments(deps, cfg);
+}
+/** Leave departments out of the Zoho owner sync (their people's leads never get the Zoho owner written). */
+export async function setOwnerSyncSkipDepts(deps: Deps, ids: string[]): Promise<string[]> {
+  const known = new Set((await loadDepartments(deps)).departments.map((d) => d.id));
+  if (ids.some((id) => !known.has(id))) throw Object.assign(new Error("unknown_department"), { status: 400 });
+  return locked(deps, async () => {
+    const cfg = await loadConfig(deps);
+    if (ids.length) cfg.zohoOwnerSyncSkipDepts = [...new Set(ids)]; else delete cfg.zohoOwnerSyncSkipDepts;
+    await saveConfig(deps, cfg);
+    return cfg.zohoOwnerSyncSkipDepts ?? [];
+  });
 }
 const OWNER_SYNC_PER_SWEEP = 25;
 const OWNER_SYNC_RETRY_MS = 30 * 60_000;
@@ -846,7 +864,7 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
   const s = cfg.zohoOwnerSync;
   if (!s || !deps.crm.writeLeadOwner) return { written: 0, failed: 0 };
   const now = deps.clock.now().getTime();
-  const [all, deptOf, users] = await Promise.all([loadAll(deps), deptOfRepFor(deps, cfg), crmUsersCached(deps)]);
+  const [all, deptOf, users] = await Promise.all([loadAll(deps), ownerSyncDepts(deps, cfg), crmUsersCached(deps)]);
   const zidOf = (key: string): string | undefined => {
     const r = cfg.reps.find((x) => x.key === key);
     if (r?.zohoUserId) return r.zohoUserId;
@@ -989,6 +1007,50 @@ export async function overrideAssignment(deps: Deps, leadId: string, rep: string
 }
 
 /** At most this many leads are handed out from the manager queue in one go (the dialer and the people get them one by one). */
+/**
+ * Move the leads people hold now (not closed, test leads left out) to others, in equal shares per tier and lead type. Every move is worked
+ * out from who holds what at the start, so A -> B, C and D -> A in one call never passes D's leads on. Sales OS only: the hand-out time is
+ * kept, so the Zoho owner sync (leads given out since its start) and the call timers never pick these leads up; a lead that the sync
+ * would write is not moved (`skipped`). Nobody is notified.
+ */
+export interface HeldMove { from: string; to: string[] }
+export async function moveHeldLeads(deps: Deps, moves: HeldMove[], opts: { apply: boolean; by: string }) {
+  return locked(deps, async () => {
+    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const known = new Set(cfg.reps.map((r) => r.key));
+    const froms = moves.map((m) => m.from);
+    if (!moves.length || new Set(froms).size !== froms.length || moves.some((m) => !m.to.length || new Set(m.to).size !== m.to.length || m.to.includes(m.from) || [m.from, ...m.to].some((k) => !known.has(k))))
+      throw Object.assign(new Error("unknown_rep"), { status: 400 });
+    const plan: Array<{ a: Assignment; to: string }> = [];
+    let skipped = 0;
+    const s = cfg.zohoOwnerSync;
+    const deptOf = await ownerSyncDepts(deps, cfg);
+    for (const m of moves) {
+      const held = Object.values(all).filter((a) => a.rep === m.from && !a.closed && !a.test);
+      const free = held.filter((a) => !s || !m.to.some((k) => ownerSyncEligible({ ...a, rep: k }, cfg, deptOf, s)));
+      skipped += held.length - free.length;
+      free.sort((x, y) => x.tier.localeCompare(y.tier) || x.leadType.localeCompare(y.leadType) || Number(!!x.firstCallAt) - Number(!!y.firstCallAt) || x.assignedAt.localeCompare(y.assignedAt) || x.leadId.localeCompare(y.leadId));
+      free.forEach((a, i) => plan.push({ a, to: m.to[i % m.to.length]! }));
+    }
+    const sum = new Map<string, { from: string; to: string; A: number; B: number; C: number; called: number; total: number }>();
+    for (const { a, to } of plan) {
+      const k = `${a.rep}|${to}`;
+      const x = sum.get(k) ?? { from: a.rep!, to, A: 0, B: 0, C: 0, called: 0, total: 0 };
+      x[a.tier]++; x.total++; if (a.firstCallAt) x.called++;
+      sum.set(k, x);
+    }
+    const leads = plan.map(({ a, to }) => ({ leadId: a.leadId, ...(a.leadName ? { leadName: a.leadName } : {}), from: a.rep!, to }));
+    if (opts.apply && plan.length) {
+      for (const { a, to } of plan) {
+        a.log.push(ev(deps, { kind: "override", rep: to, by: opts.by, reason: BULK_MOVE_REASON, detail: `${repName(cfg, a.rep)} → ${repName(cfg, to)}` }));
+        a.rep = to; delete a.zohoOwnerSynced; a.overrides++; a.warned = {};
+      }
+      await saveAll(deps, all);
+    }
+    return { applied: opts.apply, moved: plan.length, skipped, moves: [...sum.values()], leads };
+  });
+}
+
 export const HAND_OUT_MAX = 300;
 export interface QueueHandOut {
   applied: boolean;
@@ -1256,7 +1318,7 @@ export async function syncZohoOwner(deps: Deps, leadId: string, by: string): Pro
   if (deps.crm.writeLeadOwner) {
     // A real Zoho write: the same rule as the automatic sync (switched on, a lead first given out after that, with a running timer).
     // Past leads are never changed in Zoho, by hand or automatically.
-    const deptOf = await deptOfRepFor(deps, cfg);
+    const deptOf = await ownerSyncDepts(deps, cfg);
     if (!cfg.zohoOwnerSync || !ownerSyncEligible(a, cfg, deptOf, cfg.zohoOwnerSync)) {
       throw Object.assign(new Error("not_eligible"), { status: 409 });
     }

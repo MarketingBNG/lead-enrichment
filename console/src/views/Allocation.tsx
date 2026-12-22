@@ -329,7 +329,7 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
 }
 
 /** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
-function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; ownerSync?: { from: string; by: string } | null; onDone: () => void }) {
+function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, ownerSyncSkips, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; ownerSync?: { from: string; by: string } | null; ownerSyncSkips?: string[]; onDone: () => void }) {
   const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
   const on = cfg.data?.enabled !== false;
   const flipAlloc = async () => {
@@ -368,7 +368,7 @@ function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, onDone }: { 
         <Toggle on={on} label="Lead allocation" detail={on ? "On: new leads are given out" : "Off: no new leads are given out"} busy={busy !== null || !cfg.data} onFlip={() => void flipAlloc()} />
         <Toggle on={!paused} label={companyWide ? "Call timers (every department)" : "Call timers (every department, admins only)"} detail={paused ? `Paused since ${when} by ${paused.by}` : timersFrom ? "Running for new leads only: leads held before keep no timer" : "Running: reminders and moves are on"} busy={busy !== null || !companyWide} onFlip={() => void flipTimers()} />
         <Toggle on={!!ownerSync} label={companyWide ? "Zoho owner sync" : "Zoho owner sync (admins only)"}
-          detail={ownerSync ? `On since ${fmt(ownerSync.from)} by ${ownerSync.by}: new leads with a timer get their Zoho owner set` : "Off: Zoho owners are not changed"}
+          detail={ownerSync ? `On since ${fmt(ownerSync.from)} by ${ownerSync.by}: leads given out since then get their Zoho owner set${ownerSyncSkips?.length ? `, except for people in ${ownerSyncSkips.join(", ")}` : ""}` : "Off: Zoho owners are not changed"}
           busy={busy !== null || !companyWide} onFlip={() => void flipSync()} />
       </div>
       {paused && <p className="text-xs text-muted-foreground">Department call timers: {onCount ? `on for ${onCount} department${onCount === 1 ? "" : "s"}` : "all paused"}. Switch them on each department card in Departments.</p>}
@@ -384,7 +384,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
   const list = (rows: Assignment[], empty: string, section: string) => <BoardList rows={rows} empty={empty} name={name} now={now} reps={reps} onDone={b.reload} section={section} />;
   return (
     <div className="flex flex-col gap-6">
-      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} ownerSync={b.data?.zohoOwnerSync} onDone={b.reload} />
+      <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} ownerSync={b.data?.zohoOwnerSync} ownerSyncSkips={b.data?.zohoOwnerSyncSkips} onDone={b.reload} />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

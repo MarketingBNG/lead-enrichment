@@ -41,6 +41,8 @@ export interface Board {
   deptTimers?: Record<string, { from: string; by: string }>;
   /** Zoho owner sync: on since `from` (new leads with a timer only), or null when off. */
   zohoOwnerSync?: { from: string; by: string } | null;
+  /** Names of the departments left out of the owner sync. */
+  zohoOwnerSyncSkips?: string[];
   /** Set when the board is narrowed to one department. */
   department?: { id: string; name: string };
 }

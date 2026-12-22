@@ -13,6 +13,7 @@
  *   POST /api/allocation/lead/:id/zoho-owner    write the rep as Zoho Lead Owner (manager-approved)
  *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
  *   POST /api/allocation/run                    run the sweep now                    ops_admin
+ *   POST /api/allocation/move-held              {moves: [{from, to: [..]}], apply} held leads to others, Sales OS only  manager, ops_admin
  *   GET  /api/allocation/queue/hand-out         what handing out the manager queue would do (changes nothing)   manager, ops_admin
  *   POST /api/allocation/queue/hand-out         hand it out (Sales OS only, up to 300 at a time)                manager, ops_admin
  */
@@ -26,7 +27,7 @@ import { assertAllDepartments, loadOwnedRecord, user, viaApiKey } from "./access
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
 import { anyTimersOn, capToday, isOpen, openCounts, timerRuns, type DeptOfRep, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, assignTestLead, handOutQueue, handOverLead, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, startCall, syncZohoOwner,
+  allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
@@ -94,6 +95,9 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     if (!r || !repInScope(s, r.key)) throw new HttpError(403, "forbidden", { message: `That person is not in your department (${s.departmentName}).` });
   }
 
+  const skipNames = async (ids: string[] | undefined): Promise<string[]> =>
+    ids?.length ? loadDepartments(deps).then((d) => ids.map((id) => d.departments.find((x) => x.id === id)?.name ?? "a deleted department")) : [];
+
   /** Once Sales OS has allocated a lead to a rep, only that rep (or a manager / ops admin) may call it or set its outcome: the Zoho owner alone may not. */
   async function onlyAllocatedRep(req: FastifyRequest, leadId: string, key: string | null): Promise<void> {
     const u = user(req);
@@ -115,7 +119,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
-    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, zohoOwnerSyncSkipDepts: cur.zohoOwnerSyncSkipDepts, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
     // Off: remember when. Kept until the first sweep after switch-on restarts the timers that ran out meanwhile (switched off before
     // this was kept: every running timer that ran out restarts).
     const disabledAt = cur.enabled && !next.enabled ? deps.clock.now().toISOString() : !cur.enabled ? (cur.disabledAt ?? "1970-01-01T00:00:00.000Z") : cur.disabledAt;
@@ -157,7 +161,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.get<{ Querystring: { department?: string } }>("/allocation/board", mgr, async (req) => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
     const scope = await reportScope(deps, req, req.query.department);
-    const board = boardOf(cfg, Object.values(all), await deptOfRepFor(deps, cfg));
+    const board = { ...boardOf(cfg, Object.values(all), await deptOfRepFor(deps, cfg)), zohoOwnerSyncSkips: await skipNames(cfg.zohoOwnerSyncSkipDepts) };
     if (scope.all) return board;
     // Department: its people, the leads they hold, and queued leads whose CRM owner is in it.
     const queued = board.managerQueue.map((a) => a.leadId);
@@ -382,6 +386,15 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     req.activity = { label: req.body.on ? "Started Zoho owner sync (new leads with a timer)" : "Paused Zoho owner sync", details: null };
     return { zohoOwnerSync: r };
   });
+  /** Departments left out of the owner sync: {departmentIds: [...]} replaces the list ([] = none left out). */
+  api.post<{ Body: { departmentIds?: unknown } }>("/allocation/zoho-owner-sync/skip", allDepartments, async (req) => {
+    const ids = req.body?.departmentIds;
+    if (!Array.isArray(ids) || ids.some((x) => typeof x !== "string" || !x)) throw new HttpError(400, "invalid", { message: "departmentIds must be a list of department ids" });
+    const skip = await setOwnerSyncSkipDepts(deps, ids as string[]).catch(fail);
+    const names = await skipNames(skip);
+    req.activity = { label: names.length ? `Left ${names.join(", ")} out of the Zoho owner sync` : "Zoho owner sync covers every department again", details: null };
+    return { departmentIds: skip, departments: names };
+  });
   /** Every open lead back to its CRM owner: GET = what would change, POST = do it (ops admins). */
   /** One-off: re-credit calls logged in Zoho to the person Zoho says made them. GET = report, POST = fix (admins). */
   api.get("/allocation/repair-zoho-callers", { preHandler: requireRole("ops_admin") }, async () => repairZohoCallers(deps, false).catch(fail));
@@ -401,6 +414,21 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   /** A test lead given straight to a tester (dialer tests): see assignTestLead. */
   api.post<{ Body: { leadId: string; rep: string } }>("/allocation/test-lead", { preHandler: requireRole("ops_admin") }, async (req) =>
     assignTestLead(deps, String(req.body?.leadId ?? ""), String(req.body?.rep ?? ""), by(req)).catch(fail));
+
+  /** Move everyone's held leads as listed (equal shares). Only {apply: true} changes anything; the Zoho owner is never written. */
+  api.post<{ Body: { moves?: unknown; apply?: unknown } }>("/allocation/move-held", allDepartments, async (req) => {
+    const raw = Array.isArray(req.body?.moves) ? (req.body.moves as Array<{ from?: unknown; to?: unknown } | null>) : [];
+    const moves = raw.map((m) => ({ from: String(m?.from ?? ""), to: Array.isArray(m?.to) ? m.to.map(String) : [] }));
+    const apply = req.body?.apply === true;
+    const { leads, ...done } = await moveHeldLeads(deps, moves, { apply, by: by(req) }).catch(fail);
+    const names = new Map((await loadConfig(deps)).reps.map((r) => [r.key, r.name]));
+    const nm = (k: string) => names.get(k) ?? k;
+    req.activity = apply
+      ? { details: { moved: done.moved, skipped: done.skipped, moves: done.moves.map((m) => `${nm(m.from)} to ${nm(m.to)} ${m.total}`).join(", ") },
+          records: leads.map((l) => ({ id: l.leadId, label: `Moved a held lead from ${nm(l.from)} to ${nm(l.to)}`, ok: true, ...(l.leadName ? { recordName: l.leadName } : {}), outcome: "moved" })) }
+      : { label: "Previewed moving held leads (nothing changed)", details: { moved: 0 } };
+    return done;
+  });
 
   /**
    * The manager queue (leads nobody in their row could take). GET = what a hand-out would do, nothing is changed. POST = do it: people get the
