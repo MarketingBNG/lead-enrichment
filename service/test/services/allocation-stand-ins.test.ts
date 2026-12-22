@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateLead, allocationSweep, handOverLead, loadAll, loadConfig, moveHeldLeads, saveConfig, setZohoOwnerSync } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, handOverLead, loadAll, loadConfig, moveHeldLeads, saveConfig, setZohoOwnerSync, zohoOwnerSyncPass } from "../../src/services/allocation.js";
 import { allocationConfigChanges } from "../../src/services/activity.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -91,5 +91,26 @@ describe("a lead a manager moved in bulk", () => {
     expect((await loadAll(t.deps)).M1!.rep).toBe("amit");
     expect((await handOverLead(t.deps, "M1", "sadhana", "amit", "Amit", "covering")).rep).toBe("sadhana");
     expect((await handOverLead(t.deps, "M1", "madhu", "sadhana", "Dialer", "number", true)).rep).toBe("madhu"); // placed by a person since: allowed
+  });
+});
+
+describe("a person who follows the CRM", () => {
+  const follow = (c: Awaited<ReturnType<typeof loadConfig>>) => { delete c.standIns; const m = c.reps.find((r) => r.key === "narpat")!; m.crmLeadsOnly = true; m.limits = { A: 1, B: 1, C: 1 }; };
+  it("keeps every lead the CRM gives them (on leave, past limits and cap) and gets no other; the CRM owner is not written", async () => {
+    const { t, give, many } = await setup(AFTER, (c) => { follow(c); c.rows[1]!.reps = ["narpat", "madhu"]; });
+    await setZohoOwnerSync(t.deps, true, "Mgr", "2026-11-24T18:30:00.000Z");
+    expect(await many(4, "N", META, "narpat")).toEqual(["narpat", "narpat", "narpat", "narpat"]);
+    expect(await give("L1", LI, "narpat")).toBe("narpat");
+    await zohoOwnerSyncPass(t.deps);
+    expect(t.crm.ownerWrites).toEqual([]);
+    expect(await many(2, "M", META, "madhu")).toEqual(["madhu", "madhu"]);
+    expect(await give("X1", META)).toBe("madhu");
+  });
+  it("active status changes nothing; a tier change keeps the lead with them", async () => {
+    const { t, give } = await setup(AFTER, (c) => { follow(c); c.reps.find((r) => r.key === "narpat")!.status = "active"; c.rows[1]!.tiers = ["A", "B"]; c.rows.push({ ...c.rows[1]!, id: "meta_c", tiers: ["C"] }); });
+    expect(await give("X1", META)).toBe("madhu");
+    expect(await give("N1", META, "narpat")).toBe("narpat");
+    await allocateLead(t.deps, "N1", { priority: "P3" });
+    expect((await loadAll(t.deps)).N1!).toMatchObject({ rep: "narpat", rowId: "meta_c" });
   });
 });

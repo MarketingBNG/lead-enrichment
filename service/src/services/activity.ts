@@ -483,7 +483,7 @@ export function webhookActivityHook(deps: ActivityDeps) {
 }
 
 // ---------------------------------------------------------------- allocation rules: what a save changed
-interface CfgRep { key: string; name?: string; email?: string; zohoUserId?: string; status?: string; limits?: Record<string, number>; dailyCap?: number }
+interface CfgRep { key: string; name?: string; email?: string; zohoUserId?: string; status?: string; limits?: Record<string, number>; dailyCap?: number; crmLeadsOnly?: boolean }
 interface CfgRow { id: string; label?: string; tiers?: string[]; types?: string[]; reps?: string[]; firstCallMin?: number; reassignMin?: number; roundRobin?: boolean; fewestThisMonth?: boolean; noReassign?: boolean; keepCrmOwner?: boolean; overflow?: string[] }
 interface Cfg { enabled?: boolean; reps?: CfgRep[]; rows?: CfgRow[]; workHours?: unknown; standIns?: Record<string, { to?: string[]; from?: string }>; oldLeads?: Record<string, unknown> }
 
@@ -503,6 +503,7 @@ export function allocationConfigChanges(before: unknown, after: unknown): string
       if (o.name !== r.name) out.push(`${n}: name ${show(o.name)} -> ${show(r.name)}`);
       if (o.email !== r.email) out.push(`${n}: email ${show(o.email)} -> ${show(r.email)}`);
       if (o.status !== r.status) out.push(`${n}: status ${show(o.status)} -> ${show(r.status)}`);
+      if (!!o.crmLeadsOnly !== !!r.crmLeadsOnly) out.push(`${n}: ${r.crmLeadsOnly ? "gets only the new leads Zoho gives them" : "gets new leads from the rows again"}`);
       if ((o.dailyCap ?? 0) !== (r.dailyCap ?? 0)) out.push(`${n}: daily cap ${show(o.dailyCap ?? 0)} -> ${show(r.dailyCap ?? 0)}`);
       for (const t of new Set([...Object.keys(o.limits ?? {}), ...Object.keys(r.limits ?? {})])) {
         if ((o.limits?.[t] ?? 0) !== (r.limits?.[t] ?? 0)) out.push(`${n}: limit ${t} ${show(o.limits?.[t] ?? 0)} -> ${show(r.limits?.[t] ?? 0)}`);

@@ -5,7 +5,7 @@ import { deptParam } from "./department";
 export type Tier = "A" | "B" | "C";
 export type RepStatus = "active" | "leave" | "meeting";
 export type CallOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
-export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number>; /** Most new leads a day; 4.5 = at most 5. */ dailyCap?: number }
+export interface Rep { key: string; name: string; email?: string; zohoUserId?: string; status: RepStatus; limits: Record<Tier, number>; /** Most new leads a day; 4.5 = at most 5. */ dailyCap?: number; /** Gets exactly the new leads Zoho gives them, none from the rows. */ crmLeadsOnly?: boolean }
 export interface AllocRow { id: string; label: string; tiers: Tier[]; types: string[]; reps: string[]; firstCallMin: number; reassignMin: number; roundRobin?: boolean; fewestThisMonth?: boolean; overflow?: string[]; /** Leads stay with the person they were given to: no call timer. */ noReassign?: boolean; /** New leads stay with their CRM owner. */ keepCrmOwner?: boolean }
 export interface OldLeadRules { enabled: boolean; since: string; untouchedHours: number; closedHours: number; closedTo: string; followUpDays: number; followUpPerDay: number; followUpTo: [string, string]; secondRoundDays: number }
 export interface AllocConfig { version: number; planVersion?: number; enabled: boolean; reps: Rep[]; rows: AllocRow[]; cursor: Record<string, number>; /** Who takes a person's share of new leads, from which India day. */ standIns?: Record<string, { to: string[]; from: string }>; oldLeads?: Partial<OldLeadRules> }
@@ -92,7 +92,7 @@ export const alloc = {
 
 export const OUTCOME_LABEL: Record<CallOutcome, string> = { connected: "Connected", no_answer: "No answer", callback: "Call back", not_fit: "Not a fit", wrong_number: "Wrong number" };
 export const STATUS_LABEL: Record<RepStatus, string> = { active: "Available", meeting: "In a meeting", leave: "On leave" };
-export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", missed: "did not call in time" };
+export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", crm_only: "gets only Zoho's leads", missed: "did not call in time" };
 
 /** "4:12 left" / "overdue 3 min", from now to an ISO time. */
 /** Set from the last board / own-list / lead read: while a manager has paused the call timers, countdowns say so instead of running out. */

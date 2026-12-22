@@ -580,7 +580,7 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
       <OldLeadsSection draft={draft} upd={upd} />
       <section className="rounded-xl border bg-card p-4 shadow-sm">
         <h2 className="mb-1 text-lg font-semibold">People</h2>
-        <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit).</p>
+        <p className="mb-2 text-xs text-muted-foreground">Email links the person to their sign-in (for their Today page). Limits = most open, not-yet-called leads per tier (0 = no limit). Same as Zoho = the person gets exactly the new leads Zoho gives them, even while on leave, and none from the rows above.</p>
         <Table className={mdTable}>
           <TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Status</TableHead><TableHead>Open-lead limits (Tier A / B / C)</TableHead></TableRow></TableHeader>
           <TableBody>{draft.reps.map((r, i) => {
@@ -595,7 +595,11 @@ function RulesTab({ onDirty, onSaved }: { onDirty: (dirty: boolean) => void; onS
                 <TableCell data-label="Status" className={cn(mdCell, "max-md:col-span-3")}><Select value={r.status} onValueChange={(v) => upd((d) => { d.reps[i]!.status = v as RepStatus; })}>
                   <SelectTrigger className="h-8 w-full md:w-32" aria-label={`${r.name} status`}><SelectValue /></SelectTrigger>
                   <SelectContent>{(Object.keys(STATUS_LABEL) as RepStatus[]).map((s) => <SelectItem key={s} value={s}>{STATUS_LABEL[s]}</SelectItem>)}</SelectContent>
-                </Select></TableCell>
+                </Select>
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <Checkbox id={`crm-only-${r.key}`} checked={!!r.crmLeadsOnly} onCheckedChange={(v) => upd((d) => { if (v === true) d.reps[i]!.crmLeadsOnly = true; else delete d.reps[i]!.crmLeadsOnly; })} />
+                    <Label htmlFor={`crm-only-${r.key}`} className="text-xs font-normal text-muted-foreground">Same as Zoho<span className="sr-only"> for {r.name}</span></Label>
+                  </div></TableCell>
                 <TableCell data-label="Open-lead limits (Tier A / B / C)" className={cn(mdCell, "max-md:col-span-3")}>
                   <div className="flex gap-1.5">
                     {TIERS.map((t) => (

@@ -101,7 +101,7 @@ async function saveAll(deps: Deps, all: Record<string, Assignment>): Promise<voi
 const nowIso = (deps: Deps) => deps.clock.now().toISOString();
 const ev = (deps: Deps, e: Omit<AllocEvent, "at">): AllocEvent => ({ at: nowIso(deps), ...e });
 const repName = (cfg: AllocConfig, key?: string | null) => cfg.reps.find((r) => r.key === key)?.name ?? key ?? "manager queue";
-const WHY: Record<string, string> = { inactive: "inactive", leave: "on leave", meeting: "in a meeting", at_limit: "at open-lead limit", at_daily_cap: "at today's lead cap", unknown_rep: "not set up", missed: "already missed it" };
+const WHY: Record<string, string> = { inactive: "inactive", leave: "on leave", meeting: "in a meeting", at_limit: "at open-lead limit", at_daily_cap: "at today's lead cap", crm_only: "gets only Zoho's leads", unknown_rep: "not set up", missed: "already missed it" };
 
 /** Activity log rows for what allocation does by itself (the person-made ones are logged by the request hook). Written after the lock is released. */
 const sys = (a: { leadId: string; leadName?: string }, action: string, label: string, details?: Record<string, unknown>): ActivityInput => ({
@@ -201,7 +201,7 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const r = a.rep ? cfg.reps.find((x) => x.key === a.rep) : undefined;
   const lim = r?.limits[tier] ?? 0;
   // Between two rows that keep the CRM owner, the holder stays whatever the tier (unless on leave).
-  const stays = !!r && !!row.keepCrmOwner && !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner && r.status !== "leave" && !a.missedBy.includes(r.key);
+  const stays = !!r && !!r.crmLeadsOnly && !a.missedBy.includes(r.key) || !!r && !!row.keepCrmOwner && !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner && r.status !== "leave" && !a.missedBy.includes(r.key);
   const keep = stays || !!r && (row.reps.includes(r.key) || row.reps.some((k) => standInsOf(cfg, k, istDayOf(now))?.includes(r.key))) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(!row.noOpenLimit && lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
   const pick: ReturnType<typeof pickRep> = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
   // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
@@ -218,6 +218,8 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
 const KEPT_OWNER = "Kept the CRM owner";
 /** Rows set to keep the CRM owner: the rep who owns the lead in the CRM, when they are in any row and not on leave; else null (pick as usual). */
 const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: string | undefined, loads: RepLoads, missedBy: string[] = []): { rep: string; via?: string } | null => {
+  // Someone who follows the CRM: their CRM leads are theirs in every row.
+  if (owner && !missedBy.includes(owner) && cfg.reps.some((r) => r.key === owner && r.crmLeadsOnly)) return { rep: owner };
   if (!row?.keepCrmOwner || !owner || !cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner))) return null;
   if (standInsOf(cfg, owner, loads.day)) { // the owner's new leads go to their stand-ins
     const { overflow: _, ...own } = row;
@@ -254,7 +256,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
   // The CRM owner as a rep, for rows that keep it (read before the lock: it may ask the CRM for its users).
   const cfg0 = await loadConfig(deps);
-  const owner = lead.ownerId && cfg0.rows.some((r) => r.keepCrmOwner) ? (await callerMap(deps, cfg0))(lead.ownerId) : undefined;
+  const owner = lead.ownerId && (cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly)) ? (await callerMap(deps, cfg0))(lead.ownerId) : undefined;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;

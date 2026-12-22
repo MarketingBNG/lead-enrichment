@@ -35,6 +35,8 @@ export interface Rep {
   limits: Record<Tier, number>;
   /** Most new leads a day (India day); unset or 0 = no daily cap. A fraction alternates (4.5 = 4, 5, 4, 5 ...: 4.5 a day on average). */
   dailyCap?: number;
+  /** Gets exactly the new leads the CRM gives them, whatever their status or limits, and none from the rows. */
+  crmLeadsOnly?: boolean;
 }
 export interface AllocRow {
   id: string;
@@ -96,7 +98,7 @@ export interface AllocConfig {
   newLeadsFrom?: string;
 }
 
-export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" }
+export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" | "crm_only" }
 export interface AllocEvent {
   at: string;
   kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync" | "reopened";
@@ -311,6 +313,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     const r = reps.get(key);
     if (!r) return "unknown_rep";
     if (exclude.includes(key)) return "missed";
+    if (r.crmLeadsOnly) return "crm_only";
     if (r.status === "leave") return "leave";
     if (r.status === "meeting") return "meeting";
     const lim = r.limits[tier] ?? 0;
