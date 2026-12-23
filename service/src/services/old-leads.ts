@@ -15,7 +15,7 @@ import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { contactActivityAt } from "../core/needs-action.js";
 import { decide, rulesOf, sinceMs, type OldLeadFacts, type OldLeadRules, type OldMove, type OldRule } from "../core/old-leads.js";
-import { effective, followOwnerMove, loadAll, loadConfig, pickable } from "./allocation.js";
+import { effective, followOwnerMove, loadAll, loadConfig, pickable, protectedReps } from "./allocation.js";
 import { repForOwner } from "./sales-report.js";
 import { logActivity } from "./activity.js";
 import { rawStatusesFor, statusGroup } from "../core/status-groups.js";
@@ -204,7 +204,11 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
         }
       }
       const facts: Array<{ l: ListedLead; f: OldLeadFacts }> = [];
+      const keeps = await protectedReps(deps, cfg);
       for (const l of leads) {
+        // A protected person's lead (CFO 2, IPR) is never moved, nor is one they hold here.
+        const ownerKey = repForOwner(cfg.reps, users, l.ownerId)?.key, holder = all[l.id]?.rep;
+        if ((ownerKey && keeps.has(ownerKey)) || (holder && !all[l.id]!.closed && keeps.has(holder))) continue;
         const status = l.rawStatus ?? null;
         const sg = statusGroup(status);
         const closedStatus = sg === "dead" || sg === "lost";

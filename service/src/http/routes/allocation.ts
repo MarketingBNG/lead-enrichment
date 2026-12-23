@@ -27,7 +27,7 @@ import { assertAllDepartments, loadOwnedRecord, user, viaApiKey } from "./access
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
 import { anyTimersOn, capToday, isOpen, openCounts, timerRuns, type DeptOfRep, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, releaseWaiting, setAttendance, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
+  allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, releaseWaiting, protectedReps, setAttendance, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
 import { completePeopleConnect, disconnectPeople, PeopleConnectError, startPeopleConnect } from "../../services/people-connect.js";
 import { attendancePoll, attendanceView } from "../../services/attendance.js";
@@ -270,6 +270,8 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const reason = String(req.body?.reason ?? "").trim();
     if (reason.length < 3) throw new HttpError(400, "reason_required", { message: "Say why you are reassigning this lead." });
     await repAllowed(req, String(req.body?.rep ?? ""));
+    // Another app never moves a protected person's lead (CFO 2, IPR), whoever it acts for: only a signed-in manager does.
+    if (viaApiKey(req)) { const h = (await loadAll(deps))[req.params.id]?.rep; if (h && h !== req.body?.rep && (await protectedReps(deps, await loadConfig(deps))).has(h)) throw new HttpError(409, "protected_lead", { message: "This lead stays with the person who has it." }); }
     return overrideAssignment(deps, req.params.id, String(req.body?.rep ?? ""), by(req), reason.slice(0, 500)).catch(fail);
   });
 

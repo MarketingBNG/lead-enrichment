@@ -509,7 +509,8 @@ export const noTimer = (a: Pick<Assignment, "assignedAt">, timersFrom?: string |
 /** Armed for this hand-out: armed at or after it was given to its current holder (a later hand-over needs arming again). */
 export const isArmed = (a: Pick<Assignment, "assignedAt" | "timerArmed">): boolean => !!a.timerArmed && a.timerArmed >= a.assignedAt;
 /** The departments of a rep (by rep key); empty when in none. */
-export type DeptOfRep = (repKey: string | null | undefined) => string[];
+/** `keeps`: people whose leads never run a timer and are never moved automatically (services/allocation.ts protectedReps). */
+export type DeptOfRep = ((repKey: string | null | undefined) => string[]) & { keeps?: ReadonlySet<string> };
 /**
  * Whether this lead's call timer runs (reminders and moves).
  * - A lead of a row set to never move (noReassign): no timer at all.
@@ -518,6 +519,7 @@ export type DeptOfRep = (repKey: string | null | undefined) => string[];
  *   given to them at or after that department's switch-on time.
  */
 export function timerRuns(a: Pick<Assignment, "assignedAt" | "rep" | "timerArmed" | "timerSkip"> & Partial<Pick<Assignment, "rowId">>, cfg: Pick<AllocConfig, "timersPaused" | "timersFrom" | "deptTimers"> & Partial<Pick<AllocConfig, "rows">>, deptOf: DeptOfRep): boolean {
+  if (a.rep && deptOf.keeps?.has(a.rep)) return false;
   if (a.rowId && cfg.rows?.some((r) => r.id === a.rowId && r.noReassign)) return false;
   // A lead a department's timer was already running for keeps it when timers resume company-wide for new leads only.
   if (!cfg.timersPaused) return isArmed(a) || !noTimer(a, cfg.timersFrom);
