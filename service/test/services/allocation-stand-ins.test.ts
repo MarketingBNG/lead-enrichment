@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { repLoads } from "../../src/core/allocation.js";
-import { allocateLead, allocationSweep, handOverLead, loadAll, loadConfig, moveHeldLeads, saveConfig, setZohoOwnerSync, zohoOwnerSyncPass } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, handOverLead, loadAll, loadConfig, moveHeldLeads, resetRepDepartmentsCache, saveConfig, setZohoOwnerSync, zohoOwnerSyncPass } from "../../src/services/allocation.js";
 import { allocationConfigChanges } from "../../src/services/activity.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
 import { makeTestDeps } from "../helpers/deps.js";
 
 /** As live: amit + sadhana on LinkedIn (kept owner), narpat (on leave, capped) + madhu on Meta. Stand-ins from 25 Nov (India). */
 const setup = async (now: string, patch: (c: Awaited<ReturnType<typeof loadConfig>>) => void = () => undefined) => {
+  resetRepDepartmentsCache();
   const t = makeTestDeps({ now });
   const cfg = { ...previousAllocConfig(), enabled: true };
   const base = cfg.reps[0]!;
@@ -57,11 +58,11 @@ describe("stand-ins for new leads", () => {
     const next = await many(2, "N", META); // the month counts are narpat's 2 vs madhu's 4
     expect(next).toEqual(["amit", "amit"]);
   });
-  it("a stand-in on leave: the other one takes all; nobody free: the row goes on", async () => {
+  it("a stand-in on leave: the other one takes all; nobody free: a lead with no CRM owner goes on in the row", async () => {
     const one = await setup(AFTER, (c) => { c.reps.find((r) => r.key === "rikshita")!.status = "leave"; });
     expect(await one.many(2, "L", LI, "amit")).toEqual(["sanchit", "sanchit"]);
     const none = await setup(AFTER, (c) => { for (const r of c.reps) if (r.key === "rikshita" || r.key === "sanchit") r.status = "leave"; });
-    expect(await none.give("L1", LI, "amit")).toBe("sadhana");
+    expect(await none.give("L1", LI)).toBe("sadhana");
   });
   it("a missed lead of narpat's share does not come back to amit", async () => {
     const { t, give } = await setup("2026-11-25T05:00:00.000Z");
@@ -127,5 +128,68 @@ describe("a bulk move handed straight back", () => {
     expect(await loads()).toMatchObject({ month: {}, today: {}, byRow: {}, shareToday: {} });
     await handOverLead(t.deps, "M1", "sadhana", "madhu", "Madhu", "covering");
     expect((await loads()).month).toEqual({ sadhana: 1 });
+  });
+});
+
+describe("leads the CRM gives someone with stand-ins, in rows that do not keep the CRM owner", () => {
+  it("amit's Meta leads are split equally; narpat's all go to amit past the cap; others are given out as usual", async () => {
+    const { t, many, give } = await setup(AFTER);
+    expect(await many(4, "A", META, "amit")).toEqual(["rikshita", "sanchit", "rikshita", "sanchit"]);
+    expect(await many(5, "N", META, "narpat")).toEqual(["amit", "amit", "amit", "amit", "amit"]); // cap is 2 a day
+    expect(await give("O1", META, "sadhana")).toBe("madhu"); // narpat's own share is at its cap
+    expect((await loadAll(t.deps)).A0!.log[0]).toMatchObject({ via: "amit", rep: "rikshita" });
+  });
+  it("not before the start day", async () => {
+    expect(await (await setup(BEFORE)).give("A1", META, "amit")).toBe("madhu");
+  });
+  it("amit in a meeting or on leave: narpat's still go to amit, never on to rikshita or sanchit", async () => {
+    for (const status of ["meeting", "leave"] as const) {
+      const { many } = await setup(AFTER, (c) => { c.reps.find((r) => r.key === "amit")!.status = status; c.rows[1]!.reps = ["narpat", "amit"]; });
+      expect(await many(3, "N", META, "narpat")).toEqual(["amit", "amit", "amit"]);
+    }
+  });
+  it("one stand-in away: the free one gets amit's; both away: still one of them", async () => {
+    const one = await setup(AFTER, (c) => { c.reps.find((r) => r.key === "rikshita")!.status = "meeting"; });
+    expect(await one.many(2, "A", META, "amit")).toEqual(["sanchit", "sanchit"]);
+    const both = await setup(AFTER, (c) => { for (const r of c.reps) if (r.key === "rikshita" || r.key === "sanchit") r.status = "leave"; });
+    expect(await both.many(2, "A", META, "amit")).toEqual(["rikshita", "sanchit"]);
+  });
+  it("amit misses a narpat lead: it does not move to amit's stand-ins", async () => {
+    const { t, give } = await setup("2026-11-25T05:00:00.000Z", (c) => { c.rows[1]!.reps = ["amit", "narpat", "madhu"]; });
+    expect(await give("N1", META, "narpat")).toBe("amit");
+    t.clock.advance(61 * 60_000); await allocationSweep(t.deps);
+    expect((await loadAll(t.deps)).N1!.rep).toBe("madhu");
+  });
+  it("tier changes, twice, to rows without them: the lead stays", async () => {
+    const { t, give } = await setup(AFTER, (c) => { const m = c.rows[1]!; m.reps = ["madhu"]; c.rows = [c.rows[0]!, { ...m, tiers: ["A"], id: "ma" }, { ...m, tiers: ["B"], id: "mb" }, { ...m, tiers: ["C"], id: "mc" }]; });
+    expect(await give("N1", META, "narpat")).toBe("amit");
+    expect(await give("A1", META, "amit")).toBe("rikshita");
+    for (const [p, row] of [["P3", "mc"], ["P1", "ma"]] as const) {
+      for (const id of ["N1", "A1"]) await allocateLead(t.deps, id, { priority: p });
+      const all = await loadAll(t.deps);
+      expect([all.N1!.rep, all.A1!.rep, all.N1!.rowId]).toEqual(["amit", "rikshita", row]);
+    }
+  });
+  it("CRM users cannot be read: the lead waits and is given out right on the next try", async () => {
+    resetRepDepartmentsCache();
+    const { t, give } = await setup(AFTER);
+    const list = t.crm.listUsers.bind(t.crm);
+    t.crm.listUsers = async () => { throw new Error("429"); };
+    t.crm.addLead({ id: "N1", firstName: "N1", lastName: "X", company: "Co N1", leadSource: META, ownerId: "z_narpat" });
+    expect(await allocateLead(t.deps, "N1", { priority: "P2" })).toBeNull();
+    expect((await loadAll(t.deps)).N1).toBeUndefined();
+    t.crm.listUsers = list;
+    expect(await give("N1", META, "narpat")).toBe("amit");
+  });
+});
+
+describe("moving named leads", () => {
+  it("moves only the named leads that person holds", async () => {
+    const { t, many } = await setup(BEFORE);
+    expect(await many(3, "M", META)).toEqual(["madhu", "madhu", "madhu"]);
+    const r = await moveHeldLeads(t.deps, [{ from: "madhu", to: ["amit"], leadIds: ["M0", "M2", "nope"] }, { from: "sadhana", to: ["amit"], leadIds: ["M1"] }], { apply: true, by: "Mgr" });
+    expect(r.moved).toBe(2);
+    const all = await loadAll(t.deps);
+    expect(["M0", "M1", "M2"].map((k) => all[k]!.rep)).toEqual(["amit", "madhu", "amit"]);
   });
 });

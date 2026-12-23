@@ -201,9 +201,11 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const r = a.rep ? cfg.reps.find((x) => x.key === a.rep) : undefined;
   const lim = r?.limits[tier] ?? 0;
   // Between two rows that keep the CRM owner, the holder stays whatever the tier (unless on leave).
-  const stays = !!r && !!r.crmLeadsOnly && !a.missedBy.includes(r.key) || !!r && !!row.keepCrmOwner && !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner && r.status !== "leave" && !a.missedBy.includes(r.key);
+  // A stand-in's lead stays with them too: it is theirs because of whose lead it was, not because of the row.
+  const via = lastPlace?.rep === a.rep ? lastPlace?.via : undefined;
+  const stays = !!r && (!!r.crmLeadsOnly || !!via) && !a.missedBy.includes(r.key) || !!r && !!row.keepCrmOwner && !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner && r.status !== "leave" && !a.missedBy.includes(r.key);
   const keep = stays || !!r && (row.reps.includes(r.key) || row.reps.some((k) => standInsOf(cfg, k, istDayOf(now))?.includes(r.key))) && r.status !== "leave" && r.status !== "meeting" && !a.missedBy.includes(r.key) && !(!row.noOpenLimit && lim > 0 && (counts[r.key]?.[tier] ?? 0) >= lim);
-  const pick: ReturnType<typeof pickRep> = keep ? { rep: r!.key, skipped: [] } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
+  const pick: ReturnType<typeof pickRep> = keep ? { rep: r!.key, skipped: [], ...(via ? { via } : {}) } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
   // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
   // switch-on must not gain a timer just because its tier changed).
   a.rowId = row.id; a.rep = pick.rep; if (!keep) delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
@@ -215,17 +217,26 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   else q.push({ repKey: null, msg: `Tier ${tier} lead ${a.leadName} has nobody free in "${row.label}". Assign it in Allocation.`, leadId: a.leadId });
 }
 
+/** The CRM owner's rep key from the cached CRM users (a live read may just have failed). */
+const ownerFromCache = (cfg: AllocConfig, id: string): string | undefined => {
+  const u = crmUsersCache?.users.find((x) => x.id === id);
+  return u ? repKeyFor(cfg, { ...(u.email ? { email: u.email.trim() } : {}), zohoUserId: id }) ?? undefined : undefined;
+};
 const KEPT_OWNER = "Kept the CRM owner";
 /** Rows set to keep the CRM owner: the rep who owns the lead in the CRM, when they are in any row and not on leave; else null (pick as usual). */
 const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: string | undefined, loads: RepLoads, missedBy: string[] = []): { rep: string; via?: string } | null => {
   // Someone who follows the CRM: their CRM leads are theirs in every row.
   if (owner && !missedBy.includes(owner) && cfg.reps.some((r) => r.key === owner && r.crmLeadsOnly)) return { rep: owner };
-  if (!row?.keepCrmOwner || !owner || !cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner))) return null;
-  if (standInsOf(cfg, owner, loads.day)) { // the owner's new leads go to their stand-ins
-    const { overflow: _, ...own } = row;
-    const p = pickRep(cfg, { ...own, reps: [owner], roundRobin: false, fewestThisMonth: true }, tier, {}, missedBy, loads);
-    return p.rep ? { rep: p.rep, ...(p.via ? { via: p.via } : {}) } : null;
+  // The CRM gave it to someone with stand-ins: always one of them, in every row and past caps and limits (the CRM already chose). Someone
+  // free first (not on leave or in a meeting), then the fewest of this person's leads this month. Never passed on to anyone else.
+  const to = owner ? standInsOf(cfg, owner, loads.day) : null;
+  if (row && owner && to) {
+    const got = loads.byVia?.[owner] ?? {};
+    const people = [...new Set(to)].filter((k) => !missedBy.includes(k)).map((k) => cfg.reps.find((r) => r.key === k)).filter((r) => !!r);
+    const best = people.map((r, i) => ({ k: r.key, i, away: r.status === "active" ? 0 : 1 })).sort((x, y) => x.away - y.away || (got[x.k] ?? 0) - (got[y.k] ?? 0) || x.i - y.i)[0];
+    return best ? { rep: best.k, via: owner } : null;
   }
+  if (!row?.keepCrmOwner || !owner || !cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner))) return null;
   const r = cfg.reps.find((x) => x.key === owner);
   return r && r.status !== "leave" && !missedBy.includes(owner) ? { rep: owner } : null;
 };
@@ -256,7 +267,13 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
   // The CRM owner as a rep, for rows that keep it (read before the lock: it may ask the CRM for its users).
   const cfg0 = await loadConfig(deps);
-  const owner = lead.ownerId && (cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly)) ? (await callerMap(deps, cfg0))(lead.ownerId) : undefined;
+  const ownerMatters = cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly) || Object.keys(cfg0.standIns ?? {}).length > 0;
+  // The CRM's users could not be read: whose lead this is cannot be told. Not given out now (a wrong hand-out would stick); the next sweep tries again.
+  if (lead.ownerId && ownerMatters && (!before[leadId] || before[leadId]!.closed) && !(await crmUsersCached(deps)).length) {
+    deps.log.warn({ leadId }, "allocation: CRM users could not be read; lead not given out yet");
+    return null;
+  }
+  const owner = lead.ownerId && ownerMatters ? (await callerMap(deps, cfg0))(lead.ownerId) ?? ownerFromCache(cfg0, lead.ownerId) : undefined;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;
@@ -850,6 +867,8 @@ export function ownerSyncEligible(a: Assignment, cfg: AllocConfig, deptOf: DeptO
 async function ownerSyncDepts(deps: Deps, cfg: AllocConfig): Promise<DeptOfRep> {
   if (!cfg.zohoOwnerSyncSkipDepts?.length) return () => [];
   if ((await loadDepartments(deps)).unreadable) throw new Error("departments_unreadable");
+  // Some people are matched to their department by CRM user: without the users they would look like nobody's.
+  if (cfg.reps.some((r) => r.zohoUserId) && !(await crmUsersCached(deps)).length) throw new Error("crm_users_unreadable");
   return repDepartments(deps, cfg);
 }
 /** Leave departments out of the Zoho owner sync (their people's leads never get the Zoho owner written). */
@@ -1026,7 +1045,8 @@ export async function overrideAssignment(deps: Deps, leadId: string, rep: string
  * kept, so the Zoho owner sync (leads given out since its start) and the call timers never pick these leads up; a lead that the sync
  * would write is not moved (`skipped`). Nobody is notified.
  */
-export interface HeldMove { from: string; to: string[] }
+/** `leadIds`: only these of the leads `from` holds (all of them when left out). */
+export interface HeldMove { from: string; to: string[]; leadIds?: string[] }
 export async function moveHeldLeads(deps: Deps, moves: HeldMove[], opts: { apply: boolean; by: string }) {
   return locked(deps, async () => {
     const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
@@ -1039,7 +1059,8 @@ export async function moveHeldLeads(deps: Deps, moves: HeldMove[], opts: { apply
     const s = cfg.zohoOwnerSync;
     const deptOf = await ownerSyncDepts(deps, cfg);
     for (const m of moves) {
-      const held = Object.values(all).filter((a) => a.rep === m.from && !a.closed && !a.test);
+      const only = m.leadIds ? new Set(m.leadIds) : null;
+      const held = Object.values(all).filter((a) => a.rep === m.from && !a.closed && !a.test && (!only || only.has(a.leadId)));
       const free = held.filter((a) => !s || !m.to.some((k) => ownerSyncEligible({ ...a, rep: k }, cfg, deptOf, s)));
       skipped += held.length - free.length;
       free.sort((x, y) => x.tier.localeCompare(y.tier) || x.leadType.localeCompare(y.leadType) || Number(!!x.firstCallAt) - Number(!!y.firstCallAt) || x.assignedAt.localeCompare(y.assignedAt) || x.leadId.localeCompare(y.leadId));

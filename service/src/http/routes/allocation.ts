@@ -13,7 +13,7 @@
  *   POST /api/allocation/lead/:id/zoho-owner    write the rep as Zoho Lead Owner (manager-approved)
  *   GET  /api/allocation/report?days=30         speed-to-lead, SLA %, misses per week, outcomes by tier/rep
  *   POST /api/allocation/run                    run the sweep now                    ops_admin
- *   POST /api/allocation/move-held              {moves: [{from, to: [..]}], apply} held leads to others, Sales OS only  manager, ops_admin
+ *   POST /api/allocation/move-held              {moves: [{from, to: [..], leadIds?}], apply} held leads to others, Sales OS only  manager, ops_admin
  *   GET  /api/allocation/queue/hand-out         what handing out the manager queue would do (changes nothing)   manager, ops_admin
  *   POST /api/allocation/queue/hand-out         hand it out (Sales OS only, up to 300 at a time)                manager, ops_admin
  */
@@ -425,8 +425,10 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
 
   /** Move everyone's held leads as listed (equal shares). Only {apply: true} changes anything; the Zoho owner is never written. */
   api.post<{ Body: { moves?: unknown; apply?: unknown } }>("/allocation/move-held", allDepartments, async (req) => {
-    const raw = Array.isArray(req.body?.moves) ? (req.body.moves as Array<{ from?: unknown; to?: unknown } | null>) : [];
-    const moves = raw.map((m) => ({ from: String(m?.from ?? ""), to: Array.isArray(m?.to) ? m.to.map(String) : [] }));
+    const raw = Array.isArray(req.body?.moves) ? (req.body.moves as Array<{ from?: unknown; to?: unknown; leadIds?: unknown } | null>) : [];
+    // A wrong lead list must never turn into "all of them".
+    if (raw.some((m) => m?.leadIds !== undefined && (!Array.isArray(m.leadIds) || !m.leadIds.length || m.leadIds.some((x) => typeof x !== "string" || !x)))) throw new HttpError(400, "invalid", { message: "leadIds must be a list of lead ids" });
+    const moves = raw.map((m) => ({ from: String(m?.from ?? ""), to: Array.isArray(m?.to) ? m.to.map(String) : [], ...(m?.leadIds !== undefined ? { leadIds: m.leadIds as string[] } : {}) }));
     const apply = req.body?.apply === true;
     const { leads, ...done } = await moveHeldLeads(deps, moves, { apply, by: by(req) }).catch(fail);
     const names = new Map((await loadConfig(deps)).reps.map((r) => [r.key, r.name]));

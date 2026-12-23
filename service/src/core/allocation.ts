@@ -335,6 +335,8 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
   const why = (key: string): Skip["why"] | null => {
     const to = standInsOf(cfg, key, loads?.day);
     if (!to) { const w = personal(key); if (w) return w; }
+    // They already missed this lead: their own share is out too, so it never reaches their stand-ins.
+    else if (exclude.includes(key)) return "missed";
     else if (!taker(key)) return personal(to[0]!);
     const r = reps.get(key);
     if (loads && (r?.dailyCap ?? 0) > 0 && ((loads.shareToday ?? loads.today)[key] ?? 0) >= capToday(r!.dailyCap!, loads.day)) return "at_daily_cap";
