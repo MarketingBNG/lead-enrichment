@@ -27,8 +27,9 @@ import { assertAllDepartments, loadOwnedRecord, user, viaApiKey } from "./access
 import { leadInScope, repInScope, reportScope, scopeOf } from "../../services/dept-scope.js";
 import { anyTimersOn, capToday, isOpen, openCounts, timerRuns, type DeptOfRep, parseOutcome, repLoads, slaAction, speedReport, validWorkHours, type AllocConfig, type Assignment, type CallOutcome, type RepStatus, type Tier } from "../../core/allocation.js";
 import {
-  allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
+  allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, releaseWaiting, setAttendance, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
+import { attendancePoll, attendanceView } from "../../services/attendance.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
 import { loadDepartments } from "../../services/departments.js";
@@ -127,7 +128,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
       req.activity = { details: { refused: "stale_config" } }; // activity log: nothing was saved
       throw new HttpError(409, "stale_config", { message: "The allocation rules were updated since this page was opened. Reload the page, then make your change again." });
     }
-    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, zohoOwnerSyncSkipDepts: cur.zohoOwnerSyncSkipDepts, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
+    const next = { ...req.body, planVersion: cur.planVersion, workHours: req.body?.workHours ?? cur.workHours, cursor: cur.cursor, timersPaused: cur.timersPaused, timersFrom: cur.timersFrom, deptTimers: cur.deptTimers, zohoOwnerSync: cur.zohoOwnerSync, zohoOwnerSyncSkipDepts: cur.zohoOwnerSyncSkipDepts, attendance: cur.attendance, away: undefined, version: (cur.version ?? 0) + 1, enabled: req.body?.enabled !== false }; // the timer pause has its own switch
     // Off: remember when. Kept until the first sweep after switch-on restarts the timers that ran out meanwhile (switched off before
     // this was kept: every running timer that ran out restarts).
     const disabledAt = cur.enabled && !next.enabled ? deps.clock.now().toISOString() : !cur.enabled ? (cur.disabledAt ?? "1970-01-01T00:00:00.000Z") : cur.disabledAt;
@@ -393,6 +394,24 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const r = await setZohoOwnerSync(deps, req.body.on, by(req), from);
     req.activity = { label: req.body.on ? "Started Zoho owner sync (new leads with a timer)" : "Paused Zoho owner sync", details: null };
     return { zohoOwnerSync: r };
+  });
+  /** Attendance (Zoho People check-ins, read only): GET = who is in, waiting leads, trial notes; POST {mode: off | trial | on}. */
+  api.get("/allocation/attendance", allDepartments, async () => attendanceView(deps));
+  api.post<{ Body: { mode?: unknown } }>("/allocation/attendance", allDepartments, async (req) => {
+    const mode = req.body?.mode;
+    if (mode !== "off" && mode !== "trial" && mode !== "on") throw new HttpError(400, "invalid", { message: "mode must be off, trial or on" });
+    if (mode !== "off" && !deps.attendance) throw new HttpError(409, "not_connected", { message: "Zoho People is not connected yet, so check-ins cannot be read." });
+    // Never switched on blind: at least one person's day must be readable now.
+    if (mode !== "off" && !(await attendancePoll(deps, { force: true }).catch(() => null))?.read) throw new HttpError(502, "people_unreadable", { message: "Zoho People answered, but nobody's check-ins could be read. Nothing was changed. Check the Zoho People connection." });
+    await setAttendance(deps, mode, by(req));
+    req.activity = { label: mode === "off" ? "Switched attendance off for allocation" : mode === "trial" ? "Started the attendance trial (allocation unchanged)" : "Switched attendance on for allocation", details: null };
+    return attendanceView(deps);
+  });
+  /** Give out the leads that wait for someone at work, now. */
+  api.post("/allocation/attendance/give-now", allDepartments, async (req) => {
+    const r = await releaseWaiting(deps);
+    req.activity = { label: `Gave out ${r.given} waiting lead${r.given === 1 ? "" : "s"} without waiting for check-ins`, details: r };
+    return r;
   });
   /** Departments left out of the owner sync: {departmentIds: [...]} replaces the list ([] = none left out). */
   api.post<{ Body: { departmentIds?: unknown } }>("/allocation/zoho-owner-sync/skip", allDepartments, async (req) => {

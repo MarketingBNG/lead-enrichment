@@ -6,9 +6,11 @@
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
-  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, BULK_MOVE_REASON, istDayOf, standInsOf, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
+  defaultAllocConfig, fromOwnerReset, isOpen, leadTypeOf, OWNER_RESET_REASON, BULK_MOVE_REASON, istDayOf, standInsOf, addWorkMinutes, validWorkHours, addLoad, migrateAllocConfig, normalizeDialNumber, openCounts, pickRep, repLoads, rowFor, slaAction, isArmed, timerRuns, timers,
   type AllocConfig, type AllocRow, type RepLoads, type DeptOfRep, type AllocEvent, type Assignment, type CallOutcome, type Tier,
 } from "../core/allocation.js";
+import { GONE_MIN, officeMinutes, openingToday, WAIT_ALERT_MIN } from "../core/attendance.js";
+import { addTrial, attendanceNow, clearTrial, loadWaiting, saveWaiting, type AttendanceNow, type TrialRow, type Waiting } from "./attendance.js";
 import { tierOfPriority } from "../core/gate.js";
 import { loadDepartments } from "./departments.js";
 import { parseLeadForm } from "../core/lead-form.js";
@@ -101,7 +103,7 @@ async function saveAll(deps: Deps, all: Record<string, Assignment>): Promise<voi
 const nowIso = (deps: Deps) => deps.clock.now().toISOString();
 const ev = (deps: Deps, e: Omit<AllocEvent, "at">): AllocEvent => ({ at: nowIso(deps), ...e });
 const repName = (cfg: AllocConfig, key?: string | null) => cfg.reps.find((r) => r.key === key)?.name ?? key ?? "manager queue";
-const WHY: Record<string, string> = { inactive: "inactive", leave: "on leave", meeting: "in a meeting", at_limit: "at open-lead limit", at_daily_cap: "at today's lead cap", crm_only: "gets only Zoho's leads", unknown_rep: "not set up", missed: "already missed it" };
+const WHY: Record<string, string> = { inactive: "inactive", leave: "on leave", meeting: "in a meeting", at_limit: "at open-lead limit", at_daily_cap: "at today's lead cap", crm_only: "gets only Zoho's leads", away: "not at work now", unknown_rep: "not set up", missed: "already missed it" };
 
 /** Activity log rows for what allocation does by itself (the person-made ones are logged by the request hook). Written after the lock is released. */
 const sys = (a: { leadId: string; leadName?: string }, action: string, label: string, details?: Record<string, unknown>): ActivityInput => ({
@@ -208,7 +210,7 @@ function applyTier(deps: Deps, cfg: AllocConfig, all: Record<string, Assignment>
   const pick: ReturnType<typeof pickRep> = keep ? { rep: r!.key, skipped: [], ...(via ? { via } : {}) } : pickRep(cfg, { ...row, roundRobin: false }, tier, counts, a.missedBy, repLoads(Object.values(all).filter((x) => x !== a), now));
   // The same rep keeps it: not a hand-over, so assignedAt stays (a lead held from before a "new leads only" resume or a department's
   // switch-on must not gain a timer just because its tier changed).
-  a.rowId = row.id; a.rep = pick.rep; if (!keep) delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
+  a.rowId = row.id; a.rep = pick.rep; if (!keep) delete a.zohoOwnerSynced; if (!keep) a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {}; delete a.awaySince;
   a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), rowId: row.id, ...viaOf(pick), skipped: pick.skipped, reason: `tier ${from} → ${tier}` }));
   acts.push(pick.rep
     ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (tier ${from} to ${tier})`, { from: prevRep ?? null, to: pick.rep, row: row.id, tier })
@@ -233,7 +235,7 @@ const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: 
   if (row && owner && to) {
     const got = loads.byVia?.[owner] ?? {};
     const people = [...new Set(to)].filter((k) => !missedBy.includes(k)).map((k) => cfg.reps.find((r) => r.key === k)).filter((r) => !!r);
-    const best = people.map((r, i) => ({ k: r.key, i, away: r.status === "active" ? 0 : 1 })).sort((x, y) => x.away - y.away || (got[x.k] ?? 0) - (got[y.k] ?? 0) || x.i - y.i)[0];
+    const best = people.map((r, i) => ({ k: r.key, i, away: r.status === "active" && !cfg.away?.has(r.key) ? 0 : 1 })).sort((x, y) => x.away - y.away || (got[x.k] ?? 0) - (got[y.k] ?? 0) || x.i - y.i)[0];
     return best ? { rep: best.k, via: owner } : null;
   }
   if (!row?.keepCrmOwner || !owner || !cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner))) return null;
@@ -242,12 +244,69 @@ const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: 
 };
 const viaOf = (p: { via?: string }) => (p.via ? { via: p.via } : {});
 
+/** Nobody can take it only because people have their number of leads for today. */
+const CAPS = "everyone has today's number of leads";
+const cappedOut = (p: ReturnType<typeof pickRep>) => !p.rep && p.skipped.some((x) => x.why === "at_daily_cap");
+/**
+ * The pick with attendance: only someone at work. `hold` = nobody who may take it is at work now (it waits, it never goes to the manager
+ * queue for that). Before opening every lead waits. In the first minutes after opening the leads that waited are shared evenly over the
+ * whole row, so the first person in does not get them all; people not in yet keep their part until the sharing time ends.
+ */
+type LeadPick = ReturnType<typeof pickRep>;
+function attendancePick(cfg: AllocConfig, row: AllocRow, tier: Tier, open: ReturnType<typeof openCounts>, exclude: string[], loads: RepLoads, att: AttendanceNow, waiting: Record<string, Waiting>, all: Record<string, Assignment>, leadId: string): { pick: LeadPick } | { hold: string } {
+  const usual = pickRep(cfg, row, tier, open, exclude, loads);
+  // Everyone is done for today only because the leads of a whole night or weekend come at once: it keeps waiting, for tomorrow's caps.
+  if (waiting[leadId] && cappedOut(usual)) return { hold: CAPS };
+  if (!usual.rep) return { pick: usual }; // nobody could take it even with everyone in: the manager queue, as before
+  if (att.phase === "before") return { hold: "before office hours" };
+  if (att.phase === "after") {
+    const p = pickRep({ ...cfg, away: new Set(cfg.reps.map((r) => r.key).filter((k) => !att.present.has(k))) }, row, tier, open, exclude, loads);
+    return p.rep ? { pick: p } : { hold: "after office hours" };
+  }
+  let r = row;
+  const opened = validWorkHours(cfg.workHours) ? openingToday(att.at, cfg.workHours) : null;
+  if (att.phase === "morning" && opened !== null && waiting[leadId] && Date.parse(waiting[leadId]!.since) < opened) {
+    const slots = [...new Set(row.reps)].filter((k) => pickRep(cfg, { ...row, reps: [k], overflow: [] }, tier, open, exclude, loads).rep);
+    const got: Record<string, number> = {};
+    for (const a of Object.values(all)) for (const e of a.log) {
+      if (!e.waited || e.rowId !== row.id || !e.rep || Date.parse(e.at) < opened || Date.parse(e.waited) >= opened) continue;
+      got[e.via ?? e.rep] = (got[e.via ?? e.rep] ?? 0) + 1;
+    }
+    // Shared among people who can still take one: what someone now done for the day already got is not counted again.
+    const shared = slots.reduce((n, k) => n + (got[k] ?? 0), 0);
+    const times = (k: string) => Math.max(1, row.reps.filter((x) => x === k).length); // listed twice = a double share
+    const left = Object.entries(waiting).filter(([id, w]) => id === leadId || (w.rowId === row.id && Date.parse(w.since) < opened)).length;
+    const part = Math.ceil((left + shared) / Math.max(1, slots.reduce((n, k) => n + times(k), 0)));
+    r = { ...row, reps: row.reps.filter((k) => (got[k] ?? 0) < part * times(k)), overflow: (row.overflow ?? []).filter((k) => (got[k] ?? 0) < part) };
+  }
+  const p = pickRep({ ...cfg, away: att.away }, r, tier, open, exclude, loads);
+  return p.rep ? { pick: p } : { hold: r === row ? "nobody at work" : "kept for people not in yet" };
+}
+/** Trial: what attendance would have done with this hand-out. */
+const trialRow = (deps: Deps, a: { leadId: string; leadName?: string }, actual: string | null, d: { pick: LeadPick } | { hold: string }): TrialRow =>
+  ({ at: nowIso(deps), leadId: a.leadId, ...(a.leadName ? { leadName: a.leadName } : {}), actual, ...("hold" in d ? { would: null, why: d.hold } : { would: d.pick.rep }) });
+/** The timer moves on by the office minutes the holder was away, once. */
+function shiftTimer(a: Assignment, minutes: number, hours?: AllocConfig["workHours"]): void {
+  if (!(minutes > 0)) return;
+  const by = (iso: string) => new Date(validWorkHours(hours) ? addWorkMinutes(Date.parse(iso), minutes, hours) : Date.parse(iso) + minutes * 60_000).toISOString();
+  if (a.slaStartAt) a.slaStartAt = by(a.slaStartAt);
+  a.slaDueAt = by(a.slaDueAt); a.reassignAt = by(a.reassignAt);
+}
+
+/** This lead is not to be given out any more: off the waiting list. */
+async function stopWaiting(deps: Deps, leadId: string): Promise<void> {
+  if (!(await loadWaiting(deps))[leadId]) return;
+  await locked(deps, async () => { const w = await loadWaiting(deps); if (w[leadId]) { delete w[leadId]; await saveWaiting(deps, w); } });
+}
+
 /** Assign a Ready lead (idempotent: an open assignment is kept; a tier change is logged). */
-export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }, formOnly = false): Promise<Assignment | null> {
+export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }, formOnly = false, opts: { ignoreAttendance?: boolean } = {}): Promise<Assignment | null> {
   const tier = tierOfPriority(gate.priority ?? null) as Tier | null;
   if (!tier) return null;
-  const lead = await deps.crm.getLead(leadId).catch(() => null);
-  if (!lead || closedInCrm(deps, lead)) return null; // converted / Junk / Lost in Zoho: nothing to call
+  let lead: Lead | null;
+  try { lead = await deps.crm.getLead(leadId); } catch { return null; } // not read this time: the next sweep tries again
+  if (!lead) { await stopWaiting(deps, leadId); return null; } // deleted in the CRM
+  if (closedInCrm(deps, lead)) { await stopWaiting(deps, leadId); return null; } // converted / Junk / Lost in Zoho: nothing to call
   // Same person as an already researched open lead (services/duplicates.ts): never allocated twice. Best effort; a failed check allocates as before.
   // An already-assigned lead is never re-checked. Of two unassigned leads for one person (double form submit) the older one
   // (lower Zoho id) is allocated: they used to see each other as "already researched" and neither was ever assigned.
@@ -260,11 +319,12 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     if (dup) {
       const twin = before[dup.leadId];
       const twinReady = async () => effective((await deps.stores.research.forLeads([dup.leadId]).catch(() => ({} as Record<string, ResearchRecord[]>)))[dup.leadId])?.gate?.outcome === "pass";
-      if (twin ? !twin.closed : dup.leadId < leadId && await twinReady()) return null;
+      if (twin ? !twin.closed : dup.leadId < leadId && await twinReady()) { await stopWaiting(deps, leadId); return null; }
     }
   }
   // When the lead came in: Zoho's single-lead read does not carry it, the copy of Zoho does (calls logged before the lead was given out count from it).
-  const createdAt = (lead as { createdAt?: string }).createdAt ?? (await copyFactsFor(deps, [leadId])).facts.get(leadId)?.createdAt;
+  const copied = (await copyFactsFor(deps, [leadId])).facts.get(leadId);
+  const createdAt = (lead as { createdAt?: string }).createdAt ?? copied?.createdAt;
   // The CRM owner as a rep, for rows that keep it (read before the lock: it may ask the CRM for its users).
   const cfg0 = await loadConfig(deps);
   const ownerMatters = cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly) || Object.keys(cfg0.standIns ?? {}).length > 0;
@@ -274,17 +334,33 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     return null;
   }
   const owner = lead.ownerId && ownerMatters ? (await callerMap(deps, cfg0))(lead.ownerId) ?? ownerFromCache(cfg0, lead.ownerId) : undefined;
+  // It waited for someone at work and was called meanwhile (the CRM had already told its own pick): it goes to whoever called.
+  const waitedSince = (await loadWaiting(deps))[leadId]?.since;
+  const call = waitedSince ? zohoCallFor({ ...(createdAt ? { createdAt } : {}), assignedAt: waitedSince, log: [] }, copied?.zohoCalls) : null;
+  const calledBy = call?.by ? (await callerMap(deps, cfg0))(call.by) : undefined;
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   let cfgOut: AllocConfig | null = null;
   const result = await locked(deps, async () => {
-    const [cfg, all] = await Promise.all([loadConfig(deps), loadAll(deps)]);
+    const [cfg, all, waiting] = await Promise.all([loadConfig(deps), loadAll(deps), loadWaiting(deps)]);
     cfgOut = cfg;
     if (!cfg.enabled) return null;
+    const att = opts.ignoreAttendance ? null : await attendanceNow(deps, cfg, all);
+    const on = att?.mode === "on" ? att : null;
+    const caller = waiting[leadId] && calledBy && cfg.reps.some((x) => x.key === calledBy && x.status !== "leave") ? calledBy : null;
+    /** Not given out yet: nobody who may take it is at work. */
+    const hold = async (rowId: string, leadName: string, why: string) => {
+      const w = waiting[leadId];
+      if (!w || w.rowId !== rowId || w.tier !== tier || w.why !== why) { waiting[leadId] = { since: w?.since ?? nowIso(deps), rowId, tier, why, ...(leadName ? { leadName } : {}), ...(w?.told ? { told: w.told } : {}) }; await saveWaiting(deps, waiting); }
+      return null;
+    };
+    const given = async () => { if (waiting[leadId]) { delete waiting[leadId]; await saveWaiting(deps, waiting); } };
+    const waited = waiting[leadId] ? { waited: waiting[leadId]!.since } : {};
     const cur = all[leadId];
     // "New leads only": a lead that came in before newLeadsFrom is never given out or re-opened to someone (an open one only follows its tier).
-    if (cfg.newLeadsFrom && (!cur || cur.closed) && (createdAt ?? cur?.createdAt ?? "") < cfg.newLeadsFrom) return null;
+    if (cfg.newLeadsFrom && (!cur || cur.closed) && (createdAt ?? cur?.createdAt ?? "") < cfg.newLeadsFrom) { await given(); return null; }
     const pcfg = await pickable(deps, cfg);
+    const acfg: AllocConfig = on ? { ...pcfg, away: on.away } : pcfg; // a tier change (applyTier) never looks at attendance: a lunch must not take a lead away
     if (cur?.test) return cur; // a test lead stays with its tester
     if (cur && !cur.closed) {
       if (cur.tier !== tier) { applyTier(deps, pcfg, all, cur, tier, gate.tierReason, q, acts); await saveAll(deps, all); }
@@ -294,16 +370,20 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       // The lead left Ready and came back: re-open the same row (calls, first call, misses and overrides are kept).
       const others = openCounts(Object.values(all).filter((x) => x !== cur));
       const row = rowFor(cfg, tier, cur.leadType);
+      const loads = repLoads(Object.values(all).filter((x) => x !== cur), deps.clock.now());
+      const kept = crmOwnerRep(acfg, row, tier, owner, loads, cur.missedBy);
+      const byAtt = att && row && !cur.firstCallAt && !kept && !caller ? attendancePick(pcfg, row, tier, others, cur.missedBy, loads, att, waiting, all, leadId) : null;
+      if (on && byAtt && "hold" in byAtt) return hold(row!.id, cur.leadName ?? "", byAtt.hold);
+      if (!on && waiting[leadId] && row && !kept && !caller && !cur.firstCallAt && cappedOut(pickRep(pcfg, row, tier, others, cur.missedBy, loads))) return hold(row.id, cur.leadName ?? "", CAPS);
       cur.closed = false; delete cur.closedReason; delete cur.formOnly;
       cur.tier = tier; if (gate.tierReason) cur.tierReason = gate.tierReason; if (formOnly) cur.formOnly = true;
       cur.log.push(ev(deps, { kind: "reopened", detail: "Ready again" }));
       if (!cur.firstCallAt) {
-        const loads = repLoads(Object.values(all).filter((x) => x !== cur), deps.clock.now());
-        const kept = crmOwnerRep(pcfg, row, tier, owner, loads, cur.missedBy);
-        const pick: ReturnType<typeof pickRep> = kept ? { ...kept, skipped: [] } : row ? pickRep(pcfg, row, tier, others, cur.missedBy, loads) : { rep: null, skipped: [] };
+        const pick: LeadPick = kept ? { ...kept, skipped: [] } : caller ? { rep: caller, skipped: [] } : on && byAtt && "pick" in byAtt ? byAtt.pick : row ? pickRep(pcfg, row, tier, others, cur.missedBy, loads) : { rep: null, skipped: [] };
         const now = deps.clock.now();
-        cur.rowId = row?.id ?? null; cur.rep = pick.rep; if (kept && !kept.via) cur.zohoOwnerSynced = lead.ownerId!; else delete cur.zohoOwnerSynced; cur.assignedAt = now.toISOString(); Object.assign(cur, timers(row, now, cfg.workHours)); cur.warned = {};
-        cur.log.push(ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, ...viaOf(pick), ...(kept && !kept.via ? { reason: KEPT_OWNER } : {}) }));
+        cur.rowId = row?.id ?? null; cur.rep = pick.rep; if (kept && !kept.via) cur.zohoOwnerSynced = lead.ownerId!; else delete cur.zohoOwnerSynced; cur.assignedAt = now.toISOString(); Object.assign(cur, timers(row, now, cfg.workHours)); cur.warned = {}; delete cur.awaySince;
+        if (att?.mode === "trial" && byAtt) await addTrial(deps, [trialRow(deps, cur, pick.rep, byAtt)]);
+        cur.log.push(ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), ...waited, skipped: pick.skipped, ...viaOf(pick), ...(kept && !kept.via ? { reason: KEPT_OWNER } : {}) }));
         acts.push(pick.rep
           ? sys(cur, "allocation.assign", `Assigned lead to ${repName(cfg, pick.rep)} (ready again)`, { rep: pick.rep, row: row?.id ?? null, tier })
           : sys(cur, "allocation.queue", `No one free for tier ${tier} lead (ready again): sent to manager queue`, { row: row?.id ?? null, tier, skipped: pick.skipped }));
@@ -311,14 +391,20 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
         else q.push({ repKey: null, leadId, msg: `Tier ${tier} lead ${cur.leadName} has nobody free in "${row?.label ?? "no row"}". Assign it in Allocation.` });
       }
       await saveAll(deps, all);
+      await given();
       return cur;
     }
     const form = parseLeadForm(lead);
     const type = leadTypeOf({ tier, source: lead.leadSource ?? form.source, services: form.services, text: `${lead.servicesRequired ?? ""} ${lead.description ?? ""} ${form.services.join(" ")}` });
     const row = rowFor(cfg, tier, type);
     const loads = repLoads(Object.values(all), deps.clock.now());
-    const kept = crmOwnerRep(pcfg, row, tier, owner, loads);
-    const pick: ReturnType<typeof pickRep> = kept ? { ...kept, skipped: [] } : row ? pickRep(pcfg, row, tier, openCounts(Object.values(all)), [], loads) : { rep: null, skipped: [] };
+    const kept = crmOwnerRep(acfg, row, tier, owner, loads);
+    const name = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+    const byAtt = att && row && !kept && !caller ? attendancePick(pcfg, row, tier, openCounts(Object.values(all)), [], loads, att, waiting, all, leadId) : null;
+    if (on && byAtt && "hold" in byAtt) return hold(row!.id, name, byAtt.hold);
+    if (!on && waiting[leadId] && row && !kept && !caller && cappedOut(pickRep(pcfg, row, tier, openCounts(Object.values(all)), [], loads))) return hold(row.id, name, CAPS); // it waited: tomorrow's caps, not the manager queue
+    const pick: LeadPick = kept ? { ...kept, skipped: [] } : caller ? { rep: caller, skipped: [] } : on && byAtt && "pick" in byAtt ? byAtt.pick : row ? pickRep(pcfg, row, tier, openCounts(Object.values(all)), [], loads) : { rep: null, skipped: [] };
+    if (att?.mode === "trial" && byAtt) await addTrial(deps, [trialRow(deps, { leadId, leadName: name }, pick.rep, byAtt)]);
     if (row && pick.cursor !== undefined) cfg.cursor[row.id] = pick.cursor;
     const now = deps.clock.now();
     const a: Assignment = {
@@ -327,12 +413,13 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       ...(createdAt ? { createdAt } : {}),
       assignedAt: now.toISOString(), ...timers(row, now, cfg.workHours), missedBy: [], warned: {}, overrides: 0, calls: [],
       ...(kept && !kept.via ? { zohoOwnerSynced: lead.ownerId! } : {}), // already the CRM owner: the owner sync has nothing to write
-      log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), skipped: pick.skipped, ...viaOf(pick), ...(kept && !kept.via ? { reason: KEPT_OWNER } : {}) })],
+      log: [ev(deps, { kind: pick.rep ? "assigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), ...waited, skipped: pick.skipped, ...viaOf(pick), ...(kept && !kept.via ? { reason: KEPT_OWNER } : {}) })],
     };
     if (cur) a.log = [...cur.log, ...a.log];
     all[leadId] = a;
     // The config is saved only when the round-robin cursor moved: re-saving the copy read here could undo a change made meanwhile.
     await Promise.all([saveAll(deps, all), ...(row && pick.cursor !== undefined ? [saveConfig(deps, cfg)] : [])]);
+    await given();
     const contact = [lead.phone, lead.email].filter(Boolean).join(" · ");
     acts.push(pick.rep
       ? sys(a, "allocation.assign", `Assigned new lead to ${repName(cfg, pick.rep)}`, { rep: pick.rep, row: row?.id ?? null, tier })
@@ -360,7 +447,7 @@ export async function followOwnerMove(deps: Deps, leadId: string, rep: string, r
     const a = all[leadId];
     if (!a || a.rep === rep || a.test) return; // a test lead stays with its tester
     a.log.push(ev(deps, { kind: "override", rep, by: "Old-lead move", reason, detail: `${a.rep ?? "nobody"} → ${rep}` }));
-    a.rep = rep; delete a.zohoOwnerSynced;
+    a.rep = rep; delete a.zohoOwnerSynced; delete a.awaySince; delete a.awayTold; delete a.stayTold;
     await saveAll(deps, all);
   });
 }
@@ -406,7 +493,9 @@ export function zohoCallsSince(a: Pick<Assignment, "createdAt" | "assignedAt" | 
   const created = Date.parse(a.createdAt ?? a.assignedAt);
   // The window is counted from when the lead last (re-)entered allocation: its first assignment, or the latest time it became Ready again.
   const entered = [...a.log].reverse().find((e) => e.kind === "reopened") ?? a.log[0];
-  const first = Date.parse(entered?.at ?? a.assignedAt);
+  // A lead that waited for someone at work entered when it began to wait.
+  const waited = a.log.find((e) => e.waited && e.at >= (entered?.at ?? ""))?.waited;
+  const first = Date.parse(waited ?? entered?.at ?? a.assignedAt);
   return Math.max(Number.isFinite(created) ? created : -Infinity, Number.isFinite(first) ? first - AUTO_WINDOW_MS : -Infinity);
 }
 /** The first Zoho call that counts for this assignment (the earliest one since `zohoCallsSince`; the latest when only that is known), or null. */
@@ -510,6 +599,51 @@ async function crmClosedIds(deps: Deps, openIds: string[]): Promise<Map<string, 
 }
 
 /** Every minute: auto-assign new Ready leads, warn at 50% / 80%, reassign at the reassign time. */
+/** Waiting leads: last try per lead (in memory: a restart just tries again). */
+const waitTried = new Map<string, { at: number; sig: string }>();
+/** Drops waiting records of leads that were given out or are not Ready any more, and tells the managers once about a long wait. */
+async function tidyWaiting(deps: Deps, cfg: AllocConfig, ready: Set<string>, quiet: boolean): Promise<void> {
+  if (!Object.keys(await loadWaiting(deps)).length) { waitTried.clear(); return; }
+  const q: Note[] = [];
+  await locked(deps, async () => {
+    const [w, all] = await Promise.all([loadWaiting(deps), loadAll(deps)]);
+    const now = deps.clock.now().getTime();
+    let changed = false;
+    for (const [id, x] of Object.entries(w)) {
+      if (!ready.has(id) || (all[id] && !all[id]!.closed)) { delete w[id]; waitTried.delete(id); changed = true; continue; }
+      const today = istDayOf(deps.clock.now());
+      if (quiet || x.told === today || officeMinutes(Date.parse(x.since), now, cfg.workHours) < WAIT_ALERT_MIN) continue;
+      x.told = today; changed = true; // once a day while it waits
+      const row = cfg.rows.find((r) => r.id === x.rowId)?.label ?? "its row", caps = x.why === CAPS;
+      q.push({ repKey: null, leadId: id, msg: `Tier ${x.tier} lead ${x.leadName ?? ""} is waiting: ${caps ? `everyone in "${row}" has today's number of leads` : `nobody who can take it in "${row}" is at work`}.`, group: caps ? "waiting-caps" : "waiting",
+        many: (n) => caps ? `${n} leads are waiting because everyone in their rows has today's number of leads. They go out tomorrow, or raise the daily caps in Allocation.` : `${n} leads are waiting because nobody who can take them is at work. Open Allocation to give them out now.` });
+    }
+    if (changed) await saveWaiting(deps, w);
+  });
+  if (q.length) await flush(deps, cfg, groupNotes(q));
+}
+/** Give out every waiting lead now, whoever is checked in (a manager's click). */
+export async function releaseWaiting(deps: Deps): Promise<{ given: number; stillWaiting: number }> {
+  let given = 0;
+  for (const id of Object.entries(await loadWaiting(deps)).sort((x, y) => x[1].since.localeCompare(y[1].since)).map(([k]) => k)) {
+    const r = effective((await deps.stores.research.forLeads([id]))[id]);
+    if (r?.gate?.outcome === "pass" && await allocateLead(deps, id, r.gate, r.status === "skipped", { ignoreAttendance: true }).then((a) => !!a?.rep)) given++;
+  }
+  return { given, stillWaiting: Object.keys(await loadWaiting(deps)).length };
+}
+/** Attendance off / trial / on. Off or trial: waiting leads are given out by the next sweep as before. */
+export async function setAttendance(deps: Deps, mode: "off" | "trial" | "on", by: string): Promise<AllocConfig["attendance"] | null> {
+  return locked(deps, async () => {
+    const cfg = await loadConfig(deps);
+    if (mode === "off") delete cfg.attendance;
+    else if (cfg.attendance?.mode !== mode) cfg.attendance = { mode, from: nowIso(deps), by };
+    await saveConfig(deps, cfg);
+    waitTried.clear();
+    if (mode === "trial" && cfg.attendance?.from === nowIso(deps)) await clearTrial(deps); // a new trial starts empty
+    return cfg.attendance ?? null;
+  });
+}
+
 export async function allocationSweep(deps: Deps): Promise<{ assigned: number; warned: number; reassigned: number }> {
   const out = { assigned: 0, warned: 0, reassigned: 0 };
   let cfg = await loadConfig(deps);
@@ -530,17 +664,32 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const all0 = await loadAll(deps);
   if (deps.clock.now().getTime() - tooOldSince > TOO_OLD_RECHECK_MS) { tooOld.clear(); tooOldSince = deps.clock.now().getTime(); }
   // Every lead whose current state is Ready (researched, form-only or approved), not yet assigned and not known-old.
-  const fresh = (await deps.stores.research.leadIdsByGate({ gate: "pass" })).filter((id) => (!all0[id] || (all0[id]!.closed && all0[id]!.closedReason === "not_ready")) && !tooOld.has(id));
+  const waiting0 = await loadWaiting(deps);
+  const ready = await deps.stores.research.leadIdsByGate({ gate: "pass" });
+  // A lead waiting for someone at work is not asked about every minute (each try reads the CRM): only when who is in changed, or after a while.
+  const att0 = await attendanceNow(deps, cfg, all0);
+  const inSig = att0 ? `${att0.phase}|${[...att0.away].sort().join()}|${att0.phase === "after" ? [...att0.present].sort().join() : ""}` : "off";
+  const retryMs = att0 && (att0.phase === "before" || att0.phase === "after") ? 30 * 60_000 : 5 * 60_000;
+  const nowTry = deps.clock.now().getTime();
+  const notYet = (id: string) => { const t = waitTried.get(id); return !!waiting0[id] && !!t && t.sig === inSig && nowTry - t.at < retryMs; };
+  const fresh = ready.filter((id) => (!all0[id] || (all0[id]!.closed && all0[id]!.closedReason === "not_ready")) && (!!waiting0[id] || !tooOld.has(id)) && !notYet(id));
+  // The longest-waiting leads first, or newer ones would take each day's places for ever.
+  const sinceOf = (id: string) => waiting0[id]?.since ?? "~";
+  if (Object.keys(waiting0).length) fresh.sort((x, y) => (sinceOf(x) < sinceOf(y) ? -1 : sinceOf(x) > sinceOf(y) ? 1 : 0));
   for (let i = 0; i < fresh.length; i += 200) {
     const hist = await deps.stores.research.forLeads(fresh.slice(i, i + 200));
-    for (const [id, rows] of Object.entries(hist)) {
+    const found = Object.entries(hist);
+    if (Object.keys(waiting0).length) found.sort((x, y) => (sinceOf(x[0]) < sinceOf(y[0]) ? -1 : sinceOf(x[0]) > sinceOf(y[0]) ? 1 : 0));
+    for (const [id, rows] of found) {
       const r = effective(rows);
       if (r?.gate?.outcome !== "pass") continue;
       const at = Date.parse(r.gate.review?.at ?? r.completedAt ?? r.requestedAt);
-      if (at < cutoff) { tooOld.add(id); continue; }
+      if (at < cutoff && !waiting0[id]) { tooOld.add(id); continue; } // one that waited (a long weekend) is never dropped for its age
+      if (att0?.mode === "on") waitTried.set(id, { at: nowTry, sig: inSig });
       if (await allocateLead(deps, id, r.gate, r.status === "skipped")) out.assigned++;
     }
   }
+  await tidyWaiting(deps, cfg, new Set(ready), att0?.phase !== "open"); // while the morning share runs a lead may only be kept for someone on their way in
   // Open assignments follow the lead: new tier is applied, and a lead that is no longer Ready leaves the queue.
   const openIds = Object.values(await loadAll(deps)).filter((a) => !a.closed).map((a) => a.leadId);
   const states = new Map<string, ReturnType<typeof effective>>();
@@ -571,7 +720,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       let restarted = 0;
       for (const a of Object.values(all)) {
         if (!isOpen(a) || a.test || !timerRuns(a, lockedCfg, deptOf) || Date.parse(a.reassignAt) > now.getTime()) continue;
-        Object.assign(a, timers(cfg.rows.find((r) => r.id === a.rowId) ?? null, now, cfg.workHours)); a.warned = {};
+        Object.assign(a, timers(cfg.rows.find((r) => r.id === a.rowId) ?? null, now, cfg.workHours)); a.warned = {}; delete a.awaySince;
         restarted++;
       }
       delete lockedCfg.disabledAt;
@@ -614,7 +763,26 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     }
     const counts = openCounts(Object.values(all));
     const loads = repLoads(Object.values(all), now);
+    const att = await attendanceNow(deps, lockedCfg, all);
+    const on = att?.mode === "on" ? att : null;
+    const trials: TrialRow[] = [];
+    /** Managers hear once per hand-out that its holder is away and it was not called. */
+    const tellAway = (a: Assignment, tail: string) => {
+      if (a.awayTold === a.assignedAt) return;
+      a.awayTold = a.assignedAt;
+      q.push({ repKey: null, about: a.rep, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}) is with ${repName(cfg, a.rep)}, who is not checked in. ${tail}`, group: `away:${a.rep}`, many: (n) => `${n} uncalled leads are with ${repName(cfg, a.rep)}, who is not checked in.` });
+    };
+    /** A lead that is one person's (their CRM lead, a stand-in's, someone who follows the CRM): an absence never moves it. */
+    const pinned = (a: Assignment) => {
+      const last = [...a.log].reverse().find((e) => e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue");
+      return !!last?.via || last?.reason === KEPT_OWNER || !!cfg.reps.find((x) => x.key === a.rep)?.crmLeadsOnly || !!cfg.rows.find((x) => x.id === a.rowId)?.keepCrmOwner;
+    };
     for (const a of Object.values(all)) {
+      // Called (or closed) right after the holder came back, before a sweep saw them back: the first-call deadline still moves on by their absence.
+      if (a.awaySince && !isOpen(a)) {
+        if (a.firstCallAt && a.awaySince >= a.assignedAt) shiftTimer(a, officeMinutes(Date.parse(a.awaySince), Date.parse(a.firstCallAt), cfg.workHours), cfg.workHours);
+        delete a.awaySince;
+      }
       // No reminders or moves for a test lead, or a lead whose timer is not running (timers paused, held from before a resume, or its department's timers off).
       if (a.test) continue;
       // An outcome is recorded (connected, callback, no answer...): the lead was worked, so it is never moved for "no call",
@@ -623,7 +791,14 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (a.outcome && a.log.some((e) => e.kind === "outcome" && e.at >= a.assignedAt)) continue;
       // Not running now (timers paused, holder out of a timed department for a moment, a CRM read failed): the timer waits. An armed
       // timer is kept (isArmed ties it to this hand-out), so a short board edit or outage never drops it.
-      if (!timerRuns(a, lockedCfg, deptOf)) continue;
+      if (!timerRuns(a, lockedCfg, deptOf)) {
+        // A lead that never moves (LinkedIn, a department without timers): it stays with its holder; the managers hear when they are not in.
+        if (on && isOpen(a) && a.assignedAt >= on.from && on.away.has(a.rep!)) {
+          if (!a.awaySince || a.awaySince < a.assignedAt) a.awaySince = now.toISOString();
+          if (officeMinutes(Date.parse(a.awaySince), now.getTime(), cfg.workHours) >= GONE_MIN) tellAway(a, "It stays with them.");
+        } else if (a.awaySince && !on?.unsure.has(a.rep!)) delete a.awaySince;
+        continue;
+      }
       // Department timers: the first time this lead's timer runs, it starts fresh from now (a full timer, no instant reminder or move).
       if (lockedCfg.timersPaused && !isArmed(a)) {
         if (!isOpen(a)) continue;
@@ -640,34 +815,58 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
         a.timerArmed = now.toISOString();
         continue;
       }
-      const act = slaAction(a, now, cfg.workHours, null);
+      // Attendance: while the holder is away (lunch, a break) the timer waits; back again, it goes on from where it was. Away too long: the lead moves.
+      let gone = false;
+      if (a.awaySince && a.awaySince < a.assignedAt) delete a.awaySince;
+      if (on && isOpen(a) && on.away.has(a.rep!)) {
+        a.awaySince ??= now.toISOString();
+        if (officeMinutes(Date.parse(a.awaySince), now.getTime(), cfg.workHours) < GONE_MIN) continue;
+        if (on.phase === "before" || on.phase === "after") continue; // moved in office hours only
+        if (pinned(a)) { tellAway(a, "It stays with them."); continue; }
+        gone = true;
+      } else if (a.awaySince && on?.unsure.has(a.rep!)) continue; // no fresh answer yet (night, Zoho People down for a moment): not taken as back
+      else if (a.awaySince) { shiftTimer(a, officeMinutes(Date.parse(a.awaySince), now.getTime(), cfg.workHours), cfg.workHours); delete a.awaySince; }
+      const act = gone ? "reassign" : slaAction(a, now, cfg.workHours, null);
       if (act === "warn_rep") { a.warned.rep = true; a.log.push(ev(deps, { kind: "warn_rep", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Reminded ${repName(cfg, a.rep)} to call this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: a.rep, leadId: a.leadId, msg: `Reminder: call ${a.leadName} (Tier ${a.tier}) now. Reassigned at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.`, group: "remind", many: (n) => `Reminder: ${n} leads still need a call. Open your queue; they move on at ${new Date(a.reassignAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST.` }); out.warned++; }
       else if (act === "warn_manager") { a.warned.manager = true; a.log.push(ev(deps, { kind: "warn_manager", rep: a.rep! })); acts.push(sys(a, "allocation.warn", `Warned managers: ${repName(cfg, a.rep)} has not called this lead`, { rep: a.rep, tier: a.tier })); q.push({ repKey: null, about: a.rep, leadId: a.leadId, msg: `At risk: ${repName(cfg, a.rep)} has not called ${a.leadName} (Tier ${a.tier}).`, group: `atrisk:${a.rep}`, many: (n) => `At risk: ${repName(cfg, a.rep)} has not called ${n} leads.` }); out.warned++; }
       else if (act === "reassign") {
         const missed = a.rep!;
-        a.missedBy.push(missed);
-        a.log.push(ev(deps, { kind: "miss", rep: missed }));
-        if (!fromOwnerReset(a)) counts[missed] && counts[missed]![a.tier]--; // a reset lead was never in the limit count
         const baseRow = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         // Department timers (company-wide paused): the lead moves only to someone in a department of the missed rep whose timers are on,
         // so it keeps a running timer; nobody there = manager queue. Company-wide timers: the row as it is.
         const timedDepts = lockedCfg.timersPaused ? deptOf(missed).filter((d) => lockedCfg.deptTimers?.[d]) : [];
         const inTimed = (k: string) => deptOf(k).some((d) => timedDepts.includes(d));
         const row = baseRow && timedDepts.length ? { ...baseRow, reps: baseRow.reps.filter(inTimed), ...(baseRow.overflow ? { overflow: baseRow.overflow.filter(inTimed) } : {}) } : baseRow;
-        const pick: ReturnType<typeof pickRep> = row ? pickRep({ ...pcfg, rows: cfg.rows }, { ...row, roundRobin: false }, a.tier, counts, a.missedBy, loads) : { rep: null, skipped: [] };
+        const without = [...a.missedBy, missed];
+        const choose = (away?: ReadonlySet<string>): LeadPick => row ? pickRep({ ...pcfg, rows: cfg.rows, ...(away ? { away } : {}) }, { ...row, roundRobin: false }, a.tier, counts, without, loads) : { rep: null, skipped: [] };
+        const pick = choose(on?.away);
+        // Nobody else is at work (or the holder is only away and nobody else may take it): it stays, nobody is marked as having missed it.
+        if (on && !pick.rep && (gone || choose().rep)) {
+          if (gone) tellAway(a, "Nobody else in the row is at work, so it stays there for now.");
+          else if (a.stayTold !== a.assignedAt) {
+            a.stayTold = a.assignedAt;
+            q.push({ repKey: null, about: missed, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}) was not called by ${repName(cfg, missed)} in time. Nobody else in the row is at work, so it stays there for now.`, group: `stay:${missed}`, many: (n) => `${n} leads were not called by ${repName(cfg, missed)} in time. Nobody else in their rows is at work, so they stay there for now.` });
+          }
+          continue;
+        }
+        if (att?.mode === "trial") { const w = choose(att.away); trials.push(trialRow(deps, a, pick.rep, w.rep || !pick.rep ? { pick: w } : { hold: "nobody else at work" })); }
+        if (!gone) { a.missedBy.push(missed); a.log.push(ev(deps, { kind: "miss", rep: missed })); }
+        delete a.awaySince;
+        if (!fromOwnerReset(a)) counts[missed] && counts[missed]![a.tier]--; // a reset lead was never in the limit count
         if (pick.rep) addLoad(loads, pick.rep, row?.id ?? null, pick.via);
         a.rep = pick.rep; delete a.zohoOwnerSynced; a.assignedAt = now.toISOString(); Object.assign(a, timers(row, now, cfg.workHours)); a.warned = {};
         if (timedDepts.length) a.timerArmed = now.toISOString(); // moved inside the timed department with a fresh timer: still armed
-        a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), ...viaOf(pick), skipped: pick.skipped, reason: `no call by ${repName(cfg, missed)}` }));
+        a.log.push(ev(deps, { kind: pick.rep ? "reassigned" : "manager_queue", ...(pick.rep ? { rep: pick.rep } : {}), ...(row ? { rowId: row.id } : {}), ...viaOf(pick), skipped: pick.skipped, reason: gone ? `${repName(cfg, missed)} not at work` : `no call by ${repName(cfg, missed)}` }));
         const mins = row?.reassignMin;
         acts.push(pick.rep
-          ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (${mins ? `not called within ${mins} min` : "not called the same day"})`, { from: missed, to: pick.rep, row: row?.id ?? null, tier: a.tier })
+          ? sys(a, "allocation.reassign", `Moved lead to ${repName(cfg, pick.rep)} (${gone ? `${repName(cfg, missed)} is not at work` : mins ? `not called within ${mins} min` : "not called the same day"})`, { from: missed, to: pick.rep, row: row?.id ?? null, tier: a.tier })
           : sys(a, "allocation.queue", `Lead sent to manager queue: nobody left in the row after ${repName(cfg, missed)} missed it`, { from: missed, row: row?.id ?? null, tier: a.tier, skipped: pick.skipped }));
         if (pick.rep) { (counts[pick.rep] ??= { A: 0, B: 0, C: 0 })[a.tier]++; q.push({ repKey: pick.rep, leadId: a.leadId, msg: `Reassigned to you: ${a.leadName} (Tier ${a.tier}). Call now.`, group: "moved", many: (n) => `${n} leads were reassigned to you. Open your queue and call now.` }); }
         else q.push({ repKey: null, about: missed, leadId: a.leadId, msg: `${a.leadName} (Tier ${a.tier}): nobody left in the row after ${repName(cfg, missed)} missed it. Assign it in Allocation.`, group: "queue", many: (n) => `${n} leads have nobody left in their row. Open Allocation and give them out.` });
         out.reassigned++;
       }
     }
+    await addTrial(deps, trials);
     if (JSON.stringify(all) !== before) await saveAll(deps, all); // unchanged: no rewrite of the whole blob. Saved before anything is sent: a crash mid-notify never repeats the reminders
   });
   if (backInQueue) deps.log.info({ backInQueue }, "allocation: leads wrongly marked called from Zoho are back in the manager queue");
@@ -780,7 +979,7 @@ export async function setTimersPaused(deps: Deps, paused: boolean, by: string, o
         const row = cfg.rows.find((r) => r.id === a.rowId) ?? null;
         // A same-day lead (handed out from the queue, a callback, a row with no minutes) stays same-day: the row's minutes would move it within the hour.
         const sameDay = a.slaDueAt === a.reassignAt;
-        Object.assign(a, timers(row && sameDay ? { ...row, firstCallMin: 0, reassignMin: 0 } : row, now, cfg.workHours)); a.warned = {};
+        Object.assign(a, timers(row && sameDay ? { ...row, firstCallMin: 0, reassignMin: 0 } : row, now, cfg.workHours)); delete a.awaySince; a.warned = {};
         a.log.push(ev(deps, { kind: "tier_change", detail: "Call timer restarted (timers resumed)", by }));
         restarted++;
       }
@@ -1077,7 +1276,7 @@ export async function moveHeldLeads(deps: Deps, moves: HeldMove[], opts: { apply
     if (opts.apply && plan.length) {
       for (const { a, to } of plan) {
         a.log.push(ev(deps, { kind: "override", rep: to, by: opts.by, reason: BULK_MOVE_REASON, detail: `${repName(cfg, a.rep)} → ${repName(cfg, to)}` }));
-        a.rep = to; delete a.zohoOwnerSynced; a.overrides++; a.warned = {};
+        a.rep = to; delete a.zohoOwnerSynced; a.overrides++; a.warned = {}; delete a.awaySince; delete a.awayTold; delete a.stayTold;
       }
       await saveAll(deps, all);
     }

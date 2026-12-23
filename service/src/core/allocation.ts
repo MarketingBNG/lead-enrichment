@@ -90,6 +90,10 @@ export interface AllocConfig {
    * month. Works while the person is on leave. One step only (a stand-in's own stand-ins are not followed).
    */
   standIns?: Record<string, { to: string[]; from: string }>;
+  /** Check-ins decide who gets new leads (services/attendance.ts). Absent = off; trial = only written down. */
+  attendance?: { mode: "trial" | "on"; from: string; by: string };
+  /** Never saved: who is away for this one pick. */
+  away?: ReadonlySet<string>;
   /** When allocation was switched off: on switch-on, timers that ran out meanwhile restart (nobody is moved for the time it was off). */
   disabledAt?: string;
   /** Allocation switches itself on at this time (the first sweep after it). */
@@ -98,7 +102,7 @@ export interface AllocConfig {
   newLeadsFrom?: string;
 }
 
-export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" | "crm_only" }
+export interface Skip { rep: string; why: "inactive" | "leave" | "meeting" | "at_limit" | "at_daily_cap" | "unknown_rep" | "missed" | "crm_only" | "away" }
 export interface AllocEvent {
   at: string;
   kind: "assigned" | "reassigned" | "manager_queue" | "override" | "call" | "outcome" | "warn_rep" | "warn_manager" | "miss" | "tier_change" | "zoho_sync" | "reopened";
@@ -110,8 +114,16 @@ export interface AllocEvent {
   detail?: string;
   /** The person whose share this lead came from, when `rep` got it as their stand-in. */
   via?: string;
+  /** The lead had waited since then for someone at work. */
+  waited?: string;
 }
 export interface Assignment {
+  /** Attendance: the holder is away since then (the timer waits and is moved on when they are back). */
+  awaySince?: string;
+  /** Attendance: the managers were told that this hand-out was not called and nobody else is at work (its assignedAt). */
+  stayTold?: string;
+  /** Attendance: the managers were told that this hand-out's holder is away (its assignedAt). */
+  awayTold?: string;
   /**
    * Department timers: when the sweep first saw this lead's timer running, it restarted the timer from then (so joining a department,
    * or a move that kept assignedAt, never brings already-past deadlines). Kept through a company-wide "new leads only" resume.
@@ -321,6 +333,7 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
     if (r.crmLeadsOnly) return "crm_only";
     if (r.status === "leave") return "leave";
     if (r.status === "meeting") return "meeting";
+    if (cfg.away?.has(key)) return "away";
     const lim = r.limits[tier] ?? 0;
     if (!row.noOpenLimit && lim > 0 && (open[key]?.[tier] ?? 0) >= lim) return "at_limit";
     return null;
@@ -334,13 +347,14 @@ export function pickRep(cfg: AllocConfig, row: AllocRow, tier: Tier, open: Recor
   };
   const why = (key: string): Skip["why"] | null => {
     const to = standInsOf(cfg, key, loads?.day);
-    if (!to) { const w = personal(key); if (w) return w; }
+    const r0 = reps.get(key);
+    const capped = !!loads && (r0?.dailyCap ?? 0) > 0 && ((loads.shareToday ?? loads.today)[key] ?? 0) >= capToday(r0!.dailyCap!, loads.day);
+    // Done for today and gone home: still "done for today", so the row's overflow opens.
+    if (!to) { const w = personal(key); if (w) return w === "away" && capped ? "at_daily_cap" : w; }
     // They already missed this lead: their own share is out too, so it never reaches their stand-ins.
     else if (exclude.includes(key)) return "missed";
-    else if (!taker(key)) return personal(to[0]!);
-    const r = reps.get(key);
-    if (loads && (r?.dailyCap ?? 0) > 0 && ((loads.shareToday ?? loads.today)[key] ?? 0) >= capToday(r!.dailyCap!, loads.day)) return "at_daily_cap";
-    return null;
+    else if (!taker(key)) { const w = personal(to[0]!); return w === "away" && capped ? "at_daily_cap" : w; }
+    return capped ? "at_daily_cap" : null;
   };
   const give = (key: string): { rep: string; via?: string } => { const t = taker(key)!; return t === key ? { rep: key } : { rep: t, via: key }; };
   if (row.fewestThisMonth && loads) {

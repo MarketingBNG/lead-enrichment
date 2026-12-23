@@ -328,6 +328,64 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
   );
 }
 
+/** Check-ins from Zoho People: off, a trial that changes nothing, or on. Company-wide, so department managers do not see it. */
+function Attendance() {
+  const depts = useDepartmentList();
+  const admin = !!depts && !depts.mine;
+  const v = useAsync(() => (admin ? alloc.attendance() : Promise.resolve(null)), [admin]);
+  const [busy, setBusy] = useState(false);
+  const { refresh } = v;
+  useEffect(() => { if (!admin) return; const t = setInterval(refresh, 60_000); return () => clearInterval(t); }, [admin, refresh]);
+  if (!admin) return null;
+  if (!v.data) return v.error ? <ErrorBox error={v.error} title="Could not load check-ins" onRetry={v.reload} /> : null;
+  const d = v.data;
+  const fmt = (iso: string) => new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const nm = (k: string | null) => (k ? d.people.find((p) => p.key === k)?.name ?? k : "nobody");
+  const set = async (mode: typeof d.mode) => {
+    if (mode === d.mode) return;
+    if (mode === "on" && !window.confirm("Use check-ins for allocation?\n\nNew leads then go only to people who are checked in. Leads that come in at night wait until the office opens. LinkedIn, CFO 2 and other leads that belong to one person still go to that person.")) return;
+    setBusy(true);
+    try { await alloc.setAttendance(mode); toastOk(mode === "off" ? "Attendance off" : mode === "trial" ? "Trial started: nothing changes yet" : "Attendance on"); refresh(); }
+    catch (e) { toastError(e, "Could not change attendance"); } finally { setBusy(false); }
+  };
+  const give = async () => {
+    setBusy(true);
+    try { const r = await alloc.giveWaitingNow(); toastOk(`${r.given} lead${r.given === 1 ? "" : "s"} given out`); refresh(); }
+    catch (e) { toastError(e, "Could not give out the waiting leads"); } finally { setBusy(false); }
+  };
+  const differ = d.trial.filter((t) => t.actual !== t.would);
+  return (
+    <section aria-label="Attendance" className="rounded-xl border bg-card p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">Check-ins from Zoho People</h2>
+          <p className="text-xs text-muted-foreground">{!d.connected ? "Not connected yet: allocation does not look at check-ins." : d.mode === "off" ? "Off: allocation does not look at check-ins." : d.mode === "trial" ? "Trial: allocation works as before; below is what check-ins would have changed." : `On since ${d.from ? fmt(d.from) : ""}: new leads go only to people who are checked in.`}</p>
+        </div>
+        <div className="flex gap-1.5" role="group" aria-label="Use check-ins">
+          {(["off", "trial", "on"] as const).map((m) => <Button key={m} size="sm" variant={d.mode === m ? "default" : "outline"} aria-pressed={d.mode === m} disabled={busy || (!d.connected && m !== "off")} onClick={() => void set(m)}>{m === "off" ? "Off" : m === "trial" ? "Trial" : "On"}</Button>)}
+        </div>
+      </div>
+      {d.mode !== "off" && (
+        <ul className="mt-3 flex flex-wrap gap-1.5">
+          {d.people.map((p) => <li key={p.key} className="rounded-full border px-2.5 py-0.5 text-xs"><span className="font-medium">{p.name}</span> <span className="text-muted-foreground">{p.state === "in" ? "in" : p.state === "out" ? "not in" : "unknown"}</span></li>)}
+        </ul>
+      )}
+      {d.waiting.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <p>{d.waiting.length} lead{d.waiting.length === 1 ? " is" : "s are"} waiting for someone at work, the oldest since {fmt(d.waiting[0]!.since)}.</p>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void give()}>Give out now</Button>
+        </div>
+      )}
+      {d.mode === "trial" && (
+        <div className="mt-3 text-xs">
+          <p className="text-muted-foreground">{d.trial.length === 0 ? "No lead has been given out since the trial started." : `Of the last ${d.trial.length} hand-outs, check-ins would have changed ${differ.length}.`}</p>
+          <ul className="mt-1 space-y-1">{differ.slice(0, 10).map((t) => <li key={`${t.leadId}${t.at}`} className="break-words">{fmt(t.at)}: {t.leadName || "A lead"} went to {nm(t.actual)}; with check-ins {t.would ? `${nm(t.would)} gets it` : `it waits (${t.why})`}.</li>)}</ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** Two separate switches: allocation on/off, and call timers running/paused. Neither changes the other. */
 function Switches({ cfg, paused, timersFrom, deptTimers, ownerSync, ownerSyncSkips, onDone }: { cfg: Async<AllocConfig>; paused: { at: string; by: string } | null | undefined; timersFrom?: string | null; deptTimers?: Record<string, { from: string; by: string }>; ownerSync?: { from: string; by: string } | null; ownerSyncSkips?: string[]; onDone: () => void }) {
   const [busy, setBusy] = useState<"alloc" | "timers" | null>(null);
@@ -385,6 +443,7 @@ function BoardTab({ b, cfg, off }: { b: Async<Board>; cfg: Async<AllocConfig>; o
   return (
     <div className="flex flex-col gap-6">
       <Switches cfg={cfg} paused={b.data?.timersPaused} timersFrom={b.data?.timersFrom} deptTimers={b.data?.deptTimers} ownerSync={b.data?.zohoOwnerSync} ownerSyncSkips={b.data?.zohoOwnerSyncSkips} onDone={b.reload} />
+      <Attendance />
       <WorkloadSection />
       <StatusChangesSection />
       <ErrorBox error={b.error} onRetry={b.reload} />

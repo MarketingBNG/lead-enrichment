@@ -21,6 +21,8 @@ export interface Deps {
   enrichers?: import("./ports/index.js").Enrichers;
   /** People Data Labs (a second free title source for leads whose role is unknown). Absent => not used. */
   pdl?: import("./ports/index.js").PdlPort;
+  /** Check-ins (Zoho People, read only). Absent => attendance is not connected; allocation works without it. */
+  attendance?: import("./ports/index.js").AttendancePort;
   /** Clay Public API search (CLAY_API_KEY); absent = Clay lookups off. */
   claySearch?: import("./ports/clay.js").ClaySearchPort;
   /** Connected mailboxes, read-only (email visibility in the lead tracker). Absent => no mailbox connected; nothing changes. */

@@ -406,6 +406,12 @@ export const EnvConfig = z.object({
   ZOHO_CLIENT_SECRET: z.string().optional(),
   ZOHO_REFRESH_TOKEN: z.string().optional(),
   ZOHO_WEBHOOK_TOKEN: z.string().optional(),
+  // Zoho People, attendance only and read only (scope ZohoPeople.attendance.READ, made by a People admin). Its own token; the client defaults to the CRM one.
+  ZOHO_PEOPLE_REFRESH_TOKEN: z.string().optional(),
+  ZOHO_PEOPLE_CLIENT_ID: z.string().optional(),
+  ZOHO_PEOPLE_CLIENT_SECRET: z.string().optional(),
+  // Default: the same Zoho region as ZOHO_ACCOUNTS_URL.
+  ZOHO_PEOPLE_BASE_URL: z.string().optional(),
   // Providers
   APOLLO_API_KEY: z.string().optional(),
   APOLLO_BASE_URL: z.string().default("https://api.apollo.io"),

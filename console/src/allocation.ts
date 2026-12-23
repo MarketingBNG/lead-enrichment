@@ -19,6 +19,13 @@ export interface OldLeadsPreview {
   movedToday: number; movedTotal?: number; recent: OldMove[]; lastRunAt: string | null; lastError: string | null;
 }
 export const OLD_RULE_LABEL: Record<OldRule, string> = { untouched: "Untouched, not called in 24 hours", dead: "Dead lead", lost: "Lead lost", followup: "Follow-up, no contact for 90+ days" };
+/** Check-ins from Zoho People for allocation. */
+export interface AttendanceView {
+  connected: boolean; mode: "off" | "trial" | "on"; from: string | null; by: string | null;
+  people: Array<{ key: string; name: string; state: "in" | "out" | "unknown"; at: string | null }>;
+  waiting: Array<{ leadId: string; since: string; tier: Tier; leadName?: string }>;
+  trial: Array<{ at: string; leadId: string; leadName?: string; actual: string | null; would: string | null; why?: string }>;
+}
 export interface AllocEvent { at: string; kind: string; rep?: string; rowId?: string; skipped?: Array<{ rep: string; why: string }>; by?: string; reason?: string; detail?: string }
 export interface Assignment {
   /** Given out before timers were resumed for new leads only: no timer (no countdown, never moved). */
@@ -83,6 +90,9 @@ export const alloc = {
   handOut: () => request<QueueHandOut>("POST", "/sapi/allocation/queue/hand-out"),
   toOwnersPreview: () => request<QueueToOwners>("GET", "/sapi/allocation/queue/to-crm-owners"),
   toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
+  attendance: () => request<AttendanceView>("GET", "/sapi/allocation/attendance"),
+  setAttendance: (mode: AttendanceView["mode"]) => request<AttendanceView>("POST", "/sapi/allocation/attendance", { mode }),
+  giveWaitingNow: () => request<{ given: number; stillWaiting: number }>("POST", "/sapi/allocation/attendance/give-now", {}),
   setZohoOwnerSync: (on: boolean) => request<{ zohoOwnerSync: { from: string; by: string } | null }>("POST", "/sapi/allocation/zoho-owner-sync", { on }),
   setDeptTimers: (departmentId: string, on: boolean) => request<{ deptTimers: Record<string, { from: string; by: string }> }>("POST", "/sapi/allocation/timers/department", { departmentId, on }),
   setTimersPaused: (paused: boolean, newOnly = false) => request<{ paused: boolean; at: string | null; restarted: number; withoutTimer: number }>("POST", "/sapi/allocation/timers", { paused, ...(newOnly ? { newOnly: true } : {}) }),
@@ -92,7 +102,7 @@ export const alloc = {
 
 export const OUTCOME_LABEL: Record<CallOutcome, string> = { connected: "Connected", no_answer: "No answer", callback: "Call back", not_fit: "Not a fit", wrong_number: "Wrong number" };
 export const STATUS_LABEL: Record<RepStatus, string> = { active: "Available", meeting: "In a meeting", leave: "On leave" };
-export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", crm_only: "gets only Zoho's leads", missed: "did not call in time" };
+export const SKIP_LABEL: Record<string, string> = { inactive: "not active", leave: "on leave", meeting: "in a meeting", at_limit: "too many open leads", unknown_rep: "not in the People list", at_daily_cap: "reached today's new-lead limit", away: "not checked in", crm_only: "gets only Zoho's leads", missed: "did not call in time" };
 
 /** "4:12 left" / "overdue 3 min", from now to an ISO time. */
 /** Set from the last board / own-list / lead read: while a manager has paused the call timers, countdowns say so instead of running out. */
