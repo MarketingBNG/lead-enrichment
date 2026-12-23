@@ -248,7 +248,12 @@ export function repLoads(all: Assignment[], now: Date): RepLoads {
   for (const a of all) {
     if (a.assignedAt < monthStart && !a.log.some((e) => e.at >= monthStart)) continue;
     const repMonth = new Set<string>(), repRow = new Set<string>(), repToday = new Set<string>(), shareToday = new Set<string>(), viaSeen = new Set<string>();
+    // Placements before this one, to tell a bulk move that was handed straight back (nobody was given a lead).
+    let last: AllocEvent | undefined, before: AllocEvent | undefined;
     for (const e of a.log) {
+      const undone = e.kind === "override" && last?.reason === BULK_MOVE_REASON && before?.rep === e.rep;
+      if (e.kind === "assigned" || e.kind === "reassigned" || e.kind === "override" || e.kind === "manager_queue") { before = last; last = e; }
+      if (undone) continue;
       if (!e.rep || (e.kind !== "assigned" && e.kind !== "reassigned" && e.kind !== "override")) continue;
       // Not a lead given out: handed back to its CRM owner, a bulk move, an old-lead move, or a dialer test lead.
       if (e.kind === "override" && (e.reason === OWNER_RESET_REASON || e.reason === BULK_MOVE_REASON || e.by === "Old-lead move" || e.reason === "Test lead")) continue;

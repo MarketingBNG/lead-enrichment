@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { repLoads } from "../../src/core/allocation.js";
 import { allocateLead, allocationSweep, handOverLead, loadAll, loadConfig, moveHeldLeads, saveConfig, setZohoOwnerSync, zohoOwnerSyncPass } from "../../src/services/allocation.js";
 import { allocationConfigChanges } from "../../src/services/activity.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
@@ -112,5 +113,19 @@ describe("a person who follows the CRM", () => {
     expect(await give("N1", META, "narpat")).toBe("narpat");
     await allocateLead(t.deps, "N1", { priority: "P3" });
     expect((await loadAll(t.deps)).N1!).toMatchObject({ rep: "narpat", rowId: "meta_c" });
+  });
+});
+
+describe("a bulk move handed straight back", () => {
+  it("does not count as a new lead for the person it came from; a later real move does", async () => {
+    const { t, give } = await setup("2026-10-28T06:00:00.000Z");
+    expect(await give("M1", META)).toBe("madhu"); // given out last month
+    t.clock.advance(Date.parse("2026-11-24T06:00:00.000Z") - t.clock.now().getTime());
+    await moveHeldLeads(t.deps, [{ from: "madhu", to: ["amit"] }], { apply: true, by: "Mgr" });
+    await handOverLead(t.deps, "M1", "madhu", "amit", "Dialer", "Number owned by another dialer rep");
+    const loads = async () => repLoads(Object.values(await loadAll(t.deps)), t.clock.now());
+    expect(await loads()).toMatchObject({ month: {}, today: {}, byRow: {}, shareToday: {} });
+    await handOverLead(t.deps, "M1", "sadhana", "madhu", "Madhu", "covering");
+    expect((await loads()).month).toEqual({ sadhana: 1 });
   });
 });
