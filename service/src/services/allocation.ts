@@ -226,7 +226,7 @@ const ownerFromCache = (cfg: AllocConfig, id: string): string | undefined => {
 };
 const KEPT_OWNER = "Kept the CRM owner";
 /** Rows set to keep the CRM owner: the rep who owns the lead in the CRM, when they are in any row and not on leave; else null (pick as usual). */
-const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: string | undefined, loads: RepLoads, missedBy: string[] = []): { rep: string; via?: string } | null => {
+const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: string | undefined, loads: RepLoads, missedBy: string[] = [], ownDept = false): { rep: string; via?: string } | null => {
   // Someone who follows the CRM: their CRM leads are theirs in every row.
   if (owner && !missedBy.includes(owner) && cfg.reps.some((r) => r.key === owner && r.crmLeadsOnly)) return { rep: owner };
   // The CRM gave it to someone with stand-ins: always one of them, in every row and past caps and limits (the CRM already chose). Someone
@@ -238,6 +238,8 @@ const crmOwnerRep = (cfg: AllocConfig, row: AllocRow | null, tier: Tier, owner: 
     const best = people.map((r, i) => ({ k: r.key, i, away: r.status === "active" && !cfg.away?.has(r.key) ? 0 : 1 })).sort((x, y) => x.away - y.away || (got[x.k] ?? 0) - (got[y.k] ?? 0) || x.i - y.i)[0];
     return best ? { rep: best.k, via: owner } : null;
   }
+  // A person of a department left out of the owner sync: their CRM leads stay with them, never handed to another department.
+  if (ownDept && owner && !missedBy.includes(owner) && cfg.reps.some((r) => r.key === owner)) return { rep: owner };
   if (!row?.keepCrmOwner || !owner || !cfg.rows.some((x) => x.reps.includes(owner) || x.overflow?.includes(owner))) return null;
   const r = cfg.reps.find((x) => x.key === owner);
   return r && r.status !== "leave" && !missedBy.includes(owner) ? { rep: owner } : null;
@@ -327,13 +329,19 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const createdAt = (lead as { createdAt?: string }).createdAt ?? copied?.createdAt;
   // The CRM owner as a rep, for rows that keep it (read before the lock: it may ask the CRM for its users).
   const cfg0 = await loadConfig(deps);
-  const ownerMatters = cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly) || Object.keys(cfg0.standIns ?? {}).length > 0;
+  const ownerMatters = cfg0.rows.some((r) => r.keepCrmOwner) || cfg0.reps.some((r) => r.crmLeadsOnly) || Object.keys(cfg0.standIns ?? {}).length > 0 || !!cfg0.zohoOwnerSyncSkipDepts?.length;
   // The CRM's users could not be read: whose lead this is cannot be told. Not given out now (a wrong hand-out would stick); the next sweep tries again.
   if (lead.ownerId && ownerMatters && (!before[leadId] || before[leadId]!.closed) && !(await crmUsersCached(deps)).length) {
     deps.log.warn({ leadId }, "allocation: CRM users could not be read; lead not given out yet");
     return null;
   }
   const owner = lead.ownerId && ownerMatters ? (await callerMap(deps, cfg0))(lead.ownerId) ?? ownerFromCache(cfg0, lead.ownerId) : undefined;
+  // Whose department it is must be known too: unreadable departments = not given out now, the next sweep tries again.
+  let ownDept = false;
+  if (owner && cfg0.zohoOwnerSyncSkipDepts?.length) {
+    try { const of = await ownerSyncDepts(deps, cfg0); ownDept = of(owner).some((d) => cfg0.zohoOwnerSyncSkipDepts!.includes(d)); }
+    catch (err) { if (!before[leadId] || before[leadId]!.closed) { deps.log.warn({ leadId, err: String(err) }, "allocation: departments could not be read; lead not given out yet"); return null; } }
+  }
   // It waited for someone at work and was called meanwhile (the CRM had already told its own pick): it goes to whoever called.
   const waitedSince = (await loadWaiting(deps))[leadId]?.since;
   const call = waitedSince ? zohoCallFor({ ...(createdAt ? { createdAt } : {}), assignedAt: waitedSince, log: [] }, copied?.zohoCalls) : null;
@@ -371,7 +379,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
       const others = openCounts(Object.values(all).filter((x) => x !== cur));
       const row = rowFor(cfg, tier, cur.leadType);
       const loads = repLoads(Object.values(all).filter((x) => x !== cur), deps.clock.now());
-      const kept = crmOwnerRep(acfg, row, tier, owner, loads, cur.missedBy);
+      const kept = crmOwnerRep(acfg, row, tier, owner, loads, cur.missedBy, ownDept);
       const byAtt = att && row && !cur.firstCallAt && !kept && !caller ? attendancePick(pcfg, row, tier, others, cur.missedBy, loads, att, waiting, all, leadId) : null;
       if (on && byAtt && "hold" in byAtt) return hold(row!.id, cur.leadName ?? "", byAtt.hold);
       if (!on && waiting[leadId] && row && !kept && !caller && !cur.firstCallAt && cappedOut(pickRep(pcfg, row, tier, others, cur.missedBy, loads))) return hold(row.id, cur.leadName ?? "", CAPS);
@@ -398,7 +406,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
     const type = leadTypeOf({ tier, source: lead.leadSource ?? form.source, services: form.services, text: `${lead.servicesRequired ?? ""} ${lead.description ?? ""} ${form.services.join(" ")}` });
     const row = rowFor(cfg, tier, type);
     const loads = repLoads(Object.values(all), deps.clock.now());
-    const kept = crmOwnerRep(acfg, row, tier, owner, loads);
+    const kept = crmOwnerRep(acfg, row, tier, owner, loads, [], ownDept);
     const name = [lead.firstName, lead.lastName].filter(Boolean).join(" ");
     const byAtt = att && row && !kept && !caller ? attendancePick(pcfg, row, tier, openCounts(Object.values(all)), [], loads, att, waiting, all, leadId) : null;
     if (on && byAtt && "hold" in byAtt) return hold(row!.id, name, byAtt.hold);
@@ -1115,7 +1123,18 @@ export async function zohoOwnerSyncPass(deps: Deps): Promise<{ written: number; 
   let failed = 0;
   for (const { a, zid } of due) {
     const k = failKey(a.leadId, zid);
-    try { await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); ownerSyncFails.delete(k); }
+    try {
+      // Last check on the live lead: an owner from a department left out of the sync is never replaced, whoever holds the lead here.
+      if (cfg.zohoOwnerSyncSkipDepts?.length) {
+        const live = await deps.crm.getLead(a.leadId), was = live?.ownerId ? users.find((u) => u.id === live.ownerId) : undefined;
+        const wasRep = live?.ownerId ? repKeyFor(cfg, { ...(was?.email ? { email: was.email.trim() } : {}), zohoUserId: live.ownerId }) : null;
+        if (!live || (live.ownerId && !users.length) || (wasRep && wasRep !== a.rep && deptOf(wasRep).some((d) => cfg.zohoOwnerSyncSkipDepts!.includes(d)))) {
+          ownerSyncFails.set(k, { at: now, n: (ownerSyncFails.get(k)?.n ?? 0) + 1 }); // looked at again in half an hour
+          deps.log.info({ leadId: a.leadId, holder: a.rep, owner: wasRep }, "allocation: Zoho owner left as it is (their department is not synced)");
+          continue;
+        }
+      }
+      await deps.crm.writeLeadOwner(a.leadId, zid); done.push({ leadId: a.leadId, rep: a.rep!, zid }); ownerSyncFails.delete(k); }
     catch (err) {
       failed++; ownerSyncFails.set(k, { at: now, n: (ownerSyncFails.get(k)?.n ?? 0) + 1 });
       deps.log.warn({ leadId: a.leadId, err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho owner sync failed (tried again later)");
