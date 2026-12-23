@@ -29,6 +29,7 @@ import { anyTimersOn, capToday, isOpen, openCounts, timerRuns, type DeptOfRep, p
 import {
   allocationSweep, assignTestLead, handOutQueue, handOverLead, moveHeldLeads, resetToCrmOwners, setTimersPaused, loadAll, loadConfig, overrideAssignment, releaseWaiting, setAttendance, recordDialerCallDetailed, repKeyFor, saveConfig, setOutcome, setOwnerSyncSkipDepts, startCall, syncZohoOwner,
 } from "../../services/allocation.js";
+import { completePeopleConnect, disconnectPeople, PeopleConnectError, startPeopleConnect } from "../../services/people-connect.js";
 import { attendancePoll, attendanceView } from "../../services/attendance.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
 import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
@@ -400,13 +401,24 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
   api.post<{ Body: { mode?: unknown } }>("/allocation/attendance", allDepartments, async (req) => {
     const mode = req.body?.mode;
     if (mode !== "off" && mode !== "trial" && mode !== "on") throw new HttpError(400, "invalid", { message: "mode must be off, trial or on" });
-    if (mode !== "off" && !deps.attendance) throw new HttpError(409, "not_connected", { message: "Zoho People is not connected yet, so check-ins cannot be read." });
+    if (mode !== "off" && !(deps.attendance && (await deps.attendance.connected?.() ?? true))) throw new HttpError(409, "not_connected", { message: "Zoho People is not connected yet, so check-ins cannot be read." });
     // Never switched on blind: at least one person's day must be readable now.
     if (mode !== "off" && !(await attendancePoll(deps, { force: true }).catch(() => null))?.read) throw new HttpError(502, "people_unreadable", { message: "Zoho People answered, but nobody's check-ins could be read. Nothing was changed. Check the Zoho People connection." });
     await setAttendance(deps, mode, by(req));
     req.activity = { label: mode === "off" ? "Switched attendance off for allocation" : mode === "trial" ? "Started the attendance trial (allocation unchanged)" : "Switched attendance on for allocation", details: null };
     return attendanceView(deps);
   });
+  /** Connect Zoho People (admins only): start -> Zoho's consent page; callback from the console's own callback route; delete = disconnect. Codes and states are never logged. */
+  const admin = { preHandler: [requireRole("ops_admin"), (req: FastifyRequest) => { if (viaApiKey(req)) throw new HttpError(403, "forbidden"); return assertAllDepartments(deps, req); }] };
+  const connect = () => { if (!deps.peopleConnect) throw new HttpError(404, "not_enabled", { message: "The Zoho People client is not set up on this server." }); return deps.peopleConnect; };
+  const wrapPeople = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { if (e instanceof PeopleConnectError) throw new HttpError(e.code === "not_connected" ? 404 : 400, e.code, { message: e.message }); throw e; } };
+  api.post("/allocation/attendance/connect", admin, async (req) => { req.activity = { details: null }; const c = connect(); return startPeopleConnect(deps, c, user(req).id); });
+  api.post<{ Body: { code?: unknown; state?: unknown; accountsServer?: unknown } | undefined }>("/allocation/attendance/oauth/callback", admin, async (req) => {
+    req.activity = { details: null };
+    const c = connect(), s = (x: unknown) => (typeof x === "string" ? x : "");
+    return wrapPeople(() => completePeopleConnect(deps, c, { id: user(req).id, name: by(req) }, { code: s(req.body?.code), state: s(req.body?.state), accountsServer: s(req.body?.accountsServer) }));
+  });
+  api.delete("/allocation/attendance/connection", admin, async (req) => { req.activity = { details: null }; const c = connect(); return wrapPeople(() => disconnectPeople(deps, c, by(req))); });
   /** Give out the leads that wait for someone at work, now. */
   api.post("/allocation/attendance/give-now", allDepartments, async (req) => {
     const r = await releaseWaiting(deps);

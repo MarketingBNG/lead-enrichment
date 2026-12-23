@@ -23,6 +23,8 @@ export interface Deps {
   pdl?: import("./ports/index.js").PdlPort;
   /** Check-ins (Zoho People, read only). Absent => attendance is not connected; allocation works without it. */
   attendance?: import("./ports/index.js").AttendancePort;
+  /** The OAuth client for "Connect Zoho People" (services/people-connect.ts). Absent => the connect button is not offered. */
+  peopleConnect?: import("./services/people-connect.js").PeopleConnectConfig;
   /** Clay Public API search (CLAY_API_KEY); absent = Clay lookups off. */
   claySearch?: import("./ports/clay.js").ClaySearchPort;
   /** Connected mailboxes, read-only (email visibility in the lead tracker). Absent => no mailbox connected; nothing changes. */

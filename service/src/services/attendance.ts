@@ -7,6 +7,7 @@ import type { Deps } from "../deps.js";
 import { awayReps, CALL_IS_WORK_MS, officeMinutes, UNSURE_MIN, phaseOf, presentReps, STALE_MS, type AttendanceMode, type AttendanceSnapshot, type Phase } from "../core/attendance.js";
 import { istDayOf, type AllocConfig, type Assignment, type Tier } from "../core/allocation.js";
 import { loadConfig } from "./allocation.js";
+import { peopleConnection } from "./people-connect.js";
 
 const SNAP_KEY = "attendance:snapshot", WAIT_KEY = "alloc:waiting", TRIAL_KEY = "attendance:trial";
 const TRIAL_KEEP = 200;
@@ -62,7 +63,7 @@ export async function attendancePoll(deps: Deps, opts: { force?: boolean } = {})
   for (let i = 0; i < emails.length; i += 4) {
     await Promise.all(emails.slice(i, i + 4).map(async (e) => {
       try { people[e] = { in: (await deps.attendance!.day(e, day)).in, at: deps.clock.now().toISOString() }; ok++; }
-      catch (err) { const m = err instanceof Error ? err.message : String(err); failed++; first ||= m; if (!/unreadable|http_40[04]/.test(m)) down++; } // an answer about one person says nothing about the next
+      catch (err) { const m = err instanceof Error ? err.message : String(err); failed++; first ||= m; if (!/zoho_people_(unreadable|http_40[04])/.test(m)) down++; } // an answer about one person says nothing about the next
     }));
     if (!ok && down >= 4) break; // refused or down: do not keep asking
   }
@@ -75,9 +76,10 @@ export async function attendancePoll(deps: Deps, opts: { force?: boolean } = {})
 /** For the Allocation page: who is in, who waits, what the trial saw. */
 export async function attendanceView(deps: Deps) {
   const cfg = await loadConfig(deps), now = deps.clock.now().getTime();
-  const [snap, waiting, trial] = await Promise.all([loadSnapshot(deps), loadWaiting(deps), loadTrial(deps)]);
+  const [snap, waiting, trial, connection] = await Promise.all([loadSnapshot(deps), loadWaiting(deps), loadTrial(deps), peopleConnection(deps)]);
+  const connected = !!deps.attendance && (await deps.attendance.connected?.() ?? true);
   return {
-    connected: !!deps.attendance, mode: cfg.attendance?.mode ?? "off", from: cfg.attendance?.from ?? null, by: cfg.attendance?.by ?? null,
+    connected, canConnect: !!deps.peopleConnect, connection: connected ? connection : null, mode: cfg.attendance?.mode ?? "off", from: cfg.attendance?.from ?? null, by: cfg.attendance?.by ?? null,
     people: cfg.reps.map((r) => {
       const p = r.email ? snap?.people[r.email.trim().toLowerCase()] : undefined;
       return { key: r.key, name: r.name, state: !p || !(now - Date.parse(p.at) <= STALE_MS) ? "unknown" as const : p.in ? "in" as const : "out" as const, at: p?.at ?? null };

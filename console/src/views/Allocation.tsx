@@ -328,10 +328,17 @@ function Toggle({ on, label, detail, busy, onFlip }: { on: boolean; label: strin
   );
 }
 
+/** What came back from Zoho after "Connect Zoho People". */
+const PEOPLE_RESULT: Record<string, string> = {
+  denied: "Zoho People was not connected: the request was declined.", bad_state: "That link has expired. Click Connect again.", scope: "Zoho gave a different permission than asked. Nothing was saved.",
+  no_refresh_token: "Zoho did not give a lasting connection. Click Connect again.", unreadable: "That Zoho account cannot see the team's attendance. Sign in to Zoho as a Zoho People admin, then connect again.",
+  wrong_region: "That Zoho account is in another Zoho region.", forbidden: "Only an admin can connect Zoho People.", not_enabled: "Zoho People is not set up on the server yet.", failed: "Zoho People could not be connected. Try again.",
+};
 /** Check-ins from Zoho People: off, a trial that changes nothing, or on. Company-wide, so department managers do not see it. */
 function Attendance() {
   const depts = useDepartmentList();
   const admin = !!depts && !depts.mine;
+  const people = useRoute().query.get("people");
   const v = useAsync(() => (admin ? alloc.attendance() : Promise.resolve(null)), [admin]);
   const [busy, setBusy] = useState(false);
   const { refresh } = v;
@@ -353,18 +360,32 @@ function Attendance() {
     try { const r = await alloc.giveWaitingNow(); toastOk(`${r.given} lead${r.given === 1 ? "" : "s"} given out`); refresh(); }
     catch (e) { toastError(e, "Could not give out the waiting leads"); } finally { setBusy(false); }
   };
+  const connect = async () => {
+    setBusy(true);
+    try { window.location.assign((await alloc.connectPeople()).url); }
+    catch (e) { toastError(e, "Could not start connecting Zoho People"); setBusy(false); }
+  };
+  const disconnect = async () => {
+    if (!window.confirm("Disconnect Zoho People?\n\nCheck-ins are switched off and allocation works without them.")) return;
+    setBusy(true);
+    try { await alloc.disconnectPeople(); toastOk("Zoho People disconnected"); refresh(); }
+    catch (e) { toastError(e, "Could not disconnect Zoho People"); } finally { setBusy(false); }
+  };
   const differ = d.trial.filter((t) => t.actual !== t.would);
   return (
     <section aria-label="Attendance" className="rounded-xl border bg-card p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold">Check-ins from Zoho People</h2>
-          <p className="text-xs text-muted-foreground">{!d.connected ? "Not connected yet: allocation does not look at check-ins." : d.mode === "off" ? "Off: allocation does not look at check-ins." : d.mode === "trial" ? "Trial: allocation works as before; below is what check-ins would have changed." : `On since ${d.from ? fmt(d.from) : ""}: new leads go only to people who are checked in.`}</p>
+          <p className="text-xs text-muted-foreground">{!d.connected ? (d.canConnect ? "Not connected yet. A Zoho People admin connects it once; Sales OS can then only read attendance." : "Not connected yet: allocation does not look at check-ins.") : d.mode === "off" ? "Off: allocation does not look at check-ins." : d.mode === "trial" ? "Trial: allocation works as before; below is what check-ins would have changed." : `On since ${d.from ? fmt(d.from) : ""}: new leads go only to people who are checked in.`}</p>
         </div>
-        <div className="flex gap-1.5" role="group" aria-label="Use check-ins">
+        {!d.connected && d.canConnect && <Button size="sm" disabled={busy} onClick={() => void connect()}>Connect Zoho People</Button>}
+        {d.connected && <div className="flex gap-1.5" role="group" aria-label="Use check-ins">
           {(["off", "trial", "on"] as const).map((m) => <Button key={m} size="sm" variant={d.mode === m ? "default" : "outline"} aria-pressed={d.mode === m} disabled={busy || (!d.connected && m !== "off")} onClick={() => void set(m)}>{m === "off" ? "Off" : m === "trial" ? "Trial" : "On"}</Button>)}
-        </div>
+        </div>}
       </div>
+      {people && <p role={people === "connected" ? "status" : "alert"} className={cn("mt-2 text-sm", people !== "connected" && "text-destructive")}>{people === "connected" ? "Zoho People is connected. Start the trial when you are ready." : PEOPLE_RESULT[people] ?? PEOPLE_RESULT.failed}</p>}
+      {d.connected && d.connection && <p className="mt-2 text-xs text-muted-foreground">Connected by {d.connection.by} on {fmt(d.connection.at)}. {d.canConnect && <button type="button" className="underline underline-offset-2 hover:text-foreground" disabled={busy} onClick={() => void disconnect()}>Disconnect</button>}</p>}
       {d.mode !== "off" && (
         <ul className="mt-3 flex flex-wrap gap-1.5">
           {d.people.map((p) => <li key={p.key} className="rounded-full border px-2.5 py-0.5 text-xs"><span className="font-medium">{p.name}</span> <span className="text-muted-foreground">{p.state === "in" ? "in" : p.state === "out" ? "not in" : "unknown"}</span></li>)}

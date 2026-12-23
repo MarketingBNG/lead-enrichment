@@ -212,7 +212,7 @@ export interface PdlPerson {
   experience?: Array<{ company?: string; companyDomain?: string; title?: string; start?: string; end?: string }>;
 }
 /** Check-ins from an HR system, read only (services/attendance.ts). Throws when the person's day cannot be read (then: unknown). */
-export interface AttendancePort { day(email: string, istDate: string): Promise<{ in: boolean }> }
+export interface AttendancePort { /** false = no account connected yet. Absent = always connected. */ connected?(): Promise<boolean>; day(email: string, istDate: string): Promise<{ in: boolean }> }
 export interface PdlPort {
   /** Person Enrichment by name + company (website or name). 1 credit per match; null = no match (not charged). */
   findPerson(q: { name: string; company: string }): Promise<PdlPerson | null>;

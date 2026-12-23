@@ -21,7 +21,7 @@ export interface OldLeadsPreview {
 export const OLD_RULE_LABEL: Record<OldRule, string> = { untouched: "Untouched, not called in 24 hours", dead: "Dead lead", lost: "Lead lost", followup: "Follow-up, no contact for 90+ days" };
 /** Check-ins from Zoho People for allocation. */
 export interface AttendanceView {
-  connected: boolean; mode: "off" | "trial" | "on"; from: string | null; by: string | null;
+  connected: boolean; /** The Zoho People client is set up, so an admin can connect. */ canConnect?: boolean; connection?: { at: string; by: string } | null; mode: "off" | "trial" | "on"; from: string | null; by: string | null;
   people: Array<{ key: string; name: string; state: "in" | "out" | "unknown"; at: string | null }>;
   waiting: Array<{ leadId: string; since: string; tier: Tier; leadName?: string }>;
   trial: Array<{ at: string; leadId: string; leadName?: string; actual: string | null; would: string | null; why?: string }>;
@@ -92,6 +92,8 @@ export const alloc = {
   toOwners: () => request<QueueToOwners>("POST", "/sapi/allocation/queue/to-crm-owners"),
   attendance: () => request<AttendanceView>("GET", "/sapi/allocation/attendance"),
   setAttendance: (mode: AttendanceView["mode"]) => request<AttendanceView>("POST", "/sapi/allocation/attendance", { mode }),
+  connectPeople: () => request<{ url: string }>("POST", "/sapi/allocation/attendance/connect", {}),
+  disconnectPeople: () => request<{ revokedAtZoho: boolean }>("DELETE", "/sapi/allocation/attendance/connection"),
   giveWaitingNow: () => request<{ given: number; stillWaiting: number }>("POST", "/sapi/allocation/attendance/give-now", {}),
   setZohoOwnerSync: (on: boolean) => request<{ zohoOwnerSync: { from: string; by: string } | null }>("POST", "/sapi/allocation/zoho-owner-sync", { on }),
   setDeptTimers: (departmentId: string, on: boolean) => request<{ deptTimers: Record<string, { from: string; by: string }> }>("POST", "/sapi/allocation/timers/department", { departmentId, on }),

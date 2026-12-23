@@ -410,6 +410,8 @@ export const EnvConfig = z.object({
   ZOHO_PEOPLE_REFRESH_TOKEN: z.string().optional(),
   ZOHO_PEOPLE_CLIENT_ID: z.string().optional(),
   ZOHO_PEOPLE_CLIENT_SECRET: z.string().optional(),
+  // With this set (https://<console host>/zoho-people/callback) an admin connects Zoho People with a button; no token is needed here.
+  ZOHO_PEOPLE_REDIRECT_URI: z.string().optional(),
   // Default: the same Zoho region as ZOHO_ACCOUNTS_URL.
   ZOHO_PEOPLE_BASE_URL: z.string().optional(),
   // Providers
