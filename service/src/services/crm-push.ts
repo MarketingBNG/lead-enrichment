@@ -149,7 +149,7 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
     const who = name(e.rep), why = e.reason ? ` (${reasonText(e.reason)})` : "", by = e.by ? ` by ${e.by}` : "";
     const text = e.kind === "assigned" ? `Given to ${who}${e.via ? `, from ${name(e.via)}'s share` : ""}${why}` : e.kind === "reassigned" ? `Moved to ${who}${why}` : e.kind === "override" ? `${e.detail ? `Moved: ${e.detail}` : `Moved to ${who}`}${by}${why}`
       : e.kind === "manager_queue" ? `Sent to the managers, nobody free${why}` : e.kind === "miss" ? `Not called in time by ${who}` : e.kind === "outcome" ? `Call outcome: ${(e.detail ?? "").replace(/_/g, " ")}${by}`
-      : e.kind === "tier_change" ? `${e.detail ?? "Tier changed"}${why}` : e.kind === "reopened" ? "Ready again" : e.kind === "call" ? `Called by ${who}${e.detail ? `: ${e.detail}` : ""}` : null; // reminders and owner syncs are left out
+      : e.kind === "tier_change" ? `${e.detail ?? "Tier changed"}${why}` : e.kind === "reopened" ? "Ready again" : e.kind === "call" ? `Called${who ? ` by ${who}` : ""}${e.detail ? `: ${e.detail}` : ""}` : null; // reminders and owner syncs are left out
     if (text) h.push({ at: e.at, text });
   }
   if (gate?.review?.at) h.push({ at: gate.review.at, text: `${gate.review.decision === "approve" ? "Approved" : "Rejected"} by ${gate.review.by}${gate.review.note ? `: ${gate.review.note}` : ""}` });
@@ -173,18 +173,20 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
 
   // ---- empty CRM fields: only facts we are sure are about this person and company
   const wrong = (p: "company" | "poc") => f.rows.some((x) => x.feedback?.[p]?.verdict === "wrong");
-  const titleDoubt = !!gate && [...gate.reasons, ...gate.matchedSignals].some((x) => x.startsWith("apollo_title") || x === "apollo_says_senior");
+  const titleDoubt = !!gate && [...gate.reasons, ...gate.matchedSignals].some((x) => x === "apollo_title_conflict" || x === "apollo_title_overrides" || x === "apollo_says_senior");
   const sure = !!gate && !gate.reasons.some((x) => DOUBT.has(x)) && !(gate.failedGates ?? []).some((x) => DOUBT.has(x)) && c?.identityMatch !== "mismatch" && gate.review?.decision !== "reject";
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() && v.trim().length <= max ? v.trim() : undefined);
   const val = (k: string) => profile[k]?.value;
   const url = (v: unknown) => { const u = str(v, 450); return u && /^https?:\/\/([a-z]+\.)?linkedin\.com\/in\/[^\s]+$/i.test(u) ? u : undefined; };
   const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= max ? Math.round(v) : undefined);
+  /** A head count that our research contradicts is not put in the CRM. */
+  const inRange = (n: number | undefined, range: string | undefined) => { const m = /^(\d+)(?:-(\d+)|\+)$/.exec(range ?? ""); return n === undefined || !m || (n >= Number(m[1]) && n <= (m[2] ? Number(m[2]) : Infinity)) ? n : undefined; };
   const mail = [val("personalEmail"), val("email")].map((v) => str(v, 100)).find((v) => v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.toLowerCase() !== (f.lead?.email ?? "").trim().toLowerCase());
   const fill: LeadPushFill = {};
   const put = <K extends keyof LeadPushFill>(k: K, v: LeadPushFill[K] | undefined) => { if (v !== undefined) fill[k] = v; };
   put("linkedinUrl", url(linkedin));
   if (sure && !wrong("poc")) { if (!titleDoubt) put("title", str(val("title"), 100) ?? (d?.check?.verified?.includes("pocRole") ? str(d.poc.confirmedTitle, 100) : undefined)); if (!fill.linkedinUrl) put("linkedinUrl", url(val("linkedinUrl")) ?? (d?.poc.linkedinFound ? url(d.poc.linkedinUrl) : undefined)); put("secondaryEmail", mail); }
-  if (sure && !wrong("company")) { put("employeeCount", num(val("employeeCount"), 999_999_999)); put("annualRevenue", t?.revenueBasis === "stated" ? num(t.annualRevenueUsd, 1e13) : undefined); } // estimates are never put in the CRM's revenue field
+  if (sure && !wrong("company")) { put("employeeCount", inRange(num(val("employeeCount"), 999_999_999), c?.employeeRange)); put("annualRevenue", t?.revenueBasis === "stated" ? num(t.annualRevenueUsd, 1e13) : undefined); } // estimates are never put in the CRM's revenue field
 
   const dm = d ? { yes: "Yes", likely: "Likely", unlikely: "Unlikely", unknown: "Not known" }[d.poc.decisionMaker] : gate?.dm === "decision_maker" ? "Yes" : gate?.dm === "not_decision_maker" ? "Unlikely" : null;
   const reason = [gate?.tierReason, hold && gate.reasons.length ? `On hold: ${gate.reasons.map(reasonText).join(", ")}` : null].filter(Boolean).join("\n");

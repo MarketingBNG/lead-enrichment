@@ -135,6 +135,11 @@ describe("found in review (24 Dec 2026)", () => {
     const s = await setup("on"); s.lead("L1"); await s.research("L1", { matchedSignals: ["apollo_title_conflict"] }); const rows = await s.d.stores.research.forLead("L1");
     expect((await buildPush(s.d, "L1", { lead: (await s.raw.getLead("L1")) as never, rows, cfg: await loadConfig(s.d), all: {} })).fill).not.toHaveProperty("title");
   });
+  it("a confirmed title is filled; a head count our research contradicts is not", async () => {
+    const s = await setup("on"); s.lead("L1"); await s.research("L1", { matchedSignals: ["apollo_title_confirms_dm"] });
+    const fill = async (n: number) => { const { record } = await s.d.stores.enrichment.createRequest({ zohoLeadId: "L1", provider: "apollo", requestKey: `e${n}`, reason: "on_demand", day: "2026-12-24" }); s.t.clock.advance(1000); await s.d.stores.enrichment.complete(record.id, { status: "done", data: { employeeCount: n } }); return (await buildPush(s.d, "L1", { lead: (await s.raw.getLead("L1")) as never, rows: await s.d.stores.research.forLead("L1"), cfg: await loadConfig(s.d), all: {} })).fill; };
+    expect(await fill(200)).not.toHaveProperty("employeeCount"); expect(await fill(5)).not.toHaveProperty("employeeCount"); expect(await fill(30)).toMatchObject({ employeeCount: 30, title: "Founder" });
+  });
   it("the guard check leaves the test lead complete, and its write is ours", async () => {
     const s = await setup("test"); s.lead("L1"); await s.research("L1"); await checkGuard(s.d, "L1");
     expect(s.raw.pushed.get("L1")!.readyAt).toBeTruthy(); expect((await s.d.crm.getLead("L1"))!.lastActivityAt).toBe("2026-12-10T05:00:00.000Z");
