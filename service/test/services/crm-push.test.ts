@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { withoutOwnPushes } from "../../src/adapters/own-pushes.js";
-import { buildPush, checkGuard, crmPushTick, fit, loadPushConfig, savePushConfig, watchStores } from "../../src/services/crm-push.js";
+import { buildPush, checkGuard, dropEarly, EARLY_NOTE, sendEarly, crmPushTick, fit, loadPushConfig, savePushConfig, watchStores } from "../../src/services/crm-push.js";
 import { allocateLead, loadConfig, loadAll, saveConfig } from "../../src/services/allocation.js";
 import { needsAction } from "../../src/core/needs-action.js";
 import { makeTestDeps } from "../helpers/deps.js";
@@ -179,6 +179,33 @@ describe("found in review (24 Dec 2026)", () => {
   it("a new lead goes before a waiting load", async () => {
     const s = await setup("on"); await s.d.stores.crmPush!.mark(Array.from({ length: 200 }, (_, i) => `O${i}`), "2026-12-23T05:30:00.000Z"); s.lead("L1"); await s.d.stores.crmPush!.mark(["L1"], s.d.clock.now().toISOString());
     expect((await s.d.stores.crmPush!.due(s.d.clock.now().toISOString(), 1))[0]!.leadId).toBe("L1");
+  });
+});
+describe("within a minute", () => {
+  const start = async (s: Awaited<ReturnType<typeof setup>>) => (await s.d.stores.research.create({ zohoLeadId: "L1", requestKey: "slow", reason: "new", day: "2026-12-24", status: "requested" } as never)).record;
+  it("the first verdict goes out while the fact check runs; the checked one replaces it and Ready At stays", async () => {
+    const s = await setup("on"); s.lead("L1"); const rec = await start(s);
+    await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick();
+    expect(s.raw.pushed.get("L1")).toMatchObject({ tier: "B", result: "Pass" }); expect(s.raw.pushed.get("L1")!.reason).toContain(EARLY_NOTE); const at = s.raw.pushed.get("L1")!.readyAt; expect(at).toBeTruthy();
+    dropEarly("L1"); await s.tick(); expect(s.raw.pushes.length).toBe(1); // still running: what was sent stays
+    await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, priority: "P1" } as never }); await s.d.stores.crmPush!.mark(["L1"], s.d.clock.now().toISOString()); s.t.clock.advance(120_000); await s.tick();
+    expect(s.raw.pushed.get("L1")).toMatchObject({ tier: "A", readyAt: at }); expect(s.raw.pushed.get("L1")!.reason).not.toContain(EARLY_NOTE);
+  });
+  it("a fact check that fails the lead takes Ready At back; a finished research is never overtaken by its first verdict", async () => {
+    const s = await setup("on"); s.lead("L1"); const rec = await start(s); await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); dropEarly("L1");
+    await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, outcome: "hold", reasons: ["fact_check_failed"] } as never }); await s.d.stores.crmPush!.mark(["L1"], s.d.clock.now().toISOString()); await s.tick();
+    expect(s.raw.pushed.get("L1")).toMatchObject({ result: "Hold", readyAt: null }); const n = s.raw.pushes.length;
+    await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); expect(s.raw.pushes.length).toBe(n);
+  });
+  it("a first verdict put there too late never hides the finished one", async () => {
+    const s = await setup("on"); s.lead("L1"); const rec = await start(s); const get = s.d.stores.research.get.bind(s.d.stores.research);
+    s.d.stores.research.get = async (id) => { const r = await get(id); await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, priority: "P3" } as never }); return r; };
+    await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); expect(s.raw.pushed.get("L1")!.tier).toBe("C"); expect(s.raw.pushed.get("L1")!.reason).not.toContain(EARLY_NOTE);
+  });
+  it("a lead changed a moment ago gets its tier now and its empty fields a minute later", async () => {
+    const s = await setup("on"); s.lead("L1"); await s.guard(); await s.research("L1"); const real = s.raw.pushLeadData.bind(s.raw); let hot = true;
+    s.raw.pushLeadData = async (id, own, fill, o) => (hot && Object.keys(fill).length ? { status: "busy" } : real(id, own, fill, o));
+    await s.tick(); expect(s.raw.pushes.map((p) => [p.own.tier, p.fill])).toEqual([["B", {}]]); hot = false; s.t.clock.advance(60_000); await s.tick(); expect(s.raw.pushes[1]!.fill).toHaveProperty("title"); await s.tick(); expect(s.raw.pushes.length).toBe(2);
   });
 });
 it("text is cut at whole lines", () => { const t = fit(Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n"), 2000)!; expect(t.length).toBeLessThanOrEqual(2000); expect(t.endsWith("(more in Sales OS)")).toBe(true); expect(fit("  ", 10)).toBeNull(); expect(fit("x".repeat(3000), 2000)!.length).toBeLessThanOrEqual(2000); });

@@ -15,7 +15,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
-import type { CrmPushRow, LeadPushFill, LeadPushOwn, ListedLead, ResearchRecord, Stores } from "../ports/index.js";
+import type { CrmPushRow, LeadPushFill, LeadPushOptions, LeadPushOwn, ListedLead, ResearchRecord, Stores } from "../ports/index.js";
 import { tierOfPriority, type GateResult } from "../core/gate.js";
 import type { ResearchData } from "../schemas/research.js";
 import type { Assignment, AllocConfig } from "../core/allocation.js";
@@ -27,7 +27,7 @@ import { localStatusOf } from "./lead-status.js";
 import { isOwnWrite } from "../adapters/own-pushes.js";
 
 const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted";
-const PER_RUN = 120, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 2_000;
+const PER_RUN = 120, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
 const SMALL = 2000, LARGE = 32_000, LINE = 255;
 
 export interface CrmPushConfig {
@@ -214,10 +214,32 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
 const hashOf = (b: Built, mayFill: boolean) => createHash("sha256").update(JSON.stringify([b.own, mayFill ? b.fill : {}, b.ready])).digest("base64url").slice(0, 32);
 
 const isCrmId = (id: string) => !!id && !id.startsWith("local_");
+/** First verdicts of new leads whose fact check is still running (in memory: after a restart the research runs again anyway). */
+const early = new Map<string, ResearchRecord>();
+export const EARLY_NOTE = "First result: the fact check is still running and may change it.";
+/** Sends a new lead's first verdict while its fact check still runs, so the CRM can allocate in time. The checked result replaces it. Never throws. */
+export async function sendEarly(deps: Deps, rec: ResearchRecord, data: ResearchData, gate: GateResult): Promise<void> {
+  try {
+    if (!deps.stores.crmPush || !deps.crm.pushLeadData || (await loadPushConfig(deps)).mode === "off") return;
+    if ((await deps.stores.research.get(rec.id))?.status !== "requested") return; // finished meanwhile
+    early.set(rec.zohoLeadId, { ...rec, status: "done", data, gate: { ...gate, tierReason: [gate.tierReason, EARLY_NOTE].filter(Boolean).join(" ") }, completedAt: deps.clock.now().toISOString() });
+    await changed(deps, () => rec.zohoLeadId);
+  } catch (e) { deps.log.warn({ leadId: rec.zohoLeadId, err: String(e) }, "crm push: first verdict not sent; the finished one will be"); }
+}
+export const dropEarly = (leadId: string): void => { early.delete(leadId); };
+
+/** The first verdict counts only while its own research run is unfinished; after that it is thrown away, however late it was put there. */
+function withEarly(id: string, rows: ResearchRecord[]): ResearchRecord[] {
+  const e = early.get(id);
+  if (!e) return rows;
+  if (rows.some((x) => x.id === e.id && x.status === "requested")) return [e, ...rows];
+  early.delete(id);
+  return rows;
+}
 async function facts(deps: Deps, ids: string[]): Promise<(id: string) => Promise<Facts>> {
   const [cfg, all, rows, copy] = await Promise.all([loadConfig(deps), loadAll(deps), deps.stores.research.forLeads(ids), deps.stores.leadMirror?.query({ ids, limit: Math.max(1, ids.length) }).catch(() => null)]);
   const leads = new Map((copy?.items ?? []).map((l) => [l.id, l]));
-  return async (id) => ({ lead: leads.get(id) ?? ((await deps.crm.getLead(id)) as ListedLead | null), rows: rows[id] ?? [], ...(all[id] ? { a: all[id] } : {}), cfg, all });
+  return async (id) => ({ lead: leads.get(id) ?? ((await deps.crm.getLead(id)) as ListedLead | null), rows: withEarly(id, rows[id] ?? []), ...(all[id] ? { a: all[id] } : {}), cfg, all });
 }
 
 // ---------------------------------------------------------------- sending
@@ -238,6 +260,8 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
       await store.save({ ...clean, nextTryAt: later(deps, 1) }); return "too_early"; // when it came in is known once the copy of the CRM has it
     }
     const b = await buildPush(deps, id, f);
+    // Its verdict was sent and the research is running again (e.g. after a restart): the CRM keeps what it has until that is done.
+    if (row.pushedAt && !b.own.result && f.rows.some((x) => x.status === "requested")) { await store.save({ ...clean, nextTryAt: later(deps, 1) }); return "too_early"; }
     if (b.empty && !row.pushedAt && !force) return settle("empty");
     const hash = hashOf(b, !!pc.guardAt);
     if (row.hash === hash && !row.startedAt) return settle("same");
@@ -250,7 +274,7 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
     const own: LeadPushOwn = { ...b.own, research: relText ? fit([relText, b.own.research].filter(Boolean).join("\n\n"), LARGE) : b.own.research, readyAt, updatedAt: now };
     // Each empty field is filled once in a lead's life: when a person clears it later, it stays cleared.
     const fill = pc.guardAt ? Object.fromEntries(Object.entries(b.fill).filter(([k]) => !(k in row.filled))) as LeadPushFill : {};
-    const r = await deps.crm.pushLeadData!(id, own, fill, {
+    const opts: LeadPushOptions = {
       workflows: pc.workflows && isNew,
       beforeWrite: async (live) => {
         // A field the last unanswered write was filling and that is not empty now: it landed.
@@ -262,11 +286,15 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
         await store.save(s); // before the CRM is written: an answer that never comes back is still recognised as ours
         began = s;
       },
-    });
+    };
+    let r = await deps.crm.pushLeadData!(id, own, fill, opts), fillLater = false;
+    // The lead was changed a moment ago: our own fields go now (they replace nothing), the empty ones a minute later.
+    if (r.status === "busy" && Object.keys(fill).length) { r = await deps.crm.pushLeadData!(id, own, {}, opts); fillLater = r.status === "written"; }
     if (r.status === "gone" || r.status === "converted") return settle(r.status, { hash });
-    if (r.status === "busy") { await store.save({ ...clean, nextTryAt: later(deps, 1) }); return "busy"; }
+    if (r.status === "busy") { await store.save({ ...clean, nextTryAt: later(deps, 1 / 6) }); soon(deps, 11_000); return "busy"; }
     const { startedAt: _s, filling, readyAt: _r, ...rest } = (began ?? clean) as CrmPushRow;
-    await store.save({ ...rest, fails: 0, hash, pushedAt: now, filled: { ...rest.filled, ...(filling ?? {}) }, ...(r.modifiedAt ? { crmModifiedAt: r.modifiedAt } : {}), ...(readyAt ? { readyAt } : {}) }, upTo);
+    if (fillLater) delete rest.hash;
+    await store.save({ ...rest, fails: 0, ...(fillLater ? { nextTryAt: later(deps, 1) } : { hash }), pushedAt: now, filled: { ...rest.filled, ...(filling ?? {}) }, ...(r.modifiedAt ? { crmModifiedAt: r.modifiedAt } : {}), ...(readyAt ? { readyAt } : {}) }, fillLater ? undefined : upTo);
     return "sent";
   } catch (e) {
     const err = e as Error;
@@ -298,8 +326,8 @@ async function flush(deps: Deps, pc: CrmPushConfig, limit = PER_RUN): Promise<Pu
   while (out.checked < limit && Date.now() - start < RUN_MS) {
     // Asked again for every small batch, newest first: a lead researched just now never waits behind a big load.
     const now = deps.clock.now().toISOString();
-    const due = pc.mode === "test" ? (await store.get(pc.testIds)).filter((r) => r.dirtyAt && (!r.nextTryAt || r.nextTryAt <= now)) : await store.due(now, 30 + seen.size);
-    const part = due.filter((r) => !seen.has(r.leadId)).slice(0, 30);
+    const due = pc.mode === "test" ? (await store.get(pc.testIds)).filter((r) => r.dirtyAt && (!r.nextTryAt || r.nextTryAt <= now)) : await store.due(now, PART + seen.size);
+    const part = due.filter((r) => !seen.has(r.leadId)).slice(0, PART);
     if (!part.length) break;
     part.forEach((r) => seen.add(r.leadId));
     const of = await facts(deps, part.map((r) => r.leadId));
@@ -369,7 +397,7 @@ function soon(d: Deps, ms: number): void {
   if (timers.has(d.stores)) return;
   const t = setTimeout(() => {
     timers.delete(d.stores);
-    void loadPushConfig(d).then(async (c) => { if (c.mode !== "off" && (await alone(d, () => flush(d, c, 30))) === null) soon(d, 5_000); }) // a run is going on: right after it
+    void loadPushConfig(d).then(async (c) => { if (c.mode !== "off" && (await alone(d, () => flush(d, c, 30))) === null) soon(d, 2_000); }) // a run is going on: right after it
       .catch((e: unknown) => d.log.warn({ err: String(e) }, "crm push: the minute job sends it"));
   }, ms);
   t.unref?.();

@@ -36,6 +36,10 @@ import { RESEARCH_FILL_PARTS } from "../adapters/llm/fill-in.js";
 import { researchPaused } from "./pause.js";
 import { PAUSED_ERROR } from "./orchestrator.js";
 import { clearCreditRetryMark } from "./credit-retry.js";
+import { dropEarly, sendEarly } from "../services/crm-push.js";
+
+/** A new lead whose fact check is still running this long after it was picked up: its first verdict goes to the CRM now, the checked one follows. */
+export const EARLY_VERDICT_MS = 45_000;
 
 /** One Activity log row for a research outcome (what the app does by itself). Not awaited; logging never changes research. */
 function logResearch(deps: Parameters<Handler>[0], rec: { zohoLeadId: string }, name: string | null | undefined, action: "research.done" | "research.held" | "research.failed", label: string, details: Record<string, unknown>): void {
@@ -230,6 +234,8 @@ async function finish(
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).
   if (gate.outcome === "pass" && r.factCheck.enabled && !importedModel) {
+    const early = rec.reason === "new" ? setTimeout(() => { void sendEarly(deps, rec, data, gate); }, Math.max(0, Date.parse(rec.requestedAt) + EARLY_VERDICT_MS - deps.clock.now().getTime())) : undefined;
+    early?.unref?.();
     // Recent news from Gemini first (off by default): the events it adds are fact-checked just below with everything else.
     const news = await maybeFreshNews(deps, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}) });
     data = news.data;
@@ -246,7 +252,9 @@ async function finish(
       deps.log.warn({ researchId: rec.id, err: String(err) }, "fact check failed; lead held for human check");
       gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "needs_review"])] };
     }
+    clearTimeout(early);
   }
+  dropEarly(rec.zohoLeadId);
   // A manager's approve/reject lives only in gate.review on the old row: carry it over so a re-research never silently loses it.
   const prevReview = prior.find((x) => x.id !== rec.id && x.status === "done" && x.gate?.review)?.gate?.review;
   let approvalHeldOver = false;
