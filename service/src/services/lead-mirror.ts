@@ -477,7 +477,24 @@ export interface MirrorSyncResult { mode: "disabled" | "initial" | "incremental"
 
 const FORCED = (n: number) => `${n} window(s) of leads share one second, so the copy may be missing leads`;
 
-export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
+/** extras: also the converted leads, Deals, Tasks and Calls (most of the Zoho reads; the scheduler asks for them every 2 minutes, not at every tick). */
+/**
+ * A lead just seen by the new-lead check goes into the copy at once (its created time and owner are needed to send its tier within the
+ * minute). Only one that is not there yet; the regular sync keeps it up to date from then on. Never throws.
+ */
+export async function copyNewLeads(deps: Deps, leads: ListedLead[]): Promise<void> {
+  const store = deps.stores.leadMirror;
+  if (!store || !leads.length) return;
+  try {
+    if (!(await mirrorReady(deps))) return;
+    const have = new Set((await store.query({ ids: leads.map((l) => l.id), limit: leads.length })).items.map((l) => l.id));
+    const rows = leads.filter((l) => !have.has(l.id)).map((l) => ({ ...l, followUpAt: null, zohoCalls: NO_CALLS }));
+    if (rows.length) await store.upsertMany(rows as ListedLead[], deps.clock.now().toISOString());
+  } catch (err) { deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead mirror: new leads not copied at once; the next sync brings them"); }
+}
+
+export async function leadMirrorSync(deps: Deps, opts: { extras?: boolean } = {}): Promise<MirrorSyncResult> {
+  const extras = opts.extras !== false;
   const cfg = deps.config.enrichment.leadMirror;
   const store = deps.stores.leadMirror;
   if (!cfg.enabled || !store) return { mode: "disabled", read: 0, reconciled: false, deleted: 0 };
@@ -536,6 +553,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     await writeState(deps, state);
     let read = inc.read, deleted = 0, reconciled = false;
     // Converted leads (hidden from the reads above). A failure here is recorded but does not stop the rest of the sync.
+    if (extras) {
     const conv = await convertedPass(deps, state, upsert, false);
     read += conv.read;
     if (conv.forcedSteps > 0) state.incomplete = FORCED(conv.forcedSteps);
@@ -547,6 +565,7 @@ export async function leadMirrorSync(deps: Deps): Promise<MirrorSyncResult> {
     // Calls logged in Zoho (a called lead is "called" even when its status still says Untouched): same pattern as tasks.
     const callFullDue = !state.lastCallFullAt || ageMs(state.lastCallFullAt) >= cfg.reconcileHours * 3_600_000 || state.callSummaryVersion !== CALL_SUMMARY_VERSION;
     read += await callRefresh(deps, state, upsertCopy, callFullDue);
+    }
     // Old-lead moves (off unless switched on; at most every 10 minutes) run on the freshest copy. Loaded here, not imported at the
     // top: old-leads uses the allocation and report services, which use this module.
     // Not awaited: the moves (Zoho timeline reads, owner changes) must not hold up the 20-second sync.

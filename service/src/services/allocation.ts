@@ -658,6 +658,23 @@ export async function setAttendance(deps: Deps, mode: "off" | "trial" | "on", by
   });
 }
 
+/** Ready leads allocateLead would turn away anyway: in before newLeadsFrom (remembered), or closed in the CRM. From the copy only; anything not known there is asked live as before. */
+async function notForHandOut(deps: Deps, cfg: AllocConfig, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>(), store = deps.stores.leadMirror;
+  if (!store || !ids.length) return out;
+  try {
+    if (!(await mirrorReady(deps))) return out;
+    const patches = await deps.crm.leadPatchSnapshot?.();
+    for (let i = 0; i < ids.length; i += 500) {
+      for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500, omit: ["description", "servicesRequired", "clientCategory", "consent"] })).items) {
+        if (cfg.newLeadsFrom && l.createdAt && l.createdAt < cfg.newLeadsFrom) { tooOld.add(l.id); out.add(l.id); }
+        else if (!patches?.has(l.id) && closedInCrm(deps, l)) out.add(l.id);
+      }
+    }
+  } catch (err) { deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: old leads not told from the copy; asked live this time"); }
+  return out;
+}
+
 export async function allocationSweep(deps: Deps): Promise<{ assigned: number; warned: number; reassigned: number }> {
   const out = { assigned: 0, warned: 0, reassigned: 0 };
   const steps: Record<string, number> = {}; let t0 = Date.now(); const took = (k: string) => { const n = Date.now(); steps[k] = n - t0; t0 = n; };
@@ -692,13 +709,15 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   // The longest-waiting leads first, or newer ones would take each day's places for ever.
   const sinceOf = (id: string) => waiting0[id]?.since ?? "~";
   if (Object.keys(waiting0).length) fresh.sort((x, y) => (sinceOf(x) < sinceOf(y) ? -1 : sinceOf(x) > sinceOf(y) ? 1 : 0));
+  // Leads that can never be given out (came in before "new leads only") or are closed are told from the copy, not read live from Zoho every minute.
+  const skip = await notForHandOut(deps, cfg, fresh.filter((id) => !waiting0[id]));
   for (let i = 0; i < fresh.length; i += 200) {
-    const hist = await deps.stores.research.forLeads(fresh.slice(i, i + 200));
+    const hist = await deps.stores.research.forLeads(fresh.slice(i, i + 200), { slim: true });
     const found = Object.entries(hist);
     if (Object.keys(waiting0).length) found.sort((x, y) => (sinceOf(x[0]) < sinceOf(y[0]) ? -1 : sinceOf(x[0]) > sinceOf(y[0]) ? 1 : 0));
     for (const [id, rows] of found) {
       const r = effective(rows);
-      if (r?.gate?.outcome !== "pass") continue;
+      if (r?.gate?.outcome !== "pass" || skip.has(id)) continue;
       const at = Date.parse(r.gate.review?.at ?? r.completedAt ?? r.requestedAt);
       if (at < cutoff && !waiting0[id]) { tooOld.add(id); continue; } // one that waited (a long weekend) is never dropped for its age
       if (att0?.mode === "on") waitTried.set(id, { at: nowTry, sig: inSig });

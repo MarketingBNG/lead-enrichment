@@ -22,6 +22,9 @@ import { crmPushTick } from "../services/crm-push.js";
 import { apiUsageTick } from "../services/api-usage.js";
 
 export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest" | "mailboxSync" | "attendancePoll" | "crmPush" | "apiUsage";
+/** Converted leads, Deals, Tasks and Calls in the copy: every 2 minutes (the leads themselves at every tick). Zoho counts every read. */
+const MIRROR_EXTRAS_MS = 2 * 60_000;
+const extrasAt = new WeakMap<object, number>();
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -34,7 +37,9 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   researchAudit: (d) => researchAudit(d),
   allocationSweep: (d) => allocationSweep(d),
   leadMirrorSync: async (d) => {
-    const r = await leadMirrorSync(d);
+    const t = d.clock.now().getTime(), extras = t - (extrasAt.get(d.stores) ?? 0) >= MIRROR_EXTRAS_MS - 1000;
+    const r = await leadMirrorSync(d, { extras });
+    if (extras) extrasAt.set(d.stores, t);
     // Statuses picked in Sales OS: kept in the copy while Zoho is read-only, written to Zoho once writing is on. Never fails the sync.
     await syncLocalStatuses(d).catch((err) => d.log.warn({ err: err instanceof Error ? err.message : String(err) }, "lead status sync failed"));
     return r;

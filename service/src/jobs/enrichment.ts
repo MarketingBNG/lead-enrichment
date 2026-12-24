@@ -1,3 +1,4 @@
+import { copyNewLeads } from "../services/lead-mirror.js";
 import type { ListLeadsOptions } from "../ports/index.js";
 import { actionStatuses } from "../core/needs-action.js";
 import { rawZohoStatus } from "../enrichment/normalize.js";
@@ -52,6 +53,7 @@ export async function newLeadsSync(deps: Deps): Promise<{ seen: number; queued: 
   let seen = 0, queued = 0, capped = 0, maxCreated = cursor, page: string | null = null, stop = false;
   for (let i = 0; i < MAX_PAGES && !stop; i++) {
     const r = await deps.crm.listLeads({ createdAfter: cursor, order: "created_asc", cursor: page, limit: PAGE });
+    await copyNewLeads(deps, r.items);
     for (const lead of r.items) {
       seen++;
       if (deps.config.enrichment.gate.enabled) {

@@ -300,7 +300,25 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     return rec ? fromZohoLead(m, rec) : null;
   }
 
-  async function listUsers(): Promise<CrmUser[]> {
+  /**
+   * The user lists change a few times a month but were read up to 100 times a minute (24 Dec 2026: they used up most of the day's API credits).
+   * Kept for a few minutes; callers asking at the same moment share one read; a failed read is not kept.
+   */
+  function kept<T>(ttlMs: number, read: () => Promise<T>): () => Promise<T> {
+    let at = -Infinity, value: Promise<T> | null = null;
+    return () => {
+      const t = clock.now().getTime();
+      if (value && t >= at && t - at < ttlMs) return value;
+      at = t;
+      const v = read();
+      value = v;
+      v.catch(() => { if (value === v) value = null; });
+      return v;
+    };
+  }
+  const listUsers = kept(5 * 60_000, readUsers);
+  const usersAllRaw = kept(30 * 60_000, readUsersAll);
+  async function readUsers(): Promise<CrmUser[]> {
     // https://www.zoho.com/crm/developer/docs/api/v8/get-users.html  GET /users?type=ActiveUsers
     const out: CrmUser[] = [];
     for (let page = 1; page < 100; page++) {
@@ -317,7 +335,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   }
 
   /** GET /users?type=AllUsers: names for every user, including disabled and deleted ones. Read only. */
-  async function usersAllRaw(): Promise<Array<{ id: string; full_name?: string; email?: string; status?: string }>> {
+  async function readUsersAll(): Promise<Array<{ id: string; full_name?: string; email?: string; status?: string }>> {
     const out: Array<{ id: string; full_name?: string; email?: string; status?: string }> = [];
     for (let page = 1; page < 100; page++) {
       const res = await http.request<{ users?: { id: string; full_name?: string; email?: string; status?: string }[]; info?: { more_records?: boolean } }>(
