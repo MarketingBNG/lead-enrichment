@@ -15,6 +15,7 @@
  * back UNCHANGED (search results carry encrypted content) with the same tools, at most maxContinuations times.
  * Usage (tokens + web searches) is summed across every request and reported once through onUsage.
  */
+import { counted } from "../../util/api-usage.js";
 import { LlmTruncatedError } from "./truncated.js";
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
@@ -76,13 +77,16 @@ export function anthropicHeaders(workspaceId?: string): Record<string, string> |
   return w ? { "anthropic-workspace-id": w } : undefined;
 }
 
+/** Counts every request, the library's own quiet retries included. remaining = output tokens left this minute. */
+const countedFetch: typeof fetch = (input, init) => counted("ai", "messages", 1, () => fetch(input, init), (r) => { const left = r.headers.get("anthropic-ratelimit-output-tokens-remaining"); return { status: r.status, ...(left ? { remaining: Number(left) } : {}) }; });
+
 export function createAnthropicLlm(opts: AnthropicLlmOptions): LlmPort {
   const maxRetries = opts.maxRetries ?? 2;
   const maxContinuations = opts.maxContinuations ?? 3;
   const defaultHeaders = anthropicHeaders(opts.workspaceId);
   const client: MessagesClient = opts.clientFactory
     ? opts.clientFactory({ apiKey: opts.apiKey, maxRetries, ...(defaultHeaders ? { defaultHeaders } : {}) })
-    : (new Anthropic({ apiKey: opts.apiKey, maxRetries, ...(defaultHeaders ? { defaultHeaders } : {}) }) as unknown as MessagesClient);
+    : (new Anthropic({ apiKey: opts.apiKey, maxRetries, fetch: countedFetch, ...(defaultHeaders ? { defaultHeaders } : {}) }) as unknown as MessagesClient);
 
   return {
     available: true,

@@ -7,6 +7,7 @@
 import type { Clock } from "../../ports/index.js";
 import { OutcomeUnknownError, TransientError } from "../../ports/index.js";
 import type { TokenProvider } from "./auth.js";
+import { counted, kindOf, zohoCredits } from "../../util/api-usage.js";
 
 export const ZOHO_API_VERSION = "v8";
 
@@ -107,12 +108,12 @@ export function createZohoHttp(opts: ZohoHttpOptions): ZohoHttp {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      return await doFetch(buildUrl(req), {
+      return await counted("zoho", kindOf(req.method, req.path), zohoCredits(req.path, req.body), () => doFetch(buildUrl(req), {
         method: req.method,
         headers: { ...(req.headers ?? {}), Authorization: `Zoho-oauthtoken ${token}`, ...(req.body !== undefined ? { "Content-Type": "application/json" } : {}) },
         ...(req.body !== undefined ? { body: JSON.stringify(req.body) } : {}),
         signal: ctrl.signal,
-      });
+      }), (r) => { const left = r.headers?.get?.("X-API-CREDITS-REMAINING"); return { status: r.status, ...(left ? { remaining: Number(left) } : {}) }; });
     } catch (e) {
       const what = `${req.method} ${req.path}`;
       if (!idempotent && (isAbort(e) || !BEFORE_SEND_CODES.has(errCode(e) ?? ""))) {

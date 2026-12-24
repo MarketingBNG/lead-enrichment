@@ -38,13 +38,14 @@ import { PAUSED_ERROR } from "./orchestrator.js";
 import { clearCreditRetryMark } from "./credit-retry.js";
 import { dropEarly, sendEarly } from "../services/crm-push.js";
 
-/** A new lead whose fact check is still running this long after it was picked up: its first verdict goes to the CRM now, the checked one follows. */
-export const EARLY_VERDICT_MS = 45_000;
 
 /** One Activity log row for a research outcome (what the app does by itself). Not awaited; logging never changes research. */
 function logResearch(deps: Parameters<Handler>[0], rec: { zohoLeadId: string }, name: string | null | undefined, action: "research.done" | "research.held" | "research.failed", label: string, details: Record<string, unknown>): void {
   void logActivity(deps, { actorType: "system", actorId: "research", actorName: "Sales OS", action, label, recordType: "lead", recordId: rec.zohoLeadId, recordName: name || null, details });
 }
+/** How long each step of a research run took, in ms. */
+type Steps = Record<string, number>;
+const stepTimer = (steps: Steps) => { let t = Date.now(); return (name: string) => { const n = Date.now(); steps[name] = n - t; t = n; }; };
 const leadNameOf = (l: { firstName?: string; lastName?: string; company?: string } | null | undefined) => [l?.firstName, l?.lastName].filter(Boolean).join(" ").trim() || l?.company || null;
 const shortWhy = (s: string) => s.split(RAW_SEP)[0]!.replace(/\s+/g, " ").trim().slice(0, 120);
 
@@ -82,7 +83,9 @@ export const handle: Handler = async (deps, event) => {
 
   const cfg = deps.config;
   const r = cfg.enrichment.research;
+  const steps: Steps = {}, took = stepTimer(steps);
   const prompt = await researchPromptFor(deps, lead);
+  took("site");
   const { unreadable, p } = prompt;
   const tier0 = rec.reason === "on_demand" || everPassed(await deps.stores.research.forLead(rec.zohoLeadId, 10)) ? waiveOffService(prompt.tier0) : prompt.tier0;
   const imported = event.data.importedOutput;
@@ -142,7 +145,8 @@ export const handle: Handler = async (deps, event) => {
     deps.log.warn({ researchId: rec.id, err: String(err) }, "lead research failed (a failed run is retried after an hour)");
     return;
   }
-  await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined, prompt.contactOnSite);
+  took("ai");
+  await finish(deps, event, rec, lead, tier0, unreadable, llmOut, usage, imported !== undefined ? String(event.data.importedModel ?? "subscription") : undefined, prompt.contactOnSite, steps);
 };
 
 /** The research prompt the app sends for a lead (also served to outside research runs so they match exactly). */
@@ -192,8 +196,9 @@ async function finish(
   deps: Parameters<Handler>[0], event: Parameters<Handler>[1], rec: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["stores"]["research"]["get"]>>>,
   lead: NonNullable<Awaited<ReturnType<Parameters<Handler>[0]["crm"]["getLead"]>>>, tier0: ReturnType<typeof triage>, unreadable: boolean,
   llmOut: import("../schemas/research.js").ResearchLlmData, usageIn: LlmUsage | undefined, importedModel: string | undefined,
-  contactOnSite?: ResearchData["contactOnSite"],
+  contactOnSite?: ResearchData["contactOnSite"], steps: Steps = {},
 ): Promise<void> {
+  const took = stepTimer(steps);
   const cfg = deps.config;
   const r = cfg.enrichment.research;
   let usage = usageIn;
@@ -231,11 +236,14 @@ async function finish(
     if (!importedModel) next = await applyJobCheck(deps, lead, tier0.companyDomain, next, pocName);
     if (next !== data) { data = next; gate = decideGate({ lead, tier0, research: data, cfg, now: deps.clock.now() }); }
   }
+  took("lookups");
   // Fact check before any credit is spent: only leads that would pass.
   // Imported research: no fact check (that would be a paid API call).
   if (gate.outcome === "pass" && r.factCheck.enabled && !importedModel) {
-    const early = rec.reason === "new" ? setTimeout(() => { void sendEarly(deps, rec, data, gate); }, Math.max(0, Date.parse(rec.requestedAt) + EARLY_VERDICT_MS - deps.clock.now().getTime())) : undefined;
-    early?.unref?.();
+    // A new lead's first verdict goes to the CRM now, so it is allocated without waiting; the checked one follows. (22-24 Dec 2026: the check changed
+    // none of 51 passes into a hold.)
+    if (rec.reason === "new") void sendEarly(deps, rec, data, gate);
+    const first = gate;
     // Recent news from Gemini first (off by default): the events it adds are fact-checked just below with everything else.
     const news = await maybeFreshNews(deps, cfg, data, { company: lead.company ?? "", ...(tier0.companyDomain ? { domain: tier0.companyDomain } : {}) });
     data = news.data;
@@ -252,7 +260,8 @@ async function finish(
       deps.log.warn({ researchId: rec.id, err: String(err) }, "fact check failed; lead held for human check");
       gate = { ...gate, outcome: "hold", reasons: [...new Set([...gate.reasons, "needs_review"])] };
     }
-    clearTimeout(early);
+    if (first.priority !== gate.priority || first.outcome !== gate.outcome) deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, first: `${first.outcome} ${first.priority}`, checked: `${gate.outcome} ${gate.priority}` }, "the fact check changed the first verdict");
+    took("factCheck");
   }
   dropEarly(rec.zohoLeadId);
   // A manager's approve/reject lives only in gate.review on the old row: carry it over so a re-research never silently loses it.
@@ -274,11 +283,12 @@ async function finish(
     ...(importedModel ? { model: importedModel } : {}),
   });
   if (!done) return;
+  deps.log.info({ researchId: rec.id, zohoLeadId: rec.zohoLeadId, reason: rec.reason, steps }, "research steps (ms)");
   const tier = tierOfPriority(gate.priority ?? null);
   const why = gate.reasons.map((x) => x.replace(/^gate:/, "").replace(/_/g, " ")).join(", ");
   logResearch(deps, rec, leadNameOf(lead), gate.outcome === "pass" ? "research.done" : "research.held",
     gate.outcome === "pass" ? `Researched lead: passed${tier ? `, tier ${tier}` : ""}${approvalHeldOver ? " (earlier approval kept)" : ""}` : `Research held: ${why || "needs a look"}`,
-    { verdict: gate.outcome, ...(tier ? { tier } : {}), ...(gate.preScore !== null && gate.preScore !== undefined ? { score: gate.preScore } : {}), ...(gate.reasons.length ? { reasons: gate.reasons } : {}), reason: rec.reason, ...((usage?.model ?? importedModel) ? { model: usage?.model ?? importedModel } : {}) });
+    { verdict: gate.outcome, ...(tier ? { tier } : {}), ...(gate.preScore !== null && gate.preScore !== undefined ? { score: gate.preScore } : {}), ...(gate.reasons.length ? { reasons: gate.reasons } : {}), steps, reason: rec.reason, ...((usage?.model ?? importedModel) ? { model: usage?.model ?? importedModel } : {}) });
   // The brief uses research context. Clear the old one now; rebuild below only where no enrichment follows (enrichment clears it again when it finishes).
   await deps.stores.kv.set(`brief:lead:${rec.zohoLeadId}`, "");
   const rebuildBrief = (): void => {

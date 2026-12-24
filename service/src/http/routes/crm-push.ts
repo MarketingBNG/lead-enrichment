@@ -1,6 +1,7 @@
 /**
  * Sales OS data sent to the CRM's Sales OS fields (services/crm-push.ts). Admins only.
  *   GET  /api/crm-push            mode, how many were sent, wait or fail
+ *   GET  /api/crm-push/usage      today's Zoho and AI calls, credits and refusals ({days} back)
  *   POST /api/crm-push/preview    {ids?: up to 10} what would be sent and the totals; sends nothing
  *   POST /api/crm-push/mode       {mode: off|test|on, testIds?, load?, workflows?}
  *   POST /api/crm-push/run        send what waits now
@@ -10,6 +11,7 @@ import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
+import { apiUsage } from "../../services/api-usage.js";
 import { checkGuard, crmPushTick, previewPush, pushStatus, savePushConfig } from "../../services/crm-push.js";
 
 const idsOf = (v: unknown, max: number): string[] => {
@@ -22,6 +24,7 @@ export function registerCrmPush(api: FastifyInstance, ctx: RouteCtx): void {
   const admin = { preHandler: requireRole("ops_admin") };
   const ready = () => { if (!deps.stores.crmPush || !deps.crm.pushLeadData) throw new HttpError(409, "not_available", { message: "This CRM cannot take Sales OS data." }); };
   api.get("/crm-push", admin, async () => pushStatus(deps));
+  api.get<{ Querystring: { days?: string } }>("/crm-push/usage", admin, async (req) => apiUsage(deps, Math.min(30, Math.max(0, Number(req.query.days) || 0))));
   api.post<{ Body: { ids?: unknown } | undefined }>("/crm-push/preview", admin, async (req) => previewPush(deps, idsOf(req.body?.ids, 10)));
   api.post<{ Body: { mode?: unknown; testIds?: unknown; load?: unknown; workflows?: unknown } | undefined }>("/crm-push/mode", admin, async (req) => {
     ready();

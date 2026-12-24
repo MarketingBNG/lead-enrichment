@@ -660,6 +660,7 @@ export async function setAttendance(deps: Deps, mode: "off" | "trial" | "on", by
 
 export async function allocationSweep(deps: Deps): Promise<{ assigned: number; warned: number; reassigned: number }> {
   const out = { assigned: 0, warned: 0, reassigned: 0 };
+  const steps: Record<string, number> = {}; let t0 = Date.now(); const took = (k: string) => { const n = Date.now(); steps[k] = n - t0; t0 = n; };
   let cfg = await loadConfig(deps);
   // Scheduled switch-on: the first sweep at or after enableAt turns allocation on (disabledAt is kept, so timers that ran out restart).
   if (!cfg.enabled && cfg.enableAt && Date.parse(cfg.enableAt) <= deps.clock.now().getTime()) {
@@ -687,6 +688,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   const nowTry = deps.clock.now().getTime();
   const notYet = (id: string) => { const t = waitTried.get(id); return !!waiting0[id] && !!t && t.sig === inSig && nowTry - t.at < retryMs; };
   const fresh = ready.filter((id) => (!all0[id] || (all0[id]!.closed && all0[id]!.closedReason === "not_ready")) && (!!waiting0[id] || !tooOld.has(id)) && !notYet(id));
+  took("ready");
   // The longest-waiting leads first, or newer ones would take each day's places for ever.
   const sinceOf = (id: string) => waiting0[id]?.since ?? "~";
   if (Object.keys(waiting0).length) fresh.sort((x, y) => (sinceOf(x) < sinceOf(y) ? -1 : sinceOf(x) > sinceOf(y) ? 1 : 0));
@@ -703,15 +705,18 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       if (await allocateLead(deps, id, r.gate, r.status === "skipped")) out.assigned++;
     }
   }
+  took("newLeads");
   await tidyWaiting(deps, cfg, new Set(ready), att0?.phase !== "open"); // while the morning share runs a lead may only be kept for someone on their way in
   // Open assignments follow the lead: new tier is applied, and a lead that is no longer Ready leaves the queue.
   const openIds = Object.values(await loadAll(deps)).filter((a) => !a.closed).map((a) => a.leadId);
   const states = new Map<string, ReturnType<typeof effective>>();
   const closedInCrmIds = await crmClosedIds(deps, openIds);
+  took("closed");
   const nowMs0 = deps.clock.now().getTime();
   const reopened = await crmReopenedIds(deps, Object.values(all0).filter((a) => a.closed && a.closedReason === "crm" && !a.test
     && nowMs0 - Date.parse(a.log[a.log.length - 1]?.at ?? a.assignedAt) < REOPEN_WINDOW_MS).map((a) => a.leadId));
   for (let i = 0; i < openIds.length; i += 200) for (const [id, rows] of Object.entries(await deps.stores.research.forLeads(openIds.slice(i, i + 200)))) states.set(id, effective(rows));
+  took("research");
   const q: Note[] = [];
   const acts: ActivityInput[] = [];
   const pcfg = await pickable(deps, cfg);
@@ -720,6 +725,7 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
   // Calls logged in Zoho (a rep who calls from the phone and logs it in Zoho) and when each lead came in: read from the copy of Zoho, never live.
   // Every lead still waiting for a first call is checked, the ones in the manager queue too (nobody holds them, but they may already have been called).
   const { facts, ok: factsOk, callsCurrent } = await copyFactsFor(deps, Object.values(all0).filter((a) => !a.closed && (!a.firstCallAt || !a.createdAt || zohoOnlyQueueCall(a))).map((a) => a.leadId));
+  took("calls");
   let calledInQueue = 0;
   let backInQueue = 0;
   await locked(deps, async () => {
@@ -906,12 +912,15 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
     await addTrial(deps, trials);
     if (JSON.stringify(all) !== before) await saveAll(deps, all); // unchanged: no rewrite of the whole blob. Saved before anything is sent: a crash mid-notify never repeats the reminders
   });
+  took("locked");
   if (backInQueue) deps.log.info({ backInQueue }, "allocation: leads wrongly marked called from Zoho are back in the manager queue");
   if (calledInQueue) deps.log.info({ calledInQueue }, "allocation: leads in the manager queue that were already called in Zoho are off the queue");
   logActs(deps, acts);
   await flush(deps, cfg, groupNotes(q));
   const sync = await zohoOwnerSyncPass(deps).catch((err) => { deps.log.warn({ err: String(err) }, "allocation: Zoho owner sync pass failed"); return null; });
   if (sync?.written || sync?.failed) deps.log.info(sync, "allocation: Zoho owner sync");
+  took("ownerSync");
+  if (Object.values(steps).reduce((x, y) => x + y, 0) > 10_000) deps.log.info({ steps, fresh: fresh.length, open: openIds.length }, "allocation: a slow run (ms per step)");
   return out;
 }
 

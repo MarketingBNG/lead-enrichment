@@ -19,8 +19,9 @@ import { digestTick } from "../services/digest.js";
 import { attendancePoll } from "../services/attendance.js";
 import { mailboxSync } from "../services/mail-log.js";
 import { crmPushTick } from "../services/crm-push.js";
+import { apiUsageTick } from "../services/api-usage.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest" | "mailboxSync" | "attendancePoll" | "crmPush";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest" | "mailboxSync" | "attendancePoll" | "crmPush" | "apiUsage";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -45,6 +46,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   mailboxSync: (d) => mailboxSync(d),
   attendancePoll: (d) => attendancePoll(d),
   crmPush: (d) => crmPushTick(d),
+  apiUsage: (d) => apiUsageTick(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -78,6 +80,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   attendancePoll: 2 * 60_000,
   // Every minute: Sales OS data still waiting to go to the CRM's Sales OS fields (research itself is sent seconds after it is saved). Off until switched on.
   crmPush: 60_000,
+  // Every minute: adds our Zoho and AI call counts to the day's total; warns when a limit is hit or near.
+  apiUsage: 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
