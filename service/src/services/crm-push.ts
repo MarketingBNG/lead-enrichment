@@ -328,6 +328,8 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
 }
 
 const owner = randomUUID();
+/** Renewed with every small batch. Short: a copy stopped in the middle of a run (every deploy) leaves it behind, and new leads would wait for it. */
+const LEASE_MS = 60_000;
 let busyHere = false;
 /** One run at a time over every copy of the service. */
 async function alone<T>(deps: Deps, fn: () => Promise<T>): Promise<T | null> {
@@ -335,7 +337,7 @@ async function alone<T>(deps: Deps, fn: () => Promise<T>): Promise<T | null> {
   busyHere = true;
   const kv = deps.stores.kv;
   try {
-    if (kv.tryLease && !(await kv.tryLease(LEASE, owner, 5 * 60_000))) return null;
+    if (kv.tryLease && !(await kv.tryLease(LEASE, owner, LEASE_MS))) return null;
     try { return await fn(); } finally { await kv.releaseLease?.(LEASE, owner); }
   } finally { busyHere = false; }
 }
@@ -356,6 +358,7 @@ async function flush(deps: Deps, pc0: CrmPushConfig, limit = PER_RUN): Promise<P
     const due = pc.mode === "test" ? (await store.get(pc.testIds)).filter((r) => r.dirtyAt && (!r.nextTryAt || r.nextTryAt <= now)) : await store.due(now, PART + seen.size);
     const part = due.filter((r) => !seen.has(r.leadId)).slice(0, PART);
     if (!part.length) break;
+    await deps.stores.kv.tryLease?.(LEASE, owner, LEASE_MS);
     part.forEach((r) => seen.add(r.leadId));
     const of = await facts(deps, part.map((r) => r.leadId));
     let stop = false, n = 0;

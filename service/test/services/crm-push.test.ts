@@ -227,6 +227,13 @@ describe("within a minute", () => {
       expect(s.raw.pushes.map((p) => p.id).sort()).toEqual(["NOV", "NOV2"]); expect(s.raw.pushes[0]!.own.readyAt! < "2026-12-24T05:32").toBe(true);
     } finally { forgetLeft(); }
   });
+  it("a copy stopped in the middle of a run holds the others up for a minute at most, and a long run keeps its place", async () => {
+    const s = await setup("on"); let held: { by: string; at: number } | null = { by: "stopped copy", at: s.d.clock.now().getTime() }; let renewed = 0;
+    s.d.stores.kv.tryLease = async (_k, by, ttl) => { const now = s.d.clock.now().getTime(); if (held && held.by !== by && now - held.at < ttl) return false; if (held?.by === by) renewed++; held = { by, at: now }; return true; };
+    s.d.stores.kv.releaseLease = async () => { held = null; };
+    for (let i = 0; i < 30; i++) { s.lead(`L${i}`); await s.research(`L${i}`); }
+    expect(await s.tick()).toBeNull(); s.t.clock.advance(1000); expect((await s.tick())!.sent).toBe(30); expect(renewed).toBeGreaterThanOrEqual(3); expect(held).toBeNull();
+  });
   it("a lead changed a moment ago gets its tier now and its empty fields a minute later", async () => {
     const s = await setup("on"); s.lead("L1"); await s.guard(); await s.research("L1"); const real = s.raw.pushLeadData.bind(s.raw); let hot = true;
     s.raw.pushLeadData = async (id, own, fill, o) => (hot && Object.keys(fill).length ? { status: "busy" } : real(id, own, fill, o));
