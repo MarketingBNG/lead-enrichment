@@ -29,7 +29,7 @@ import { isOwnWrite } from "../adapters/own-pushes.js";
 import { lastLeft, refusedLately } from "../util/api-usage.js";
 
 const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted";
-const PER_RUN = 120, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
+const PER_RUN = 400, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
 const SMALL = 2000, LARGE = 32_000, LINE = 255;
 
 export interface CrmPushConfig {
