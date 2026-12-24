@@ -124,7 +124,7 @@ describe("lead mirror sync", () => {
     expect(await t.mirrorIds()).toEqual(["A", "B", "C"]);
     t.clock.advance(5 * 60_000);
     t.lead("D", { modifiedAt: t.clock.now().toISOString() });
-    expect((await leadMirrorSync(t.deps)).read).toBe(3); // D, plus A and C still inside the overlap
+    expect((await leadMirrorSync(t.deps)).read).toBe(1); // only D: A and C were copied two reads ago (after a big load this re-read hundreds of leads at every tick)
     t.clock.advance(5 * 60_000);
     expect((await leadMirrorSync(t.deps)).read).toBe(1); // the cursor moved on: only D is inside the overlap now
   });

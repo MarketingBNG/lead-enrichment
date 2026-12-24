@@ -140,6 +140,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     : rawHttp;
   const pageSize = opts.coqlPageSize ?? 2000;
   const M = m.modules;
+  const SMALL = Math.min(200, pageSize);
   const moduleFor = (t: RecordType): string => {
     const mod = ({ lead: M.lead, contact: M.contact, account: M.account, opportunity: M.opportunity, task: M.task, event: M.event, conversation: M.conversation } as const)[t];
     return mod;
@@ -268,10 +269,11 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   }
 
   /** COQL with offset pagination. https://www.zoho.com/crm/developer/docs/api/v8/COQL-Overview.html  POST /coql */
-  async function coqlAll(baseQuery: string, max = 100_000): Promise<ZohoRecord[]> {
+  /** size: rows per page. Zoho charges by the limit asked for, not by what it finds (up to 200 = 1 credit, 2000 = 3): SMALL for a read about a few leads. */
+  async function coqlAll(baseQuery: string, max = 100_000, size = pageSize): Promise<ZohoRecord[]> {
     const out: ZohoRecord[] = [];
-    for (let offset = 0; offset < max; offset += pageSize) {
-      const res = await coqlRequest<DataResponse>((q) => `${q} limit ${offset}, ${pageSize}`, baseQuery);
+    for (let offset = 0; offset < max; offset += size) {
+      const res = await coqlRequest<DataResponse>((q) => `${q} limit ${offset}, ${size}`, baseQuery);
       baseQuery = res.query;
       const rows = res?.data ?? [];
       out.push(...rows);
@@ -668,7 +670,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (ids && !ids.length) return {};
       const where = ids ? `${F.call.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.call.whatId} is not null`;
       const max = ids ? 5000 : 300_000;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType}, Modified_Time from ${M.call} where ${where} order by id asc`, max);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType}, Modified_Time from ${M.call} where ${where} order by id asc`, max, ids ? SMALL : pageSize);
       if (rows.length >= max) log.warn({ max }, "zoho: more calls than one read takes; some call counts may be low");
       const now = clock.now().getTime();
       const out: Record<string, CallSummary> = {};
@@ -734,7 +736,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (ids && !ids.length) return {};
       const where = [`${F.task.status} != ${coqlStr(F.task.doneStatus)}`, ids ? `${F.task.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.task.whatId} is not null`];
       const max = ids ? 2000 : 100_000;
-      const rows = await coqlAll(`select ${F.task.whatId}, ${F.task.dueDate} from ${M.task} where ${where.join(" and ")} order by id asc`, max);
+      const rows = await coqlAll(`select ${F.task.whatId}, ${F.task.dueDate} from ${M.task} where ${where.join(" and ")} order by id asc`, max, ids ? SMALL : pageSize);
       if (rows.length >= max) log.warn({ max }, "zoho: more open tasks than one read takes; some follow-up dates may be missing");
       const out: Record<string, string> = {};
       for (const r of rows) {
@@ -762,7 +764,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     async dealsByIds(ids: string[]): Promise<DealSnapshot[]> {
       const want = [...new Set(ids.filter((x) => /^\d+$/.test(x)))].slice(0, 50);
       if (!want.length) return [];
-      const rows = await coqlAll(`select ${dealSelect()} from ${M.opportunity} where id in (${want.map(coqlStr).join(", ")})`, 50);
+      const rows = await coqlAll(`select ${dealSelect()} from ${M.opportunity} where id in (${want.map(coqlStr).join(", ")})`, 50, SMALL);
       return rows.map(toDealSnapshot);
     },
 
@@ -780,7 +782,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const out: Record<string, string[]> = {};
       const ids = leadIds.filter((x) => /^\d+$/.test(x)).slice(0, 50);
       if (!ids.length) return out;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.callType} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")})`, 1000);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.callType} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")}) order by id asc`, 1000, SMALL);
       for (const r of rows) {
         if (r[F.call.callType] === F.call.missedType) continue; // a call from the lead nobody answered is not contact made
         const w = r[F.call.whatId] as { id?: string } | string | undefined;

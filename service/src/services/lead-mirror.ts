@@ -545,7 +545,10 @@ export async function leadMirrorSync(deps: Deps, opts: { extras?: boolean } = {}
     // Incremental: everything modified since the newest Modified_Time copied (minus the overlap).
     const from = new Date(Date.parse(state.modifiedCursor ?? state.fullLoadStartedAt ?? state.fullLoadCompletedAt) - cfg.overlapMinutes * 60_000).toISOString();
     const inc = await readAll(deps, "modified", from, upsert);
-    if (inc.newestModified && (!state.modifiedCursor || inc.newestModified > state.modifiedCursor)) state.modifiedCursor = inc.newestModified;
+    // Everything changed up to the start of this read is copied, so the next one starts there (minus the overlap), not at the newest change:
+    // after a big load that would read the same leads again at every tick until something else changed.
+    const upTo = inc.newestModified && inc.newestModified > startedAt ? inc.newestModified : inc.forcedSteps > 0 ? inc.newestModified : startedAt;
+    if (upTo && (!state.modifiedCursor || upTo > state.modifiedCursor)) state.modifiedCursor = upTo;
     state.lastSyncAt = startedAt;
     delete state.lastError;
     // A Modified_Time window that could not be read completely: the next full pass repairs it (and clears this).

@@ -133,6 +133,10 @@ function researchSummary(rows: ResearchRecord[] = [], company?: string | null, l
 /** Raw LLM payloads stay out of history rows. */
 const slimResearch = ({ data: _d, ...r }: ResearchRecord) => r;
 
+/** Zoho call times already read, with the state of the lead's calls in the copy at that time. Leads without that state (not in the copy yet) are kept 5 minutes. */
+const CALLS_KEPT_MS = 5 * 60_000;
+const knownCalls = new WeakMap<object, Map<string, { state: string | null; at: number; times: string[] }>>();
+
 export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
   const { deps } = ctx;
   /** The job title (enrichment first, else Zoho) classified by the gate's own title rules, for the Why card when research left the role open. */
@@ -507,13 +511,27 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const keep = (i: Row): boolean => keepFor(i, q.gate);
     type Row = Awaited<ReturnType<typeof decorate>>[number];
     // Zoho Calls per lead (one batched read per 50 leads). Any failure just means "no call data" for the page.
-    async function callTimes(ids: string[]): Promise<Record<string, string[]>> {
+    // The copy knows how many calls a lead has and when they last changed: Zoho is asked only about leads whose calls changed since the last time
+    // (this page refreshes itself all day; asking every time used most of the company's Zoho API credits on 24 Dec 2026).
+    async function callTimes(leads: ListedLead[]): Promise<Record<string, string[]>> {
       if (!deps.crm.callTimesForLeads) return {};
       const out: Record<string, string[]> = {};
+      const nowMs = deps.clock.now().getTime(), ids: string[] = [], state = new Map(leads.map((l) => [l.id, l.zohoCalls ? JSON.stringify(l.zohoCalls) : null]));
+      if (!knownCalls.has(deps.stores)) knownCalls.set(deps.stores, new Map());
+      const known = knownCalls.get(deps.stores)!;
+      for (const l of leads) {
+        const k = known.get(l.id);
+        if (l.zohoCalls && l.zohoCalls.count === 0 && !l.zohoCalls.changedAt) out[l.id] = []; // no call of any kind (one booked for later has a changedAt)
+        else if (k && k.state === state.get(l.id) && (k.state !== null || nowMs - k.at < CALLS_KEPT_MS)) out[l.id] = k.times;
+        else ids.push(l.id);
+      }
+      if (!ids.length) return out;
       try {
         const chunks: string[][] = [];
         for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
         for (const r of await Promise.all(chunks.map((c) => deps.crm.callTimesForLeads!(c)))) Object.assign(out, r);
+        if (known.size > 20_000) known.clear();
+        for (const id of ids) known.set(id, { state: state.get(id) ?? null, at: nowMs, times: out[id] ?? [] });
       } catch (err) {
         // With the follow-up filter on, an empty list would read as "nothing due": fail loudly instead.
         if (callFilter) throw new HttpError(502, "calls_unavailable", { message: "Zoho call history is unavailable right now; try again shortly." });
@@ -527,7 +545,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       const freeFacts = await loadFreeFacts(deps);
       const [hist, rhist, calls] = await Promise.all([
         deps.stores.enrichment.forLeads(ids, slim ? { slim: true } : undefined), deps.stores.research.forLeads(ids, slim ? { slim: true } : undefined),
-        withCalls ? callTimes(ids) : Promise.resolve({} as Record<string, string[]>)]);
+        withCalls ? callTimes(leads) : Promise.resolve({} as Record<string, string[]>)]);
       const now = deps.clock.now();
       return leads.map((l) => {
         // Only calls that already happened (Zoho also stores future scheduled calls); a booked call means nothing is overdue.
@@ -572,7 +590,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     /** Rows were decorated without call history (no follow-up filter): add it now for just the rows being returned. */
     async function withFollowUp(rows: Row[]): Promise<Row[]> {
       if (callFilter || !rows.length) return rows;
-      const calls = await callTimes(rows.map((r) => r.id));
+      const calls = await callTimes(rows as unknown as ListedLead[]);
       const now = deps.clock.now();
       return rows.map((r) => {
         const all = calls[r.id] ?? [];
