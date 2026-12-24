@@ -374,3 +374,21 @@ model notifications {
   @@index([recipient, at(sort: Desc)], map: "notifications_recipient_idx")
   @@index([at], map: "notifications_at_idx")
 }
+
+/// Lead data Sales OS sends to the CRM (its own fields there). One row per lead; dirty_at = waiting to be sent. A partial index on dirty_at is in the migration SQL.
+model crm_push {
+  lead_id           String    @id
+  dirty_at          DateTime? @db.Timestamptz(6)
+  next_try_at       DateTime? @db.Timestamptz(6)
+  fails             Int       @default(0)
+  error             String?
+  hash              String?
+  pushed_at         DateTime? @db.Timestamptz(6)
+  started_at        DateTime? @db.Timestamptz(6)
+  crm_modified_at   DateTime? @db.Timestamptz(6)
+  saved_activity_at DateTime? @db.Timestamptz(6)
+  saved_modified_at DateTime? @db.Timestamptz(6)
+  ready_at          DateTime? @db.Timestamptz(6)
+  filled            Json      @default("{}")
+  filling           Json?
+}

@@ -303,6 +303,16 @@ async function stopWaiting(deps: Deps, leadId: string): Promise<void> {
   await locked(deps, async () => { const w = await loadWaiting(deps); if (w[leadId]) { delete w[leadId]; await saveWaiting(deps, w); } });
 }
 
+/** This lead is not to be given out because the same person is already a lead that can be called (rules in allocateLead). Never true for a lead already given out or approved by a manager. */
+export async function blockingDuplicate(deps: Deps, leadId: string, lead: { email?: string; phone?: string }, gate: Pick<GateResult, "review">, before: Record<string, Assignment>): Promise<boolean> {
+  if (before[leadId] || gate.review?.at) return false;
+  const dup = await findResearchedDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone }).catch(() => null);
+  if (!dup) return false;
+  const twin = before[dup.leadId];
+  const twinReady = async () => effective((await deps.stores.research.forLeads([dup.leadId]).catch(() => ({} as Record<string, ResearchRecord[]>)))[dup.leadId])?.gate?.outcome === "pass";
+  return twin ? !twin.closed : dup.leadId < leadId && await twinReady();
+}
+
 /** Assign a Ready lead (idempotent: an open assignment is kept; a tier change is logged). */
 export async function allocateLead(deps: Deps, leadId: string, gate: GateResult | { priority?: string | null; tierReason?: string | null }, formOnly = false, opts: { ignoreAttendance?: boolean } = {}): Promise<Assignment | null> {
   const tier = tierOfPriority(gate.priority ?? null) as Tier | null;
@@ -317,15 +327,7 @@ export async function allocateLead(deps: Deps, leadId: string, gate: GateResult 
   const before = await loadAll(deps).catch(() => ({} as Awaited<ReturnType<typeof loadAll>>));
   // A manager's approval of this lead always wins. A twin blocks only while it can really be called: it is held open in Sales OS,
   // or it is unassigned, older and Ready itself (it will be given out). A held, not-Ready or closed twin never blocks this one.
-  const approved = !!(gate as GateResult).review?.at;
-  if (!before[leadId] && !approved) {
-    const dup = await findResearchedDuplicate(deps, { id: leadId, email: lead.email, phone: lead.phone }).catch(() => null);
-    if (dup) {
-      const twin = before[dup.leadId];
-      const twinReady = async () => effective((await deps.stores.research.forLeads([dup.leadId]).catch(() => ({} as Record<string, ResearchRecord[]>)))[dup.leadId])?.gate?.outcome === "pass";
-      if (twin ? !twin.closed : dup.leadId < leadId && await twinReady()) { await stopWaiting(deps, leadId); return null; }
-    }
-  }
+  if (await blockingDuplicate(deps, leadId, lead, gate as GateResult, before)) { await stopWaiting(deps, leadId); return null; }
   // When the lead came in: Zoho's single-lead read does not carry it, the copy of Zoho does (calls logged before the lead was given out count from it).
   const copied = (await copyFactsFor(deps, [leadId])).facts.get(leadId);
   const createdAt = (lead as { createdAt?: string }).createdAt ?? copied?.createdAt;

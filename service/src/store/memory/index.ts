@@ -18,6 +18,7 @@ import { createMemoryStatusLogStore } from "./status-log.js";
 import { createMemoryActivityStore } from "./activity.js";
 import { createMemoryAiSpendStore } from "./ai-spend.js";
 import { createMemoryNotificationStore } from "./notifications.js";
+import { createMemoryCrmPushStore } from "./crm-push.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
 
@@ -219,6 +220,7 @@ export function createMemoryStores(clock: Clock, ids: IdGen): Stores {
     activity: createMemoryActivityStore(),
     aiSpend: createMemoryAiSpendStore(),
     notifications: createMemoryNotificationStore(),
+    crmPush: createMemoryCrmPushStore(),
 
     kv: {
       async get(key) { return kv.get(key) ?? null; },

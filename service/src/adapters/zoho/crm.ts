@@ -11,7 +11,7 @@ import type { EnvConfig, PolicyConfig, SlaConfig, ZohoMapping } from "../../conf
 import { endOfLocalDay, localDateIn } from "../../core/businessTime.js";
 import type {
   CallLogEntry, CallSummary, Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
-  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead,
+  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead, LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult,
 } from "../../ports/index.js";
 import { OutcomeUnknownError, ReadOnlyError } from "../../ports/index.js";
 import {
@@ -45,6 +45,17 @@ export interface ZohoCrmOptions {
   /** Overrides env.ZOHO_READ_ONLY. true: every mutating method throws ReadOnlyError and only GET + POST /coql reach Zoho. */
   readOnly?: boolean;
 }
+
+/** Sales OS's own fields on Zoho Leads (created 24 Dec 2026). The only fields it may change once they hold something. */
+export const SALES_OS_FIELDS: Record<keyof LeadPushOwn, `Sales_OS_${string}`> = {
+  tier: "Sales_OS_Tier", result: "Sales_OS_Result", reason: "Sales_OS_Reason", score: "Sales_OS_Score", decisionMaker: "Sales_OS_Decision_Maker",
+  summary: "Sales_OS_Summary", talkingPoints: "Sales_OS_Talking_Points", research: "Sales_OS_Research", history: "Sales_OS_History",
+  duplicate: "Sales_OS_Duplicate", readyAt: "Sales_OS_Ready_At", updatedAt: "Sales_OS_Updated_At", link: "Sales_OS_Link",
+};
+/** Zoho's own fields Sales OS may fill, only while they are empty. */
+export const FILL_FIELDS: Record<keyof LeadPushFill, string> = {
+  title: "Designation", linkedinUrl: "LinkedIn_Profile_Url", secondaryEmail: "Secondary_Email", employeeCount: "No_of_Employees", annualRevenue: "Annual_Revenue",
+};
 
 /** CrmPort methods that write to Zoho. In read-only mode each throws ReadOnlyError before any HTTP request. */
 export const ZOHO_MUTATING_METHODS = [
@@ -879,6 +890,57 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     if (!/^\d+$/.test(id) || !/^\d+$/.test(ownerId)) throw new ZohoValidationError("writeLeadOwner: lead and owner must be Zoho ids", 400);
     const res = await rawHttp.request<WriteResponse>({ method: "PUT", path: `/${M.lead}/${encodeURIComponent(id)}`, body: { data: [{ [req(lf, "ownerId")]: { id: ownerId } }], trigger: [] } });
     firstResult(res, `update ${M.lead}/${id} Owner`);
+  };
+  /**
+   * The second write allowed when Zoho is otherwise read-only: Sales OS's own Sales_OS_* fields, plus empty Zoho fields it may fill.
+   * HARD RULE (the user, 24 Dec 2026): nothing that exists in Zoho is ever replaced. Three locks, all here:
+   *  1. only the names in SALES_OS_FIELDS and FILL_FIELDS can be in the body;
+   *  2. a FILL field is sent only when this read shows it present and empty (a field missing from the answer is hidden from us, so left alone);
+   *  3. If-Unmodified-Since: Zoho refuses the write (ALREADY_MODIFIED) when anyone changed the lead after this read.
+   * https://www.zoho.com/crm/developer/docs/api/v8/update-records.html
+   */
+  crm.pushLeadData = async (id: string, own: LeadPushOwn, fill: LeadPushFill, o: LeadPushOptions = {}): Promise<LeadPushResult> => {
+    if (!/^\d+$/.test(id)) throw new ZohoValidationError("pushLeadData: not a Zoho id", 400);
+    const ownBody: ZohoRecord = {};
+    for (const [k, v] of Object.entries(own)) {
+      const field = Object.hasOwn(SALES_OS_FIELDS, k) ? SALES_OS_FIELDS[k as keyof LeadPushOwn] : undefined;
+      if (!field?.startsWith("Sales_OS_")) throw new ZohoValidationError(`pushLeadData: ${k} is not a Sales OS field`, 400);
+      if (v !== undefined) ownBody[field] = (k === "readyAt" || k === "updatedAt") && typeof v === "string" ? toZohoDateTime(v) : v;
+    }
+    for (const k of Object.keys(fill)) if (!Object.hasOwn(FILL_FIELDS, k)) throw new ZohoValidationError(`pushLeadData: ${k} may not be filled`, 400);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const live = await getRecord(M.lead, id, ["id", "Email", "Modified_Time", "Last_Activity_Time", "Converted__s", SALES_OS_FIELDS.readyAt, ...Object.values(FILL_FIELDS)]);
+      if (!live) return { status: "gone" };
+      if (live.Converted__s === true) return { status: "converted" };
+      const modified = typeof live.Modified_Time === "string" ? live.Modified_Time : undefined;
+      const toFill: LeadPushFill = {};
+      const fillBody: ZohoRecord = {};
+      for (const [k, v] of Object.entries(fill) as [keyof LeadPushFill, string | number | undefined][]) {
+        const f = FILL_FIELDS[k];
+        if (v === undefined || v === "" || !modified) continue;
+        if (!(f in live) || !(live[f] === null || live[f] === "")) continue;
+        if (k === "secondaryEmail" && String(live.Email ?? "").trim().toLowerCase() === String(v).trim().toLowerCase()) continue;
+        fillBody[f] = v; (toFill as Record<string, unknown>)[k] = v;
+      }
+      // Zoho's times are whole seconds: a change made in the same second as this read could slip past the header, so wait it out (ten seconds, as our clock and Zoho's may differ).
+      if (Object.keys(fillBody).length && Math.abs(clock.now().getTime() - Date.parse(modified!)) < 10_000) return { status: "busy" };
+      const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+      const lastActivityAt = iso(live.Last_Activity_Time), modifiedAt = iso(modified);
+      await o.beforeWrite?.({ ...(lastActivityAt ? { lastActivityAt } : {}), ...(modifiedAt ? { modifiedAt } : {}), fill: toFill });
+      const since = o.pretendReadAt ? toZohoDateTime(o.pretendReadAt) : modified;
+      try {
+        const res = await rawHttp.request<WriteResponse>({
+          method: "PUT", path: `/${M.lead}/${encodeURIComponent(id)}`, ...(since ? { headers: { "If-Unmodified-Since": since } } : {}),
+          body: { data: [{ ...ownBody, ...fillBody }], trigger: o.workflows && own.readyAt && live[SALES_OS_FIELDS.readyAt] === null ? ["workflow"] : [] },
+        });
+        const written = iso(firstResult(res, `update ${M.lead}/${id} Sales OS data`).details.Modified_Time);
+        return { status: "written", ...(written ? { modifiedAt: written } : {}) };
+      } catch (e) {
+        if (!(e instanceof ZohoValidationError) || (e.code !== "ALREADY_MODIFIED" && e.status !== 412)) throw e;
+        if (o.pretendReadAt) break;
+      }
+    }
+    return { status: "busy" };
   };
   if (readOnly) {
     // Sales OS never writes Zoho in this mode, so no Zoho record carries Sales_OS_Managed=true (and the field may

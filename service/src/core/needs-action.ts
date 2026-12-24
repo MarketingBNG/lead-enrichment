@@ -47,7 +47,7 @@ const istDay = (t: number) => new Date(t + 5.5 * 3_600_000).toISOString().slice(
  * followUpAt: earliest due date of the lead's open Zoho Tasks (yyyy-MM-dd, "0000-00-00" = task with no date; null = no open task;
  * undefined = not known). A Follow-up lead with a task is due when that date has come (India day); otherwise the 7-day rule applies.
  */
-export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null; followUpAt?: string | null; calledAt?: string | null }, now: Date): NeedsAction | null {
+export function needsAction(l: { status?: string | null; createdAt?: string | null; modifiedAt?: string | null; /** The last change by anyone but Sales OS's own data push; used instead of modifiedAt. */ touchedAt?: string | null; lastActivityAt?: string | null; followUpAt?: string | null; calledAt?: string | null }, now: Date): NeedsAction | null {
   const created = ts(l.createdAt);
   const last = ts(l.lastActivityAt);
   const t = now.getTime();
@@ -62,7 +62,7 @@ export function needsAction(l: { status?: string | null; createdAt?: string | nu
   }
   // No contact on record (or the copy of the lead has no contact time yet): the wait starts when the lead last changed in Zoho
   // (usually when it was set to this status), else when it was added. Never earlier than that, so no lead looks overdue just for missing data.
-  const from = last ?? ts(l.modifiedAt) ?? created;
+  const from = last ?? ts(l.touchedAt) ?? ts(l.modifiedAt) ?? created;
   // Cold: added, last contact, last call and the follow-up task date are all older than coldAfterDays (a missing one does not count).
   const newest = Math.max(created ?? -Infinity, last ?? -Infinity, ts(l.calledAt) ?? -Infinity,
     l.followUpAt && l.followUpAt !== "0000-00-00" ? Date.parse(`${l.followUpAt}T00:00:00+05:30`) : -Infinity);

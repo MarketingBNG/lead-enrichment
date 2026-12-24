@@ -28,6 +28,8 @@ import { inAppNotifier } from "./services/notifications.js";
 import { channelNotifier } from "./services/alerts.js";
 import { FakeApollo, FakeCrm, FakeFireflies, FakeLlm, seedDemo, seedDemoReviews, seedDemoTasks } from "./adapters/fakes/index.js";
 import { OverlayCrm } from "./adapters/overlay/index.js";
+import { withoutOwnPushes } from "./adapters/own-pushes.js";
+import { watchStores } from "./services/crm-push.js";
 import { withSpendLog } from "./services/ai-spend.js";
 import { createDispatcher, type Dispatcher, type DispatcherOptions, type HandlerRegistry } from "./bus/dispatcher.js";
 import { MemoryBus } from "./bus/memory-bus.js";
@@ -157,6 +159,7 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
   // CRM_READ_ONLY (default; ZOHO_READ_ONLY is the older name): the CRM is never written. Wrap it (the real CRM, or FakeCrm in
   // dev) in the local overlay, and treat every outreach channel as manual (email is copied and sent from the rep's mailbox).
   // An injected overrides.crm is used as given.
+  if (!overrides.crm) crm = withoutOwnPushes(crm, () => stores.crmPush); // what we wrote there never reads back as contact with the lead
   if (env.CRM_READ_ONLY && !overrides.crm) {
     if (!stores.overlay) throw new Error("CRM_READ_ONLY requires a Stores implementation with an overlay store");
     crm = new OverlayCrm({ inner: crm, store: stores.overlay, clock, ids, policy: config.policy });
@@ -222,13 +225,15 @@ export async function buildDeps(env: EnvConfig, config: AppConfig, overrides: Pa
     mailbox = createGmailMailbox({ accessToken: oauthTokenSource({ stores, clock, log }, mc), mailboxes: async () => connectedMailboxes(stores.kv, await eligibleMailboxes({ crm, stores }, mc.domains).catch(() => [])),
       expected: () => expectedMailboxes({ crm, stores }, mc.domains), fetch: f, kv: stores.kv });
   }
-  return {
+  const built: Deps = {
     env, config, clock, ids, log, crm, apollo, fireflies, notifier, stores, enrichers, webFetch: f, ...(mailbox ? { mailbox } : {}), ...(mailboxConnect ? { mailboxConnect } : {}), ...(pdl ? { pdl } : {}), ...(claySearch ? { claySearch } : {}), ...(attendance ? { attendance } : {}), ...(peopleConnect ? { peopleConnect } : {}),
     // Every AI call's usage goes to the spend log (an injected test LLM is used as given).
     llm: overrides.llm ? llm : withSpendLog(llm, { stores, clock, log }),
     ...(has(env.GEMINI_API_KEY) ? { gemini: withSpendLog(createGeminiLlm({ apiKey: env.GEMINI_API_KEY!, model: env.GEMINI_MODEL, fetch: f, log }), { stores, clock, log }) } : {}),
     bus: overrides.bus ?? unboundBus,
   };
+  if (!overrides.stores) watchStores(stores, () => built); // every save of lead data is sent to the CRM's Sales OS fields (off until switched on)
+  return built;
 }
 
 /** Copy of config for read-only mode: no system-connected channel; email becomes a manual channel. Never mutates the input. */

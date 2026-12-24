@@ -17,6 +17,7 @@ import { createPgStatusLogStore } from "./status-log.js";
 import { createPgActivityStore } from "./activity.js";
 import { createPgAiSpendStore } from "./ai-spend.js";
 import { createPgNotificationStore } from "./notifications.js";
+import { createPgCrmPushStore } from "./crm-push.js";
 
 const ts = (v: unknown): string => iso(v as Date);
 
@@ -280,6 +281,7 @@ export function createPgStores(db: Db, clock: Clock, ids: IdGen): Stores {
     activity: createPgActivityStore(db),
     aiSpend: createPgAiSpendStore(db),
     notifications: createPgNotificationStore(db),
+    crmPush: createPgCrmPushStore(db),
 
     kv: {
       async get(key) {

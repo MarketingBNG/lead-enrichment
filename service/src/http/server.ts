@@ -20,6 +20,7 @@ import { registerActivity } from "./routes/activity.js";
 import { registerNotifications } from "./routes/notifications.js";
 import { activityHook, webhookActivityHook } from "../services/activity.js";
 import { registerAdmin } from "./routes/admin.js";
+import { registerCrmPush } from "./routes/crm-push.js";
 import { registerBriefs } from "./routes/briefs.js";
 import { registerLeads } from "./routes/leads.js";
 import { registerManager } from "./routes/manager.js";
@@ -125,6 +126,7 @@ export function buildServer(deps: Deps, opts: BuildServerOptions): FastifyInstan
     registerResearch(api, ctx);
     registerOps(api, ctx);
     registerAdmin(api, ctx);
+    registerCrmPush(api, ctx);
     registerApiKeys(api, ctx);
     registerDialerLink(api, ctx);
     registerSpending(api, ctx);

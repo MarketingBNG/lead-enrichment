@@ -142,7 +142,7 @@ async function markedTimes(deps: Deps, leads: ListedLead[], rules: OldLeadRules,
     const log = logged.get(`${l.id}|${status}`);
     if (log) { out.set(l.id, log); continue; }
     const known = state.marked[l.id];
-    const fresh = known && known.status === status && (!known.readAt || !l.modifiedAt || Date.parse(l.modifiedAt) <= Date.parse(known.readAt));
+    const fresh = known && known.status === status && (!known.readAt || !l.modifiedAt || Date.parse(l.touchedAt ?? l.modifiedAt) <= Date.parse(known.readAt));
     if (fresh) out.set(l.id, known.at);
     else if (read && deps.crm.statusHistory && toRead.length < TIMELINE_PER_RUN) toRead.push(l);
   }

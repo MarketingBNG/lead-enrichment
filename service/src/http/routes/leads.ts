@@ -539,7 +539,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         const lastAt = lastContact(l, ct) ?? undefined;
         const closed = closedInCrm(deps, l);
         const offService = isOffService(l as { leadSource?: string }, deps.config);
-        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt, calledAt: lastCall(l, ct) }, now);
+        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt, calledAt: lastCall(l, ct) }, now);
         return {
           ...l,
           lastActivityAt: lastAt,

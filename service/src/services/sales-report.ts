@@ -344,9 +344,9 @@ const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
  * Follow-up lead is due: the same rule as Needs action (core/needs-action.ts). Its earliest open Zoho Task is due today or earlier
  * (India day); with no open task (or none known), no contact for 7 days.
  */
-export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
+export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; touchedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
   // A cold one (nothing on it for 90 days) is in the Cold backlog, not due.
-  const a = needsAction({ status: rawStatusOf("followup"), createdAt: l.createdAt, modifiedAt: l.modifiedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
+  const a = needsAction({ status: rawStatusOf("followup"), createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
   return a?.kind === "followup" && !a.cold;
 }
 const latest = (a?: string | null, b?: string | null): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b ?? undefined));

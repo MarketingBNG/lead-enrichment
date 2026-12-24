@@ -6,7 +6,7 @@ import type {
 import { ACTIVE_LEAD_STATUSES, ACTIVE_STAGES } from "../../schemas/canonical.js";
 import type {
   Clock, ConvertLeadResult, CrmMatches, CrmPort, IdGen, LeadCreate, LeadMatchQuery, LeadPatch,
-  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate,
+  LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult, OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate,
 } from "../../ports/index.js";
 
 /** Mirrors the error the Zoho adapter raises when a Blueprint transition lacks mandatory fields. */
@@ -165,6 +165,27 @@ export class FakeCrm implements CrmPort {
     if (!cur) throw new Error(`lead ${id} not found`);
     this.leads.set(id, { ...cur, ownerId, modifiedAt: this.nowIso() } as Lead);
     this.ownerWrites.push({ id, ownerId });
+  }
+  /** Sales OS data written (pushLeadData), for tests. `pushed` = each lead's Sales OS fields now; extraFields = CRM fields a Lead does not carry. */
+  pushes: Array<{ id: string; own: LeadPushOwn; fill: LeadPushFill; workflows: boolean }> = [];
+  pushed = new Map<string, LeadPushOwn>();
+  extraFields = new Map<string, { secondaryEmail?: string; annualRevenue?: number }>();
+  async pushLeadData(id: string, own: LeadPushOwn, fill: LeadPushFill, opts: LeadPushOptions = {}): Promise<LeadPushResult> {
+    this.enter("pushLeadData", [id, own, fill]);
+    const cur = this.leads.get(id) as (Lead & Record<string, unknown>) | undefined;
+    if (!cur) return { status: "gone" };
+    if (cur.converted) return { status: "converted" };
+    const extra = this.extraFields.get(id) ?? {};
+    const live: Record<string, unknown> = { title: cur.title, linkedinUrl: cur.linkedinUrl, employeeCount: cur.employeeCount, ...extra };
+    const put = Object.fromEntries(Object.entries(fill).filter(([k, v]) => v !== undefined && (live[k] === undefined || live[k] === null || live[k] === ""))) as LeadPushFill;
+    await opts.beforeWrite?.({ ...(cur.lastActivityAt ? { lastActivityAt: cur.lastActivityAt } : {}), ...(cur.modifiedAt ? { modifiedAt: cur.modifiedAt } : {}), fill: put });
+    if (opts.pretendReadAt && cur.modifiedAt && opts.pretendReadAt < cur.modifiedAt) return { status: "busy" };
+    const { secondaryEmail, annualRevenue, ...onLead } = put;
+    this.extraFields.set(id, { ...extra, ...(secondaryEmail ? { secondaryEmail } : {}), ...(annualRevenue ? { annualRevenue } : {}) });
+    const at = this.nowIso();
+    this.leads.set(id, { ...cur, ...onLead, modifiedAt: at, lastActivityAt: at } as Lead); // the CRM moves both times on any edit
+    this.pushes.push({ id, own, fill: put, workflows: !!opts.workflows && !!own.readyAt && !this.pushed.get(id)?.readyAt }); this.pushed.set(id, own);
+    return { status: "written", modifiedAt: at };
   }
   async updateLead(id: string, patch: LeadPatch): Promise<Lead> {
     this.enter("updateLead", [id, patch]);

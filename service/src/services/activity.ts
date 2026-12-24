@@ -271,6 +271,10 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/research/import": { action: "research.import", label: "Imported facts found outside the app",
     dyn: (b) => ({ label: `Imported facts found outside the app (${s(b.kind) || "research"})` }) },
   "POST /api/research/batch": { action: "research.batch_collect", label: "Collected the batch research results" },
+  "POST /api/crm-push/preview": { action: "crm_push.preview", label: "Previewed the lead data sent to the CRM (nothing sent)" },
+  "POST /api/crm-push/mode": { action: "crm_push.mode", label: "Changed how lead data is sent to the CRM" },
+  "POST /api/crm-push/run": { action: "crm_push.run", label: "Sent waiting lead data to the CRM" },
+  "POST /api/crm-push/guard": { action: "crm_push.guard", label: "Ran the check that nothing is replaced in the CRM (test lead)" },
   "POST /api/research/pause": { action: "research.pause", label: "Paused or resumed AI research",
     dyn: (b) => (b.paused === false ? { action: "research.resume", label: "Resumed AI research" } : { label: `Paused AI research${s(b.reason, 120) ? `: ${s(b.reason, 120)}` : ""}` }) },
 

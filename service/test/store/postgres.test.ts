@@ -4,6 +4,8 @@ import { sequentialIds } from "../../src/util/ids.js";
 import { storeContract } from "./contract.js";
 import { leadMirrorContract } from "./lead-mirror-contract.js";
 import { apiKeysContract } from "./api-keys-contract.js";
+import { crmPushContract } from "./crm-push-contract.js";
+import { createPgCrmPushStore } from "../../src/store/postgres/crm-push.js";
 import { createPgApiKeyStore } from "../../src/store/postgres/api-keys.js";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -18,6 +20,8 @@ describe.skipIf(!url)("postgres stores (prisma)", () => {
 
   const reset = () => db.$executeRawUnsafe(
     "TRUNCATE events, idempotency_keys, dead_letters, audit_log, review_items, send_attempts, conversations, kv, overlay_records, overlay_tasks, overlay_notes, overlay_activities, overlay_conversations, enrichments, enrichment_credits, lead_research, zoho_leads RESTART IDENTITY");
+
+  crmPushContract("postgres", async () => { await db.$executeRawUnsafe("TRUNCATE crm_push"); return createPgCrmPushStore(db); });
 
   leadMirrorContract("postgres", async (clock) => {
     await reset();

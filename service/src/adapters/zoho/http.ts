@@ -31,6 +31,8 @@ export interface ZohoRequest {
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  /** Extra request headers (e.g. If-Unmodified-Since). */
+  headers?: Record<string, string>;
   /**
    * Whether a retry after an ambiguous failure is safe. Defaults: GET/PUT/DELETE true, POST false.
    * Read-only POSTs (COQL) and upserts with duplicate-check fields pass true.
@@ -107,7 +109,7 @@ export function createZohoHttp(opts: ZohoHttpOptions): ZohoHttp {
     try {
       return await doFetch(buildUrl(req), {
         method: req.method,
-        headers: { Authorization: `Zoho-oauthtoken ${token}`, ...(req.body !== undefined ? { "Content-Type": "application/json" } : {}) },
+        headers: { ...(req.headers ?? {}), Authorization: `Zoho-oauthtoken ${token}`, ...(req.body !== undefined ? { "Content-Type": "application/json" } : {}) },
         ...(req.body !== undefined ? { body: JSON.stringify(req.body) } : {}),
         signal: ctrl.signal,
       });

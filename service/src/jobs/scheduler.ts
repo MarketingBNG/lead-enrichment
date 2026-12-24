@@ -18,8 +18,9 @@ import { spendGuardCheck } from "../research/spend-guard.js";
 import { digestTick } from "../services/digest.js";
 import { attendancePoll } from "../services/attendance.js";
 import { mailboxSync } from "../services/mail-log.js";
+import { crmPushTick } from "../services/crm-push.js";
 
-export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest" | "mailboxSync" | "attendancePoll";
+export type JobName = "apolloPoll" | "firefliesPoll" | "followupScan" | "staleScan" | "reconciliation" | "sendSweep" | "newLeadsSync" | "enrichmentBackfill" | "researchAudit" | "allocationSweep" | "leadMirrorSync" | "creditRetry" | "apiLogPurge" | "spendGuard" | "managerDigest" | "mailboxSync" | "attendancePoll" | "crmPush";
 export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   apolloPoll: (d) => apolloPoll(d),
   firefliesPoll: (d) => firefliesPoll(d),
@@ -43,6 +44,7 @@ export const JOBS: Record<JobName, (deps: Deps) => Promise<unknown>> = {
   managerDigest: (d) => digestTick(d),
   mailboxSync: (d) => mailboxSync(d),
   attendancePoll: (d) => attendancePoll(d),
+  crmPush: (d) => crmPushTick(d),
 };
 export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   apolloPoll: 15 * 60_000,
@@ -74,6 +76,8 @@ export const DEFAULT_INTERVALS_MS: Record<JobName, number> = {
   mailboxSync: 10 * 60_000,
   // Every 2 minutes: who is checked in (Zoho People, one small read a person). Off while not connected or not switched on.
   attendancePoll: 2 * 60_000,
+  // Every minute: Sales OS data still waiting to go to the CRM's Sales OS fields (research itself is sent seconds after it is saved). Off until switched on.
+  crmPush: 60_000,
 };
 
 /** Default interval, honouring config: legacy Apollo pull off unless enabled; enrichment jobs off with no provider. */
@@ -88,6 +92,7 @@ export function defaultInterval(deps: Deps, name: JobName): number {
   if (name === "apiLogPurge" && !deps.stores.apiKeys) return 0;
   if (name === "mailboxSync" && !deps.mailbox) return 0;
   if (name === "attendancePoll" && !deps.attendance) return 0;
+  if (name === "crmPush" && (!deps.stores.crmPush || !deps.crm.pushLeadData)) return 0;
   if (name === "creditRetry" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
   if (name === "spendGuard" && (!deps.config.enrichment.research.enabled || deps.llm.available === false)) return 0;
   return DEFAULT_INTERVALS_MS[name];

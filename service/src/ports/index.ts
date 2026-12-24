@@ -79,7 +79,8 @@ export class TransientError extends Error {
 }
 
 /** Read-only lead listing item. createdAt / rawStatus are Zoho Created_Time and the raw Lead_Status value. */
-export type ListedLead = Lead & { createdAt?: string; rawStatus?: string };
+/** touchedAt: when the lead was last changed by anyone but Sales OS's own data push; set only when that push was the last change (modifiedAt is then the push). */
+export type ListedLead = Lead & { createdAt?: string; rawStatus?: string; touchedAt?: string };
 export interface ListLeadsOptions {
   search?: string;
   /** Raw Zoho Lead_Status value to match ("-" = leads with no status). */
@@ -144,6 +145,12 @@ export interface CrmPort {
   usersAll?(): Promise<CrmUser[]>;
   /** Write only a lead's Owner to the CRM itself (allowed even when the CRM is otherwise read-only). Optional. */
   writeLeadOwner?(id: string, ownerId: string): Promise<void>;
+  /**
+   * Write Sales OS's own fields on a CRM lead, and fill the listed CRM fields that are EMPTY there right now. The adapter itself reads the
+   * lead and drops every fill whose field holds anything, and the CRM refuses the write when the lead changed after that read: nothing
+   * a person or another app entered is ever replaced. Allowed even when the CRM is otherwise read-only. Optional.
+   */
+  pushLeadData?(id: string, own: LeadPushOwn, fill: LeadPushFill, opts?: LeadPushOptions): Promise<LeadPushResult>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
   /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */
@@ -508,6 +515,57 @@ export interface Stores {
   aiSpend?: AiSpendStore;
   /** In-app notifications (the bell); optional so custom Stores stay valid (absent = only the chat webhook / log). */
   notifications?: NotificationStore;
+  /** What was sent to the CRM's Sales OS fields per lead, and what waits (services/crm-push.ts); optional so custom Stores stay valid. */
+  crmPush?: CrmPushStore;
+}
+
+// ---------------------------------------------------------------- lead data sent to the CRM
+/** Sales OS's own fields on a CRM lead (nobody else fills them). null clears one. */
+export interface LeadPushOwn {
+  tier: "A" | "B" | "C" | null; result: "Pass" | "Hold" | null; reason: string | null; score: number | null; decisionMaker: string | null;
+  summary: string | null; talkingPoints: string | null; research: string | null; history: string | null; duplicate: boolean;
+  readyAt: string | null; updatedAt: string; link: string | null;
+}
+/** The CRM's own fields that may be filled, only while they are empty there. Never replaced, never cleared. */
+export interface LeadPushFill { title?: string; linkedinUrl?: string; secondaryEmail?: string; employeeCount?: number; annualRevenue?: number }
+export interface LeadPushResult {
+  /** gone = not in the CRM any more; converted = no longer a lead; busy = someone keeps changing it right now (try later). */
+  status: "written" | "gone" | "converted" | "busy";
+  modifiedAt?: string;
+}
+export interface LeadPushOptions {
+  /** Let the CRM's own rules run on this change, only when it gives the lead its Ready At (empty in the CRM until now). Default: they never run. */
+  workflows?: boolean;
+  /** Guard check only: pretend the lead was read at this time, so the CRM must refuse the write when it changed since. */
+  pretendReadAt?: string;
+  /** Called with what the CRM has now and what is about to be filled, right before the write. When it throws nothing is written. */
+  beforeWrite?(live: { lastActivityAt?: string; modifiedAt?: string; fill: LeadPushFill }): Promise<void>;
+}
+export interface CrmPushRow {
+  leadId: string;
+  /** Waiting to be sent since. */
+  dirtyAt?: string; nextTryAt?: string; fails: number; error?: string;
+  hash?: string; pushedAt?: string;
+  /** Set right before a write; the CRM's modified time of our last write; the lead's last activity before our writes. */
+  startedAt?: string; crmModifiedAt?: string; savedActivityAt?: string;
+  /** The lead's modified time before our writes. */
+  savedModifiedAt?: string;
+  readyAt?: string;
+  /** Empty CRM fields we filled, with the value (each is filled once in a lead's life). */
+  filled: LeadPushFill;
+  /** Being filled by a write whose answer has not come back (it may or may not have landed). */
+  filling?: LeadPushFill;
+}
+/** Tries after which a waiting lead counts as stuck (about 15 minutes). */
+export const CRM_PUSH_STUCK = 4;
+export interface CrmPushStore {
+  mark(leadIds: string[], at: string): Promise<void>;
+  /** Waiting rows that may be tried now: fewest failures first, then newest. */
+  due(now: string, limit: number): Promise<CrmPushRow[]>;
+  get(leadIds: string[]): Promise<CrmPushRow[]>;
+  /** Saves everything but dirtyAt; sentUpTo: no longer waiting, unless it was marked again after that time. */
+  save(row: CrmPushRow, sentUpTo?: string): Promise<void>;
+  stats(): Promise<{ waiting: number; sent: number; failing: number; stuck: number; oldestWaiting: string | null; errors: Array<{ leadId: string; error: string }> }>;
 }
 
 // ---------------------------------------------------------------- in-app notifications
