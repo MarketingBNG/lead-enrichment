@@ -25,6 +25,7 @@ import { revealedContacts } from "../research/contacts.js";
 import { findRelatedLeads } from "./related-leads.js";
 import { localStatusOf } from "./lead-status.js";
 import { isOwnWrite } from "../adapters/own-pushes.js";
+import { lastLeft } from "../util/api-usage.js";
 
 const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted";
 const PER_RUN = 120, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
@@ -319,8 +320,13 @@ async function alone<T>(deps: Deps, fn: () => Promise<T>): Promise<T | null> {
   } finally { busyHere = false; }
 }
 
+/** The one-time load stops below this many CRM credits (shared by every app of the company) and goes on by itself above it. New and changed leads are always sent. */
+export const LOAD_MIN_CREDITS = 40_000;
+const loadMayRun = (): boolean => (lastLeft("zoho") ?? Infinity) >= LOAD_MIN_CREDITS;
+
 export interface PushRun { sent: number; failed: number; checked: number }
-async function flush(deps: Deps, pc: CrmPushConfig, limit = PER_RUN): Promise<PushRun> {
+async function flush(deps: Deps, pc0: CrmPushConfig, limit = PER_RUN): Promise<PushRun> {
+  const pc = pc0.load && !loadMayRun() ? { ...pc0, load: false } : pc0;
   const out: PushRun = { sent: 0, failed: 0, checked: 0 };
   const start = Date.now(), store = deps.stores.crmPush!, seen = new Set<string>();
   while (out.checked < limit && Date.now() - start < RUN_MS) {
@@ -483,5 +489,5 @@ export async function checkGuard(deps: Deps, id: string): Promise<{ ok: boolean;
 }
 export async function pushStatus(deps: Deps) {
   const s = await deps.stores.crmPush?.stats();
-  return { available: !!deps.stores.crmPush && !!deps.crm.pushLeadData, config: await loadPushConfig(deps), ...(s ?? {}) };
+  return { available: !!deps.stores.crmPush && !!deps.crm.pushLeadData, config: await loadPushConfig(deps), creditsLeft: lastLeft("zoho") ?? null, loadWaits: !loadMayRun(), ...(s ?? {}) };
 }

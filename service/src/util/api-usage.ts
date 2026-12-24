@@ -9,6 +9,10 @@ const empty = (): ApiCount => ({ calls: 0, credits: 0, throttled: 0, busiestSeco
 let now: Record<ApiName, ApiCount> = { zoho: empty(), ai: empty() };
 const second: Record<ApiName, { s: number; n: number }> = { zoho: { s: 0, n: 0 }, ai: { s: 0, n: 0 } };
 const running: Record<ApiName, number> = { zoho: 0, ai: 0 };
+const left: Partial<Record<ApiName, { n: number; at: number }>> = {};
+/** What the provider last said is left (within the last 10 minutes); undefined = not said, so plenty (Zoho says it only once half of the day's credits are used). */
+export const lastLeft = (api: ApiName): number | undefined => { const x = left[api]; return x && Date.now() - x.at < 10 * 60_000 ? x.n : undefined; };
+export const forgetLeft = (): void => { delete left.zoho; delete left.ai; };
 
 export function zohoCredits(path: string, body?: unknown): number {
   if (!path.startsWith("/coql")) return 1;
@@ -30,6 +34,7 @@ export async function counted<T>(api: ApiName, kind: string, credits: number, ca
     const r = await call();
     const a = answer(r), cur = now[api];
     if (a.status === 429) cur.throttled++;
+    if (a.remaining !== undefined && Number.isFinite(a.remaining)) left[api] = { n: a.remaining, at: Date.now() };
     if (a.remaining !== undefined && Number.isFinite(a.remaining)) cur.remaining = Math.min(cur.remaining ?? Infinity, a.remaining);
     return r;
   } finally { running[api]--; }
@@ -39,6 +44,6 @@ export function takeCounts(): Record<ApiName, ApiCount> { const r = now; now = {
 export function addCounts(a: ApiCount | undefined, b: ApiCount): ApiCount {
   const x = a ?? empty(), byKind = { ...x.byKind };
   for (const [k, n] of Object.entries(b.byKind)) byKind[k] = (byKind[k] ?? 0) + n;
-  const left = b.remaining ?? x.remaining;
-  return { calls: x.calls + b.calls, credits: x.credits + b.credits, throttled: x.throttled + b.throttled, busiestSecond: Math.max(x.busiestSecond, b.busiestSecond), atOnce: Math.max(x.atOnce, b.atOnce), byKind, ...(left !== undefined ? { remaining: left } : {}) };
+  const rest = b.remaining ?? x.remaining;
+  return { calls: x.calls + b.calls, credits: x.credits + b.credits, throttled: x.throttled + b.throttled, busiestSecond: Math.max(x.busiestSecond, b.busiestSecond), atOnce: Math.max(x.atOnce, b.atOnce), byKind, ...(rest !== undefined ? { remaining: rest } : {}) };
 }

@@ -4,6 +4,7 @@ import { buildPush, checkGuard, dropEarly, EARLY_NOTE, sendEarly, crmPushTick, f
 import { allocateLead, loadConfig, loadAll, saveConfig } from "../../src/services/allocation.js";
 import { needsAction } from "../../src/core/needs-action.js";
 import { makeTestDeps } from "../helpers/deps.js";
+import { counted, forgetLeft } from "../../src/util/api-usage.js";
 
 const DATA = { company: { found: true, summary: "Makes things", industry: "X", employeeRange: "11-50", hqCountry: "India", usPresence: "yes", indiaPresence: "yes", crossBorderEvidence: [], website: "https://a.com", signals: ["Hiring"], publiclyListed: false },
   poc: { decisionMaker: "yes", confirmedTitle: "Founder", reasoning: "Listed on the site", linkedinFound: true, linkedinUrl: "https://www.linkedin.com/in/asha" }, details: { revenueRange: "$1M", annualRevenueUsd: 1_000_000, revenueBasis: "estimated" },
@@ -201,6 +202,14 @@ describe("within a minute", () => {
     const s = await setup("on"); s.lead("L1"); const rec = await start(s); const get = s.d.stores.research.get.bind(s.d.stores.research);
     s.d.stores.research.get = async (id) => { const r = await get(id); await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, priority: "P3" } as never }); return r; };
     await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); expect(s.raw.pushed.get("L1")!.tier).toBe("C"); expect(s.raw.pushed.get("L1")!.reason).not.toContain(EARLY_NOTE);
+  });
+  it("the load waits while the CRM's credits are low and goes on by itself; new leads are sent either way", async () => {
+    const said = (n: number) => counted("zoho", "t", 0, async () => 1, () => ({ status: 200, remaining: n }));
+    try {
+      const s = await setup("on", true); s.lead("OLD", { createdAt: "2026-11-01T00:00:00.000Z" }); s.lead("NEW"); await s.research("OLD"); await s.research("NEW");
+      await said(0); await s.tick(); await s.tick(); expect(s.raw.pushes.map((p) => p.id)).toEqual(["NEW"]);
+      await said(90_000); await s.tick(); expect(s.raw.pushes.map((p) => p.id)).toEqual(["NEW", "OLD"]);
+    } finally { forgetLeft(); }
   });
   it("a lead changed a moment ago gets its tier now and its empty fields a minute later", async () => {
     const s = await setup("on"); s.lead("L1"); await s.guard(); await s.research("L1"); const real = s.raw.pushLeadData.bind(s.raw); let hot = true;
