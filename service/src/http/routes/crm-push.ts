@@ -3,7 +3,7 @@
  *   GET  /api/crm-push            mode, how many were sent, wait or fail
  *   GET  /api/crm-push/usage      today's Zoho and AI calls, credits and refusals ({days} back)
  *   POST /api/crm-push/preview    {ids?: up to 10} what would be sent and the totals; sends nothing
- *   POST /api/crm-push/mode       {mode: off|test|on, testIds?, load?, workflows?}
+ *   POST /api/crm-push/mode       {mode: off|test|on, testIds?, load?, workflows?, loadSince?}
  *   POST /api/crm-push/run        send what waits now
  *   POST /api/crm-push/guard      {id} a test lead: proves the CRM refuses a write over someone else's change
  */
@@ -26,13 +26,14 @@ export function registerCrmPush(api: FastifyInstance, ctx: RouteCtx): void {
   api.get("/crm-push", admin, async () => pushStatus(deps));
   api.get<{ Querystring: { days?: string } }>("/crm-push/usage", admin, async (req) => apiUsage(deps, Math.min(30, Math.max(0, Number(req.query.days) || 0))));
   api.post<{ Body: { ids?: unknown } | undefined }>("/crm-push/preview", admin, async (req) => previewPush(deps, idsOf(req.body?.ids, 10)));
-  api.post<{ Body: { mode?: unknown; testIds?: unknown; load?: unknown; workflows?: unknown } | undefined }>("/crm-push/mode", admin, async (req) => {
+  api.post<{ Body: { mode?: unknown; testIds?: unknown; load?: unknown; workflows?: unknown; loadSince?: unknown } | undefined }>("/crm-push/mode", admin, async (req) => {
     ready();
     const b = req.body ?? {}, mode = b.mode;
     if (mode !== "off" && mode !== "test" && mode !== "on") throw new HttpError(400, "invalid", { message: "mode must be off, test or on" });
     const testIds = idsOf(b.testIds, 20);
     if (mode === "test" && !testIds.length) throw new HttpError(400, "invalid", { message: "Test mode needs testIds." });
-    const cfg = await savePushConfig(deps, { mode, testIds, load: b.load === true, workflows: b.workflows === true }, user(req).email ?? user(req).id);
+    if (b.loadSince !== undefined && (typeof b.loadSince !== "string" || !Number.isFinite(Date.parse(b.loadSince)))) throw new HttpError(400, "invalid", { message: "loadSince must be a date" });
+    const cfg = await savePushConfig(deps, { mode, testIds, load: b.load === true, workflows: b.workflows === true, ...(b.loadSince ? { loadSince: new Date(b.loadSince as string).toISOString() } : {}) }, user(req).email ?? user(req).id);
     req.activity = { label: `Sending lead data to the CRM: ${mode}${cfg.load ? ", all leads" : ""}`, details: { mode, testLeads: testIds.length, load: cfg.load, workflows: cfg.workflows } };
     return cfg;
   });

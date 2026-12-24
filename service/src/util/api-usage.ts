@@ -12,7 +12,10 @@ const running: Record<ApiName, number> = { zoho: 0, ai: 0 };
 const left: Partial<Record<ApiName, { n: number; at: number }>> = {};
 /** What the provider last said is left (within the last 10 minutes); undefined = not said, so plenty (Zoho says it only once half of the day's credits are used). */
 export const lastLeft = (api: ApiName): number | undefined => { const x = left[api]; return x && Date.now() - x.at < 10 * 60_000 ? x.n : undefined; };
-export const forgetLeft = (): void => { delete left.zoho; delete left.ai; };
+const refusedAt: Partial<Record<ApiName, number>> = {};
+/** The provider refused a call (too many requests) in the last 30 minutes. */
+export const refusedLately = (api: ApiName): boolean => Date.now() - (refusedAt[api] ?? -Infinity) < 30 * 60_000;
+export const forgetLeft = (): void => { delete left.zoho; delete left.ai; delete refusedAt.zoho; delete refusedAt.ai; };
 
 export function zohoCredits(path: string, body?: unknown): number {
   if (!path.startsWith("/coql")) return 1;
@@ -33,7 +36,7 @@ export async function counted<T>(api: ApiName, kind: string, credits: number, ca
   try {
     const r = await call();
     const a = answer(r), cur = now[api];
-    if (a.status === 429) cur.throttled++;
+    if (a.status === 429) { cur.throttled++; refusedAt[api] = Date.now(); }
     if (a.remaining !== undefined && Number.isFinite(a.remaining)) left[api] = { n: a.remaining, at: Date.now() };
     if (a.remaining !== undefined && Number.isFinite(a.remaining)) cur.remaining = Math.min(cur.remaining ?? Infinity, a.remaining);
     return r;

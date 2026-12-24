@@ -25,7 +25,7 @@ import { revealedContacts } from "../research/contacts.js";
 import { findRelatedLeads } from "./related-leads.js";
 import { localStatusOf } from "./lead-status.js";
 import { isOwnWrite } from "../adapters/own-pushes.js";
-import { lastLeft } from "../util/api-usage.js";
+import { lastLeft, refusedLately } from "../util/api-usage.js";
 
 const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted";
 const PER_RUN = 120, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
@@ -33,6 +33,8 @@ const SMALL = 2000, LARGE = 32_000, LINE = 255;
 
 export interface CrmPushConfig {
   mode: "off" | "test" | "on"; testIds: string[]; load: boolean; workflows: boolean;
+  /** Part of the load a person asked for even though the CRM's credits are low: leads that came in since then. Stops for 30 minutes when the CRM refuses a call. */
+  loadSince?: string;
   /** When it was first switched on; kept, so a pause or a test never leaves a new lead out. */
   from?: string; by?: string;
   /** The guard check passed: empty CRM fields may be filled. */
@@ -46,9 +48,16 @@ export async function loadPushConfig(deps: Pick<Deps, "stores">): Promise<CrmPus
 }
 export async function savePushConfig(deps: Pick<Deps, "stores" | "clock">, next: Omit<CrmPushConfig, "from" | "guardAt">, by: string): Promise<CrmPushConfig> {
   const cur = await loadPushConfig(deps);
-  const cfg: CrmPushConfig = { mode: next.mode, testIds: next.testIds, load: next.mode === "on" && next.load, workflows: next.mode === "on" && next.workflows, by,
+  const cfg: CrmPushConfig = { mode: next.mode, testIds: next.testIds, load: next.mode === "on" && next.load, workflows: next.mode === "on" && next.workflows, by, ...(next.mode === "on" && next.load && next.loadSince ? { loadSince: next.loadSince } : {}),
     ...(cur.from ? { from: cur.from } : next.mode === "on" ? { from: deps.clock.now().toISOString() } : {}), ...(cur.guardAt ? { guardAt: cur.guardAt } : {}) };
   await deps.stores.kv.set(CFG, JSON.stringify(cfg));
+  if (cfg.loadSince && deps.stores.crmPush && deps.stores.leadMirror) {
+    const known = new Set([...(await deps.stores.research.leadIdsByGate({ gate: "pass" })), ...(await deps.stores.research.leadIdsByGate({ gate: "hold" }))]);
+    const ids: string[] = [];
+    for (let cursor: string | null = "0"; cursor !== null;) { const r: { items: ListedLead[]; nextCursor: string | null } = await deps.stores.leadMirror.query({ createdAfter: cfg.loadSince, excludeConverted: true, order: "created_desc", limit: 2000, cursor }); ids.push(...r.items.map((l) => l.id).filter((id) => known.has(id))); cursor = r.nextCursor; }
+    const done = new Set((await deps.stores.crmPush.get(ids)).filter((r) => r.pushedAt).map((r) => r.leadId));
+    await deps.stores.crmPush.mark(ids.filter((id) => !done.has(id)), new Date(deps.clock.now().getTime() - 86_400_000).toISOString());
+  }
   if (cfg.mode === "test" && deps.stores.crmPush) await deps.stores.crmPush.mark(cfg.testIds, deps.clock.now().toISOString());
   return cfg;
 }
@@ -256,7 +265,7 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
     if (!f.lead && !row.pushedAt) return settle("gone");
     const created = f.lead?.createdAt ?? f.a?.createdAt;
     const isNew = !!pc.from && !!created && created >= pc.from;
-    if (pc.mode === "on" && !pc.load && !isNew && !row.pushedAt) {
+    if (pc.mode === "on" && !pc.load && !isNew && !row.pushedAt && !(pc.loadSince && created && created >= pc.loadSince)) {
       if (created) return settle("not_in_scope");
       await store.save({ ...clean, nextTryAt: later(deps, 1) }); return "too_early"; // when it came in is known once the copy of the CRM has it
     }
@@ -322,11 +331,12 @@ async function alone<T>(deps: Deps, fn: () => Promise<T>): Promise<T | null> {
 
 /** The one-time load stops below this many CRM credits (shared by every app of the company) and goes on by itself above it. New and changed leads are always sent. */
 export const LOAD_MIN_CREDITS = 40_000;
-const loadMayRun = (): boolean => (lastLeft("zoho") ?? Infinity) >= LOAD_MIN_CREDITS;
+const loadMayRun = (): boolean => (lastLeft("zoho") ?? Infinity) >= LOAD_MIN_CREDITS && !refusedLately("zoho");
 
 export interface PushRun { sent: number; failed: number; checked: number }
 async function flush(deps: Deps, pc0: CrmPushConfig, limit = PER_RUN): Promise<PushRun> {
-  const pc = pc0.load && !loadMayRun() ? { ...pc0, load: false } : pc0;
+  const pc = { ...pc0, load: pc0.load && loadMayRun() };
+  if (refusedLately("zoho")) delete pc.loadSince;
   const out: PushRun = { sent: 0, failed: 0, checked: 0 };
   const start = Date.now(), store = deps.stores.crmPush!, seen = new Set<string>();
   while (out.checked < limit && Date.now() - start < RUN_MS) {

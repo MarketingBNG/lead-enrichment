@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { withoutOwnPushes } from "../../src/adapters/own-pushes.js";
 import { buildPush, checkGuard, dropEarly, EARLY_NOTE, sendEarly, crmPushTick, fit, loadPushConfig, savePushConfig, watchStores } from "../../src/services/crm-push.js";
 import { allocateLead, loadConfig, loadAll, saveConfig } from "../../src/services/allocation.js";
+import { leadMirrorSync } from "../../src/services/lead-mirror.js";
 import { needsAction } from "../../src/core/needs-action.js";
 import { makeTestDeps } from "../helpers/deps.js";
 import { counted, forgetLeft } from "../../src/util/api-usage.js";
@@ -209,6 +210,15 @@ describe("within a minute", () => {
       const s = await setup("on", true); s.lead("OLD", { createdAt: "2026-11-01T00:00:00.000Z" }); s.lead("NEW"); await s.research("OLD"); await s.research("NEW");
       await said(0); await s.tick(); await s.tick(); expect(s.raw.pushes.map((p) => p.id)).toEqual(["NEW"]);
       await said(90_000); await s.tick(); expect(s.raw.pushes.map((p) => p.id)).toEqual(["NEW", "OLD"]);
+    } finally { forgetLeft(); }
+  });
+  it("loadSince sends that part although credits are low, and stops when the CRM refuses", async () => {
+    const said = (status: number) => counted("zoho", "t", 0, async () => 1, () => ({ status, remaining: 0 }));
+    try {
+      const s = await setup("on", true); for (const [id, at] of [["NOV", "2026-11-05T00:00:00.000Z"], ["NOV2", "2026-11-06T00:00:00.000Z"], ["OCT", "2026-10-05T00:00:00.000Z"]] as const) { s.lead(id, { createdAt: at }); await s.research(id); }
+      await leadMirrorSync(s.d); await said(429); const on = () => savePushConfig(s.d, { mode: "on", testIds: [], load: true, workflows: false, loadSince: "2026-11-01T00:00:00.000Z" }, "me");
+      await on(); await s.tick(); expect(s.raw.pushes).toEqual([]); forgetLeft(); await said(200); await on(); await s.tick(); await s.tick();
+      expect(s.raw.pushes.map((p) => p.id).sort()).toEqual(["NOV", "NOV2"]); expect(s.raw.pushes[0]!.own.readyAt! < "2026-12-24T05:32").toBe(true);
     } finally { forgetLeft(); }
   });
   it("a lead changed a moment ago gets its tier now and its empty fields a minute later", async () => {
