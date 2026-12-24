@@ -57,7 +57,7 @@ describe("lead data goes to the CRM", () => {
       await goes("note", () => st.overlay!.addNote({ id: "n1", linked: { type: "lead", id: "L1" }, title: "T", body: "B" }));
       await goes("linkedin", () => st.kv.set("lead:linkedin:L1", JSON.stringify({ url: "https://linkedin.com/in/x", by: "m", at: "2026-12-24T05:40:00.000Z" })));
       await goes("skipped", async () => { await st.research.create({ zohoLeadId: "L1", requestKey: "z", reason: "on_demand", day: "2026-12-25", status: "skipped", gate: { ...GATE, outcome: "hold", reasons: ["dm_unknown"] } } as never); });
-      expect(s.raw.pushes.at(-1)!.own).toMatchObject({ result: "Hold", readyAt: null }); expect(s.raw.pushes.at(-1)!.own.reason).toContain("role unknown");
+      expect(s.raw.pushes.at(-1)!.own).toMatchObject({ result: "Hold" }); expect(s.raw.pushes.at(-1)!.own.readyAt).toBe(s.raw.pushes[0]!.own.readyAt); expect(s.raw.pushes.at(-1)!.own.reason).toContain("role unknown");
     } finally { vi.useRealTimers(); }
   });
   it("an allocation change is sent too", async () => {
@@ -77,11 +77,17 @@ describe("lead data goes to the CRM", () => {
     const real = s.raw.pushLeadData.bind(s.raw); s.raw.pushLeadData = async (id, ...a) => { if (id === "L2") throw Object.assign(new Error("bad"), { name: "ZohoValidationError" }); return real(id, ...a); };
     await s.tick(); expect(s.raw.pushes.map((p) => p.id).sort()).toEqual(["L1", "L3"]);
   });
-  it("Ready At is set once, cleared on hold, and set again when it passes again", async () => {
+  it("Ready At is set once and stays, whatever the tier or a later hold; leads on hold get one too, duplicates and leads with no tier do not", async () => {
     const s = await setup("on"); s.lead("L1"); const id = await s.research("L1"); await s.tick(); const first = s.raw.pushed.get("L1")!.readyAt; expect(first).toBeTruthy();
     await s.d.stores.research.setGate(id, { ...GATE, priority: "P1" } as never); await s.tick(); expect(s.raw.pushed.get("L1")).toMatchObject({ tier: "A", readyAt: first });
-    await s.d.stores.research.setGate(id, { ...GATE, outcome: "hold", reasons: ["dm_unknown"] } as never); await s.tick(); expect(s.raw.pushed.get("L1")!.readyAt).toBeNull();
-    await s.d.stores.research.setGate(id, GATE as never); await s.tick(); expect(s.raw.pushed.get("L1")!.readyAt! > first!).toBe(true);
+    await s.d.stores.research.setGate(id, { ...GATE, outcome: "hold", reasons: ["dm_unknown"] } as never); await s.tick(); expect(s.raw.pushed.get("L1")).toMatchObject({ result: "Hold", readyAt: first });
+    s.lead("H1"); await s.research("H1", { outcome: "hold", reasons: ["needs_review"], priority: "P3" }); s.lead("D1"); await s.research("D1", { outcome: "hold", reasons: ["duplicate_lead"] }); s.lead("N1"); await s.research("N1", { outcome: "hold", reasons: ["research_failed"], priority: undefined }); await s.tick();
+    expect(s.raw.pushed.get("H1")).toMatchObject({ tier: "C", result: "Hold", duplicate: false }); expect(s.raw.pushed.get("H1")!.readyAt).toBeTruthy();
+    expect(s.raw.pushed.get("D1")).toMatchObject({ duplicate: true, readyAt: null }); expect(s.raw.pushed.get("N1")).toMatchObject({ tier: null, readyAt: null });
+  });
+  it("of two leads for one person only the newer one is the duplicate, also when they are on hold", async () => {
+    const s = await setup("on"); const both = { phone: "+91 98765 43210", email: undefined }; s.lead("P1", both); s.lead("P2", both); for (const x of ["P1", "P2"]) await s.research(x, { outcome: "hold", reasons: ["needs_review"] }); await leadMirrorSync(s.d); await s.tick();
+    expect([s.raw.pushed.get("P1")!.duplicate, s.raw.pushed.get("P2")!.duplicate]).toEqual([false, true]);
   });
 });
 
@@ -193,10 +199,10 @@ describe("within a minute", () => {
     await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, priority: "P1" } as never }); await s.d.stores.crmPush!.mark(["L1"], s.d.clock.now().toISOString()); s.t.clock.advance(120_000); await s.tick();
     expect(s.raw.pushed.get("L1")).toMatchObject({ tier: "A", readyAt: at }); expect(s.raw.pushed.get("L1")!.reason).not.toContain(EARLY_NOTE);
   });
-  it("a fact check that fails the lead takes Ready At back; a finished research is never overtaken by its first verdict", async () => {
+  it("a fact check that fails the lead puts it on hold and Ready At stays; a finished research is never overtaken by its first verdict", async () => {
     const s = await setup("on"); s.lead("L1"); const rec = await start(s); await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); dropEarly("L1");
     await s.d.stores.research.complete(rec.id, { status: "done", data: DATA as never, gate: { ...GATE, outcome: "hold", reasons: ["fact_check_failed"] } as never }); await s.d.stores.crmPush!.mark(["L1"], s.d.clock.now().toISOString()); await s.tick();
-    expect(s.raw.pushed.get("L1")).toMatchObject({ result: "Hold", readyAt: null }); const n = s.raw.pushes.length;
+    expect(s.raw.pushed.get("L1")).toMatchObject({ result: "Hold" }); expect(s.raw.pushed.get("L1")!.readyAt).toBeTruthy(); const n = s.raw.pushes.length;
     await sendEarly(s.d, rec, DATA as never, GATE as never); await s.tick(); expect(s.raw.pushes.length).toBe(n);
   });
   it("a first verdict put there too late never hides the finished one", async () => {

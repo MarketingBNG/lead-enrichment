@@ -524,6 +524,7 @@ export interface Stores {
 export interface LeadPushOwn {
   tier: "A" | "B" | "C" | null; result: "Pass" | "Hold" | null; reason: string | null; score: number | null; decisionMaker: string | null;
   summary: string | null; talkingPoints: string | null; research: string | null; history: string | null; duplicate: boolean;
+  /** When the CRM may allocate it: it has a tier and is no duplicate (on hold or not). */
   readyAt: string | null; updatedAt: string; link: string | null;
 }
 /** The CRM's own fields that may be filled, only while they are empty there. Never replaced, never cleared. */

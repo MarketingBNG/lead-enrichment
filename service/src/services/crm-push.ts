@@ -19,7 +19,8 @@ import type { CrmPushRow, LeadPushFill, LeadPushOptions, LeadPushOwn, ListedLead
 import { tierOfPriority, type GateResult } from "../core/gate.js";
 import type { ResearchData } from "../schemas/research.js";
 import type { Assignment, AllocConfig } from "../core/allocation.js";
-import { blockingDuplicate, effective, loadAll, loadConfig } from "./allocation.js";
+import { effective, loadAll, loadConfig } from "./allocation.js";
+import { findResearchedDuplicate } from "./duplicates.js";
 import { mergeProfile } from "../enrichment/profile.js";
 import { revealedContacts } from "../research/contacts.js";
 import { findRelatedLeads } from "./related-leads.js";
@@ -102,7 +103,7 @@ const line = (label: string, v: unknown): string[] => {
 const list = (label: string, items: string[]): string[] => (items.length ? ["", `${label}:`, ...items.map((x) => `- ${x}`)] : []);
 
 interface Facts { lead: ListedLead | null; rows: ResearchRecord[]; a?: Assignment; cfg: AllocConfig; all: Record<string, Assignment> }
-interface Built { own: Omit<LeadPushOwn, "readyAt" | "updatedAt">; fill: LeadPushFill; ready: boolean; readyAt?: string; empty: boolean }
+interface Built { own: Omit<LeadPushOwn, "readyAt" | "updatedAt">; fill: LeadPushFill; /** Has a tier and is nobody's duplicate: the CRM may allocate it, on hold or not (the user, 24 Dec 2026). */ ready: boolean; passed: boolean; readyAt?: string; empty: boolean }
 
 /** Facts about the company or person are not used to fill CRM fields when the research may be about someone else. */
 const DOUBT = new Set(["company_mismatch", "domain_mismatch", "company_not_found", "fact_check_failed", "research_inconsistent", "company_found_by_name", "junk_lead", "name_unreadable"]);
@@ -114,6 +115,14 @@ const MIN_REVENUE = 10_000;
 /** A bigger one is the giant employer of the contact, not a client's company. */
 const MAX_REVENUE = 1_000_000_000;
 const ROLE_WORD = /\b(co-?founder|founder|co-?owner|owner|proprietor|proprietress|promoter|partner|director|president|chair(?:man|woman|person)?|chief|ceo|cto|coo|cfo|cmo|cio|cpo|md|vp|avp|svp|evp|head|manager|lead|leader|officer|principal|executive|administrator|coordinator|supervisor|controller|treasurer|secretary|accountant|auditor|analyst|consultant|advisor|adviser|advocate|lawyer|attorney|architect|engineer|developer|designer|scientist|specialist|associate|entrepreneur|investor|trader|doctor|dentist|physician|professor|teacher|trainer|editor|producer|freelancer)\b/i;
+
+/** The same person is already an older researched, open lead. Never a lead someone already has, or one a manager approved. */
+async function isDuplicate(deps: Deps, id: string, lead: ListedLead, gate: GateResult, a?: Assignment): Promise<boolean> {
+  if (gate.reasons.includes("duplicate_lead")) return true;
+  if (a || gate.review?.at) return false;
+  const d = await findResearchedDuplicate(deps, { id, email: lead.email, phone: lead.phone });
+  return !!d && d.leadId < id;
+}
 
 export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built> {
   const s = deps.stores;
@@ -131,7 +140,7 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
   const linkedin = json<{ url?: string } | null>(manual, null)?.url;
   const tier = tierOfPriority(gate?.priority);
   const pass = gate?.outcome === "pass", hold = !!gate && !pass;
-  const duplicate = pass && !!tier && !!f.lead ? !!(await blockingDuplicate(deps, id, f.lead, gate!, f.all)) : false;
+  const duplicate = !!tier && !!f.lead && await isDuplicate(deps, id, f.lead, gate!, f.a);
   const name = (key: string | null | undefined) => f.cfg.reps.find((x) => x.key === key)?.name ?? key ?? "";
 
   // ---- research
@@ -217,11 +226,11 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
       talkingPoints: fit([out?.openingLine, ...(out?.talkingPoints ?? []).map((x) => `- ${x}`)].filter(Boolean).join("\n"), SMALL),
       research: fit(research.join("\n"), LARGE), history: fit(history.join("\n"), LARGE), duplicate, link: `${base}/leads/${id}`,
     },
-    fill, ready: pass && !!tier && !duplicate, ...(done?.completedAt ?? gate?.evaluatedAt ? { readyAt: done?.completedAt ?? gate!.evaluatedAt } : {}), empty: !gate && !d && !f.a && !found.length && !history.length,
+    fill, ready: !!tier && !duplicate, passed: pass, ...(done?.completedAt ?? gate?.evaluatedAt ? { readyAt: done?.completedAt ?? gate!.evaluatedAt } : {}), empty: !gate && !d && !f.a && !found.length && !history.length,
   };
 }
 /** The fills count only once they may be made, so passing the guard check sends them. */
-const hashOf = (b: Built, mayFill: boolean) => createHash("sha256").update(JSON.stringify([b.own, mayFill ? b.fill : {}, b.ready])).digest("base64url").slice(0, 32);
+const hashOf = (b: Pick<Built, "own" | "fill" | "ready">, mayFill: boolean) => createHash("sha256").update(JSON.stringify([b.own, mayFill ? b.fill : {}, b.ready])).digest("base64url").slice(0, 32);
 
 const isCrmId = (id: string) => !!id && !id.startsWith("local_");
 /** First verdicts of new leads whose fact check is still running (in memory: after a restart the research runs again anyway). */
@@ -253,7 +262,7 @@ async function facts(deps: Deps, ids: string[]): Promise<(id: string) => Promise
 }
 
 // ---------------------------------------------------------------- sending
-type Outcome = "sent" | "same" | "not_in_scope" | "gone" | "converted" | "empty" | "busy" | "too_early";
+type Outcome = "sent" | "same" | "not_in_scope" | "gone" | "converted" | "empty" | "busy" | "too_early" | "later";
 const later = (deps: Deps, minutes: number) => new Date(deps.clock.now().getTime() + minutes * 60_000).toISOString();
 async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: () => Promise<Facts>, force = false): Promise<Outcome> {
   const store = deps.stores.crmPush!, id = row.leadId, upTo = row.dirtyAt ?? deps.clock.now().toISOString();
@@ -275,6 +284,8 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
     if (b.empty && !row.pushedAt && !force) return settle("empty");
     const hash = hashOf(b, !!pc.guardAt);
     if (row.hash === hash && !row.startedAt) return settle("same");
+    // Leads on hold sent before they got a Ready At too: nothing else is new for these old leads, so they wait for free credits like the load.
+    if (!isNew && !row.startedAt && !b.passed && !loadMayRun() && row.hash === hashOf({ ...b, ready: false }, !!pc.guardAt)) return settle("later");
     const now = deps.clock.now().toISOString();
     const readyAt = b.ready ? row.readyAt ?? (isNew ? now : b.readyAt ?? now) : null;
     // Other leads of the same person or company: looked up only when sending (they change without this lead changing). No names or
