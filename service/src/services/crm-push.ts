@@ -101,6 +101,9 @@ const DOUBT = new Set(["company_mismatch", "domain_mismatch", "company_not_found
 const TITLE_NOTE = /\b(per|not|no|none|unknown|unclear|unverified|unconfirmed|likely|possibly|probably|listed|according|registry|linkedin|website|snapshot|formerly|former|ex|n\/a|mr|mrs|ms|dr)\b/i;
 /** A smaller "stated" yearly revenue (USD) is a misread figure. */
 const MIN_REVENUE = 10_000;
+/** A bigger one is the giant employer of the contact, not a client's company. */
+const MAX_REVENUE = 1_000_000_000;
+const ROLE_WORD = /\b(co-?founder|founder|co-?owner|owner|proprietor|proprietress|promoter|partner|director|president|chair(?:man|woman|person)?|chief|ceo|cto|coo|cfo|cmo|cio|cpo|md|vp|avp|svp|evp|head|manager|lead|leader|officer|principal|executive|administrator|coordinator|supervisor|controller|treasurer|secretary|accountant|auditor|analyst|consultant|advisor|adviser|advocate|lawyer|attorney|architect|engineer|developer|designer|scientist|specialist|associate|entrepreneur|investor|trader|doctor|dentist|physician|professor|teacher|trainer|editor|producer|freelancer)\b/i;
 
 export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built> {
   const s = deps.stores;
@@ -186,13 +189,13 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
   const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= max ? Math.round(v) : undefined);
   /** A head count that our research contradicts is not put in the CRM. */
   const inRange = (n: number | undefined, range: string | undefined) => { const m = /^(\d+)(?:-(\d+)|\+)$/.exec(range ?? ""); return n === undefined || !m || (n >= Number(m[1]) && n <= (m[2] ? Number(m[2]) : Infinity)) ? n : undefined; };
-  const cleanTitle = (v: unknown) => { const x = str(v, 60); return x && x.length >= 2 && /^[\p{L}][\p{L}\s.,&/'’-]*$/u.test(x) && !TITLE_NOTE.test(x) ? x : undefined; };
+  const cleanTitle = (v: unknown) => { const x = str(v, 60); return x && x.length >= 2 && /^[\p{L}][\p{L}\s.,&/'’-]*$/u.test(x) && !TITLE_NOTE.test(x) && ROLE_WORD.test(x.replace(/\./g, "")) ? x : undefined; };
   const mail = [val("personalEmail"), val("email")].map((v) => str(v, 100)).find((v) => v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.toLowerCase() !== (f.lead?.email ?? "").trim().toLowerCase());
   const fill: LeadPushFill = {};
   const put = <K extends keyof LeadPushFill>(k: K, v: LeadPushFill[K] | undefined) => { if (v !== undefined) fill[k] = v; };
   put("linkedinUrl", url(linkedin));
   if (sure && !wrong("poc")) { if (!titleDoubt) put("title", cleanTitle(val("title")) ?? (d?.check?.verified?.includes("pocRole") ? cleanTitle(d.poc.confirmedTitle) : undefined)); if (!fill.linkedinUrl) put("linkedinUrl", url(val("linkedinUrl")) ?? (d?.poc.linkedinFound ? url(d.poc.linkedinUrl) : undefined)); put("secondaryEmail", mail); }
-  if (sure && !wrong("company")) { put("employeeCount", inRange(num(val("employeeCount"), 999_999_999), c?.employeeRange)); put("annualRevenue", t?.revenueBasis === "stated" && (t.annualRevenueUsd ?? 0) >= MIN_REVENUE && d?.check?.verified?.includes("company") ? num(t.annualRevenueUsd, 1e13) : undefined); } // estimates are never put in the CRM's revenue field
+  if (sure && !wrong("company")) { put("employeeCount", inRange(num(val("employeeCount"), 999_999_999), c?.employeeRange)); put("annualRevenue", t?.revenueBasis === "stated" && (t.annualRevenueUsd ?? 0) >= MIN_REVENUE && d?.check?.verified?.includes("company") ? num(t.annualRevenueUsd, MAX_REVENUE) : undefined); } // estimates are never put in the CRM's revenue field
 
   const dm = d ? { yes: "Yes", likely: "Likely", unlikely: "Unlikely", unknown: "Not known" }[d.poc.decisionMaker] : gate?.dm === "decision_maker" ? "Yes" : gate?.dm === "not_decision_maker" ? "Unlikely" : null;
   const reason = [gate?.tierReason, hold && gate.reasons.length ? `On hold: ${gate.reasons.map(reasonText).join(", ")}` : null].filter(Boolean).join("\n");
