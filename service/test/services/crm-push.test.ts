@@ -95,9 +95,12 @@ describe("empty CRM fields", () => {
   });
   it("nothing is filled from doubtful, rejected or wrong research, and estimates never become revenue", async () => {
     const s = await setup("on"); s.lead("L1");
-    const fill = async (gate: object, data: object = {}) => { await s.research("L1", gate, data); const rows = await s.d.stores.research.forLead("L1"); return (await buildPush(s.d, "L1", { lead: (await s.raw.getLead("L1")) as never, rows: [rows[0]!], cfg: await loadConfig(s.d), all: {} })).fill; };
+    const fill = async (gate: object, data: object = {}) => { s.t.clock.advance(1000); await s.research("L1", gate, data); const rows = await s.d.stores.research.forLead("L1"); return (await buildPush(s.d, "L1", { lead: (await s.raw.getLead("L1")) as never, rows: [rows[0]!], cfg: await loadConfig(s.d), all: {} })).fill; };
     expect(await fill({})).not.toHaveProperty("annualRevenue");
-    expect(await fill({}, { details: { annualRevenueUsd: 5, revenueBasis: "stated" } })).toHaveProperty("annualRevenue", 5);
+    expect(await fill({}, { details: { annualRevenueUsd: 50_000, revenueBasis: "stated" }, check: { verified: ["company", "pocRole"] } })).toHaveProperty("annualRevenue", 50_000);
+    expect(await fill({}, { details: { annualRevenueUsd: 295, revenueBasis: "stated" }, check: { verified: ["company"] } })).not.toHaveProperty("annualRevenue");
+    expect(await fill({}, { details: { annualRevenueUsd: 50_000, revenueBasis: "stated" } })).not.toHaveProperty("annualRevenue");
+    for (const [x, ok] of [["Director (LinkedIn); Managing Director in one registry snapshot", false], ["CEO per Tracxn", false], ["Mr", false], ["-", false], ["Owner, not confirmed", false], ["Co-Founder & C.T.O.", true], ["Founder & Chief Executive Officer", true], ["Owner / Promoter", true]] as const) expect("title" in (await fill({}, { poc: { ...DATA.poc, confirmedTitle: x } })), x).toBe(ok);
     expect(await fill({ outcome: "hold", reasons: ["company_mismatch"] })).toEqual({});
     expect(await fill({ review: { decision: "reject", by: "m", at: "2026-12-24T05:00:00.000Z" } })).toEqual({});
   });
