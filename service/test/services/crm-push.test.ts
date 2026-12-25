@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { withoutOwnPushes } from "../../src/adapters/own-pushes.js";
-import { buildPush, checkGuard, dropEarly, EARLY_NOTE, sendEarly, crmPushTick, fit, loadPushConfig, savePushConfig, watchStores } from "../../src/services/crm-push.js";
+import { buildPush, checkGuard, dropEarly, EARLY_NOTE, filledReport, saveStrictFill, sendEarly, crmPushTick, fit, loadPushConfig, previewPush, savePushConfig, takeBack, watchStores } from "../../src/services/crm-push.js";
 import { allocateLead, loadConfig, loadAll, saveConfig } from "../../src/services/allocation.js";
 import { leadMirrorSync } from "../../src/services/lead-mirror.js";
 import { needsAction } from "../../src/core/needs-action.js";
@@ -238,6 +238,83 @@ describe("within a minute", () => {
     const s = await setup("on"); s.lead("L1"); await s.guard(); await s.research("L1"); const real = s.raw.pushLeadData.bind(s.raw); let hot = true;
     s.raw.pushLeadData = async (id, own, fill, o) => (hot && Object.keys(fill).length ? { status: "busy" } : real(id, own, fill, o));
     await s.tick(); expect(s.raw.pushes.map((p) => [p.own.tier, p.fill])).toEqual([["B", {}]]); hot = false; s.t.clock.advance(60_000); await s.tick(); expect(s.raw.pushes[1]!.fill).toHaveProperty("title"); await s.tick(); expect(s.raw.pushes.length).toBe(2);
+  });
+});
+describe("stricter rules for empty CRM fields, and taking back our own (25 Dec 2026)", () => {
+  /** The lookup returned another person at another company. */
+  const wrongPerson = async (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+    const { record } = await s.d.stores.enrichment.createRequest({ zohoLeadId: id, provider: "apollo", requestKey: `k${id}`, reason: "backfill", day: "2026-12-24" });
+    await s.d.stores.enrichment.complete(record.id, { status: "done", data: { title: "Services Manager", linkedinUrl: "https://www.linkedin.com/in/other-man", employeeCount: 102_000, companyDomain: "bigtelecom.example", raw: { first_name: "Vikram", last_name: "Rao", organization: { name: "Big Telecom" } } } });
+  };
+  const NO_SIZE = { company: { ...DATA.company, employeeRange: "unknown" } };
+  const ready = async () => { const s = await setup("on"); s.lead("L1", { lastName: "Mehta" }); await s.guard(); await wrongPerson(s, "L1"); return s; };
+  it("off (the default): fills exactly as before; on: nothing that is not proven, but Sales OS's own fields still go", async () => {
+    const off = await ready(); await off.research("L1", {}, NO_SIZE); await off.tick(); expect((await loadPushConfig(off.d)).strictFill).toBeUndefined();
+    expect(off.raw.pushes[0]!.fill).toEqual({ title: "Services Manager", linkedinUrl: "https://www.linkedin.com/in/other-man", employeeCount: 102_000 });
+    const on = await ready(); await saveStrictFill(on.d, true, "me"); await on.research("L1", {}, NO_SIZE); await on.tick();
+    expect(on.raw.pushes[0]!.fill).toEqual({}); expect(on.raw.pushes[0]!.own).toMatchObject({ tier: "B", result: "Pass" });
+    on.lead("GOOD"); await on.research("GOOD"); await on.tick(); expect(on.raw.pushes.at(-1)!).toMatchObject({ id: "GOOD", fill: { title: "Founder", linkedinUrl: "https://www.linkedin.com/in/asha" } });
+  });
+  it("switching it on or off sends no lead again, and a mode change or the guard check keeps it", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); await s.tick(); const n = s.raw.pushes.length;
+    for (const on of [true, false, true]) { await saveStrictFill(s.d, on, "me"); for (let i = 0; i < 3; i++) await s.tick(); expect(s.raw.pushes.length).toBe(n); }
+    await savePushConfig(s.d, { mode: "test", testIds: ["L1"], load: false, workflows: false }, "me"); expect(await loadPushConfig(s.d)).toMatchObject({ mode: "test", strictFill: true, guardAt: expect.any(String), from: expect.any(String) });
+    await checkGuard(s.d, "L1"); expect((await loadPushConfig(s.d)).strictFill).toBe(true);
+    await savePushConfig(s.d, { mode: "on", testIds: [], load: false, workflows: false }, "me"); await saveStrictFill(s.d, false, "me"); expect(await loadPushConfig(s.d)).not.toHaveProperty("strictFill"); expect(await loadPushConfig(s.d)).toMatchObject({ mode: "on", guardAt: expect.any(String) });
+  });
+  it("on: a first verdict fills nothing, the checked one does", async () => {
+    const s = await setup("on"); s.lead("L1"); await s.guard(); await saveStrictFill(s.d, true, "me");
+    const { record } = await s.d.stores.research.create({ zohoLeadId: "L1", requestKey: "q", reason: "on_demand", day: "2026-12-24", status: "requested" } as never);
+    await sendEarly(s.d, record as never, DATA as never, GATE as never); await s.tick(); expect(s.raw.pushes.at(-1)!.own.reason).toContain(EARLY_NOTE); expect(s.raw.pushes.at(-1)!.fill).toEqual({});
+    await s.d.stores.research.complete(record.id, { status: "done", data: DATA as never, gate: GATE as never }); dropEarly("L1"); await s.tick(); expect(s.raw.pushes.at(-1)!.fill).toHaveProperty("title", "Founder");
+  });
+  it("the report lists what we filled and what speaks against it, without asking the CRM", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); s.lead("L2"); await s.research("L2"); await s.tick(); await leadMirrorSync(s.d);
+    const get = vi.spyOn(s.raw, "getLead"), list = vi.spyOn(s.raw, "listLeads"); const r = await filledReport(s.d); expect(get).not.toHaveBeenCalled(); expect(list).not.toHaveBeenCalled();
+    expect(r.items.map((x) => [x.id, Object.keys(x.problems)])).toEqual([["L1", ["title", "linkedinUrl", "employeeCount"]], ["L2", []]]); expect(r.items[0]).toMatchObject({ lookups: [{ name: "Vikram Rao", domain: "bigtelecom.example" }] });
+    const first = await filledReport(s.d, "", 1); expect(first.next).toBe("L1"); expect((await filledReport(s.d, first.next!, 5)).items.map((x) => x.id)).toEqual(["L2"]);
+  });
+  it("takes back only our own values, once, never fills them again, and it is no contact with the lead", async () => {
+    const s = await ready(); s.lead("L2", { title: "Theirs" }); const rid = await s.research("L1", {}, NO_SIZE); await s.research("L2"); await s.tick(); const before = (await s.d.crm.getLead("L1"))!.lastActivityAt;
+    expect(await takeBack(s.d, "L1", ["title", "annualRevenue"], { by: "me", dryRun: true })).toMatchObject({ status: "cleared", cleared: ["title"], wrote: { title: "Services Manager" } }); expect(s.raw.clears).toEqual([]);
+    expect(await takeBack(s.d, "L2", ["title"], { by: "me" })).toMatchObject({ status: "not_ours" });
+    s.raw.addLead({ ...(await s.raw.getLead("L1"))!, employeeCount: 40 } as never); // a person corrected it
+    expect(await takeBack(s.d, "L1", ["title", "employeeCount"], { by: "me" })).toMatchObject({ status: "cleared", cleared: ["title"], kept: { employeeCount: 40 } });
+    expect(await s.raw.getLead("L1")).toMatchObject({ employeeCount: 40, linkedinUrl: "https://www.linkedin.com/in/other-man" }); expect((await s.raw.getLead("L1"))!.title).toBeUndefined();
+    expect((await s.d.crm.getLead("L1"))!.lastActivityAt).toBe(before);
+    await s.d.stores.research.setData(rid, { ...DATA, confidence: "low" } as never); await s.tick(); expect(s.raw.pushes.at(-1)!.id).toBe("L1"); expect((await s.raw.getLead("L1"))!.title).toBeUndefined();
+    expect((await s.d.stores.audit.forRecord({ type: "lead", id: "L1" })).find((x) => x.action === "lead.crm_fill_taken_back")).toMatchObject({ actorId: "me", fields: { title: { before: "Services Manager", after: null } } });
+    expect(await takeBack(s.d, "L1", ["title"], { by: "me" })).toMatchObject({ status: "not_ours" }); expect((await filledReport(s.d)).items.find((x) => x.id === "L1")).toMatchObject({ takenBack: ["title"] }); expect(s.raw.clears.length).toBe(1);
+  });
+  it("found in review: a lost answer is done again and booked, also when it had landed or sending is off", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); await s.tick(); const real = s.raw.clearLeadFill.bind(s.raw);
+    s.raw.clearLeadFill = async (...a) => { await real(...a); throw new Error("timeout"); }; await expect(takeBack(s.d, "L1", ["title"], { by: "me" })).rejects.toThrow("timeout"); s.raw.clearLeadFill = real;
+    await savePushConfig(s.d, { mode: "off", testIds: [], load: false, workflows: false }, "me"); s.t.clock.advance(86_400_000);
+    expect(await takeBack(s.d, "L1", ["title"], { by: "me" })).toMatchObject({ status: "nothing" }); expect((await filledReport(s.d)).items[0]).toMatchObject({ takenBack: ["title"] });
+    expect((await s.d.stores.audit.forRecord({ type: "lead", id: "L1" })).filter((x) => x.action === "lead.crm_fill_taken_back").length).toBe(1);
+    s.raw.addLead({ ...(await s.raw.getLead("L1"))!, title: "Services Manager" } as never); expect(await takeBack(s.d, "L1", ["title"], { by: "me" })).toMatchObject({ status: "not_ours" }); expect((await s.raw.getLead("L1"))!.title).toBe("Services Manager"); // typed by a person later
+  });
+  it("found in review: a failed read of the take-back list stops before the CRM is written", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); await s.tick(); await s.d.stores.kv.set("crmpush:taken-back", JSON.stringify({ L9: ["title"] })); const get = s.d.stores.kv.get.bind(s.d.stores.kv);
+    s.d.stores.kv.get = async (k) => { if (k === "crmpush:taken-back") throw new Error("db"); return get(k); }; await expect(takeBack(s.d, "L1", ["title"], { by: "me" })).rejects.toThrow("db"); expect(s.raw.clears).toEqual([]);
+    s.d.stores.kv.get = get; await takeBack(s.d, "L1", ["title"], { by: "me" }); expect(JSON.parse((await get("crmpush:taken-back"))!)).toEqual({ L9: ["title"], L1: ["title"] });
+  });
+  it("found in review: a fill that never landed is not booked as ours when the stricter rules drop it", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); const real = s.raw.pushLeadData.bind(s.raw);
+    s.raw.pushLeadData = async (_i, _o, f, o) => { await o!.beforeWrite!({ fill: f, now: { title: null, linkedinUrl: null, employeeCount: null } }); throw new Error("timeout"); }; await s.tick(); expect((await s.d.stores.crmPush!.get(["L1"]))[0]!.filling).toHaveProperty("title");
+    s.raw.pushLeadData = real; await saveStrictFill(s.d, true, "me"); s.t.clock.advance(600_000); await s.tick(); expect(s.raw.pushes.length).toBe(1); expect((await s.d.stores.crmPush!.get(["L1"]))[0]!.filled).toEqual({});
+  });
+  it("found in review: a LinkedIn link typed by hand is no problem in the report; the preview shows what is really sent", async () => {
+    const s = await ready(); await s.d.stores.kv.set("lead:linkedin:L1", JSON.stringify({ url: "https://www.linkedin.com/in/other-man" })); await s.research("L1", {}, NO_SIZE); await s.tick(); await leadMirrorSync(s.d);
+    expect(Object.keys((await filledReport(s.d)).items[0]!.problems)).toEqual(["title", "employeeCount"]); await saveStrictFill(s.d, true, "me");
+    expect((await previewPush(s.d, ["L1"])).leads[0]!.fill).toEqual({ linkedinUrl: "https://www.linkedin.com/in/other-man" });
+  });
+  it("a refused take-back leaves everything as it was; a lost answer stays known as ours", async () => {
+    const s = await ready(); await s.research("L1", {}, NO_SIZE); await s.tick(); const row = (await s.d.stores.crmPush!.get(["L1"]))[0]!;
+    const real = s.raw.clearLeadFill.bind(s.raw); s.raw.clearLeadFill = async (_id, _w, o) => { await o?.beforeWrite?.({}); return { status: "busy", cleared: [], kept: {} }; };
+    expect((await takeBack(s.d, "L1", ["title"], { by: "me" })).status).toBe("busy"); expect((await s.d.stores.crmPush!.get(["L1"]))[0]).toEqual(row);
+    s.raw.clearLeadFill = async (...a) => { await real(...a); throw new Error("timeout"); }; await expect(takeBack(s.d, "L1", ["title"], { by: "me" })).rejects.toThrow("timeout");
+    expect((await s.d.crm.getLead("L1"))!.lastActivityAt).toBe("2026-12-10T05:00:00.000Z"); expect((await s.d.stores.crmPush!.get(["L1"]))[0]!.startedAt).toBeTruthy();
   });
 });
 it("text is cut at whole lines", () => { const t = fit(Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n"), 2000)!; expect(t.length).toBeLessThanOrEqual(2000); expect(t.endsWith("(more in Sales OS)")).toBe(true); expect(fit("  ", 10)).toBeNull(); expect(fit("x".repeat(3000), 2000)!.length).toBeLessThanOrEqual(2000); });

@@ -6,7 +6,7 @@ import type {
 import { ACTIVE_LEAD_STATUSES, ACTIVE_STAGES } from "../../schemas/canonical.js";
 import type {
   Clock, ConvertLeadResult, CrmMatches, CrmPort, IdGen, LeadCreate, LeadMatchQuery, LeadPatch,
-  LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult, OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate,
+  LeadClearOptions, LeadClearResult, LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult, OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate,
 } from "../../ports/index.js";
 
 /** Mirrors the error the Zoho adapter raises when a Blueprint transition lacks mandatory fields. */
@@ -178,7 +178,7 @@ export class FakeCrm implements CrmPort {
     const extra = this.extraFields.get(id) ?? {};
     const live: Record<string, unknown> = { title: cur.title, linkedinUrl: cur.linkedinUrl, employeeCount: cur.employeeCount, ...extra };
     const put = Object.fromEntries(Object.entries(fill).filter(([k, v]) => v !== undefined && (live[k] === undefined || live[k] === null || live[k] === ""))) as LeadPushFill;
-    await opts.beforeWrite?.({ ...(cur.lastActivityAt ? { lastActivityAt: cur.lastActivityAt } : {}), ...(cur.modifiedAt ? { modifiedAt: cur.modifiedAt } : {}), fill: put });
+    await opts.beforeWrite?.({ ...(cur.lastActivityAt ? { lastActivityAt: cur.lastActivityAt } : {}), ...(cur.modifiedAt ? { modifiedAt: cur.modifiedAt } : {}), fill: put, now: live as never });
     if (opts.pretendReadAt && cur.modifiedAt && opts.pretendReadAt < cur.modifiedAt) return { status: "busy" };
     const { secondaryEmail, annualRevenue, ...onLead } = put;
     this.extraFields.set(id, { ...extra, ...(secondaryEmail ? { secondaryEmail } : {}), ...(annualRevenue ? { annualRevenue } : {}) });
@@ -186,6 +186,23 @@ export class FakeCrm implements CrmPort {
     this.leads.set(id, { ...cur, ...onLead, modifiedAt: at, lastActivityAt: at } as Lead); // the CRM moves both times on any edit
     this.pushes.push({ id, own, fill: put, workflows: !!opts.workflows && !!own.readyAt && !this.pushed.get(id)?.readyAt }); this.pushed.set(id, own);
     return { status: "written", modifiedAt: at };
+  }
+  clears: Array<{ id: string; cleared: Array<keyof LeadPushFill> }> = [];
+  async clearLeadFill(id: string, wrote: LeadPushFill, opts: LeadClearOptions = {}): Promise<LeadClearResult> {
+    this.enter("clearLeadFill", [id, wrote]);
+    const cur = this.leads.get(id) as (Lead & Record<string, unknown>) | undefined;
+    if (!cur) return { status: "gone", cleared: [], kept: {} };
+    if (cur.converted) return { status: "converted", cleared: [], kept: {} };
+    const extra = { ...(this.extraFields.get(id) ?? {}) } as Record<string, unknown>, live: Record<string, unknown> = { title: cur.title, linkedinUrl: cur.linkedinUrl, employeeCount: cur.employeeCount, ...extra };
+    const cleared: Array<keyof LeadPushFill> = [], kept: LeadClearResult["kept"] = {};
+    for (const [k, v] of Object.entries(wrote) as [keyof LeadPushFill, unknown][]) if (v !== undefined && live[k] === v) cleared.push(k); else kept[k] = live[k] ?? null;
+    if (!cleared.length) return { status: "nothing", cleared, kept };
+    if (opts.dryRun) return { status: "cleared", cleared, kept };
+    await opts.beforeWrite?.({ ...(cur.lastActivityAt ? { lastActivityAt: cur.lastActivityAt } : {}), ...(cur.modifiedAt ? { modifiedAt: cur.modifiedAt } : {}) });
+    const at = this.nowIso(), next = { ...cur, modifiedAt: at, lastActivityAt: at } as Record<string, unknown>;
+    for (const k of cleared) { delete next[k]; delete extra[k]; }
+    this.leads.set(id, next as unknown as Lead); this.extraFields.set(id, extra); this.clears.push({ id, cleared });
+    return { status: "cleared", modifiedAt: at, cleared, kept };
   }
   async updateLead(id: string, patch: LeadPatch): Promise<Lead> {
     this.enter("updateLead", [id, patch]);

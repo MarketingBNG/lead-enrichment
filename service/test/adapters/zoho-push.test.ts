@@ -78,5 +78,24 @@ describe("Zoho: Sales OS data never replaces anything", () => {
     expect((await z.crm.pushLeadData!("1", OWN, {}, { pretendReadAt: "2026-12-24T01:00:00.000Z" })).status).toBe("busy");
     const c = zoho({ Converted__s: true }); expect((await c.crm.pushLeadData!("1", OWN, FULL)).status).toBe("converted"); expect(c.puts).toEqual([]);
   });
+  it("taking back: empties only a field that still holds exactly what we wrote, and nothing else is in the body", async () => {
+    const ours = Object.fromEntries(Object.entries(FULL).map(([k, v]) => [FILL_FIELDS[k as keyof LeadPushFill], v])), keys = Object.keys(FILL_FIELDS) as (keyof LeadPushFill)[];
+    for (let mask = 0; mask < 2 ** keys.length; mask++) {
+      const rec: Record<string, unknown> = { ...ours, Lead_Status: "Contacted" }; keys.forEach((k, i) => { if (mask & (1 << i)) rec[FILL_FIELDS[k]] = i % 2 ? "theirs" : null; });
+      const z = zoho(rec), before = structuredClone(z.live), mine = keys.filter((_k, i) => !(mask & (1 << i))), r = await z.crm.clearLeadFill!("1", FULL);
+      expect(r.cleared).toEqual(mine); expect(r.status).toBe(mine.length ? "cleared" : "nothing"); expect(z.puts.length).toBe(mine.length ? 1 : 0);
+      if (mine.length) { expect(z.sent()[0]).toEqual(Object.fromEntries(mine.map((k) => [FILL_FIELDS[k], null]))); expect((z.puts[0]!.body as { trigger: unknown }).trigger).toEqual([]); expect(z.puts[0]!.headers).toHaveProperty("If-Unmodified-Since"); }
+      for (const [f, v] of Object.entries(before)) if (f !== "Modified_Time" && !mine.some((k) => FILL_FIELDS[k] === f)) expect(z.live[f], f).toEqual(v);
+    }
+  });
+  it("taking back: a change in between, a fresh change, a dry run, a converted lead or an unknown name writes nothing", async () => {
+    const ours = { Designation: "CEO" };
+    const a = zoho(ours, { onRead: (n, live) => { if (n === 1) { live.Designation = "Typed by a person"; live.Modified_Time = "2026-12-24T12:59:00+05:30"; } } }); expect(await a.crm.clearLeadFill!("1", { title: "CEO" })).toMatchObject({ status: "nothing", kept: { title: "Typed by a person" } }); expect(a.live.Designation).toBe("Typed by a person");
+    const b = zoho({ ...ours, Modified_Time: "2026-12-24T07:29:55+00:00" }); expect((await b.crm.clearLeadFill!("1", { title: "CEO" })).status).toBe("busy"); expect(b.puts).toEqual([]);
+    const c = zoho(ours); expect(await c.crm.clearLeadFill!("1", { title: "CEO" }, { dryRun: true })).toMatchObject({ status: "cleared", cleared: ["title"] }); expect(c.puts).toEqual([]);
+    const d = zoho({ ...ours, Converted__s: true }); expect((await d.crm.clearLeadFill!("1", { title: "CEO" })).status).toBe("converted"); expect(d.puts).toEqual([]);
+    const e = zoho({ ...ours, Modified_Time: undefined }); expect((await e.crm.clearLeadFill!("1", { title: "CEO" })).status).toBe("busy"); expect(e.puts).toEqual([]);
+    for (const bad of [{ Owner: "9" }, { tier: "A" }, { Designation: "CEO" }, { constructor: "x" }]) await expect(c.crm.clearLeadFill!("1", bad as never)).rejects.toThrow(/may not be cleared/);
+  });
   it("every other write is still refused", async () => { await expect(zoho({}).crm.updateLead("1", { title: "x" } as never)).rejects.toThrow(/read-only/); });
 });

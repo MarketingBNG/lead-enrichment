@@ -11,7 +11,7 @@ import type { EnvConfig, PolicyConfig, SlaConfig, ZohoMapping } from "../../conf
 import { endOfLocalDay, localDateIn } from "../../core/businessTime.js";
 import type {
   CallLogEntry, CallSummary, Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
-  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead, LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult,
+  OpportunityPatch, SendEmailRequest, SendEmailResult, TaskCreate, ListLeadsOptions, ListLeadsResult, ListedLead, LeadClearOptions, LeadClearResult, LeadPushFill, LeadPushOptions, LeadPushOwn, LeadPushResult,
 } from "../../ports/index.js";
 import { OutcomeUnknownError, ReadOnlyError } from "../../ports/index.js";
 import {
@@ -946,7 +946,7 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (Object.keys(fillBody).length && Math.abs(clock.now().getTime() - Date.parse(modified!)) < 10_000) return { status: "busy" };
       const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : undefined);
       const lastActivityAt = iso(live.Last_Activity_Time), modifiedAt = iso(modified);
-      await o.beforeWrite?.({ ...(lastActivityAt ? { lastActivityAt } : {}), ...(modifiedAt ? { modifiedAt } : {}), fill: toFill });
+      await o.beforeWrite?.({ ...(lastActivityAt ? { lastActivityAt } : {}), ...(modifiedAt ? { modifiedAt } : {}), fill: toFill, now: Object.fromEntries(Object.entries(FILL_FIELDS).filter(([, f]) => f in live).map(([k, f]) => [k, live[f]])) });
       const since = o.pretendReadAt ? toZohoDateTime(o.pretendReadAt) : modified;
       try {
         const res = await rawHttp.request<WriteResponse>({
@@ -961,6 +961,49 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       }
     }
     return { status: "busy" };
+  };
+  /**
+   * Takes back what pushLeadData filled (the user, 25 Dec 2026: "only fix the data we filled in zoho"). The one exception to "never
+   * cleared", and it can do nothing else:
+   *  1. the body holds only FILL_FIELDS names, and every value in it is null;
+   *  2. a field is emptied only when this read shows exactly the value we wrote: anything a person or another app put there stays;
+   *  3. If-Unmodified-Since, as above; without a modified time nothing is written. No Zoho rule runs.
+   */
+  crm.clearLeadFill = async (id: string, wrote: LeadPushFill, o: LeadClearOptions = {}): Promise<LeadClearResult> => {
+    if (!/^\d+$/.test(id)) throw new ZohoValidationError("clearLeadFill: not a Zoho id", 400);
+    for (const k of Object.keys(wrote)) if (!Object.hasOwn(FILL_FIELDS, k)) throw new ZohoValidationError(`clearLeadFill: ${k} may not be cleared`, 400);
+    let kept: LeadClearResult["kept"] = {};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const live = await getRecord(M.lead, id, ["id", "Modified_Time", "Last_Activity_Time", "Converted__s", ...Object.values(FILL_FIELDS)]);
+      if (!live) return { status: "gone", cleared: [], kept: {} };
+      if (live.Converted__s === true) return { status: "converted", cleared: [], kept: {} };
+      const modified = typeof live.Modified_Time === "string" && Number.isFinite(Date.parse(live.Modified_Time)) ? live.Modified_Time : undefined;
+      const cleared: Array<keyof LeadPushFill> = [];
+      kept = {};
+      for (const [k, v] of Object.entries(wrote) as [keyof LeadPushFill, string | number | undefined][]) {
+        const now = live[FILL_FIELDS[k]];
+        if (v !== undefined && v !== "" && now === v) cleared.push(k); else kept[k] = now;
+      }
+      if (!cleared.length) return { status: "nothing", cleared, kept };
+      if (!modified) return { status: "busy", cleared: [], kept };
+      if (o.dryRun) return { status: "cleared", cleared, kept };
+      if (Math.abs(clock.now().getTime() - Date.parse(modified)) < 10_000) return { status: "busy", cleared: [], kept };
+      const iso = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+      const lastActivityAt = iso(live.Last_Activity_Time);
+      await o.beforeWrite?.({ ...(lastActivityAt ? { lastActivityAt } : {}), modifiedAt: iso(modified)! });
+      try {
+        const res = await rawHttp.request<WriteResponse>({
+          method: "PUT", path: `/${M.lead}/${encodeURIComponent(id)}`, headers: { "If-Unmodified-Since": o.pretendReadAt ? toZohoDateTime(o.pretendReadAt) : modified },
+          body: { data: [Object.fromEntries(cleared.map((k) => [FILL_FIELDS[k], null]))], trigger: [] },
+        });
+        const written = iso(firstResult(res, `update ${M.lead}/${id} own fills`).details.Modified_Time);
+        return { status: "cleared", ...(written ? { modifiedAt: written } : {}), cleared, kept };
+      } catch (e) {
+        if (!(e instanceof ZohoValidationError) || (e.code !== "ALREADY_MODIFIED" && e.status !== 412)) throw e;
+        if (o.pretendReadAt) break;
+      }
+    }
+    return { status: "busy", cleared: [], kept };
   };
   if (readOnly) {
     // Sales OS never writes Zoho in this mode, so no Zoho record carries Sales_OS_Managed=true (and the field may

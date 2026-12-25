@@ -274,6 +274,8 @@ export const ROUTE_LABELS: Record<string, RouteLabel> = {
   "POST /api/crm-push/preview": { action: "crm_push.preview", label: "Previewed the lead data sent to the CRM (nothing sent)" },
   "POST /api/crm-push/mode": { action: "crm_push.mode", label: "Changed how lead data is sent to the CRM" },
   "POST /api/crm-push/run": { action: "crm_push.run", label: "Sent waiting lead data to the CRM" },
+  "POST /api/crm-push/strict-fill": { action: "crm_push.strict_fill", label: "Changed the rules for filling empty CRM fields" },
+  "POST /api/crm-push/take-back": { action: "crm_push.take_back", label: "Took back a value Sales OS had put in the CRM" },
   "POST /api/crm-push/guard": { action: "crm_push.guard", label: "Ran the check that nothing is replaced in the CRM (test lead)" },
   "POST /api/research/pause": { action: "research.pause", label: "Paused or resumed AI research",
     dyn: (b) => (b.paused === false ? { action: "research.resume", label: "Resumed AI research" } : { label: `Paused AI research${s(b.reason, 120) ? `: ${s(b.reason, 120)}` : ""}` }) },

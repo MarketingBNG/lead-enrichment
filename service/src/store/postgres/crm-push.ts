@@ -28,6 +28,9 @@ export function createPgCrmPushStore(db: Db): CrmPushStore {
         ORDER BY fails ASC, dirty_at DESC, lead_id COLLATE "C" ASC LIMIT $2`, now, Math.max(0, Math.trunc(limit)))).map(toRow);
     },
     async get(ids) { return ids.length ? (await rows(`SELECT * FROM crm_push WHERE lead_id = ANY($1::text[])`, ids)).map(toRow) : []; },
+    async filled(after, limit) {
+      return (await rows(`SELECT * FROM crm_push WHERE filled <> '{}'::jsonb AND lead_id COLLATE "C" > $1 ORDER BY lead_id COLLATE "C" ASC LIMIT $2`, after, Math.max(0, Math.trunc(limit)))).map(toRow);
+    },
     async save(r, sentUpTo) {
       await exec(`INSERT INTO crm_push (lead_id, next_try_at, fails, error, hash, pushed_at, started_at, crm_modified_at, saved_activity_at, ready_at, filled, saved_modified_at, filling)
         VALUES ($1, $2::timestamptz, $3::int, $4, $5, $6::timestamptz, $7::timestamptz, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::jsonb, $13::timestamptz, $14::jsonb)

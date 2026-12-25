@@ -9,13 +9,16 @@
  * sends what still waits, picks up allocation changes, and compares a slice of all leads so nothing stays missed.
  * A slow or failing CRM never delays or breaks research.
  *
+ * One exception to "never replaced" (the user, 25 Dec 2026: "only fix the data we filled in zoho"): takeBack empties a field that still holds
+ * exactly what we put there. Only an admin starts it, lead by lead and field by field; nothing here runs it by itself.
+ *
  * Modes: off (default) / test (only the listed leads) / on (leads that came in since it was switched on, or were sent before; with
  * `load` every lead Sales OS has data on). The CRM's own rules do not run on these writes, unless `workflows` is on, and then only when a
  * new lead becomes ready.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
-import type { CrmPushRow, LeadPushFill, LeadPushOptions, LeadPushOwn, ListedLead, ResearchRecord, Stores } from "../ports/index.js";
+import type { CrmPushRow, EnrichmentRecord, LeadPushFill, LeadPushOptions, LeadPushOwn, ListedLead, ResearchRecord, Stores } from "../ports/index.js";
 import { tierOfPriority, type GateResult } from "../core/gate.js";
 import type { ResearchData } from "../schemas/research.js";
 import type { Assignment, AllocConfig } from "../core/allocation.js";
@@ -27,8 +30,9 @@ import { findRelatedLeads } from "./related-leads.js";
 import { localStatusOf } from "./lead-status.js";
 import { isOwnWrite } from "../adapters/own-pushes.js";
 import { lastLeft, refusedLately } from "../util/api-usage.js";
+import { cleanTitle, fillProblems, matchedIn, MAX_REVENUE, MIN_REVENUE, type FillKey, type FillProblem } from "../core/crm-fill-rules.js";
 
-const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted";
+const CFG = "crmpush:config", CURSOR = "crmpush:alloc-cursor", COMPARE = "crmpush:compare-at", LEASE = "crmpush:lease", ALERTED = "crmpush:alerted", TAKEN_BACK = "crmpush:taken-back";
 const PER_RUN = 400, COMPARE_SLICE = 100, AT_ONCE = 3, RUN_MS = 45_000, SOON_MS = 500, PART = 12;
 const SMALL = 2000, LARGE = 32_000, LINE = 255;
 
@@ -40,6 +44,8 @@ export interface CrmPushConfig {
   from?: string; by?: string;
   /** The guard check passed: empty CRM fields may be filled. */
   guardAt?: string;
+  /** Stricter rules for what goes into empty CRM fields (core/crm-fill-rules.ts). Off unless an admin switches it on; a mode change keeps it. */
+  strictFill?: boolean;
 }
 const OFF: CrmPushConfig = { mode: "off", testIds: [], load: false, workflows: false };
 export async function loadPushConfig(deps: Pick<Deps, "stores">): Promise<CrmPushConfig> {
@@ -47,10 +53,10 @@ export async function loadPushConfig(deps: Pick<Deps, "stores">): Promise<CrmPus
   if (!raw) return OFF;
   try { return { ...OFF, ...(JSON.parse(raw) as Partial<CrmPushConfig>) }; } catch { return OFF; } // unreadable = off, never "send"
 }
-export async function savePushConfig(deps: Pick<Deps, "stores" | "clock">, next: Omit<CrmPushConfig, "from" | "guardAt">, by: string): Promise<CrmPushConfig> {
+export async function savePushConfig(deps: Pick<Deps, "stores" | "clock">, next: Omit<CrmPushConfig, "from" | "guardAt" | "strictFill">, by: string): Promise<CrmPushConfig> {
   const cur = await loadPushConfig(deps);
   const cfg: CrmPushConfig = { mode: next.mode, testIds: next.testIds, load: next.mode === "on" && next.load, workflows: next.mode === "on" && next.workflows, by, ...(next.mode === "on" && next.load && next.loadSince ? { loadSince: next.loadSince } : {}),
-    ...(cur.from ? { from: cur.from } : next.mode === "on" ? { from: deps.clock.now().toISOString() } : {}), ...(cur.guardAt ? { guardAt: cur.guardAt } : {}) };
+    ...(cur.from ? { from: cur.from } : next.mode === "on" ? { from: deps.clock.now().toISOString() } : {}), ...(cur.guardAt ? { guardAt: cur.guardAt } : {}), ...(cur.strictFill ? { strictFill: true } : {}) };
   await deps.stores.kv.set(CFG, JSON.stringify(cfg));
   if (cfg.loadSince && deps.stores.crmPush && deps.stores.leadMirror) {
     const known = new Set([...(await deps.stores.research.leadIdsByGate({ gate: "pass" })), ...(await deps.stores.research.leadIdsByGate({ gate: "hold" }))]);
@@ -60,6 +66,14 @@ export async function savePushConfig(deps: Pick<Deps, "stores" | "clock">, next:
     await deps.stores.crmPush.mark(ids.filter((id) => !done.has(id)), new Date(deps.clock.now().getTime() - 86_400_000).toISOString());
   }
   if (cfg.mode === "test" && deps.stores.crmPush) await deps.stores.crmPush.mark(cfg.testIds, deps.clock.now().toISOString());
+  return cfg;
+}
+
+/** Switches the stricter fill rules on or off. Nothing else changes and no lead is sent because of it. */
+export async function saveStrictFill(deps: Pick<Deps, "stores">, on: boolean, by: string): Promise<CrmPushConfig> {
+  const { strictFill: _s, ...cur } = await loadPushConfig(deps);
+  const cfg: CrmPushConfig = { ...cur, ...(on ? { strictFill: true } : {}), by };
+  await deps.stores.kv.set(CFG, JSON.stringify(cfg));
   return cfg;
 }
 
@@ -103,18 +117,10 @@ const line = (label: string, v: unknown): string[] => {
 const list = (label: string, items: string[]): string[] => (items.length ? ["", `${label}:`, ...items.map((x) => `- ${x}`)] : []);
 
 interface Facts { lead: ListedLead | null; rows: ResearchRecord[]; a?: Assignment; cfg: AllocConfig; all: Record<string, Assignment> }
-interface Built { own: Omit<LeadPushOwn, "readyAt" | "updatedAt">; fill: LeadPushFill; /** Has a tier and is nobody's duplicate: the CRM may allocate it, on hold or not (the user, 24 Dec 2026). */ ready: boolean; passed: boolean; readyAt?: string; empty: boolean }
+interface Built { own: Omit<LeadPushOwn, "readyAt" | "updatedAt">; fill: LeadPushFill; /** What the stricter rules (strictFill) say against a value in `fill`. */ problems: Partial<Record<FillKey, FillProblem>>; /** Has a tier and is nobody's duplicate: the CRM may allocate it, on hold or not (the user, 24 Dec 2026). */ ready: boolean; passed: boolean; readyAt?: string; empty: boolean }
 
 /** Facts about the company or person are not used to fill CRM fields when the research may be about someone else. */
 const DOUBT = new Set(["company_mismatch", "domain_mismatch", "company_not_found", "fact_check_failed", "research_inconsistent", "company_found_by_name", "junk_lead", "name_unreadable"]);
-
-/** A job title with a remark in it (where it was found, a doubt) is a research note, not a title. */
-const TITLE_NOTE = /\b(per|not|no|none|unknown|unclear|unverified|unconfirmed|likely|possibly|probably|listed|according|registry|linkedin|website|snapshot|formerly|former|ex|n\/a|mr|mrs|ms|dr)\b/i;
-/** A smaller "stated" yearly revenue (USD) is a misread figure. */
-const MIN_REVENUE = 10_000;
-/** A bigger one is the giant employer of the contact, not a client's company. */
-const MAX_REVENUE = 1_000_000_000;
-const ROLE_WORD = /\b(co-?founder|founder|co-?owner|owner|proprietor|proprietress|promoter|partner|director|president|chair(?:man|woman|person)?|chief|ceo|cto|coo|cfo|cmo|cio|cpo|md|vp|avp|svp|evp|head|manager|lead|leader|officer|principal|executive|administrator|coordinator|supervisor|controller|treasurer|secretary|accountant|auditor|analyst|consultant|advisor|adviser|advocate|lawyer|attorney|architect|engineer|developer|designer|scientist|specialist|associate|entrepreneur|investor|trader|doctor|dentist|physician|professor|teacher|trainer|editor|producer|freelancer)\b/i;
 
 /** The same person is already an older researched, open lead. Never a lead someone already has, or one a manager approved. */
 async function isDuplicate(deps: Deps, id: string, lead: ListedLead, gate: GateResult, a?: Assignment): Promise<boolean> {
@@ -137,7 +143,7 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
   ]);
   const json = <T>(raw: string | null, no: T): T => { try { return raw ? (JSON.parse(raw) as T) : no; } catch { return no; } };
   const profile = mergeProfile(id, enr).fields as Record<string, { value: unknown; source?: string } | undefined>;
-  const linkedin = json<{ url?: string } | null>(manual, null)?.url;
+  const linkedin = byHandUrl(manual);
   const tier = tierOfPriority(gate?.priority);
   const pass = gate?.outcome === "pass", hold = !!gate && !pass;
   const duplicate = !!tier && !!f.lead && await isDuplicate(deps, id, f.lead, gate!, f.a);
@@ -204,11 +210,9 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
   const sure = !!gate && !gate.reasons.some((x) => DOUBT.has(x)) && !(gate.failedGates ?? []).some((x) => DOUBT.has(x)) && c?.identityMatch !== "mismatch" && gate.review?.decision !== "reject";
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() && v.trim().length <= max ? v.trim() : undefined);
   const val = (k: string) => profile[k]?.value;
-  const url = (v: unknown) => { const u = str(v, 450); return u && /^https?:\/\/([a-z]+\.)?linkedin\.com\/in\/[^\s]+$/i.test(u) ? u : undefined; };
   const num = (v: unknown, max: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= max ? Math.round(v) : undefined);
   /** A head count that our research contradicts is not put in the CRM. */
   const inRange = (n: number | undefined, range: string | undefined) => { const m = /^(\d+)(?:-(\d+)|\+)$/.exec(range ?? ""); return n === undefined || !m || (n >= Number(m[1]) && n <= (m[2] ? Number(m[2]) : Infinity)) ? n : undefined; };
-  const cleanTitle = (v: unknown) => { const x = str(v, 60); return x && x.length >= 2 && /^[\p{L}][\p{L}\s.,&/'’-]*$/u.test(x) && !TITLE_NOTE.test(x) && ROLE_WORD.test(x.replace(/\./g, "")) ? x : undefined; };
   const mail = [val("personalEmail"), val("email")].map((v) => str(v, 100)).find((v) => v && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.toLowerCase() !== (f.lead?.email ?? "").trim().toLowerCase());
   const fill: LeadPushFill = {};
   const put = <K extends keyof LeadPushFill>(k: K, v: LeadPushFill[K] | undefined) => { if (v !== undefined) fill[k] = v; };
@@ -226,10 +230,23 @@ export async function buildPush(deps: Deps, id: string, f: Facts): Promise<Built
       talkingPoints: fit([out?.openingLine, ...(out?.talkingPoints ?? []).map((x) => `- ${x}`)].filter(Boolean).join("\n"), SMALL),
       research: fit(research.join("\n"), LARGE), history: fit(history.join("\n"), LARGE), duplicate, link: `${base}/leads/${id}`,
     },
-    fill, ready: !!tier && !duplicate, passed: pass, ...(done?.completedAt ?? gate?.evaluatedAt ? { readyAt: done?.completedAt ?? gate!.evaluatedAt } : {}), empty: !gate && !d && !f.a && !found.length && !history.length,
+    fill, problems: problemsOf(deps, f.lead, fill, d, enr, url(linkedin)), ready: !!tier && !duplicate, passed: pass, ...(done?.completedAt ?? gate?.evaluatedAt ? { readyAt: done?.completedAt ?? gate!.evaluatedAt } : {}), empty: !gate && !d && !f.a && !found.length && !history.length,
   };
 }
-/** The fills count only once they may be made, so passing the guard check sends them. */
+/** A person's LinkedIn page, as it may go into the CRM. */
+const url = (v: unknown): string | undefined => { const u = typeof v === "string" ? v.trim() : ""; return u && u.length <= 450 && /^https?:\/\/([a-z]+\.)?linkedin\.com\/in\/[^\s]+$/i.test(u) ? u : undefined; };
+/** The LinkedIn link a person here typed (kv lead:linkedin:<id>). */
+const byHandUrl = (raw: string | null): string | undefined => { try { return raw ? (JSON.parse(raw) as { url?: string } | null)?.url : undefined; } catch { return undefined; } };
+function problemsOf(deps: Deps, lead: ListedLead | null, fill: LeadPushFill, data: ResearchData | undefined, enrichments: EnrichmentRecord[], byHand?: string): Built["problems"] {
+  const p = fillProblems(fill, { lead, ...(data ? { data } : {}), enrichments, freeMailDomains: deps.config.enrichment.gate.freeMailDomains });
+  if (byHand && fill.linkedinUrl === byHand) delete p.linkedinUrl; // a person here added it
+  return p;
+}
+/** What may go into empty CRM fields now. A first verdict fills nothing under the stricter rules: each field is filled once, and the fact check is still running. */
+const allowedFill = (b: Pick<Built, "own" | "fill" | "problems">, pc: CrmPushConfig): LeadPushFill =>
+  !pc.strictFill ? b.fill : b.own.reason?.includes(EARLY_NOTE) ? {} : Object.fromEntries(Object.entries(b.fill).filter(([k]) => !b.problems[k as FillKey])) as LeadPushFill;
+/** Always over the fill before the stricter rules, so switching them on or off sends no lead again.
+ *  The fills count only once they may be made, so passing the guard check sends them. */
 const hashOf = (b: Pick<Built, "own" | "fill" | "ready">, mayFill: boolean) => createHash("sha256").update(JSON.stringify([b.own, mayFill ? b.fill : {}, b.ready])).digest("base64url").slice(0, 32);
 
 const isCrmId = (id: string) => !!id && !id.startsWith("local_");
@@ -294,12 +311,12 @@ async function pushOne(deps: Deps, row: CrmPushRow, pc: CrmPushConfig, factsOf: 
     const relText = list("Related leads", rel.map((r) => `same ${r.by}, ${r.kind.replace(/_/g, " ")}: ${deps.env.CONSOLE_BASE_URL.replace(/\/+$/, "")}/leads/${r.leadId}`)).join("\n").trim();
     const own: LeadPushOwn = { ...b.own, research: relText ? fit([relText, b.own.research].filter(Boolean).join("\n\n"), LARGE) : b.own.research, readyAt, updatedAt: now };
     // Each empty field is filled once in a lead's life: when a person clears it later, it stays cleared.
-    const fill = pc.guardAt ? Object.fromEntries(Object.entries(b.fill).filter(([k]) => !(k in row.filled))) as LeadPushFill : {};
+    const fill = pc.guardAt ? Object.fromEntries(Object.entries(allowedFill(b, pc)).filter(([k]) => !(k in row.filled))) as LeadPushFill : {};
     const opts: LeadPushOptions = {
       workflows: pc.workflows && isNew,
       beforeWrite: async (live) => {
-        // A field the last unanswered write was filling and that is not empty now: it landed.
-        const landed = Object.fromEntries(Object.entries(row.filling ?? {}).filter(([k]) => !(k in live.fill))) as LeadPushFill;
+        // The last unanswered write was filling it, and that very value is there now: it landed.
+        const landed = Object.fromEntries(Object.entries(row.filling ?? {}).filter(([k, v]) => live.now[k as FillKey] === v)) as LeadPushFill;
         const s: CrmPushRow = { ...clean, startedAt: deps.clock.now().toISOString(), filled: { ...row.filled, ...landed }, filling: live.fill };
         if (isOwnWrite(live.lastActivityAt, row)) s.crmModifiedAt = live.lastActivityAt!; // an earlier write of ours that did land: the saved times stay
         else if (live.lastActivityAt) s.savedActivityAt = live.lastActivityAt; else delete s.savedActivityAt;
@@ -475,11 +492,11 @@ export async function previewPush(deps: Deps, ids: string[]) {
   const alloc = Object.keys(all).filter((k) => isCrmId(k) && !all[k]!.test);
   const o = deps.stores.overlay;
   const [leads, contacts, opps] = o ? await Promise.all([o.listRecords("lead"), o.listRecords("contact"), o.listRecords("opportunity")]) : [[], [], []];
-  const of = await facts(deps, ids);
+  const of = await facts(deps, ids), pc = await loadPushConfig(deps);
   return {
     counts: { researched: research.size, allocated: alloc.length, total: new Set([...research, ...alloc]).size },
     onlyInSalesOs: { leads: leads.filter((x) => x.local).length, contacts: contacts.filter((x) => x.local).length, deals: opps.filter((x) => x.local).length, statusesWaiting: leads.filter((x) => localStatusOf(x)).length },
-    leads: await Promise.all(ids.map(async (id) => { const f = await of(id), b = await buildPush(deps, id, f); return { id, name: [f.lead?.firstName, f.lead?.lastName].filter(Boolean).join(" "), ...b }; })),
+    leads: await Promise.all(ids.map(async (id) => { const f = await of(id), b = await buildPush(deps, id, f); return { id, name: [f.lead?.firstName, f.lead?.lastName].filter(Boolean).join(" "), ...b, fill: allowedFill(b, pc) }; })),
   };
 }
 
@@ -510,6 +527,74 @@ export async function checkGuard(deps: Deps, id: string): Promise<{ ok: boolean;
   const { guardAt: _g, ...rest } = cur;
   await deps.stores.kv.set(CFG, JSON.stringify({ ...rest, ...(ok ? { guardAt: deps.clock.now().toISOString() } : {}) }));
   return { ok, first, second };
+}
+type TakenBack = Record<string, FillKey[]>;
+/** Never guessed: a failed read throws, or saving the list again would lose what is in it. */
+const takenBack = async (deps: Pick<Deps, "stores">): Promise<TakenBack> => JSON.parse((await deps.stores.kv.get(TAKEN_BACK)) ?? "{}") as TakenBack;
+/** Every value we put in an empty CRM field, with what speaks against it by the stricter rules (on or off). Reads our own data only: no CRM call. */
+export async function filledReport(deps: Deps, after = "", limit = 200) {
+  const rows = (await deps.stores.crmPush?.filled(after, limit)) ?? [], ids = rows.map((r) => r.leadId);
+  const [research, enrichments, copy, back] = await Promise.all([deps.stores.research.forLeads(ids), deps.stores.enrichment.forLeads(ids), ids.length ? deps.stores.leadMirror?.query({ ids, limit: ids.length }) : null, takenBack(deps)]);
+  const leads = new Map((copy?.items ?? []).map((l) => [l.id, l]));
+  return {
+    next: rows.length === limit ? ids[ids.length - 1]! : null,
+    items: await Promise.all(rows.map(async (r) => {
+      const id = r.leadId, byHand = url(byHandUrl(await deps.stores.kv.get(`lead:linkedin:${id}`))), lead = leads.get(id) ?? null, data = (research[id] ?? []).find((x) => x.status === "done" && x.data)?.data, enr = enrichments[id] ?? [];
+      const gone = new Set(back[id] ?? []), wrote = Object.fromEntries(Object.entries(r.filled).filter(([k]) => !gone.has(k as FillKey))) as LeadPushFill;
+      return {
+        id, name: [lead?.firstName, lead?.lastName].filter(Boolean).join(" "), company: lead?.company ?? null, website: lead?.domain ?? null, email: lead?.email ?? null, inCopy: !!lead,
+        filled: wrote, takenBack: [...gone], problems: problemsOf(deps, lead, wrote, data, enr, byHand),
+        research: data ? { title: data.poc.confirmedTitle ?? null, linkedin: data.poc.linkedinUrl ?? null, website: data.company.website ?? null, employees: data.company.employeeRange ?? null, revenue: data.details?.revenueRange ?? null, revenueBasis: data.details?.revenueBasis ?? null } : null,
+        lookups: enr.filter((e) => e.status === "done" && e.data).map((e) => ({ provider: e.provider, ...matchedIn(e) })),
+      };
+    })),
+  };
+}
+
+/**
+ * Empties fields of one lead that still hold exactly what we put there. The values come from our own record of what we filled, never from
+ * the caller; the adapter compares them with the CRM again and the CRM refuses the write when the lead changed meanwhile. The field stays
+ * in that record, so it is never filled again. Booked like a push: it does not look like contact with the lead.
+ */
+export async function takeBack(deps: Deps, id: string, keys: FillKey[], o: { by: string; dryRun?: boolean }) {
+  const store = deps.stores.crmPush;
+  if (!store || !deps.crm.clearLeadFill) throw new Error("not_available");
+  const wroteOf = (row: CrmPushRow | undefined, all: TakenBack) => { const gone = new Set(all[id] ?? []); return Object.fromEntries(keys.filter((k) => !gone.has(k) && row?.filled[k] !== undefined).map((k) => [k, row!.filled[k]])) as LeadPushFill; };
+  if (o.dryRun) {
+    const wrote = wroteOf((await store.get([id]))[0], await takenBack(deps));
+    return Object.keys(wrote).length ? { id, wrote, ...(await deps.crm.clearLeadFill(id, wrote, { dryRun: true })) } : { id, wrote, status: "not_ours" as const, cleared: [], kept: {} };
+  }
+  const r = await alone(deps, async () => {
+    const all = await takenBack(deps), row = (await store.get([id]))[0], wrote = wroteOf(row, all); // read before the CRM is written, so a failed read stops it here
+    if (!row || !Object.keys(wrote).length) return { id, wrote, status: "not_ours" as const, cleared: [], kept: {} };
+    // A push whose answer never came (those note what they were filling): the next push settles it first. An earlier take-back without an answer is simply done again.
+    if (row.startedAt && row.filling) return { id, wrote, status: "busy" as const, cleared: [], kept: {} };
+    let began: CrmPushRow | null = null;
+    try {
+      const done = await deps.crm.clearLeadFill!(id, wrote, { beforeWrite: async (live) => {
+        const s: CrmPushRow = { ...row, startedAt: deps.clock.now().toISOString() };
+        if (isOwnWrite(live.lastActivityAt, row)) s.crmModifiedAt = live.lastActivityAt!; else if (live.lastActivityAt) s.savedActivityAt = live.lastActivityAt; else delete s.savedActivityAt;
+        if (live.modifiedAt && !isOwnWrite(live.modifiedAt, row)) s.savedModifiedAt = live.modifiedAt;
+        await store.save(s); began = s;
+      } });
+      if (done.status === "cleared") {
+        const { startedAt: _s, ...rest } = (began ?? row) as CrmPushRow;
+        await store.save({ ...rest, ...(done.modifiedAt ? { crmModifiedAt: done.modifiedAt } : {}) });
+      } else if (began) await store.save(row); // refused by the CRM: nothing was written
+      // Empty already counts too: an earlier try landed without an answer, or a person emptied it. (undefined = the field is hidden from us.)
+      const out = done.status === "cleared" || done.status === "nothing" ? (Object.keys(wrote) as FillKey[]).filter((k) => done.cleared.includes(k) || done.kept[k] === null || done.kept[k] === "") : [];
+      if (out.length) {
+        await deps.stores.kv.set(TAKEN_BACK, JSON.stringify({ ...all, [id]: [...new Set([...(all[id] ?? []), ...out])] }));
+        await deps.stores.audit.append({ record: { type: "lead", id }, action: "lead.crm_fill_taken_back", fields: Object.fromEntries(out.map((k) => [k, { before: wrote[k], after: null }])),
+          source: "console", workflowVersion: deps.env.WORKFLOW_VERSION, actorType: "human", actorId: o.by, reason: "A value Sales OS had put in an empty CRM field was wrong" });
+      }
+      return { id, wrote, ...done };
+    } catch (e) {
+      if (began && (e as Error).name === "ZohoValidationError") await store.save(row); // any other error: it may have landed, so what was written down stays
+      throw e;
+    }
+  });
+  return r ?? { id, wrote: {} as LeadPushFill, status: "busy" as const, cleared: [], kept: {} };
 }
 export async function pushStatus(deps: Deps) {
   const s = await deps.stores.crmPush?.stats();

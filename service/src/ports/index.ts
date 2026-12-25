@@ -151,6 +151,11 @@ export interface CrmPort {
    * a person or another app entered is ever replaced. Allowed even when the CRM is otherwise read-only. Optional.
    */
   pushLeadData?(id: string, own: LeadPushOwn, fill: LeadPushFill, opts?: LeadPushOptions): Promise<LeadPushResult>;
+  /**
+   * Take back values Sales OS itself put in empty CRM fields: empties a field only when it still holds exactly the value given (what we
+   * wrote). It can only empty the fillable fields, never write a value. dryRun reads and compares only. Optional.
+   */
+  clearLeadFill?(id: string, wrote: LeadPushFill, opts?: LeadClearOptions): Promise<LeadClearResult>;
   /** Read-only, paged lead listing (enrichment backfill, new-lead sync, console list). */
   listLeads(opts: ListLeadsOptions): Promise<ListLeadsResult>;
   /** Optional (OverlayCrm): the inner CRM's listing exactly as stored upstream, without local overlay patches (the lead mirror syncs from it). */
@@ -540,7 +545,14 @@ export interface LeadPushOptions {
   /** Guard check only: pretend the lead was read at this time, so the CRM must refuse the write when it changed since. */
   pretendReadAt?: string;
   /** Called with what the CRM has now and what is about to be filled, right before the write. When it throws nothing is written. */
-  beforeWrite?(live: { lastActivityAt?: string; modifiedAt?: string; fill: LeadPushFill }): Promise<void>;
+  beforeWrite?(live: { lastActivityAt?: string; modifiedAt?: string; fill: LeadPushFill; /** What the fillable fields hold now (a field hidden from us is left out). */ now: Partial<Record<keyof LeadPushFill, unknown>> }): Promise<void>;
+}
+export interface LeadClearOptions extends Pick<LeadPushOptions, "pretendReadAt"> { dryRun?: boolean; beforeWrite?(live: { lastActivityAt?: string; modifiedAt?: string }): Promise<void> }
+export interface LeadClearResult {
+  /** cleared = the fields in `cleared` are empty now (dryRun: would be); nothing = none of them still holds our value. */
+  status: "cleared" | "nothing" | "gone" | "converted" | "busy"; modifiedAt?: string; cleared: Array<keyof LeadPushFill>;
+  /** What the CRM holds in the fields that were left alone. */
+  kept: Partial<Record<keyof LeadPushFill, unknown>>;
 }
 export interface CrmPushRow {
   leadId: string;
@@ -564,6 +576,8 @@ export interface CrmPushStore {
   /** Waiting rows that may be tried now: fewest failures first, then newest. */
   due(now: string, limit: number): Promise<CrmPushRow[]>;
   get(leadIds: string[]): Promise<CrmPushRow[]>;
+  /** Rows of leads in whose empty CRM fields we put something, by lead id, after this one. */
+  filled(afterLeadId: string, limit: number): Promise<CrmPushRow[]>;
   /** Saves everything but dirtyAt; sentUpTo: no longer waiting, unless it was marked again after that time. */
   save(row: CrmPushRow, sentUpTo?: string): Promise<void>;
   stats(): Promise<{ waiting: number; sent: number; failing: number; stuck: number; oldestWaiting: string | null; errors: Array<{ leadId: string; error: string }> }>;

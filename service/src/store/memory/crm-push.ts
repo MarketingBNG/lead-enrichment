@@ -13,6 +13,7 @@ export function createMemoryCrmPushStore(): CrmPushStore {
         .sort((a, b) => a.fails - b.fails || b.dirtyAt!.localeCompare(a.dirtyAt!) || a.leadId.localeCompare(b.leadId)).slice(0, Math.max(0, limit)).map((r) => structuredClone(r));
     },
     async get(ids) { return ids.flatMap((id) => { const r = m.get(id); return r ? [structuredClone(r)] : []; }); },
+    async filled(after, limit) { return [...m.values()].filter((r) => r.leadId > after && Object.keys(r.filled).length).sort((a, b) => (a.leadId < b.leadId ? -1 : 1)).slice(0, Math.max(0, limit)).map((r) => structuredClone(r)); },
     async save(row, sentUpTo) {
       const cur = m.get(row.leadId);
       const { dirtyAt: _d, ...rest } = structuredClone(row);

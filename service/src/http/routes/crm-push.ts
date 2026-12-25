@@ -6,14 +6,19 @@
  *   POST /api/crm-push/mode       {mode: off|test|on, testIds?, load?, workflows?, loadSince?}
  *   POST /api/crm-push/run        send what waits now
  *   POST /api/crm-push/guard      {id} a test lead: proves the CRM refuses a write over someone else's change
+ *   POST /api/crm-push/strict-fill {on: true|false} stricter rules for what goes into empty CRM fields (off by default)
+ *   GET  /api/crm-push/filled     {after?, limit?} every value we put in an empty CRM field and what speaks against it; no CRM call
+ *   POST /api/crm-push/take-back  {id, fields, dryRun?} empties those fields if they still hold exactly what we put there (dryRun unless false)
  */
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth.js";
 import { HttpError, type RouteCtx } from "../types.js";
 import { user } from "./access.js";
+import type { FillKey } from "../../core/crm-fill-rules.js";
 import { apiUsage } from "../../services/api-usage.js";
-import { checkGuard, crmPushTick, previewPush, pushStatus, savePushConfig } from "../../services/crm-push.js";
+import { checkGuard, crmPushTick, previewPush, filledReport, pushStatus, savePushConfig, saveStrictFill, takeBack } from "../../services/crm-push.js";
 
+const FIELDS: FillKey[] = ["title", "linkedinUrl", "secondaryEmail", "employeeCount", "annualRevenue"];
 const idsOf = (v: unknown, max: number): string[] => {
   if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== "string" || !/^\w{1,40}$/.test(x))) throw new HttpError(400, "invalid", { message: `Send up to ${max} lead ids.` });
@@ -36,6 +41,26 @@ export function registerCrmPush(api: FastifyInstance, ctx: RouteCtx): void {
     const cfg = await savePushConfig(deps, { mode, testIds, load: b.load === true, workflows: b.workflows === true, ...(b.loadSince ? { loadSince: new Date(b.loadSince as string).toISOString() } : {}) }, user(req).email ?? user(req).id);
     req.activity = { label: `Sending lead data to the CRM: ${mode}${cfg.load ? ", all leads" : ""}`, details: { mode, testLeads: testIds.length, load: cfg.load, workflows: cfg.workflows } };
     return cfg;
+  });
+  api.post<{ Body: { on?: unknown } | undefined }>("/crm-push/strict-fill", admin, async (req) => {
+    ready();
+    const on = req.body?.on;
+    if (typeof on !== "boolean") throw new HttpError(400, "invalid", { message: "on must be true or false" });
+    req.activity = { label: `Stricter rules for empty CRM fields: ${on ? "on" : "off"}`, details: { on } };
+    return saveStrictFill(deps, on, user(req).email ?? user(req).id);
+  });
+  api.get<{ Querystring: { after?: string; limit?: string } }>("/crm-push/filled", admin, async (req) => {
+    if (req.query.after && !/^\w{1,40}$/.test(req.query.after)) throw new HttpError(400, "invalid", { message: "after must be a lead id" });
+    return filledReport(deps, req.query.after ?? "", Math.min(200, Math.max(1, Math.trunc(Number(req.query.limit) || 200))));
+  });
+  api.post<{ Body: { id?: unknown; fields?: unknown; dryRun?: unknown } | undefined }>("/crm-push/take-back", admin, async (req) => {
+    ready();
+    if (!deps.crm.clearLeadFill) throw new HttpError(409, "not_available", { message: "This CRM cannot do that." });
+    const [id] = idsOf([req.body?.id], 1), fields = req.body?.fields, dryRun = req.body?.dryRun !== false;
+    if (!Array.isArray(fields) || !fields.length || fields.some((x) => !FIELDS.includes(x as FillKey))) throw new HttpError(400, "invalid", { message: `fields must be some of ${FIELDS.join(", ")}` });
+    const r = await takeBack(deps, id!, [...new Set(fields as FillKey[])], { by: user(req).email ?? user(req).id, dryRun });
+    if (!dryRun) req.activity = { label: "Took back a value Sales OS had put in the CRM", details: { lead: id, fields: r.cleared.join(", "), status: r.status } };
+    return r;
   });
   api.post("/crm-push/run", admin, async () => { ready(); return { run: await crmPushTick(deps), ...(await pushStatus(deps)) }; });
   api.post<{ Body: { id?: unknown } | undefined }>("/crm-push/guard", admin, async (req) => {

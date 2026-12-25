@@ -13,6 +13,7 @@ export function crmPushContract(name: string, make: () => Promise<CrmPushStore>)
       const row = { leadId: "a", fails: 2, error: "it's bad", hash: "h", pushedAt: T(3), startedAt: T(3), crmModifiedAt: T(3), savedActivityAt: T(-9), savedModifiedAt: T(-8), filling: { title: "x" }, readyAt: T(3), nextTryAt: T(5), filled: { title: "O'Neil \"CEO\"", employeeCount: 3 } };
       await s.save(row); expect((await s.get(["a"]))[0]).toEqual({ ...row, dirtyAt: T(1) });
       expect((await s.due(T(4), 10)).map((r) => r.leadId)).toEqual(["c", "b"]); expect((await s.due(T(5), 10)).map((r) => r.leadId)).toEqual(["c", "b", "a"]);
+      expect((await s.filled("", 10)).map((r) => r.leadId)).toEqual(["a"]); expect(await s.filled("a", 10)).toEqual([]); expect(await s.filled("", 0)).toEqual([]);
       await s.mark(["a"], T(6)); await s.save({ leadId: "a", fails: 0, filled: {} }, T(1)); // marked again while it was being sent
       expect((await s.get(["a"]))[0]).toEqual({ leadId: "a", fails: 0, filled: {}, dirtyAt: T(6) });
       await s.save({ leadId: "a", fails: 0, filled: {}, pushedAt: T(6) }, T(6)); expect((await s.get(["a"]))[0]!.dirtyAt).toBeUndefined();

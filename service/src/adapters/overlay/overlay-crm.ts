@@ -16,7 +16,7 @@ import {
   ReadOnlyError,
   type Clock, type ConvertLeadResult, type CrmMatches, type CrmPort, type IdGen, type LeadCreate, type LeadMatchQuery,
   type LeadPatch, type ListLeadsOptions, type ListLeadsResult, type ListedLead, type OpportunityPatch, type OverlayRecord, type OverlayRecordType, type OverlayStore,
-  type CallLogEntry, type CallSummary, type LeadPushFill, type LeadPushOptions, type LeadPushOwn, type LeadPushResult, type SendEmailRequest, type SendEmailResult, type TaskCreate,
+  type CallLogEntry, type CallSummary, type LeadClearOptions, type LeadClearResult, type LeadPushFill, type LeadPushOptions, type LeadPushOwn, type LeadPushResult, type SendEmailRequest, type SendEmailResult, type TaskCreate,
 } from "../../ports/index.js";
 import { ZohoValidationError } from "../zoho/http.js";
 import { missingStageEvidence } from "../zoho/crm.js";
@@ -246,6 +246,11 @@ export class OverlayCrm implements CrmPort {
   async pushLeadData(id: string, own: LeadPushOwn, fill: LeadPushFill, opts?: LeadPushOptions): Promise<LeadPushResult> {
     if (!this.inner.pushLeadData) throw new Error("This CRM cannot take Sales OS data");
     return this.inner.pushLeadData(id, own, fill, opts);
+  }
+  /** Our own fills taken back on the real CRM; no local patch. */
+  async clearLeadFill(id: string, wrote: LeadPushFill, opts?: LeadClearOptions): Promise<LeadClearResult> {
+    if (!this.inner.clearLeadFill) throw new Error("This CRM cannot take Sales OS data");
+    return this.inner.clearLeadFill(id, wrote, opts);
   }
   usersAll(): Promise<CrmUser[]> { return this.inner.usersAll ? this.inner.usersAll() : Promise.resolve([]); }
   userNamesAll(): Promise<Map<string, string>> { return this.inner.userNamesAll ? this.inner.userNamesAll() : Promise.resolve(new Map()); }
