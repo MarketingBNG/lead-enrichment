@@ -9,6 +9,7 @@ import type { Deps } from "../deps.js";
 import { calledBeforeGiven, type Assignment, type Tier } from "../core/allocation.js";
 import { isOffService, tierOfPriority } from "../core/gate.js";
 import { parseLeadForm, type ServiceTag } from "../core/lead-form.js";
+import { bookedState, neverReallyCalled, ownCalls } from "../core/booked-call.js";
 import { contactActivityAt, needsAction } from "../core/needs-action.js";
 import type { ListedLead, ListLeadsResult } from "../ports/index.js";
 import { effective, loadAll, loadConfig } from "./allocation.js";
@@ -247,13 +248,14 @@ export async function buildSalesReport(deps: Deps, month: string): Promise<Sales
   }
 
   // Allocation log: only for leads created in the month.
+  const byId = new Map(leads.map((l) => [l.id, l]));
   for (const a of Object.values(assignments) as Assignment[]) {
     if (!ids.has(a.leadId) || a.test) continue; // test leads are not in the speed figures
     for (const e of a.log) if (e.kind === "miss" && e.rep) rowOf(e.rep).misses++;
     if (!a.rep || calledBeforeGiven(a)) continue;
     const r = rowOf(a.rep);
     r.assigned++;
-    if (a.firstCallAt) {
+    if (a.firstCallAt && !neverReallyCalled(a, byId.get(a.leadId))) {
       r.called++;
       r._min += Math.max(0, (Date.parse(a.firstCallAt) - Date.parse(a.assignedAt)) / 60_000);
       if (a.firstCallAt <= a.slaDueAt) r._sla++;
@@ -342,12 +344,12 @@ const DAY_MS = 86_400_000;
 const wcache = new WeakMap<object, { at: number; data: OwnerWorkload }>();
 /**
  * Follow-up lead is due: the same rule as Needs action (core/needs-action.ts). Its earliest open Zoho Task is due today or earlier
- * (India day); with no open task (or none known), no contact for 7 days.
+ * (India day); with no open task (or none known), no contact for 7 days. A call booked in the CRM decides first: due on its day.
  */
-export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; touchedAt?: string | null; lastActivityAt?: string | null }, nowMs: number): boolean {
+export function followUpIsDue(l: { followUpAt?: string | null; createdAt?: string | null; modifiedAt?: string | null; touchedAt?: string | null; lastActivityAt?: string | null; calledAt?: string | null; zohoCalls?: { booked?: Array<{ at: string; madeAt: string | null }> } }, nowMs: number): boolean {
   // A cold one (nothing on it for 90 days) is in the Cold backlog, not due.
-  const a = needsAction({ status: rawStatusOf("followup"), createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt }, new Date(nowMs));
-  return a?.kind === "followup" && !a.cold;
+  const a = needsAction({ status: rawStatusOf("followup"), createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: l.lastActivityAt, followUpAt: l.followUpAt, calledAt: l.calledAt, bookedCalls: l.zohoCalls?.booked }, new Date(nowMs));
+  return (a?.kind === "followup" || a?.kind === "booked_call") && !a.cold;
 }
 const latest = (a?: string | null, b?: string | null): string | undefined => (a && b ? (a > b ? a : b) : (a ?? b ?? undefined));
 
@@ -365,7 +367,7 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
     const nameOf = await ownerNamer(deps, cfg.reps, users);
     // Calls made from Sales OS (dialer / console) count as contact for the 7-day rule, as on the Leads page.
     const allocs = await loadAll(deps).catch(() => ({} as Awaited<ReturnType<typeof loadAll>>));
-    const lastCall = (id: string) => (allocs[id]?.calls ?? []).reduce<string | undefined>((m, c) => (!m || c.at > m ? c.at : m), undefined);
+    const lastCall = (id: string, crmCallsKnown: boolean) => ownCalls(allocs[id]?.calls, crmCallsKnown).reduce<string | undefined>((m, c) => (!m || c.at > m ? c.at : m), undefined);
     const byOwner = new Map<string, OwnerWorkloadRow>();
     // Same rule as the "Untouched 7+ days" link (leads route: to=<IST day 7 days ago> -> createdBefore = end of that IST day), so count and list match.
     const day7 = new Date(nowMs - 7 * DAY_MS + 5.5 * 3_600_000).toISOString().slice(0, 10);
@@ -400,10 +402,11 @@ export async function ownerWorkload(deps: Deps, fresh = false): Promise<OwnerWor
         if (group === "untouched") {
           row.untouched++;
           const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
-          const calledAt = latest(l.zohoCalls?.last, lastCall(l.id));
-          if (calledAt && Date.parse(calledAt) >= since) row.calledUntouched++;
+          const calledAt = latest(l.zohoCalls?.last, lastCall(l.id, !!l.zohoCalls));
+          // With a call booked ahead or due, the booked call is the next step (as in the list this number opens).
+          if (calledAt && Date.parse(calledAt) >= since && !bookedState(l.zohoCalls?.booked, calledAt, new Date(nowMs))) row.calledUntouched++;
           if (l.createdAt && Date.parse(l.createdAt) < olderCutoff) row.untouchedOver7d++;
-        } else if (group === "followup" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt), lastCall(l.id)), l.zohoCalls?.last) }, nowMs)) row.followUpsDue++;
+        } else if (group === "followup" && listedAction && followUpIsDue({ ...l, lastActivityAt: latest(latest(latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt), lastCall(l.id, !!l.zohoCalls)), l.zohoCalls?.last), calledAt: latest(l.zohoCalls?.last, lastCall(l.id, !!l.zohoCalls)) }, nowMs)) row.followUpsDue++;
       }
     }
     const rows = [...byOwner.values()].sort((a, b) => b.untouchedOver7d - a.untouchedOver7d || b.untouched - a.untouched || b.open - a.open);

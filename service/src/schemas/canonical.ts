@@ -163,6 +163,8 @@ export const Lead = z.object({
     missed: z.object({ count: z.number(), last: z.string() }).optional(),
     /** Newest time any call on the lead was logged or edited in Zoho (Zoho moves the lead's Last_Activity_Time then). */
     changedAt: z.string().optional(),
+    /** Calls booked for later, and the newest one nobody made (core/booked-call.ts). Plans, not calls: never counted above. */
+    booked: z.array(z.object({ at: z.string(), madeAt: z.string().nullable() })).optional(),
   }).optional(),
 });
 export type Lead = z.infer<typeof Lead>;

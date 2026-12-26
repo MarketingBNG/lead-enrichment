@@ -3,6 +3,7 @@
  * Adapters (zoho, apollo, clay, fireflies, llm) and stores (memory, postgres) implement these.
  */
 import type { z } from "zod";
+import type { BookedCall } from "../core/booked-call.js";
 import type {
   Account, Activity, Contact, CrmUser, EnrichedLeadInput, Lead, LeadStatus, NextAction,
   Opportunity, OpportunityStage, RecordRef, DiscoveryFacts, DealSnapshot,
@@ -22,8 +23,9 @@ export interface CallLogEntry {
 /**
  * Calls logged in the CRM on one record. `missed`: calls from the lead that nobody answered (not counted in count / first / last).
  * `changedAt`: the newest time any call on the record was logged or edited in the CRM (Zoho moves the lead's "last activity" then).
+ * `booked`: calls booked for later, or whose time passed with nobody making them (core/booked-call.ts); never counted as calls made.
  */
-export interface CallSummary { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string }; changedAt?: string }
+export interface CallSummary { count: number; first: string | null; last: string | null; lastBy?: string; missed?: { count: number; last: string }; changedAt?: string; booked?: BookedCall[] }
 
 export interface Clock { now(): Date }
 export interface IdGen { next(prefix: string): string }

@@ -41,6 +41,8 @@ async function all(q: Parameters<typeof api.listLeads>[0]): Promise<LeadRow[]> {
 
 const dayWord = (d: number | null) => (d === null ? "a while" : d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`);
 
+const istTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+const istWhen = (iso: string) => `${new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}, ${istTime(iso)}`;
 /** Which group a lead belongs to, and the plain reason shown on the row. Null = nothing to do today. */
 export function classify(l: LeadRow, now = Date.now()): Item | null {
   if (l.converted || l.closedInZoho || l.assignment?.closed || l.offService) return null;
@@ -50,20 +52,23 @@ export function classify(l: LeadRow, now = Date.now()): Item | null {
   if (cb && !Number.isNaN(cbT)) {
     if (istDay(cbT) < istDay(now)) return { lead: l, bucket: "overdue", why: "Callback was due earlier", sortKey: cbT, cb: true };
     if (istDay(cbT) === istDay(now)) return { lead: l, bucket: "today", why: "Callback due today", sortKey: cbT, cb: true };
-    // Booked for a later day: the rep already scheduled the call, so it waits (never Overdue).
-    return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT, cb: true };
+    // Booked for a later day: the rep already scheduled the call, so it waits (never Overdue), unless a call booked in Zoho comes first.
+    if (!(a?.kind === "booked_call" && !a.cold)) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: cbT, cb: true };
   }
   // Nothing on the lead for 90 days: it is in the Cold backlog (Leads > Held), not in today's work.
   if (a?.cold) return null;
   if (a) {
     const since = a.sinceAt ? Date.parse(a.sinceAt) : now;
     const taskDue = a.kind === "followup" && !!l.followUpAt && l.followUpAt !== "0000-00-00";
-    const why = a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
+    const why = a.kind === "booked_call" && a.booked ? (a.booked.state === "missed" ? `Booked call missed: ${istWhen(a.booked.at)}` : istDay(Date.parse(a.booked.at)) === istDay(now) ? `Call booked for ${istTime(a.booked.at)} today` : `Call booked for ${istWhen(a.booked.at)}`)
+      : a.kind === "untouched" ? (a.days ? `Untouched for ${dayWord(a.days)}` : "New today, not called yet")
       : a.kind === "update_status" ? `Called ${a.days ? `${dayWord(a.days)} ago` : "today"}: update its status in Zoho`
       : a.kind === "cnr" ? `Not reachable, no call for ${dayWord(a.days)}`
       : taskDue ? (a.days ? `Follow-up task was due ${dayWord(a.days)} ago` : "Follow-up task due today") : `Follow-up, no contact for ${dayWord(a.days)}`;
-    return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since };
+    return { lead: l, bucket: a.urgent ? "overdue" : "today", why, sortKey: since, ...(a.kind === "booked_call" && a.booked?.state === "due" ? { cb: true } : {}) };
   }
+  // A call booked in Zoho for a coming day: the lead waits for it.
+  if (l.bookedCall?.state === "later") return { lead: l, bucket: "waiting", why: `Call booked for ${istWhen(l.bookedCall.at)}`, sortKey: Date.parse(l.bookedCall.at), cb: true };
   if (l.followUp?.due) return { lead: l, bucket: "today", why: "Follow-up due: called once, not since", sortKey: l.followUp.lastCallAt ? Date.parse(l.followUp.lastCallAt) : now };
   if (cb) return { lead: l, bucket: "waiting", why: "Callback booked", sortKey: Number.isNaN(cbT) ? now : cbT, cb: true };
   const raw = l.rawStatus ?? l.legacyStatus ?? "";
@@ -179,7 +184,8 @@ function MovedToMe() {
 /** Semi-qualified leads to connect with today: the ones contacted longest ago first (15), with a link to all of them. */
 function SemiQualified() {
   const s = useAsync(() => all({ status: "Semi-Qualified Lead", open: "1" }).catch(() => [] as LeadRow[]), []);
-  const list = [...(s.data ?? [])].sort((a, b) => (a.lastActivityAt ?? "").localeCompare(b.lastActivityAt ?? "")).slice(0, 15);
+  // One with a call booked waits for that day, or is already in the lists above when it is due or missed.
+  const list = (s.data ?? []).filter((l) => l.bookedCall?.state !== "later" && !(l.action?.kind === "booked_call" && !l.action.cold)).sort((a, b) => (a.lastActivityAt ?? "").localeCompare(b.lastActivityAt ?? "")).slice(0, 15);
   if (!list.length) return null;
   return (
     <section aria-label="Semi-qualified leads" className="mb-6">

@@ -32,7 +32,7 @@ import {
 import { completePeopleConnect, disconnectPeople, PeopleConnectError, startPeopleConnect } from "../../services/people-connect.js";
 import { attendancePoll, attendanceView } from "../../services/attendance.js";
 import { movedTo, oldLeadsPass, runOldLeadsNow } from "../../services/old-leads.js";
-import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock } from "../../services/allocation.js";
+import { deptOfRepFor, repairZohoCallers, setCallback, setDeptTimers, setZohoOwnerSync, withAllocLock, withoutBookedCalls } from "../../services/allocation.js";
 import { loadDepartments } from "../../services/departments.js";
 import { mirrorList, mirrorReady } from "../../services/lead-mirror.js";
 
@@ -347,7 +347,7 @@ export function registerAllocation(api: FastifyInstance, ctx: RouteCtx): void {
     const list = Object.values(await loadAll(deps)).filter((a) => !a.test && (scope.all || repInScope(scope, a.rep)));
     const outcomes: Record<string, Record<string, number>> = {};
     for (const a of list) if (a.assignedAt >= since && a.outcome) { const k = `${a.rep ?? "-"}|${a.tier}`; (outcomes[k] ??= {})[a.outcome] = ((outcomes[k] ??= {})[a.outcome] ?? 0) + 1; }
-    return { days, ...speedReport(list, since), outcomes: Object.entries(outcomes).map(([k, v]) => { const [rep, tier] = k.split("|"); return { rep, tier, ...v }; }) };
+    return { days, ...speedReport(await withoutBookedCalls(deps, list), since), outcomes: Object.entries(outcomes).map(([k, v]) => { const [rep, tier] = k.split("|"); return { rep, tier, ...v }; }) };
   });
 
   api.post("/allocation/run", { preHandler: requireRole("ops_admin") }, async () => allocationSweep(deps));

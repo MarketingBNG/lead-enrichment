@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import type { ListedLead } from "../ports/index.js";
 import { addLoad, isOpen, leadTypeOf, pickRep, repLoads, rowFor, type AllocConfig, type RepLoads, type Tier } from "../core/allocation.js";
+import { bookedState, ownCalls } from "../core/booked-call.js";
 import { tierOfPriority } from "../core/gate.js";
 import { parseLeadForm } from "../core/lead-form.js";
 import { contactActivityAt } from "../core/needs-action.js";
@@ -214,14 +215,16 @@ export async function oldLeadsPass(deps: Deps, apply: boolean): Promise<OldLeads
         const closedStatus = sg === "dead" || sg === "lost";
         if (closedStatus && !marked.has(l.id)) { counts[sg].checking++; continue; }
         const a = all[l.id];
-        const sales = (a?.calls ?? []).map((c) => c.at);
+        const sales = ownCalls(a?.calls, !!l.zohoCalls).map((c) => c.at);
         const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
         const zLast = l.zohoCalls?.last && Date.parse(l.zohoCalls.last) >= since ? l.zohoCalls.last : null;
+        const booked = bookedState(l.zohoCalls?.booked, latest(zLast, ...sales), now);
         facts.push({ l, f: {
           id: l.id, status, createdAt: l.createdAt ?? null, markedAt: closedStatus ? marked.get(l.id) ?? null : null,
           lastContactAt: latest(contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), zLast, ...sales), // a call logged or edited is not contact
           called: !!zLast || sales.some((s) => Date.parse(s) >= since),
-          followUpAt: l.followUpAt, ownerRep: repForOwner(cfg.reps, users, l.ownerId)?.key ?? null,
+          // A call booked in the CRM for later protects the lead like a dated task does.
+          followUpAt: booked && booked.state !== "missed" ? "9999-12-31" : l.followUpAt, ownerRep: repForOwner(cfg.reps, users, l.ownerId)?.key ?? null,
           allocated: !!a && !a.closed && (isOpen(a) || (!a.rep && !a.firstCallAt)), // in the manager queue: given out from there, never by an old-lead move
         } });
       }

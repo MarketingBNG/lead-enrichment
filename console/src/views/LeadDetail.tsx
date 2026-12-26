@@ -141,9 +141,15 @@ function zohoExtraRows(lead: LeadRow): Array<[string, string]> {
   const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
   const raw = String(lead.rawStatus ?? lead.legacyStatus ?? "");
   const closed = !!lead.converted || ["Dead Lead", "Lead Lost", "Lost Lead", "Junk Lead", "Looking For Job"].includes(raw);
-  if (lead.followUpAt !== undefined && !closed) {
+  const booked = closed ? null : lead.bookedCall;
+  if (booked) {
+    const at = new Date(booked.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+    out.push([booked.state === "missed" ? "Booked call" : "Next booked call", `${at}${booked.state === "missed" ? " (missed: no call made since)" : booked.state === "due" && new Date(Date.parse(booked.at) + 330 * 60_000).toISOString().slice(0, 10) === today ? " (today)" : ""}`]);
+  }
+  // With a call booked and no open task there is nothing more to say about follow-ups.
+  if (lead.followUpAt !== undefined && !closed && !(booked && lead.followUpAt === null)) {
     const f = lead.followUpAt;
-    out.push(["Next follow-up", f === null ? "No open task in Zoho" : f === "0000-00-00" ? "Open task with no date (due now)"
+    out.push(["Next follow-up task", f === null ? "No open task in Zoho" : f === "0000-00-00" ? "Open task with no date (due now)"
       : `${new Date(`${f}T12:00:00+05:30`).toLocaleDateString(undefined, { dateStyle: "medium" })}${f < today ? " (overdue)" : f === today ? " (today)" : ""}`]);
   }
   if (lead.deal) {

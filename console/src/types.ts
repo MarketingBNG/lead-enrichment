@@ -189,6 +189,7 @@ export interface AuditEntry {
 
 export interface ReviewDetail { item: ReviewItem; record: Record<string, unknown> | null; audit: AuditEntry[] }
 
+export interface BookedCall { at: string; state: "later" | "due" | "missed" }
 export interface NextAction {
   id: string;
   type: string;
@@ -323,7 +324,9 @@ export interface LeadRow {
   /** Needs the rep's action now (Untouched; Not Reachable 2+ days or Follow-up 7+ days without contact). */
   /** update_status = still "Untouched Lead" in Zoho although the lead was called. */
   /** cold: Not Reachable / Follow-up with nothing on it for 90 days (Cold backlog, not Needs action or Today). */
-  action?: { kind: "untouched" | "cnr" | "followup" | "update_status"; days: number | null; urgent: boolean; sinceAt: string | null; cold?: true } | null;
+  action?: { kind: "untouched" | "cnr" | "followup" | "update_status" | "booked_call"; days: number | null; urgent: boolean; sinceAt: string | null; cold?: true; booked?: BookedCall } | null;
+  /** The open call booked in Zoho for this lead: later, due today, or missed (its time passed and nobody called). */
+  bookedCall?: BookedCall | null;
   /** Needs action tab only: how many other leads share this lead's phone number (one person is listed once). */
   sameNumber?: number;
   /** Calls logged in Zoho on this lead (copy of Zoho): count, first and last call, who made the last. */

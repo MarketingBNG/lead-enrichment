@@ -39,7 +39,8 @@ import { findRelatedLeads } from "../../services/related-leads.js";
 import { getResearchPause } from "../../research/pause.js";
 import { latestIso } from "../../core/stale.js";
 import { mergeContactTimes } from "../../jobs/index.js";
-import { actionStatuses, contactActivityAt, needsAction } from "../../core/needs-action.js";
+import { actionStatuses, bookedOnlyStatuses, contactActivityAt, needsAction } from "../../core/needs-action.js";
+import { bookedState, neverReallyCalled, ownCalls } from "../../core/booked-call.js";
 import { followUpDue, parseLeadForm, type LeadForm } from "../../core/lead-form.js";
 import { evaluateLead, monthRange, researchAvailable, researchUsedThisMonth } from "../../research/orchestrator.js";
 import { statusGroup } from "../../core/status-groups.js";
@@ -61,9 +62,10 @@ export const STALE_DAYS = 30;
  */
 function followUpIsDueFor(l: { rawStatus?: string; legacyStatus?: string }, closed: boolean, action: { kind: string; cold?: true } | null, calls: string[], booked: boolean, now: Date): boolean {
   if (closed || action?.cold) return false; // cold: in the Cold backlog, not due
-  if (statusGroup(l.rawStatus ?? l.legacyStatus) === "followup") return action?.kind === "followup";
+  if (statusGroup(l.rawStatus ?? l.legacyStatus) === "followup") return action?.kind === "followup" || action?.kind === "booked_call";
   // Still Untouched in Zoho: the next step is a first call, or (when called) updating the status; never "follow-up due".
   if (statusGroup(l.rawStatus ?? l.legacyStatus) === "untouched") return false;
+  if (action?.kind === "booked_call") return true;
   return !booked && followUpDue(calls, now);
 }
 
@@ -263,6 +265,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     const leads = found.map((l) => {
       const research = researchSummary(rhist[l.id], l.company, l, deps.config, facts[l.id]);
       const a = allocs[l.id];
+      const made = a ? (neverReallyCalled(a, l) ? [] : a.calls) : [];
       return {
         id: l.id, name: [l.firstName, l.lastName].filter(Boolean).join(" ") || null, company: l.company || null,
         email: l.email ?? null, phone: l.phone ?? null, status: l.rawStatus ?? null, converted: !!l.converted, createdAt: l.createdAt ?? null,
@@ -270,7 +273,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         tier: tierOfPriority(research.priority), research,
         allocation: a ? {
           rep: a.rep, repName: repName(a.rep), assignedAt: a.assignedAt, closed: !!a.closed, outcome: a.outcome ?? null,
-          callbackAt: a.callbackAt ?? null, outcomePending: !!a.outcomePending, calls: a.calls.length, lastCallAt: a.calls[a.calls.length - 1]?.at ?? null,
+          callbackAt: a.callbackAt ?? null, outcomePending: !!a.outcomePending, calls: made.length, lastCallAt: made[made.length - 1]?.at ?? null,
         } : null,
       };
     });
@@ -453,18 +456,18 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
      * logs and (when read) Zoho Calls that already happened.
      */
     const lastContact = (l: ListedLead, zohoCalls: string[] = []) =>
-      mergeContactTimes(undefined, deps.clock.now().getTime(), [contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt, l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
+      mergeContactTimes(undefined, deps.clock.now().getTime(), [contactActivityAt(l.lastActivityAt, l.zohoCalls?.changedAt), l.lastContactedAt, l.zohoCalls?.last, ...ownCalls(allocAll[l.id]?.calls, !!l.zohoCalls && !l.converted).map((c) => c.at), ...zohoCalls].filter((x): x is string => !!x));
     /** Last real call on the lead since it was added: Zoho Calls (copy of Zoho, or read for this page) and Sales OS dialer / console calls. */
     const lastCall = (l: ListedLead, zohoCalls: string[] = []): string | null => {
       const since = l.createdAt ? Date.parse(l.createdAt) : -Infinity;
       const nowMs = deps.clock.now().getTime();
-      const times = [l.zohoCalls?.last, ...(allocAll[l.id]?.calls ?? []).map((c) => c.at), ...zohoCalls]
+      const times = [l.zohoCalls?.last, ...ownCalls(allocAll[l.id]?.calls, !!l.zohoCalls).map((c) => c.at), ...zohoCalls]
         .filter((x): x is string => !!x).filter((x) => { const t = Date.parse(x); return Number.isFinite(t) && t >= since && t <= nowMs; });
       return latestIso(...times) ?? null;
     };
-    const assignment = (id: string) => {
-      const a = allocAll[id];
-      return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt, callbackAt: a.callbackAt ?? null } : null;
+    const assignment = (l: ListedLead) => {
+      const a = allocAll[l.id];
+      return a ? { rep: allocCfg.reps.find((r) => r.key === a.rep)?.name ?? null, outcome: a.outcome ?? null, closed: !!a.closed, called: !!a.firstCallAt && !neverReallyCalled(a, l), callbackAt: a.callbackAt ?? null } : null;
     };
     const tierP = ({ A: "P1", B: "P2", C: "P3" } as Record<string, string>)[String(q.tier ?? "").toUpperCase()];
     // Research/enrichment live in Sales OS, not Zoho: these filters are applied here, so with any of them on we keep
@@ -480,8 +483,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       for (const p of [i.phone, i.mobile]) { const d = (p ?? "").replace(/\D/g, ""); if (d.length >= 10) return d.slice(-10); }
       return "";
     };
-    /** Needs action order: ready to call first, then not researched (or researching), then held. */
-    const actionRank = (i: Row): number => (i.research.gate === "pass" ? 0 : i.research.gate === "hold" ? 2 : 1);
+    /** Needs action order: calls booked for today first, then ready to call, then not researched (or researching), then held. */
+    const actionRank = (i: Row): number => (i.action?.booked?.state === "due" ? -1 : i.research.gate === "pass" ? 0 : i.research.gate === "hold" ? 2 : 1);
     const keepFor = (i: Row, gate: string | undefined): boolean => {
       // "formonly" = Ready leads whose research was skipped (judged from the form alone): the same rules as Ready, only these leads.
       if (gate === "formonly") { if (!i.research.formOnly) return false; gate = "pass"; }
@@ -522,7 +525,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       for (const l of leads) {
         const k = known.get(l.id);
         if (l.zohoCalls && l.zohoCalls.count === 0 && !l.zohoCalls.changedAt) out[l.id] = []; // no call of any kind (one booked for later has a changedAt)
-        else if (k && k.state === state.get(l.id) && (k.state !== null || nowMs - k.at < CALLS_KEPT_MS)) out[l.id] = k.times;
+        // A call that was still to come when it was read (booked) and whose time has passed since is not a call made.
+        else if (k && k.state === state.get(l.id) && (k.state !== null || nowMs - k.at < CALLS_KEPT_MS)) out[l.id] = k.times.filter((t) => Date.parse(t) <= k.at || Date.parse(t) > nowMs);
         else ids.push(l.id);
       }
       if (!ids.length) return out;
@@ -551,19 +555,23 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         // Only calls that already happened (Zoho also stores future scheduled calls); a booked call means nothing is overdue.
         const allCalls = calls[l.id] ?? [];
         const ct = allCalls.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
-        const booked = allCalls.some((t) => Date.parse(t) > now.getTime());
+        const calledAt = lastCall(l, ct);
+        const closed = closedInCrm(deps, l);
+        /** The open booked call on the lead (CRM), if any: later, due today, or missed. Nothing to call on a closed lead. */
+        const bookedCall = l.converted || closed ? null : bookedState(l.zohoCalls?.booked, calledAt, now);
+        const booked = bookedCall?.state === "later" || allCalls.some((t) => Date.parse(t) > now.getTime());
         const h = hist[l.id] ?? [];
         const done = lastDone(h);
         const lastAt = lastContact(l, ct) ?? undefined;
-        const closed = closedInCrm(deps, l);
         const offService = isOffService(l as { leadSource?: string }, deps.config);
-        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt, calledAt: lastCall(l, ct) }, now);
+        const action = l.converted || offService || allocAll[l.id]?.closed ? null : needsAction({ status: l.rawStatus ?? l.legacyStatus ?? null, createdAt: l.createdAt, modifiedAt: l.modifiedAt, touchedAt: l.touchedAt, lastActivityAt: lastAt, followUpAt: l.followUpAt, calledAt, bookedCalls: l.zohoCalls?.booked }, now);
         return {
           ...l,
           lastActivityAt: lastAt,
-          /** Needs the rep's action now (Untouched, Not Reachable 2+ days, Follow-up: its next open Zoho task is due, or 7+ days without contact when it has none known); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
+          /** Needs the rep's action now (a call booked in Zoho due today or missed, Untouched, Not Reachable 2+ days, Follow-up: its next open Zoho task is due, or 7+ days without contact when it has none known); never for converted or off-service leads (the enrichment status list does not apply: Follow-up leads count). */
           action,
-          assignment: assignment(l.id),
+          bookedCall,
+          assignment: assignment(l),
           /** Closed in Zoho: converted, or Dead / Lost / Junk / Looking for job (enrichment.excludedStatuses). Nothing left to call. */
           closedInZoho: closed,
           /** Outside the research statuses (e.g. moved on to Contacted or Follow-up): leaves the Ready tab, but is not closed. */
@@ -595,7 +603,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       return rows.map((r) => {
         const all = calls[r.id] ?? [];
         const ct = all.filter((t) => Date.parse(t) <= now.getTime()).sort((x, y) => Date.parse(x) - Date.parse(y));
-        const booked = all.some((t) => Date.parse(t) > now.getTime());
+        const booked = r.bookedCall?.state === "later" || all.some((t) => Date.parse(t) > now.getTime());
         return { ...r, lastActivityAt: latestIso(r.lastActivityAt, ct[ct.length - 1]) ?? undefined, followUp: { calls: ct.length, lastCallAt: ct[ct.length - 1] ?? null, due: followUpIsDueFor(r, r.closedInZoho, r.action, ct, booked, now) } };
       });
     }
@@ -680,7 +688,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       }
       return { counts: done(), capped: more };
     }
-    // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, oldest wait first. The three statuses are
+    // "Needs action" tab: every Untouched / Not Reachable / Follow-up lead that is due, and any open lead whose booked call is due or missed. The statuses are
     // read one at a time (so only those leads are scanned), sorted by when the wait started, and paged with cursor "act:<n>".
     if (q.gate === "action" || q.gate === "cold") {
       const tab = q.gate;
@@ -694,7 +702,7 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         /** Cold backlog: numbers that also have a live Needs action lead. That person is being worked: not listed as cold. */
         const live = new Set<string>();
         const omit = needForm ? [] : ["description"];
-        for (const status of actionStatuses()) {
+        for (const status of [...actionStatuses(), ...(useMirror ? bookedOnlyStatuses() : [])].filter((s) => !q.status || s === q.status)) {
           const sb = { ...base, status };
           let offset = 0, more = true, pages = 0;
           while (more && (useMirror || pages < COUNT_MAX_PAGES)) {
@@ -724,9 +732,9 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
       }
       const pos = q.cursor?.startsWith("act:") ? parseInt(q.cursor.slice(4), 10) || 0 : 0;
-      // Ready to call first, then not researched, then held; within each, newest wait first by default ("longwait": longest first).
+      // Calls booked for today first (earliest first), then ready to call, then not researched, then held; within each, newest wait first by default ("longwait": longest first).
       const byAt = (x: number, y: number) => (x === y ? 0 : x < y ? -1 : 1);
-      const ordered = [...list.items].sort((a, b) => a.rank - b.rank || (q.sort === "longwait" ? byAt(a.at, b.at) : byAt(b.at, a.at)));
+      const ordered = [...list.items].sort((a, b) => a.rank - b.rank || (q.sort === "longwait" || a.rank === -1 ? byAt(a.at, b.at) : byAt(b.at, a.at)));
       const pageItems = ordered.slice(pos, pos + PAGE);
       const ids = pageItems.map((x) => x.id);
       const same = new Map(pageItems.map((x) => [x.id, x.same]));
@@ -909,11 +917,15 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
     // Last contact for the lead card: Zoho times, dialer call logs and Zoho Calls already held. Never fails the page.
     // Zoho's last activity, unless it only marks a call on the lead being logged or edited (real calls are counted from their start times).
     const activity = contactActivityAt((lead as { lastActivityAt?: string }).lastActivityAt, ((lead as { zohoCalls?: { changedAt?: string } }).zohoCalls ?? copy?.zohoCalls)?.changedAt);
+    let lastCallAt: string | undefined = copy?.zohoCalls?.last ?? undefined;
     const lastActivityAt = await (async () => {
       try {
         const now = deps.clock.now().getTime();
+        const past = (ts: string[]) => ts.filter((t) => Date.parse(t) <= now);
+        const dialer = ownCalls((await loadAllocations(deps))[req.params.id]?.calls, !!copy?.zohoCalls && !copy.converted).map((c) => c.at);
+        lastCallAt = latestIso(lastCallAt, ...past(dialer)) ?? undefined; // kept when the read below fails
         const zc = (await deps.crm.callTimesForLeads?.([req.params.id]))?.[req.params.id] ?? [];
-        const dialer = ((await loadAllocations(deps))[req.params.id]?.calls ?? []).map((c) => c.at);
+        lastCallAt = latestIso(lastCallAt, ...past(zc)) ?? undefined;
         return mergeContactTimes(undefined, now, [activity, (lead as { lastContactedAt?: string }).lastContactedAt, ...dialer, ...zc].filter((x): x is string => !!x)) ?? undefined;
       } catch { return activity; }
     })();
@@ -922,6 +934,8 @@ export function registerLeads(api: FastifyInstance, ctx: RouteCtx): void {
       "utmSource", "utmMedium", "utmCampaign", "adCampaign", "adSet", "formName", "campaignName"] as const;
     const extra: Record<string, unknown> = {};
     for (const k of COPY_KEYS) if (copy && copy[k] !== undefined && (lead as Record<string, unknown>)[k] === undefined) extra[k] = copy[k];
+    // The open call booked in Zoho: later, due today, or missed.
+    if (copy && !copy.converted && !closedInCrm(deps, copy)) extra.bookedCall = bookedState(copy.zohoCalls?.booked, lastCallAt, deps.clock.now());
     // A status picked in Sales OS that Zoho does not have yet (Zoho read-only): the page says so.
     const waiting = localStatusOf(await deps.stores.overlay?.getRecord("lead", req.params.id).catch(() => null));
     // Seen before: the same person or company among all leads, converted and closed ones included (banner on the lead page).

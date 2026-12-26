@@ -555,7 +555,11 @@ export function WhyCard({ research, role, offService = false }: { research?: Res
 function LeadStatus({ l }: { l: LeadRow }) {
   // The tier always shows beside the status (the research verdict badge already carries it).
   const t = l.research?.gate === "pass" ? tierOf(l.research.priority) : undefined;
-  const main = <LeadStatusMain l={l} />;
+  // A call booked in Zoho for a coming day is shown beside the status, whatever that is.
+  const later = l.bookedCall?.state === "later" && !l.assignment?.closed ? l.bookedCall.at : null;
+  const main = later
+    ? <span className="inline-flex flex-wrap items-center gap-1"><LeadStatusMain l={l} /><span title="A call is booked in Zoho; the lead waits until then"><Badge tone="neutral" className="whitespace-normal text-left">Call booked · {fmtDay(later)}, {fmtTime(later)}</Badge></span></span>
+    : <LeadStatusMain l={l} />;
   const verdictShown = !!l.research && l.research.status !== "none" && !(l.research.status === "requested" || l.research.rerunning) && !l.closedInZoho && !(l.assignment?.closed && l.assignment.outcome) && !l.followUp?.due && !l.action && !l.research.lastRunFailed;
   if (t && !verdictShown) return <span className="inline-flex flex-wrap items-center gap-1">{main}<Badge tone={t === "A" ? "ok" : t === "B" ? "info" : "neutral"}>Tier {t}</Badge></span>;
   // A lead to call (waiting badge shown): also say what research made of it, so a held or never-researched lead is clear at a glance.
@@ -584,7 +588,7 @@ function LeadStatusMain({ l }: { l: LeadRow }) {
   if (r?.status === "requested" || r?.rerunning) return <Badge tone="info">Researching…</Badge>;
   if (l.closedInZoho) return <Badge tone="neutral">Closed in Zoho</Badge>;
   if (l.assignment?.closed && l.assignment.outcome) return <Badge tone="neutral">{OUTCOME_LABEL[l.assignment.outcome]}</Badge>;
-  if (l.action?.kind === "update_status") return <ActionBadge a={l.action} />;
+  if (l.action?.kind === "update_status" || l.action?.kind === "booked_call") return <ActionBadge a={l.action} />;
   if (l.followUp?.due) return <span title={l.followUp.lastCallAt ? `One call on ${fmtDay(l.followUp.lastCallAt)}, none since` : undefined}><Badge tone="warn">Follow-up due</Badge></span>;
   if (l.action) return <ActionBadge a={l.action} />;
   if (r?.lastRunFailed) return <TapTip tip="The latest re-research failed; this result is from the earlier research."><Badge tone="danger">Re-research failed</Badge></TapTip>;
@@ -754,12 +758,16 @@ const fmtTime = (iso?: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 };
-/** Needs-action tab: how long the lead has waited. Red for Untouched 1+ day; amber for CNR / Follow-up. */
+/** Needs-action tab: how long the lead has waited. Red for Untouched 1+ day or a booked call nobody made; amber for CNR / Follow-up. */
 function ActionBadge({ a }: { a?: LeadRow["action"] }) {
   if (!a) return null;
   const d = a.days === null ? "" : a.days === 0 ? "today" : a.days === 1 ? "1 day" : `${a.days} days`;
   if (a.kind === "update_status") {
     return <span title="A call is logged, but Zoho still says Untouched Lead. Set the status in Zoho (for example Not Reachable or Follow-up)."><Badge tone="warn" className="whitespace-nowrap max-sm:whitespace-normal">Called · update status in Zoho</Badge></span>;
+  }
+  if (a.kind === "booked_call" && a.booked) {
+    const missed = a.booked.state === "missed", at = a.booked.at;
+    return <span title={missed ? "A call was booked in Zoho for this time and no call has been made since" : "A call is booked in Zoho for this time"}><Badge tone={missed ? "danger" : "warn"} className="whitespace-normal text-left">{missed ? `Booked call missed · ${fmtDay(at)}, ${fmtTime(at)}` : `${fmtDay(at) === fmtDay(new Date().toISOString()) ? "Call booked today" : `Call booked · ${fmtDay(at)}`} · ${fmtTime(at)}`}</Badge></span>;
   }
   const text = a.kind === "untouched" ? (d ? (d === "today" ? "Untouched today" : `Untouched ${d}`) : "Untouched") : d ? (d === "today" ? "No call today" : `No call for ${d}`) : "No call yet";
   return <span title={a.kind === "untouched" ? "Added to Zoho and not contacted yet" : "Days since the last call or contact"}><Badge tone={a.urgent ? "danger" : "warn"} className="whitespace-nowrap max-sm:whitespace-normal">{text}</Badge></span>;
@@ -840,7 +848,7 @@ const VIEW_HINT: Record<string, string> = {
   stale: "Ready leads that were added to Zoho 30+ days ago.",
   hold: "Not worth calling yet; the Why column says why.",
   review: "Unclear leads waiting for a person to decide.",
-  cold: "Not Reachable or Follow-up leads with nothing on them for 90 days: no call, contact or follow-up task. Kept out of Needs action and Today. One entry per phone number.",
+  cold: "Not Reachable, Follow-up or booked-call leads with nothing on them for 90 days: no call, contact, booked call or follow-up task. Kept out of Needs action and Today. One entry per phone number.",
   offservice: "Trademark or hiring campaign leads: a service we don't sell.",
   none: "Not researched yet. Tick leads and press Research to start.",
   pending: "Research is running now.",

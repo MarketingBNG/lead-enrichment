@@ -18,6 +18,7 @@
  */
 import type { Deps } from "../deps.js";
 import type { Assignment } from "../core/allocation.js";
+import { ownCalls } from "../core/booked-call.js";
 import { tierOfPriority } from "../core/gate.js";
 import { statusGroup, type StatusGroup } from "../core/status-groups.js";
 import type { Activity, Lead } from "../schemas/canonical.js";
@@ -135,12 +136,12 @@ const minutesBetween = (a: string, b: string) => Math.round((Date.parse(b) - Dat
 const isMessageChannel = (c: unknown): c is MessageChannel => typeof c === "string" && (MESSAGE_CHANNELS as readonly string[]).includes(c);
 
 /** Zoho calls plus the allocation's own call records, without counting the same call twice; newest first. */
-export function mergeCalls(zoho: CallLogEntry[] | null, alloc: Assignment["calls"] | undefined, repName: (k: string) => string): TrackedCall[] {
+export function mergeCalls(zoho: CallLogEntry[] | null, alloc: Assignment["calls"] | undefined, repName: (k: string) => string, crmListWhole = zoho !== null): TrackedCall[] {
   const out: TrackedCall[] = (zoho ?? []).map((c) => ({
     at: c.at, direction: c.direction, by: c.by ?? null, durationSec: c.durationSec ?? null, result: c.result ?? null,
     notes: c.notes ?? null, recordingUrl: c.recordingUrl ?? null, source: "zoho" as const,
   }));
-  for (const c of alloc ?? []) {
+  for (const c of ownCalls(alloc, crmListWhole)) {
     if (out.some((z) => Math.abs(Date.parse(z.at) - Date.parse(c.at)) < SAME_CALL_MS)) continue;
     out.push({ at: c.at, direction: "outbound", by: c.rep ? repName(c.rep) : null, durationSec: c.durationSec ?? null, result: c.outcome ?? null,
       notes: null, recordingUrl: c.recordingUrl ?? null, source: c.source === "console" ? "console" : "dialer" });
@@ -213,7 +214,7 @@ export async function leadTrack(deps: Deps, id: string): Promise<LeadTrack | nul
     catch (err) { unknowns.push(`Calls: Zoho could not be read just now (${err instanceof Error ? err.message : String(err)}).`); }
   }
   const callsKnown = zohoCalls !== null || (alloc?.calls?.length ?? 0) > 0;
-  const calls = callsKnown ? mergeCalls(zohoCalls, alloc?.calls, nameOf) : null;
+  const calls = callsKnown ? mergeCalls(zohoCalls, alloc?.calls, nameOf, zohoCalls !== null && !lead.converted) : null;
   const first = calls ? firstOutreachCall(calls) : null;
 
   // Messages (email / WhatsApp / LinkedIn) logged in Zoho or marked sent in Sales OS.
@@ -399,10 +400,12 @@ export async function trackerOverview(deps: Deps, daysIn: number, inScope: (owne
   const rows: TrackerRow[] = kept.map((l) => {
     const a = allocs[l.id];
     const ownerKey = a?.rep ?? repForOwner(cfg.reps, users, l.ownerId)?.key ?? l.ownerId ?? "unassigned";
-    const allocFirst = (a?.calls ?? []).reduce<string | null>((m, c) => (!m || c.at < m ? c.at : m), a?.firstCallAt ?? null);
+    const own = ownCalls(a?.calls, !!l.zohoCalls && !l.converted); // a converted lead's calls move to its contact or deal in the CRM
+    // firstCallAt counts unless it only came from the CRM's list, which is read above.
+    const allocFirst = own.reduce<string | null>((m, c) => (!m || c.at < m ? c.at : m), own.length === (a?.calls ?? []).length ? a?.firstCallAt ?? null : null);
     const zFirst = l.zohoCalls?.first ?? null;
     const firstCallAt = [allocFirst, zFirst].filter((x): x is string => !!x).sort()[0] ?? null;
-    const callCount = Math.max(l.zohoCalls?.count ?? 0, a?.calls?.length ?? 0);
+    const callCount = Math.max(l.zohoCalls?.count ?? 0, own.length);
     const merged = mergeEmails(sends.get(l.id) ?? [], mailByLead.get(l.id) ?? []);
     const s = merged.marked;
     const mailOut = merged.mail.filter((e) => e.dir === "out");

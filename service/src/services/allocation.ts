@@ -3,6 +3,7 @@
  * (warnings, reassignment, misses), records calls and outcomes, and keeps an audit log per lead.
  * State lives in Sales OS (kv). Zoho is never written here except the manager-approved Owner sync.
  */
+import { neverReallyCalled } from "../core/booked-call.js";
 import { randomUUID } from "node:crypto";
 import type { Deps } from "../deps.js";
 import {
@@ -467,7 +468,7 @@ export async function followOwnerMove(deps: Deps, leadId: string, rep: string, r
 }
 
 /** What the copy of Zoho (lead mirror) holds about a lead that allocation needs: when it was created, and its Zoho Calls. */
-interface CopyFacts { ownerId?: string; createdAt?: string; zohoCalls?: NonNullable<ListedLead["zohoCalls"]> }
+interface CopyFacts { ownerId?: string; createdAt?: string; converted?: boolean; zohoCalls?: NonNullable<ListedLead["zohoCalls"]> }
 /**
  * Created time and Zoho call summaries (copied by the lead mirror) for these leads; empty when the copy is off. Never fails the sweep.
  * A single live read of a lead (crm.getLead) does not carry its created time, so the copy is the place to get it.
@@ -486,7 +487,7 @@ async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<str
       // The big text fields are not needed here: the manager queue can hold a thousand leads, read every minute.
       for (const l of (await store.query({ ids: ids.slice(i, i + 500), limit: 500, omit: ["description", "servicesRequired", "clientCategory", "consent"] })).items) {
         const zc = callsCurrent ? l.zohoCalls : undefined;
-        if (l.createdAt || zc || l.ownerId) out.set(l.id, { ...(l.ownerId ? { ownerId: l.ownerId } : {}), ...(l.createdAt ? { createdAt: l.createdAt } : {}), ...(zc ? { zohoCalls: zc } : {}) });
+        if (l.createdAt || zc || l.ownerId) out.set(l.id, { ...(l.ownerId ? { ownerId: l.ownerId } : {}), ...(l.createdAt ? { createdAt: l.createdAt } : {}), ...(zc ? { zohoCalls: zc } : {}), ...(l.converted ? { converted: true } : {}) });
       }
     }
   } catch (err) {
@@ -494,6 +495,13 @@ async function copyFactsFor(deps: Deps, ids: string[]): Promise<{ facts: Map<str
     deps.log.warn({ err: err instanceof Error ? err.message : String(err) }, "allocation: Zoho created time and calls not read from the copy; timers use Sales OS calls only this time");
   }
   return { facts: out, ok, callsCurrent };
+}
+/** For reports: allocations marked called only by a booked or cancelled Zoho call read as not called. Copies; nothing stored changes. */
+export async function withoutBookedCalls(deps: Deps, list: Assignment[]): Promise<Assignment[]> {
+  const check = list.filter((a) => a.firstCallAt && a.calls.length && a.calls.every((c) => c.source === "zoho"));
+  if (!check.length) return list;
+  const { facts } = await copyFactsFor(deps, check.map((a) => a.leadId));
+  return list.map((a) => { if (!neverReallyCalled(a, facts.get(a.leadId))) return a; const { firstCallAt: _never, ...rest } = a; return { ...rest, calls: [] }; });
 }
 /** Marked called only by a Zoho call summary while nobody held it (no Sales OS or dialer call, no rep). */
 const zohoOnlyQueueCall = (a: Assignment) => !a.rep && !a.closed && !!a.firstCallAt && a.calls.length > 0 && a.calls.every((c) => c.source === "zoho");
@@ -802,8 +810,9 @@ export async function allocationSweep(deps: Deps): Promise<{ assigned: number; w
       const f = facts.get(a.leadId);
       if (!a.createdAt && f?.createdAt) a.createdAt = f.createdAt;
       // Repair: a queued lead marked called only from a Zoho summary that, read under the current rules, shows no real call (e.g. only a missed
-      // call from the lead) goes back to the queue. Only with a good read of current-rule summaries.
-      if (factsOk && callsCurrent && zohoOnlyQueueCall(a) && !zohoCallFor(a, f?.zohoCalls)) {
+      // call from the lead) goes back to the queue. Only with a good read of current-rule summaries. One marked from a booked or cancelled call
+      // stays as stored (core/booked-call.ts, neverReallyCalled): un-marking it could hand it to someone.
+      if (factsOk && callsCurrent && zohoOnlyQueueCall(a) && f?.zohoCalls?.missed && !f.zohoCalls.booked?.length && !zohoCallFor(a, f.zohoCalls)) {
         delete a.firstCallAt; a.calls = [];
         a.log.push(ev(deps, { kind: "manager_queue", detail: "Back in the queue: the Zoho call was not a call made (missed call or no call)" }));
         backInQueue++;

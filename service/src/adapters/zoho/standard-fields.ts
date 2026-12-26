@@ -31,6 +31,12 @@ export const ZOHO_STANDARD_FIELDS = {
     result: "Call_Result",
     /** Call_Type value of a call the lead made that nobody answered: not a call made to the lead. */
     missedType: "Missed",
+    /** Outgoing_Call_Status of an outbound call: Completed, or one of these. Empty on inbound and missed calls. */
+    outgoingStatus: "Outgoing_Call_Status",
+    /** Booked for later; Zoho turns Scheduled into Overdue when the time passes and nobody marks it done. Nobody has called. */
+    bookedStatuses: ["Scheduled", "Overdue"],
+    /** Booked, then called off. */
+    cancelledStatus: "Cancelled",
     whatId: "What_Id",
     whoId: "Who_Id",
     seModule: "$se_module",

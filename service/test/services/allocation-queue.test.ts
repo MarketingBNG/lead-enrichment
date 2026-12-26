@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateLead, allocationSweep, repairZohoCallers, groupNotes, handOutQueue, HAND_OUT_MAX, loadAll, loadConfig, saveConfig, zohoCallsSince, type Note } from "../../src/services/allocation.js";
+import { allocateLead, allocationSweep, repairZohoCallers, groupNotes, handOutQueue, HAND_OUT_MAX, loadAll, loadConfig, saveConfig, withoutBookedCalls, zohoCallsSince, type Note } from "../../src/services/allocation.js";
 import { CALL_SUMMARY_VERSION, MIRROR_STATE_KEY } from "../../src/services/lead-mirror.js";
 import { calledBeforeGiven, defaultAllocConfig, type Assignment } from "../../src/core/allocation.js";
 import { previousAllocConfig } from "../helpers/previous-alloc.js";
@@ -29,10 +29,10 @@ const queueUp = async (t: T, n: number) => {
   for (let i = 1; i <= n; i++) await allocateLead(t.deps, `L${i}`, { priority: "P1" });
   await setStatus(t, "active");
 };
-const mirror = async (t: T, rows: Array<{ id: string; createdAt?: string; calls?: { first: string; last: string } }>) => {
+const mirror = async (t: T, rows: Array<{ id: string; createdAt?: string; calls?: { first: string; last: string }; none?: object }>) => {
   await t.deps.stores.leadMirror!.upsertMany(rows.map((r) => ({
     id: r.id, lastName: "Rao", converted: false, ...(r.createdAt ? { createdAt: r.createdAt } : {}), modifiedAt: NOW,
-    ...(r.calls ? { zohoCalls: { count: 1, first: r.calls.first, last: r.calls.last } } : {}),
+    ...(r.calls ? { zohoCalls: { count: 1, first: r.calls.first, last: r.calls.last } } : {}), ...(r.none ? { zohoCalls: { count: 0, first: null, last: null, ...r.none } } : {}),
   })) as never, NOW);
 };
 const board = async (t: T) => Object.values(await loadAll(t.deps)).filter((a) => !a.rep && !a.closed && !a.firstCallAt);
@@ -133,13 +133,27 @@ describe("call summaries made under older rules (missed calls counted as calls)"
     t.clock.advance(60_000); await allocationSweep(t.deps);
     expect(await board(t)).toHaveLength(0);
     // Re-read: L1's only "call" was a missed call (no call now); L2 was really called.
-    await mirror(t, [{ id: "L1", createdAt: called.createdAt }, { id: "L2", ...called }]);
+    await mirror(t, [{ id: "L1", createdAt: called.createdAt, none: { missed: { count: 1, last: called.calls.last } } }, { id: "L2", ...called }]);
     t.clock.advance(60_000); await allocationSweep(t.deps);
     const all = await loadAll(t.deps);
     expect(all.L1).toMatchObject({ rep: null, calls: [] });
     expect(all.L1!.firstCallAt).toBeUndefined();
     expect(all.L2!.firstCallAt).toBe(called.calls.first);
     expect((await board(t)).map((a) => a.leadId)).toEqual(["L1"]);
+  });
+  it("one marked called from a booked call nobody made stays as stored (nobody gets it), and reads as not called in the reports", async () => {
+    const t = await setup(); await queueUp(t, 2);
+    await mirror(t, [{ id: "L1", ...called }, { id: "L2", ...called }]);
+    t.clock.advance(60_000); await allocationSweep(t.deps);
+    const before = await loadAll(t.deps);
+    await mirror(t, [{ id: "L1", createdAt: called.createdAt, none: { booked: [{ at: called.calls.last, madeAt: null }] } }, { id: "L2", createdAt: called.createdAt, none: {} }]); // L2's was cancelled
+    for (let i = 0; i < 3; i++) { t.clock.advance(60_000); await allocationSweep(t.deps); }
+    const all = await loadAll(t.deps);
+    for (const id of ["L1", "L2"]) expect(all[id]).toMatchObject({ rep: null, firstCallAt: before[id]!.firstCallAt, calls: before[id]!.calls });
+    expect(await board(t)).toHaveLength(0);
+    for (const a of await withoutBookedCalls(t.deps, Object.values(all))) expect(a.firstCallAt).toBeUndefined();
+    await mirror(t, [{ id: "L1", ...called }]);
+    expect((await withoutBookedCalls(t.deps, [all.L1!]))[0]).toBe(all.L1); // a real call: as stored
   });
   it("is not repaired while the summaries are old, and a lead a person called is never put back", async () => {
     const t = await setup(); await queueUp(t, 1);

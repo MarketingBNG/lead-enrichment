@@ -8,6 +8,7 @@
  * (ZohoValidationError / TransientError / OutcomeUnknownError) so the caller can audit it.
  */
 import type { EnvConfig, PolicyConfig, SlaConfig, ZohoMapping } from "../../config/schema.js";
+import { keepBooked, type BookedCall } from "../../core/booked-call.js";
 import { endOfLocalDay, localDateIn } from "../../core/businessTime.js";
 import type {
   CallLogEntry, CallSummary, Clock, ConvertLeadResult, CrmMatches, CrmPort, LeadCreate, LeadMatchQuery, LeadPatch, Logger,
@@ -183,6 +184,9 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
   }
   let usersCache: CrmUser[] | null = null;
 
+  /** A call that is only booked (Zoho: Scheduled, or Overdue when nobody made it), or was called off. Neither is a call made. */
+  const isBooked = (r: ZohoRecord): boolean => (F.call.bookedStatuses as readonly string[]).includes(String(r[F.call.outgoingStatus] ?? ""));
+  const isCancelled = (r: ZohoRecord): boolean => r[F.call.outgoingStatus] === F.call.cancelledStatus;
   const lookupId = (v: unknown): string | undefined => {
     const id = v && typeof v === "object" ? (v as { id?: unknown }).id : v;
     return id === undefined || id === null || id === "" ? undefined : String(id);
@@ -595,11 +599,12 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
     async recentActivities(linked: RecordRef, limit: number): Promise<Activity[]> {
       // Related lists Calls + Tasks. VERIFY: v8 also offers an Activities related list per module.
       const parent = `/${parentModule(linked)}/${encodeURIComponent(linked.id)}`;
-      const calls = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.call}`, query: { fields: [F.call.subject, F.call.startTime, F.call.owner, F.call.description, F.call.callType].join(","), per_page: 50 } });
+      const calls = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.call}`, query: { fields: [F.call.subject, F.call.startTime, F.call.owner, F.call.description, F.call.callType, F.call.outgoingStatus].join(","), per_page: 50 } });
       const tasks = await http.request<DataResponse>({ method: "GET", path: `${parent}/${M.task}`, query: { fields: [F.task.subject, F.task.dueDate, F.task.owner, F.task.status, F.task.closedTime, F.task.description].join(","), per_page: 50 } });
       const ownerOf = (r: ZohoRecord) => (r[F.call.owner] as { id?: string } | undefined)?.id;
       const acts: Activity[] = [];
       for (const r of calls?.data ?? []) {
+        if (isBooked(r) || isCancelled(r)) continue; // no conversation took place
         const o = ownerOf(r);
         // A missed call from the lead says so: it is not a conversation (brief and outreach read these).
         const missed = r[F.call.callType] === F.call.missedType;
@@ -670,10 +675,11 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       if (ids && !ids.length) return {};
       const where = ids ? `${F.call.whatId} in (${ids.map(coqlStr).join(", ")})` : `${F.call.whatId} is not null`;
       const max = ids ? 5000 : 300_000;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType}, Modified_Time from ${M.call} where ${where} order by id asc`, max, ids ? SMALL : pageSize);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.owner}, ${F.call.callType}, ${F.call.outgoingStatus}, Created_Time, Modified_Time from ${M.call} where ${where} order by id asc`, max, ids ? SMALL : pageSize);
       if (rows.length >= max) log.warn({ max }, "zoho: more calls than one read takes; some call counts may be low");
       const now = clock.now().getTime();
       const out: Record<string, CallSummary> = {};
+      const booked: Record<string, BookedCall[]> = {};
       for (const r of rows) {
         const id = lookupId(r[F.call.whatId]);
         if (!id) continue;
@@ -685,8 +691,15 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
           if (!s0.changedAt || changedAt > s0.changedAt) s0.changedAt = changedAt;
         }
         const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
-        if (!Number.isFinite(t) || t > now) continue;
+        if (!Number.isFinite(t) || isCancelled(r)) continue;
         const iso = new Date(t).toISOString();
+        // Booked, not made: a call whose time passed with nobody marking it done never happened as far as anyone knows.
+        if (isBooked(r) || (t > now && !r[F.call.outgoingStatus])) {
+          const c = typeof r.Created_Time === "string" ? Date.parse(r.Created_Time) : NaN;
+          (booked[id] ??= []).push({ at: iso, madeAt: Number.isFinite(c) ? new Date(c).toISOString() : null });
+          continue;
+        }
+        if (t > now) continue;
         const s = (out[id] ??= { count: 0, first: null, last: null });
         // A call from the lead that nobody answered: nobody spoke to the lead, so it is not a call made (timers keep running).
         if (r[F.call.callType] === F.call.missedType) {
@@ -698,6 +711,10 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
         if (!s.first || iso < s.first) s.first = iso;
         if (!s.last || iso > s.last) { s.last = iso; const by = lookupId(r[F.call.owner]); if (by) s.lastBy = by; }
       }
+      for (const [id, list] of Object.entries(booked)) {
+        const keep = keepBooked(list, out[id]?.last ?? null, now);
+        if (keep.length) (out[id] ??= { count: 0, first: null, last: null }).booked = keep;
+      }
       return out;
     },
 
@@ -705,13 +722,14 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       // The calls on one record that already happened, newest first: one COQL read (fields checked live on 9 Dec 2026).
       if (!/^\d+$/.test(linked.id)) return [];
       const n = Math.min(Math.max(Math.floor(limit) || 1, 1), 100);
-      const cols = [F.call.subject, F.call.callType, F.call.startTime, F.call.durationSec, F.call.owner, F.call.result, F.call.description, F.call.recording];
+      const cols = [F.call.subject, F.call.callType, F.call.startTime, F.call.durationSec, F.call.owner, F.call.result, F.call.description, F.call.recording, F.call.outgoingStatus];
       const res = await coqlRequest<DataResponse>((q) => `${q} limit 0, ${n}`,
         `select ${cols.join(", ")} from ${M.call} where ${F.call.whatId} = ${coqlStr(linked.id)} and ${F.call.startTime} <= ${coqlStr(toZohoDateTime(clock.now().toISOString()))} order by ${F.call.startTime} desc`);
       const users = await (usersCache ? Promise.resolve(usersCache) : listUsers()).catch(() => [] as CrmUser[]);
       const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
       const out: CallLogEntry[] = [];
       for (const r of res?.data ?? []) {
+        if (isBooked(r) || isCancelled(r)) continue; // booked and never made, or called off: not a call
         const t = typeof r[F.call.startTime] === "string" ? Date.parse(String(r[F.call.startTime])) : NaN;
         if (!Number.isFinite(t)) continue;
         const type = r[F.call.callType];
@@ -782,9 +800,10 @@ export function createZohoCrm(opts: ZohoCrmOptions): CrmPort {
       const out: Record<string, string[]> = {};
       const ids = leadIds.filter((x) => /^\d+$/.test(x)).slice(0, 50);
       if (!ids.length) return out;
-      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.callType} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")}) order by id asc`, 1000, SMALL);
+      const rows = await coqlAll(`select ${F.call.whatId}, ${F.call.startTime}, ${F.call.callType}, ${F.call.outgoingStatus} from ${M.call} where ${F.call.whatId} in (${ids.map(coqlStr).join(", ")}) order by id asc`, 1000, SMALL);
       for (const r of rows) {
-        if (r[F.call.callType] === F.call.missedType) continue; // a call from the lead nobody answered is not contact made
+        if (r[F.call.callType] === F.call.missedType || isCancelled(r)) continue; // a call from the lead nobody answered is not contact made
+        if (isBooked(r) && !(Date.parse(String(r[F.call.startTime])) > clock.now().getTime())) continue; // booked and never made; one still to come stays (nothing is overdue)
         const w = r[F.call.whatId] as { id?: string } | string | undefined;
         const id = typeof w === "object" ? w?.id : w;
         const t = r[F.call.startTime];

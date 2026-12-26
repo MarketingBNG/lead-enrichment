@@ -9,6 +9,7 @@ import { loadAll as loadAllocations } from "../services/allocation.js";
 import { ensureNextAction, type EnsureNextActionResult } from "../services/next-action.js";
 import { phoneKey } from "../services/duplicates.js";
 import { sequenceStepOf } from "../services/outreach.js";
+import { ownCalls } from "../core/booked-call.js";
 import { makeEvent } from "../util/envelope.js";
 
 export type JobDeps = Deps;
@@ -107,13 +108,15 @@ export async function staleScan(deps: JobDeps): Promise<{ published: number }> {
   // (it may move when Sales OS creates its own tasks). Merged into lastContactedAt; a failed read just means no extra data.
   const alloc = await loadAllocations(deps).catch(() => ({}) as Awaited<ReturnType<typeof loadAllocations>>);
   const zohoCalls: Record<string, string[]> = {};
+  const read = new Set<string>(); // leads whose calls were read (one with no call made has no entry above)
   if (deps.crm.callTimesForLeads) {
     for (let i = 0; i < leads0.length; i += 50) {
-      try { Object.assign(zohoCalls, await deps.crm.callTimesForLeads(leads0.slice(i, i + 50).map((l) => l.id))); } catch { /* no call data for this chunk */ }
+      const ids = leads0.slice(i, i + 50).map((l) => l.id);
+      try { Object.assign(zohoCalls, await deps.crm.callTimesForLeads(ids)); for (const id of ids) read.add(id); } catch { /* no call data for this chunk */ }
     }
   }
   const leads = leads0.map((l) => {
-    const t = mergeContactTimes(l.lastContactedAt, now.getTime(), (alloc[l.id]?.calls ?? []).map((c) => c.at), zohoCalls[l.id] ?? []);
+    const t = mergeContactTimes(l.lastContactedAt, now.getTime(), ownCalls(alloc[l.id]?.calls, read.has(l.id)).map((c) => c.at), zohoCalls[l.id] ?? []);
     return t ? { ...l, lastContactedAt: t } : l;
   });
   const items = [

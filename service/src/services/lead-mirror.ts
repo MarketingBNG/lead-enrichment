@@ -313,10 +313,12 @@ async function keepCopiedExtras(deps: MirrorDeps & Pick<Deps, "crm">, items: Lis
 }
 
 const CALL_PAGES = 10;
-/** What a copied lead's zohoCalls holds. 2: missed calls kept apart, changedAt (10 Dec 2026). A bump re-reads every call on the next pass. */
-export const CALL_SUMMARY_VERSION = 2;
+/** What a copied lead's zohoCalls holds. 2: missed calls kept apart, changedAt (10 Dec 2026). A bump re-reads every call on the next pass.
+ * 3: booked calls nobody made and cancelled ones are no longer counted as calls; booked ones are kept apart (26 Dec 2026). */
+export const CALL_SUMMARY_VERSION = 3;
 const sameCalls = (a: CallSummary | undefined, b: CallSummary) => !!a && a.count === b.count && a.first === b.first && a.last === b.last && a.lastBy === b.lastBy
-  && a.missed?.count === b.missed?.count && a.missed?.last === b.missed?.last && a.changedAt === b.changedAt;
+  && a.missed?.count === b.missed?.count && a.missed?.last === b.missed?.last && a.changedAt === b.changedAt
+  && JSON.stringify((a.booked ?? []).map((x) => [x.at, x.madeAt])) === JSON.stringify((b.booked ?? []).map((x) => [x.at, x.madeAt]));
 
 /**
  * Calls logged in Zoho per lead (zohoCalls: count, first and last call that already happened, who made the last), kept on the copied lead.
