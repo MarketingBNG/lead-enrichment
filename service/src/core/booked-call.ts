@@ -18,11 +18,12 @@ const KEEP_COMING = 10;
 const istDay = (t: number) => new Date(t + 330 * 60_000).toISOString().slice(0, 10);
 const ms = (s: string | null | undefined): number => { const t = s ? Date.parse(s) : NaN; return Number.isFinite(t) ? t : NaN; };
 
-/** Made: a real call at or after the booked time, or up to an hour before it but after it was booked (a call that ended in "call me at 4" is not the 4 o'clock call). */
+/** Made: a real call at or after the booked time, or up to an hour before it and nearer to it than to when it was booked
+ * (the call that ended in "call me at 4", or a redial seconds after booking, is not the 4 o'clock call). */
 function made(b: BookedCall, lastCallAt: number): boolean {
   if (!Number.isFinite(lastCallAt)) return false;
   const at = ms(b.at), bookedOn = ms(b.madeAt);
-  return lastCallAt >= at || (lastCallAt >= at - NEAR_MS && !(lastCallAt <= bookedOn));
+  return lastCallAt >= at || (lastCallAt >= at - NEAR_MS && !(lastCallAt <= (bookedOn + at) / 2));
 }
 
 const split = (list: readonly BookedCall[], lastCallAt: number, now: number) => {

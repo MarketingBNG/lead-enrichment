@@ -27,6 +27,9 @@ describe("bookedState", () => {
     expect(st([b(at)], "2026-03-09T08:00:00.000Z")).toBe("missed"); // hours before
     // The call that ended in "call me in half an hour" is not the booked one.
     expect(st([b(at, "2026-03-09T10:05:00.000Z")], "2026-03-09T10:00:00.000Z")).toBe("missed");
+    // Booked an hour ahead, redialled seconds later: not the booked call. Shortly before its time: it is.
+    expect(st([b(at, "2026-03-09T09:31:00.000Z")], "2026-03-09T09:31:11.000Z")).toBe("missed");
+    expect(st([b(at, "2026-03-09T09:31:00.000Z")], "2026-03-09T10:20:00.000Z")).toBeNull();
     // Written down after the call itself: the call at that time counts.
     expect(st([b(at, "2026-03-09T12:00:00.000Z")], at)).toBeNull();
     // A call days before leaves the plan standing.
